@@ -521,12 +521,13 @@ def classificar_chave(raw: str) -> AlvoAnalitico:
     if not chave:
         raise Recusa(
             SAIDA_ERRO,
-            "chave-ausente",
-            onde="chave",
+            "argumento-ausente",
+            onde="busca ler-analise",
             recebido=raw,
             regra=REGRA_ANALITICO,
             cura="informe base:<id>, resultado:<id>, execucao:<id> ou card:<n>",
             proximo="busca ler-analise --help",
+            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id> | card:<n>"},
         )
     if "/" in chave:
         raise Recusa(
@@ -667,12 +668,13 @@ def parsear_pedido(args: Sequence[str]) -> PedidoAnalitico:
     if not posicionais:
         raise Recusa(
             SAIDA_ERRO,
-            "chave-ausente",
-            onde="chave",
+            "argumento-ausente",
+            onde="busca ler-analise",
             recebido="",
             regra=REGRA_ANALITICO,
             cura="informe base:<id>, resultado:<id>, execucao:<id> ou card:<n>",
             proximo="busca ler-analise --help",
+            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id> | card:<n>"},
         )
     if len(posicionais) > 1:
         raise Recusa(

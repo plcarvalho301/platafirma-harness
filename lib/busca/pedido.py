@@ -432,7 +432,7 @@ def _coletar_args(args: Sequence[str]) -> _AcumuladorArgs:
         elif tok in _TRATADORES_FLAG:
             if i + 1 >= len(args):
                 ac.erros.append(Recusa(
-                    2, "argumento-ausente", onde=tok, recebido="", regra=REGRA_FLAGS,
+                    2, "argumento-ausente", onde="busca consultar", recebido="", regra=REGRA_FLAGS,
                     cura=f"{tok} pede um valor", proximo=_proximo_distinto(USO_CLASSE, args),
                     fatos={"argumento": tok},
                 ))
@@ -442,9 +442,9 @@ def _coletar_args(args: Sequence[str]) -> _AcumuladorArgs:
             i += 1
         elif tok.startswith("--") and any(ch.isalpha() for ch in tok):
             ac.erros.append(Recusa(
-                2, "flag-desconhecida", onde=tok, recebido=tok, regra=REGRA_FLAGS,
+                2, "flag-desconhecida", onde="busca consultar", recebido=tok, regra=REGRA_FLAGS,
                 cura=f"flag desconhecida no consultar; filtros aceitos: {', '.join(FILTROS_DISPONIVEIS)}",
-                proximo=_proximo_distinto(USO_CLASSE, args),
+                proximo="busca consultar --help",
                 fatos={"flag": tok, "aceitas": list(FILTROS_DISPONIVEIS)},
             ))
         else:

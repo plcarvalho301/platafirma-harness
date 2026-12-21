@@ -266,20 +266,20 @@ def ato_buscar(
     """Repassa `rag buscar <args>` ao motor (em processo por padrão) e declara na saída que só a biblioteca foi varrida."""
     args_norm, rec = _normalizar_args_buscar(args)
     if rec is not None or args_norm is None:
-        return escrever_lista([rec] if rec is not None else [], fluxo=erro)
+        return escrever_lista([rec] if rec is not None else [], fluxo=erro, verbo="busca", ato="buscar")
     if motor is None and not os.getenv("PF_MOTOR"):
         rc, out_b, err_b = _executar_motor_buscar_em_processo(args_norm, prazo_motor=prazo_motor)
         if rc is None:
             recusa = Recusa(
                 5,
                 "prazo-estourado",
-                onde="buscar",
+                onde="busca buscar",
                 recebido=" ".join(args),
                 regra=REGRA_ATOS,
                 cura="a busca pelo sentido excedeu o prazo de espera",
                 proximo='busca buscar "termo"',
             )
-            return escrever_lista([recusa], fluxo=erro)
+            return escrever_lista([recusa], fluxo=erro, verbo="busca", ato="buscar")
         stdout_final = _anotar_aviso_particao_buscar(out_b) if rc == 0 else out_b
         _escrever_fluxo(saida, stdout_final)
         _escrever_fluxo(erro, err_b)
@@ -951,10 +951,6 @@ def _renderizar_resultado_leitor_ler(
 
     if chave_lote is not None:
         itens = list(resp.get(chave_lote) or ())
-        if como_json:
-            saida.write(json.dumps(dict(resp), ensure_ascii=False) + "\n")
-            saida.flush()
-            return exit_code
         recusas_lote = [
             it["recusa"]
             for it in itens
@@ -963,6 +959,10 @@ def _renderizar_resultado_leitor_ler(
         if exit_code != 0 and recusas_lote:
             for rec_item in recusas_lote:
                 _escrever_recusa_json(rec_item, erro, saida=exit_code or 2, ato="ler")
+            return exit_code
+        if como_json:
+            saida.write(json.dumps(dict(resp), ensure_ascii=False) + "\n")
+            saida.flush()
             return exit_code
         for it in itens:
             if not isinstance(it, Mapping):
@@ -1355,9 +1355,10 @@ def ato_pesquisar(
             recebido="",
             regra=REGRA_ATOS,
             cura="informe o subato da coleta isolada (consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, citacoes, saude, bancada ou publicar-lote)",
-            proximo="busca pesquisar saude",
+            proximo="busca pesquisar --help",
+            fatos={"argumento": "<subato>"},
         )
-        return escrever_lista([rec], fluxo=erro)
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
     subato = resto[0].strip()
     if subato in _SUBATOS_PESQUISAR_RESERVADOS:
         rec = Recusa(
@@ -1369,7 +1370,7 @@ def ato_pesquisar(
             cura="puxar-lote é exclusivo do dono no terminal via pf osint; a cadeira coleta na conta isolada e posiciona o lote na saída com busca pesquisar publicar-lote",
             proximo="busca pesquisar publicar-lote --trabalho <slug>",
         )
-        return escrever_lista([rec], fluxo=erro)
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
     exe = _caminho_pesquisar(pesquisar)
     cmd = [str(exe), *resto] if os.access(exe, os.X_OK) else [sys.executable, str(exe), *resto]
     stdin_bytes = _ler_stdin_pesquisar(resto, entrada)
@@ -1379,13 +1380,13 @@ def ato_pesquisar(
         rec = Recusa(
             5,
             "prazo-estourado",
-            onde="pesquisar",
+            onde="busca pesquisar",
             recebido=" ".join(resto),
             regra=REGRA_ATOS,
             cura="a chamada à coleta isolada excedeu o prazo de espera",
             proximo="busca pesquisar saude",
         )
-        return escrever_lista([rec], fluxo=erro)
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
     _escrever_fluxo(saida, proc.stdout)
     _escrever_fluxo(erro, proc.stderr)
     return proc.returncode
@@ -1586,20 +1587,20 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
         try:
             return ato_consultar(resto, saida=saida, **kw)
         except Recusas as exc:
-            return escrever_lista(exc.erros, fluxo=erro)
+            return escrever_lista(exc.erros, fluxo=erro, verbo="busca", ato="consultar")
         except Recusa as r:
-            return escrever_lista([r], fluxo=erro)
+            return escrever_lista([r], fluxo=erro, verbo="busca", ato="consultar")
         except Exception:  # noqa: BLE001 - fronteira do verbo: qualquer falha não mapeada sai 5 como falha-interna
             falha = Recusa(
                 5,
                 "falha-interna",
-                onde="consultar",
+                onde="busca consultar",
                 recebido=" ".join(resto),
                 regra=REGRA_ATOS,
                 cura="falha inesperada no consultar; veja o log da porta",
                 proximo="busca consultar --classe shape",
             )
-            return escrever_lista([falha], fluxo=erro)
+            return escrever_lista([falha], fluxo=erro, verbo="busca", ato="consultar")
     if ato == "ler":
         return _despachar_ler(resto, saida=saida, erro=erro, **kw)
     if ato == "listar":

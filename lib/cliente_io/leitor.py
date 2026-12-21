@@ -699,7 +699,9 @@ def eh_caminho_solto(arg: str) -> bool:
     )
 
 
-def validar_chave(chave: str, *, verbo: str) -> tuple[str | None, str | None, Recusa | None]:
+def validar_chave(
+    chave: str, *, verbo: str, permitir_slug_curto: bool = False
+) -> tuple[str | None, str | None, Recusa | None]:
     """Valida a gramática de chave e membro interno opcional (`<chave>!<membro>`)."""
     if not chave or not chave.strip():
         return None, None, Recusa(
@@ -751,19 +753,18 @@ def validar_chave(chave: str, *, verbo: str) -> tuple[str | None, str | None, Re
     if (
         _RE_CHAVE_CANONICA.match(base)
         or (_RE_CHAVE_RASCUNHO.match(base) and ".." not in base.split("/"))
-        or _RE_SO_CLASSE.match(base)
-        or _RE_SLUG_CURTO.match(base)
+        or (permitir_slug_curto and _RE_SLUG_CURTO.match(base))
     ):
         return base, membro, None
 
     return None, None, Recusa(
         saida=2,
         codigo="chave-mal-formada",
-        onde="chave",
+        onde=f"{verbo} ler",
         recebido=sanitizar_recebido(chave),
-        regra="gramatica-de-chave",
-        cura="use <classe>:<slug>, <classe>: ou identificador curto válido",
-        proximo="",
+        regra="interface-de-verbo:busca#leitura-pela-chave",
+        cura="Informe a chave lógica completa no formato <classe>:<slug>.",
+        proximo=f"{verbo} ler --help",
     )
 
 
@@ -1000,7 +1001,7 @@ def _extrair_chaves_ler(est: _EstadoLer, *, verbo: str) -> tuple[str | None, lis
     chaves_ok: list[str] = []
     membro_unico: str | None = None
     for ch in brutas:
-        base, mem, err = validar_chave(ch, verbo=verbo)
+        base, mem, err = validar_chave(ch, verbo=verbo, permitir_slug_curto=classe is not None)
         if err or base is None:
             if err:
                 est.erros.append(err)
@@ -1036,11 +1037,11 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
                     Recusa(
                         saida=2,
                         codigo="flag-desconhecida",
-                        onde=tok,
+                        onde=f"{verbo} ler",
                         recebido=sanitizar_recebido(tok),
                         regra="flags-do-ato-ler",
-                        cura=f"flag desconhecida {tok!r}; flags aceitas: {flags_aceitas}",
-                        proximo=f"{verbo} ler <chave>",
+                        cura=f"Remova a opção desconhecida e use apenas opções aceitas neste ato: {flags_aceitas}.",
+                        proximo=f"{verbo} ler --help",
                         fatos={"flag": tok, "aceitas": aceitas},
                     )
                 )
@@ -1190,11 +1191,11 @@ def _parsear_listar(
                 Recusa(
                     saida=2,
                     codigo="flag-desconhecida",
-                    onde=tok,
+                    onde=f"{ctx.verbo} listar",
                     recebido=sanitizar_recebido(tok),
                     regra="flags-do-ato-listar",
-                    cura=f"flag desconhecida {tok!r}; flags aceitas: {flags_aceitas}",
-                    proximo=f"{ctx.verbo} listar <classe>",
+                    cura=f"Remova a opção desconhecida e use apenas opções aceitas neste ato: {flags_aceitas}.",
+                    proximo=f"{ctx.verbo} listar --help",
                     fatos={"flag": tok, "aceitas": aceitas},
                 )
             )
@@ -1217,6 +1218,19 @@ def _parsear_listar(
             )
         )
     classe = est.posicionais[0] if est.posicionais else None
+    if classe is None and est.cursor_raw is None and not est.erros:
+        est.erros.append(
+            Recusa(
+                saida=2,
+                codigo="argumento-ausente",
+                onde=f"{ctx.verbo} listar",
+                recebido="",
+                regra="interface-de-verbo:busca#listagem-do-fichario",
+                cura="Informe a classe a listar.",
+                proximo=f"{ctx.verbo} listar --help",
+                fatos={"argumento": "<classe>"},
+            )
+        )
     cursor_dec: CursorDecodificado | None = None
     if est.cursor_raw is not None:
         if not validar_hmac_cursor:

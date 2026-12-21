@@ -45,7 +45,29 @@ def _abrir_vista(arvore: Path, slug: str) -> Mapping[str, Any]:
 def _nome_do_arquivo(arvore: Path, chave: str) -> str:
     """Devolve o arquivo que a vista declara, relativo a `projecoes/current`."""
     slug = chave.removeprefix(PREFIXO)
-    vista = _abrir_vista(arvore, slug) if _RE_SLUG.fullmatch(slug) else {}
+    if not _RE_SLUG.fullmatch(slug):
+        raise Recusa(
+            2,
+            "chave-mal-formada",
+            onde="busca ler",
+            recebido=chave,
+            regra=_REGRA,
+            cura="Informe uma projeção na forma projecao:<slug> em kebab-case.",
+            proximo="busca consultar --classe vista",
+        )
+    caminho_vista = arvore / "registro" / "vistas" / f"projecao-{slug}.yaml"
+    if not caminho_vista.is_file():
+        raise Recusa(
+            1,
+            "projecao-inexistente",
+            onde="busca ler",
+            recebido=chave,
+            regra=_REGRA,
+            cura="Consulte as vistas declaradas para conferir o slug da projeção.",
+            proximo="busca consultar --classe vista",
+            fatos={"projecao": slug},
+        )
+    vista = _abrir_vista(arvore, slug)
     if _LEITOR not in (vista.get("leitor") or ()):
         raise Recusa(
             3,

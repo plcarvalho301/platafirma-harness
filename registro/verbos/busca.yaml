@@ -293,6 +293,20 @@ codigos:
     diagnostico: "A fonte {fonte} da busca está fora do ar."
     cura: "Aguarde a recuperação da dependência antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: chave-mal-formada
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A chave informada em busca ler não segue a forma lógica <classe>:<slug>."
+    cura: "Informe a chave lógica completa no formato <classe>:<slug>."
+    proximo: "busca ler --help"
+  - codigo: projecao-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:busca#leitura-de-projecoes-compiladas"
+    diagnostico: "A projeção {projecao} não existe entre as vistas publicadas."
+    cura: "Consulte as vistas declaradas para conferir o slug da projeção."
+    proximo: "busca consultar --classe vista"
   - codigo: projecao-nao-autorizada
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
