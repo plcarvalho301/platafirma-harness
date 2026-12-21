@@ -276,6 +276,13 @@ codigos:
     diagnostico: "A carta {msgid} não existe na malha."
     cura: "Consulte as cartas abertas para conferir o identificador."
     proximo: "fila ler --penduradas"
+  - codigo: carta-nao-lida
+    situacao: estado-nao-permite
+    atos: [tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A carta {msgid} ainda não foi entregue pela leitura quente."
+    cura: "Entregue a carta com fila ler antes de tratar."
+    proximo: "fila ler"
   - codigo: destinatario-inexistente
     situacao: nao-existe
     atos: [enviar, contestar]

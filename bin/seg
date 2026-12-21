@@ -230,19 +230,19 @@ cmd_ler_ou_listar() {
 }
 
 cmd_decidir() {
-  exec "$(_seg_acesso_bin)" decidir "$@"
+  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" decidir "$@"
 }
 
 cmd_conceder() {
   _seg_checar_sem_por conceder "$@"
   _seg_exigir_sujeito conceder
-  exec "$(_seg_acesso_bin)" conceder "$@"
+  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" conceder "$@"
 }
 
 cmd_revogar() {
   _seg_checar_sem_por revogar "$@"
   _seg_exigir_sujeito revogar
-  exec "$(_seg_acesso_bin)" revogar "$@"
+  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" revogar "$@"
 }
 
 cmd_importar() {
@@ -255,7 +255,7 @@ cmd_importar() {
       *) ajuda_recusar_uso seg importar --recebido "$a" ;;
     esac
   done
-  exec "$(_seg_acesso_bin)" politica importar
+  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" politica importar
 }
 
 cmd_ensaiar() {

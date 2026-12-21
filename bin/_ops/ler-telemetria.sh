@@ -43,7 +43,7 @@ ops_ler_telemetria() {
   [ $# -gt 0 ] || ajuda_recusar_uso ops ler --regra "ler telemetria exige <alvo> [--linhas <n>], cache, <recorte-da-porta> ou hardware|gpu|limites|medir <eixo>"
   local sub="$1"
   case "$sub" in
-    -*) ajuda_recusar_flag ops ler "$sub" ;;
+    -*) ajuda_recusar_flag ops "ler telemetria" "$sub" ;;
     hardware) shift; hardware "$@" ;;
     gpu) shift; gpu "$@" ;;
     limites) shift; limites "$@" ;;
@@ -54,7 +54,7 @@ ops_ler_telemetria() {
       if [ $# -gt 0 ]; then
         case "$1" in
           ver) shift; [ $# -eq 0 ] || ajuda_recusar_uso ops ler --recebido "$1" --regra "ler telemetria cache não aceita argumentos extras" ;;
-          -*) ajuda_recusar_flag ops ler "$1" ;;
+          -*) ajuda_recusar_flag ops "ler telemetria" "$1" ;;
           *) ajuda_recusar_uso ops ler --recebido "$1" --regra "ler telemetria cache só aceita leitura (sem argumentos)" ;;
         esac
       fi

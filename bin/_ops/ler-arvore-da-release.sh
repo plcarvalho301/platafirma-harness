@@ -167,8 +167,30 @@ print(json.dumps({"familia": sys.argv[1], "termo": sys.argv[2], "ocorrencias": o
     resolvido="$(ops_resolver_alvo_release "${pos[0]}")"
     fam="${resolvido%%|*}"
     sha_alvo="${resolvido#*|}"
+    if [ -z "$fam" ] || [[ "$fam" == */* ]] || [[ "$fam" == *..* ]]; then
+      ops_recusar 2 \
+        "alvo-invalido" \
+        "ops ler arvore-da-release" \
+        "$fam" \
+        "o alvo deve nomear família válida sem barras nem '..'" \
+        "informe release:<stack>[:<sha>] ou <familia>" \
+        "ops listar arvore-da-release release"
+    fi
     local raiz="$PF_RELEASE_RAIZ"
     local pontos="$PLATAFIRMA_INSTANCIA/var/release"
+    local alvo_dir="$raiz/$fam/${sha_alvo:-current}"
+    if [ ! -e "$alvo_dir" ]; then
+      local recebido_rel="$fam"
+      [ -z "$sha_alvo" ] || recebido_rel="$fam:$sha_alvo"
+      ops_recusar 1 \
+        "release-inexistente" \
+        "ops ler arvore-da-release" \
+        "$recebido_rel" \
+        "a árvore de release pedida precisa existir no host" \
+        "liste as releases servidas antes de ler" \
+        "ops listar arvore-da-release release" \
+        "alvo=$recebido_rel"
+    fi
     "$py" - "$raiz" "$pontos" "$fam" "$sha_alvo" "$como_json" <<'PY'
 import json, sys
 from pathlib import Path
@@ -179,32 +201,8 @@ fam = sys.argv[3]
 sha_alvo = sys.argv[4]
 como_json = sys.argv[5] == "1"
 
-if not fam or "/" in fam or ".." in fam:
-    erro = {
-        "codigo": "alvo-invalido",
-        "onde": "ops ler arvore-da-release",
-        "recebido": fam,
-        "regra": "o alvo deve nomear família válida sem barras nem '..'",
-        "cura": "informe release:<stack>[:<sha>] ou <familia>",
-        "proximo": "ops listar arvore-da-release release",
-    }
-    print(json.dumps({"erro": erro, "erros": [erro]}, ensure_ascii=False), file=sys.stderr)
-    sys.exit(2)
-
 dir_fam = raiz / fam
 alvo = (dir_fam / sha_alvo) if sha_alvo else (dir_fam / "current")
-
-if not alvo.exists():
-    erro = {
-        "codigo": "release-inexistente",
-        "onde": "ops ler arvore-da-release",
-        "recebido": f"{fam}:{sha_alvo}" if sha_alvo else fam,
-        "regra": "a árvore de release pedida precisa existir no host",
-        "cura": "liste as releases servidas antes de ler",
-        "proximo": "ops listar arvore-da-release release",
-    }
-    print(json.dumps({"erro": erro, "erros": [erro]}, ensure_ascii=False), file=sys.stderr)
-    sys.exit(1)
 
 real = alvo.resolve()
 sha = real.name
@@ -291,7 +289,8 @@ PY
       "arquivo '$caminho' não existe na release servida de $fam" \
       "liste os arquivos da árvore com ops listar arvore-da-release $fam" \
       "ops listar arvore-da-release $fam" \
-      "caminho=$caminho"
+      "caminho=$caminho" \
+      "familia=$fam"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m cliente_io.fatiar --rotulo "ops: erro" --arquivo "$alvo_arq" "${ler_args[@]}"

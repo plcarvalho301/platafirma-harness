@@ -1067,6 +1067,9 @@ def cmd_tratar(rc, eu: str, args):
                 ),
             ))
         ate = None
+        from ajuda.servir import construir_recusa_valor_fora_da_lista  # noqa: PLC0415
+        from cliente_io.recusa import Recusa, escrever_lista  # noqa: PLC0415
+
         if filtros["ate"]:
             ate = _ate_normalizado(filtros["ate"])
             if ate is None:
@@ -1074,7 +1077,7 @@ def cmd_tratar(rc, eu: str, args):
                     "fila",
                     "tratar",
                     DetalheRecusaUso(
-                        codigo="valor-invalido",
+                        codigo="forma-invalida",
                         onde="fila tratar --ate",
                         recebido=str(filtros["ate"]),
                         regra="--ate exige formato AAAA-MM-DD ou AAAAMMDDTHHMMSS",
@@ -1082,23 +1085,27 @@ def cmd_tratar(rc, eu: str, args):
                     ),
                 ))
         if filtros["tipo"] and filtros["tipo"] not in TIPOS_VALIDOS:
-            validos = ", ".join(sorted(TIPOS_VALIDOS))
-            sys.exit(recusar_uso(
-                "fila",
-                "tratar",
-                DetalheRecusaUso(
-                    codigo="valor-invalido",
-                    onde="fila tratar --tipo",
-                    recebido=str(filtros["tipo"]),
-                    regra=f"--tipo precisa ser um tipo válido ({validos})",
-                    cura=f"Use um tipo válido: {validos}.",
-                ),
+            sys.exit(escrever_lista(
+                [construir_recusa_valor_fora_da_lista(
+                    "fila", "tratar", "--tipo", str(filtros["tipo"]), sorted(TIPOS_VALIDOS), onde="fila tratar --tipo"
+                )],
+                verbo="fila",
+                ato="tratar",
             ))
         args.msgids = selecionar(rc, alvo, de=filtros["de"], tipo=filtros["tipo"],
                                  assunto=filtros["assunto"], ate=ate)
         if not args.msgids:
-            print("nenhuma carta por tratar casa o seletor · `fila ler --penduradas` mostra o que ha")
-            sys.exit(1)
+            sys.exit(escrever_lista(
+                [Recusa(
+                    saida=1,
+                    codigo="carta-inexistente",
+                    onde="fila tratar",
+                    recebido=alvo,
+                    fatos={"msgid": alvo},
+                )],
+                verbo="fila",
+                ato="tratar",
+            ))
     if not args.msgids:
         sys.exit(recusar_uso(
             "fila",
@@ -1107,25 +1114,30 @@ def cmd_tratar(rc, eu: str, args):
                 codigo="argumento-ausente",
                 onde="fila tratar",
                 recebido="(ausente)",
-                regra="fila tratar exige ao menos um msgid ou um seletor (--de, --tipo, --assunto, --ate)",
-                cura="Passe ao menos um msgid (de `fila ler`) ou o seletor --de/--tipo/--assunto/--ate.",
+                fatos={"argumento": "<msgid>", "formato": "ou seletor --de/--tipo/--assunto/--ate"},
             ),
         ))
-    falhou = nao_lida = False
-    for mid, res in tratar(rc, alvo, args.msgids):
-        print(f"{mid}: {res}")
-        if res in ("nao existe", "nao lida"):
-            falhou = True
-        if res == "nao lida":
-            nao_lida = True
-    if nao_lida:
-        # recusa com a cura. `--tudo`, `--desde` e `--penduradas` sao frios e
-        # nao entregam; so `fila ler <eu>` entrega a carta e deixa trata-la (#2856 linha 463).
-        sys.stderr.write(
-            f"cura: carta nao lida nao se trata; entregue-a com `fila ler {alvo}` (a leitura "
-            "quente, sem --tudo/--desde/--penduradas) e trate de novo\n")
-    if falhou:
-        sys.exit(1)
+    from cliente_io.recusa import Recusa, escrever_lista  # noqa: PLC0415
+
+    resultados = list(tratar(rc, alvo, args.msgids))
+    falhas = [(mid, res) for mid, res in resultados if res in ("nao existe", "nao lida")]
+    if not falhas:
+        for mid, res in resultados:
+            print(f"{mid}: {res}")
+        return
+    efeito = "parcial" if any(res == "ok" for _, res in resultados) else "nenhum"
+    recusas = [
+        Recusa(
+            saida=1,
+            codigo="carta-nao-lida" if res == "nao lida" else "carta-inexistente",
+            onde="fila tratar",
+            recebido=mid,
+            fatos={"msgid": mid},
+            efeito=efeito,
+        )
+        for mid, res in falhas
+    ]
+    sys.exit(escrever_lista(recusas, verbo="fila", ato="tratar"))
 
 # ---------- enviar ----------
 # ---- notificacao e resposta do dono (#4563, #4565) ----

@@ -483,6 +483,22 @@ codigos:
     diagnostico: "O arquivo {caminho} não existe na árvore servida."
     cura: "Liste os arquivos da árvore servida para conferir o caminho."
     proximo: "ops listar arvore-da-release release"
+    fatos:
+      caminho:
+        obrigatorio: false
+        significado: "Caminho pedido dentro da árvore servida."
+      familia:
+        obrigatorio: false
+        significado: "Família da árvore de release onde o arquivo foi procurado."
+    moldes:
+      - id: arquivo-em-familia
+        exige_fatos: [familia]
+        cura: "Liste os arquivos da árvore servida de {familia} para conferir o caminho."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "listar"
+          args: ["arvore-da-release", "{familia}"]
   - codigo: alvo-inexistente
     situacao: nao-existe
     atos: [verificar, ler]

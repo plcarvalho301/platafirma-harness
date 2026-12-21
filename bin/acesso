@@ -119,8 +119,10 @@ SQL
 
 . "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
+VERBO_SAIDA="${PF_VERBO_ORIGEM:-acesso}"
+
 uso() {
-  ajuda_atender_se_pedida acesso --help
+  ajuda_atender_se_pedida "$VERBO_SAIDA" --help
 }
 
 # ---------------------------------------------------------------------------
@@ -136,22 +138,20 @@ cmd_conceder() {
       --valor) valor="$2"; shift 2;;
       --fundamento) fundamento="$2"; shift 2;;
       --por|--por=*)
-        printf 'acesso: --por saiu; o autor é PF_SUJEITO (spec_acesso §2)\n' >&2
-        exit 2;;
+        ajuda_recusar_flag "$VERBO_SAIDA" conceder "${1%%=*}";;
       --ate) ate="$2"; shift 2;;
       --veto) especie="veto"; shift;;
       -*)
-        ajuda_recusar_flag acesso conceder "$1";;
+        ajuda_recusar_flag "$VERBO_SAIDA" conceder "$1";;
       *)
-        ajuda_recusar_uso acesso conceder --recebido "$1";;
+        ajuda_recusar_uso "$VERBO_SAIDA" conceder --recebido "$1";;
     esac
   done
   if [ -z "$sujeito" ] || [ -z "$eixo" ] || [ -z "$valor" ]; then
-    ajuda_recusar_uso acesso conceder --regra "acesso conceder exige <sujeito>, <eixo> e <valor>"
+    ajuda_recusar_uso "$VERBO_SAIDA" conceder --codigo argumento-ausente --argumento "<sujeito> <eixo> <valor>" --formato "com --fundamento"
   fi
   if [ -z "$fundamento" ] || [ ${#fundamento} -lt 10 ]; then
-    printf 'acesso: --fundamento é obrigatório e não-trivial (>= 10 caracteres)\n' >&2
-    exit 2
+    ajuda_recusar_uso "$VERBO_SAIDA" conceder --codigo argumento-ausente --onde "$VERBO_SAIDA conceder --fundamento" --argumento "--fundamento" --formato "texto com pelo menos 10 caracteres"
   fi
 
   # o autor é sempre o PF_SUJEITO da porta; autor digitado é auto-atestado (spec_acesso §2)
@@ -183,24 +183,21 @@ cmd_revogar() {
     case "$1" in
       --fundamento) fundamento="$2"; shift 2;;
       --por|--por=*)
-        printf 'acesso: --por saiu; o autor é PF_SUJEITO (spec_acesso §2)\n' >&2
-        exit 2;;
+        ajuda_recusar_flag "$VERBO_SAIDA" revogar "${1%%=*}";;
       -*)
-        ajuda_recusar_flag acesso revogar "$1";;
+        ajuda_recusar_flag "$VERBO_SAIDA" revogar "$1";;
       *)
-        ajuda_recusar_uso acesso revogar --recebido "$1";;
+        ajuda_recusar_uso "$VERBO_SAIDA" revogar --recebido "$1";;
     esac
   done
   if [ -z "$ato" ]; then
-    ajuda_recusar_uso acesso revogar --regra "acesso revogar exige <ato-uuid> e --fundamento"
+    ajuda_recusar_uso "$VERBO_SAIDA" revogar --codigo argumento-ausente --argumento "<ato-uuid>" --formato "UUID do ato com --fundamento"
   fi
   if ! [[ "$ato" =~ $UUID_RE ]]; then
-    printf 'acesso: <ato-uuid> não é uuid: %s\n' "$ato" >&2
-    exit 2
+    ajuda_recusar_uso "$VERBO_SAIDA" revogar --codigo forma-invalida --onde "$VERBO_SAIDA revogar <ato-uuid>" --recebido "$ato"
   fi
   if [ -z "$fundamento" ] || [ ${#fundamento} -lt 10 ]; then
-    printf 'acesso: --fundamento é obrigatório e não-trivial (>= 10 caracteres)\n' >&2
-    exit 2
+    ajuda_recusar_uso "$VERBO_SAIDA" revogar --codigo argumento-ausente --onde "$VERBO_SAIDA revogar --fundamento" --argumento "--fundamento" --formato "texto com pelo menos 10 caracteres"
   fi
 
   # o autor é sempre o PF_SUJEITO da porta; autor digitado é auto-atestado (spec_acesso §2)
@@ -488,12 +485,7 @@ cmd_decidir() {
       como_json=1
     fi
     if [ "$a" = "--acao" ] || [ "$a" = "--recurso" ] || [ "$a" = "--tipo" ]; then
-      printf 'uso: acesso decidir <acao> <recurso> [--sujeito <id>] [--papel <p> --dominio <d> ...] [--json]\n' >&2
-      printf 'acesso decidir: forma obsoleta --acao/--recurso/--tipo; use a forma nova: acesso decidir <acao> <recurso>\n' >&2
-      if [ "$como_json" -eq 1 ]; then
-        printf '{"erro": "forma obsoleta: use acesso decidir <acao> <recurso>"}\n'
-      fi
-      exit 2
+      ajuda_recusar_flag "$VERBO_SAIDA" decidir "$a"
     fi
   done
 
@@ -513,7 +505,7 @@ cmd_decidir() {
       --veto) veto="$2"; shift 2;;
       --sigilo) sigilo="$2"; shift 2;;
       -*)
-        ajuda_recusar_flag acesso decidir "$1";;
+        ajuda_recusar_flag "$VERBO_SAIDA" decidir "$1";;
       *)
         if [ -z "$acao" ]; then
           acao="$1"
@@ -525,22 +517,16 @@ cmd_decidir() {
   done
 
   if [ -z "$acao" ] || [ "${#recursos[@]}" -eq 0 ]; then
-    printf 'uso: acesso decidir <acao> <recurso> [<recurso>...] [--sujeito <id>] [--papel <p> --dominio <d> ...] [--json]\n' >&2
-    if [ "$como_json" -eq 1 ]; then
-      printf '{"erro": "uso: acesso decidir <acao> <recurso> [<recurso>...] [--sujeito <id>] [--papel <p> --dominio <d> ...] [--json]"}\n'
-    fi
-    exit 2
+    local arg_falta="<acao> <recurso>"
+    [ -n "$acao" ] && arg_falta="<recurso>"
+    ajuda_recusar_uso "$VERBO_SAIDA" decidir --codigo argumento-ausente --argumento "$arg_falta" --formato "acao tipo:chave"
   fi
 
   local -a dec_env=("DEC_N=${#recursos[@]}")
   local idx=0 rec tipo chave tipo_dom
   for rec in "${recursos[@]}"; do
     if [[ "$rec" != *:* ]]; then
-      printf "acesso: recurso sem prefixo de tipo: '%s' (tipos válidos: acervo, classe, comando, concessao, documento, expediente, operacao, politica, sessao, sujeito)\n" "$rec" >&2
-      if [ "$como_json" -eq 1 ]; then
-        printf '{"erro": "recurso sem prefixo de tipo: %s"}\n' "$rec"
-      fi
-      exit 2
+      ajuda_recusar_uso "$VERBO_SAIDA" decidir --codigo forma-invalida --onde "$VERBO_SAIDA decidir <recurso>" --recebido "$rec"
     fi
     # Tabela tipo -> dominio: TRANSICAO ate `acesso vocabulario` servir tipos (dados).
     tipo="${rec%%:*}"
@@ -557,11 +543,7 @@ cmd_decidir() {
       # esta no PAP servido, no comentario do dominio `plataforma-fichario`.
       classe) tipo_dom="plataforma-fichario";;
       *)
-        printf "acesso: tipo de recurso fora da tabela: '%s' (tipos válidos: acervo, classe, comando, concessao, documento, expediente, operacao, politica, sessao, sujeito)\n" "$tipo" >&2
-        if [ "$como_json" -eq 1 ]; then
-          printf '{"erro": "tipo de recurso fora da tabela: %s"}\n' "$tipo"
-        fi
-        exit 2
+        ajuda_recusar_uso "$VERBO_SAIDA" decidir --codigo valor-fora-da-lista --onde "$VERBO_SAIDA decidir <recurso>" --recebido "$tipo" --campo "tipo de recurso" --valor "$tipo" --validos "acervo,classe,comando,concessao,documento,expediente,operacao,politica,sessao,sujeito"
         ;;
     esac
     dec_env+=("DEC_REC_${idx}=${rec}" "DEC_TIPO_${idx}=${tipo}" "DEC_CHAVE_${idx}=${chave}" "DEC_TDOM_${idx}=${tipo_dom}")

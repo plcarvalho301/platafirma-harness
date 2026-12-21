@@ -3353,8 +3353,8 @@ insumo_ler() {
       --codigo "argumento-ausente" \
       --onde "tarefas insumo ler" \
       --recebido "$card" \
-      --argumento "<card> <iid>" \
-      --formato "tarefas insumo ler <card> <iid>"
+      --argumento "<iid>" \
+      --formato "número do insumo"
   fi
   if [ -z "$card" ]; then
     ajuda_recusar_uso tarefas insumo \
@@ -3362,7 +3362,7 @@ insumo_ler() {
       --onde "tarefas insumo ler" \
       --recebido "(ausente)" \
       --argumento "<card> <iid>" \
-      --formato "tarefas insumo ler <card> <iid>"
+      --formato "número do card e número do insumo"
   fi
   card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2

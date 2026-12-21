@@ -2064,6 +2064,30 @@ exigir_stack_ajudante() {
   return 0
 }
 
+_stack_registrada() {  # $1=slug -> 0 quando registrada ou projeção ausente; 1 quando ausente da projeção
+  local slug="$1" arq
+  arq="${DEPLOY_TOPO_ARQUIVO:-${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json}"
+  [ -r "$arq" ] || return 0
+  python3 - "$slug" "$arq" <<'PY'
+import json, pathlib, sys
+
+slug = sys.argv[1].strip()
+arq = pathlib.Path(sys.argv[2])
+try:
+    dados = json.loads(arq.read_text(encoding="utf-8"))
+except Exception:
+    raise SystemExit(0)
+bruto = dados.get("stacks") if isinstance(dados, dict) and "stacks" in dados else dados
+if isinstance(bruto, list):
+    slugs = {str(s.get("slug") or "").strip() for s in bruto if isinstance(s, dict)}
+elif isinstance(bruto, dict):
+    slugs = {str(s.get("slug") or k).strip() for k, s in bruto.items() if isinstance(s, dict)}
+else:
+    raise SystemExit(0)
+raise SystemExit(0 if (not slugs or slug in slugs) else 1)
+PY
+}
+
 cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   local acao="$1"; shift
   case "$acao" in
@@ -2073,6 +2097,16 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   local stack="${1:-}"
   [ -n "$stack" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-$acao}" --regra "$acao exige <stack>"
   shift
+  if ! _stack_registrada "$stack"; then
+    if declare -F ops_recusar >/dev/null 2>&1; then
+      ops_recusar 1 "stack-inexistente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-$acao}" "$stack" \
+        "a stack '$stack' não consta na projeção de stacks" \
+        "Liste as stacks declaradas e informe um slug existente." \
+        "ops listar instancia" "stack=$stack"
+    fi
+    "$STACK_AJUDANTE" compose "$stack" "$acao" "$@"
+    return $?
+  fi
   local suf=""
   [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
   printf 'stack:     %s → %s compose %s %s%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "$acao" "$suf"
