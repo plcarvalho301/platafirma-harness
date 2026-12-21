@@ -674,6 +674,14 @@ codigos:
     diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna ou expressão inválida."
     cura: "Confira as tabelas e colunas do banco antes de repetir a consulta."
     proximo: "acervo ler banco {banco}"
+  - codigo: banco-inexistente
+    situacao: nao-existe
+    frase: "O banco informado não consta no registro analítico; nada foi alterado."
+    atos: [consultar, ler]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O banco {banco} não consta no registro analítico."
+    cura: "Liste os bancos registrados antes de repetir a consulta."
+    proximo: "acervo listar banco"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia

@@ -49,9 +49,22 @@ opções gerais:
 """
 
 
+def _emitir_recusa_balde(recusa):
+    from cliente_io.recusa import escrever_lista
+
+    sys.exit(escrever_lista([recusa], verbo="acervo", ato="balde"))
+
+
 def morre(msg, code=2):
-    sys.stderr.write(f"balde: {msg}\n")
-    sys.exit(code)
+    from cliente_io.recusa import Recusa
+
+    codigo = {
+        1: "chave-inexistente",
+        2: "forma-invalida",
+        3: "balde-indisponivel",
+        4: "acesso-negado",
+    }.get(code, "indeterminavel")
+    _emitir_recusa_balde(Recusa(saida=code, codigo=codigo, onde="acervo balde", recebido=str(msg)[:200]))
 
 
 def _headers():
@@ -70,47 +83,37 @@ def _autor_default():
 
 
 def falha_indeterminavel(erro_ou_resp):
-    print("indeterminavel")
-    if isinstance(erro_ou_resp, requests.Response):
-        try:
-            print(json.dumps(erro_ou_resp.json(), indent=2, ensure_ascii=False))
-        except Exception:
-            print(json.dumps({
-                "type": "about:blank", "title": "FonteIndisponivel",
-                "status": erro_ou_resp.status_code, "detail": erro_ou_resp.text,
-            }, indent=2, ensure_ascii=False))
-    else:
-        print(json.dumps({
-            "type": "about:blank", "title": "FonteIndisponivel", "status": 503,
-            "detail": f"Motor acervo indisponível em {BASE}: {erro_ou_resp}",
-        }, indent=2, ensure_ascii=False))
-    sys.exit(1)
+    from cliente_io.recusa import Recusa
+
+    detalhe = str(getattr(erro_ou_resp, "status_code", erro_ou_resp))[:200]
+    _emitir_recusa_balde(Recusa(saida=3, codigo="balde-indisponivel", onde="acervo balde", recebido=detalhe))
 
 
 def falha_problem(resp):
-    try:
-        pj = resp.json()
-        title = pj.get("title") or f"HTTP {resp.status_code}"
-        detail = pj.get("detail")
-        msg = f"{title}\n{detail}" if detail else f"{title}\n"
-    except Exception:
-        msg = f"HTTP {resp.status_code}\n{resp.text}"
-    sys.stderr.write(msg.rstrip() + "\n")
-    print(msg.rstrip())
-    sys.exit(1)
+    from cliente_io.recusa import Recusa
+
+    codigo = "arquivo-inexistente" if resp.status_code == 404 else ("referencia-ativa" if resp.status_code == 409 else "forma-invalida")
+    saida = 1 if resp.status_code == 404 else 2
+    _emitir_recusa_balde(Recusa(saida=saida, codigo=codigo, onde="acervo balde", recebido=f"HTTP {resp.status_code}"))
 
 
 def _colecao_valida(v, flag="--colecao"):
+    from ajuda.servir import construir_recusa_argumento_ausente, construir_recusa_valor_fora_da_lista
+
     v = (v or "").strip()
+    if not v:
+        _emitir_recusa_balde(construir_recusa_argumento_ausente("acervo", "balde", flag, formato="|".join(COLECOES), onde="acervo balde"))
     if v not in COLECOES:
-        morre(f"{flag} inválida '{v}' (esperado: {'|'.join(COLECOES)})")
+        _emitir_recusa_balde(construir_recusa_valor_fora_da_lista("acervo", "balde", flag, v, COLECOES, onde="acervo balde"))
     return v
 
 
 def _sha(v):
+    from cliente_io.recusa import Recusa
+
     v = (v or "").strip().lower()
     if not _SHA_RE.match(v):
-        morre(f"sha256 inválido: {v}")
+        _emitir_recusa_balde(Recusa(saida=2, codigo="forma-invalida", onde="acervo balde <sha256>", recebido=v))
     return v
 
 
@@ -241,13 +244,39 @@ def acao_apagar(sha256, colecao, autor, motivo, aplicar, como_json, headers):
 
 
 def main(argv):
-    if not argv or argv[0] in ("-h", "--help", "--ajuda", "ajuda"):
+    if argv and argv[0] in ("-h", "--help", "--ajuda", "ajuda"):
         sys.stdout.write(USO)
-        return 0 if argv else 2
+        return 0
 
-    parser = argparse.ArgumentParser(prog="balde", add_help=False)
-    parser.add_argument("acao", choices=("listar", "ler", "copiar", "mover", "apagar"))
-    parser.add_argument("alvo")
+    from ajuda.servir import (
+        construir_recusa_argumento_ausente,
+        construir_recusa_argumento_excedente,
+        construir_recusa_flag,
+        construir_recusa_valor_fora_da_lista,
+    )
+
+    acoes_validas = ("listar", "ler", "copiar", "mover", "apagar")
+    if not argv:
+        _emitir_recusa_balde(
+            construir_recusa_argumento_ausente(
+                "acervo", "balde", "<acao>", formato="listar|ler|copiar|mover|apagar|varrer", onde="acervo balde"
+            )
+        )
+    acao = argv[0]
+    if acao.startswith("-"):
+        _emitir_recusa_balde(construir_recusa_flag("acervo", "balde", acao))
+    if acao not in acoes_validas:
+        _emitir_recusa_balde(
+            construir_recusa_valor_fora_da_lista(
+                "acervo", "balde", "<acao>", acao, (*acoes_validas, "varrer"), onde="acervo balde"
+            )
+        )
+
+    class _ParserSilencioso(argparse.ArgumentParser):
+        def error(self, message):
+            morre(message, 2)
+
+    parser = _ParserSilencioso(prog="balde", add_help=False)
     parser.add_argument("--prefixo", default=None)
     parser.add_argument("--colecao", default=None)
     parser.add_argument("--de", default=None)
@@ -258,28 +287,54 @@ def main(argv):
     parser.add_argument("--json", dest="como_json", action="store_true", default=False)
     parser.add_argument("--sim", "-y", dest="confirmado", action="store_true", default=False)
 
-    args, desconhecidos = parser.parse_known_args(argv)
-    if desconhecidos:
-        morre(f"argumento(s) não reconhecido(s): {' '.join(desconhecidos)}")
+    args, sobras = parser.parse_known_args(argv[1:])
+    flags_desconhecidas = [tok for tok in sobras if tok.startswith("-")]
+    if flags_desconhecidas:
+        _emitir_recusa_balde(construir_recusa_flag("acervo", "balde", flags_desconhecidas[0]))
+    if not sobras:
+        arg_alvo = "<colecao>" if acao == "listar" else "<sha256>"
+        fmt_alvo = "firma|pessoal" if acao == "listar" else "64 caracteres hex"
+        _emitir_recusa_balde(
+            construir_recusa_argumento_ausente(
+                "acervo", "balde", arg_alvo, formato=fmt_alvo, onde=f"acervo balde {acao}"
+            )
+        )
+    alvo = sobras[0]
+    if len(sobras) > 1:
+        _emitir_recusa_balde(
+            construir_recusa_argumento_excedente(
+                "acervo", "balde", " ".join(sobras[1:]), onde=f"acervo balde {acao}"
+            )
+        )
 
     autor = args.autor or _autor_default()
     headers = _headers()
 
-    if args.acao == "listar":
-        return acao_listar(args.alvo, args.prefixo, args.como_json, headers)
-    if args.acao == "ler":
-        return acao_ler(args.alvo, args.colecao, args.como_json, headers)
-    if args.acao in ("copiar", "mover"):
-        if not args.de or not args.para:
-            morre(f"{args.acao} exige --de <colecao> --para <colecao>")
-        return _mover_ou_copiar(args.acao, args.alvo, args.de, args.para, autor, args.apply,
+    if acao == "listar":
+        return acao_listar(alvo, args.prefixo, args.como_json, headers)
+    if acao == "ler":
+        return acao_ler(alvo, args.colecao, args.como_json, headers)
+    if acao in ("copiar", "mover"):
+        if not args.de:
+            _emitir_recusa_balde(
+                construir_recusa_argumento_ausente(
+                    "acervo", "balde", "--de", formato="firma|pessoal", onde=f"acervo balde {acao}"
+                )
+            )
+        if not args.para:
+            _emitir_recusa_balde(
+                construir_recusa_argumento_ausente(
+                    "acervo", "balde", "--para", formato="firma|pessoal", onde=f"acervo balde {acao}"
+                )
+            )
+        return _mover_ou_copiar(acao, alvo, args.de, args.para, autor, args.apply,
                                  args.como_json, headers)
-    if args.acao == "apagar":
+    if acao == "apagar":
         if args.confirmado and not args.apply:
             sys.stderr.write("balde: --sim e a forma antiga de --apply no apagar; use --apply\n")
-        return acao_apagar(args.alvo, args.colecao, autor, args.motivo, args.apply or args.confirmado,
+        return acao_apagar(alvo, args.colecao, autor, args.motivo, args.apply or args.confirmado,
                            args.como_json, headers)
-    morre(f"ação desconhecida: {args.acao}")
+    morre(f"ação desconhecida: {acao}")
 
 
 if __name__ == "__main__":

@@ -127,7 +127,7 @@ def consultar(
     )
     registro = bancos_registrados()
     if slug not in registro:
-        raise Falha(2, "banco-fora-do-registro:" + slug, "analise bancos")
+        raise Falha(1, "banco-fora-do-registro:" + slug, "acervo listar banco")
 
     token = uuid.uuid4().hex
     marca_ini = f"--analise-ini-{token}--"

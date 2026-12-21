@@ -503,8 +503,9 @@ conforme() {
     # o arquivo da obra nunca se chama «objeto»: o nome
     # velho recusa com exit 2 e nomeia o novo
     ler:biblioteca:objeto)
-        echo "acervo ler biblioteca objeto: o arquivo da obra nunca se chama «objeto». O ato é: acervo ler biblioteca arquivo <uuid|prefixo|titulo> [--destino <pasta>]" >&2
-        exit 2 ;;
+        _recusar_json 2 "valor-fora-da-lista" "acervo ler biblioteca" "objeto" \
+          "verbo:acervo#ler" "" "acervo ler --help" \
+          "campo=entidade" "valor=objeto" "validos=arquivo,obra,ficha,impressao,conceito,indicacao,secao,citacao,posicao,lote" "equivalente=arquivo" ;;
     # o texto da obra pelo espelho de leitura, por pagina ou capitulo (
     # §5.4; #3180): cliente fino do serviço do acervo, nunca converte nem renderiza
     ler:biblioteca:impressao)     exec python3 "$ATOS/impressao" "$@" ;;
@@ -519,9 +520,8 @@ conforme() {
         args=(); for a in "$@"; do [[ "$a" == --situacao ]] || args+=("$a"); done
         local _prim="${args[0]:-}"
         if [[ "$_prim" == *"/"* ]] && [[ ! "$_prim" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-          echo "acervo ler: títulos com barra não são aceitos como seletor; passe o uuid da obra." >&2
-          echo "  contorno: consulte o id com \`acervo ler biblioteca ficha \"${_prim:0:30}\"\`" >&2
-          exit 2
+          _recusar_json 2 "forma-invalida" "acervo ler biblioteca obra" "$_prim" \
+            "verbo:acervo#ler" "" "acervo ler --help"
         fi
         exec "$ATOS/curar" obra --situacao "${args[@]}" ;;
     # o estado de um lote de espelhar, obra a obra (Transcrever, #3297)
@@ -602,10 +602,15 @@ classificar() {
     definir|relacionar)           esperada=conceito ;;
     desrelacionar)                esperada=relacao ;;
   esac
+  if [ -z "$particao" ] || [ -z "$entidade" ]; then
+    _recusar_json 2 "argumento-ausente" "acervo $ato" "$*" \
+      "verbo:acervo#$ato" "" "acervo $ato --help" \
+      "argumento=biblioteca $esperada"
+  fi
   if [ "$particao" != "biblioteca" ] || [ "$entidade" != "$esperada" ]; then
-    echo "acervo $ato: a forma e \`acervo $ato biblioteca $esperada …\`; veio \`acervo $ato $*\`." >&2
-    echo "  $SPEC" >&2
-    exit 2
+    _recusar_json 2 "valor-fora-da-lista" "acervo $ato" "$particao $entidade" \
+      "verbo:acervo#$ato" "" "acervo $ato --help" \
+      "campo=<particao> <entidade>" "valor=$particao $entidade" "validos=biblioteca $esperada"
   fi
   shift 2
   case "$ato" in
@@ -614,9 +619,8 @@ classificar() {
       if [ $# -gt 0 ] && [[ "$1" != --* ]]; then
         local obra="$1"; shift
         if [[ "$obra" == *"/"* ]] && [[ ! "$obra" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-          echo "acervo catalogar: títulos com barra não são aceitos como seletor; passe o uuid da obra." >&2
-          echo "  contorno: consulte o id com \`acervo ler biblioteca ficha \"${obra:0:30}\"\`" >&2
-          exit 2
+          _recusar_json 2 "forma-invalida" "acervo catalogar biblioteca obra" "$obra" \
+            "verbo:acervo#catalogar" "" "acervo catalogar --help"
         fi
         exec "$ATOS/curar" obra --reclassificar --obra "$obra" "$@"
       fi
@@ -678,10 +682,15 @@ transcrever() {
     espelhar)                    esperada="$entidade"
                                  [ "$entidade" = obra ] || [ "$entidade" = lote ] || esperada="obra|lote" ;;
   esac
+  if [ -z "$particao" ] || [ -z "$entidade" ]; then
+    _recusar_json 2 "argumento-ausente" "acervo $ato" "$*" \
+      "verbo:acervo#$ato" "" "acervo $ato --help" \
+      "argumento=biblioteca $esperada"
+  fi
   if [ "$particao" != "biblioteca" ] || [ "$entidade" != "$esperada" ]; then
-    echo "acervo $ato: a forma e \`acervo $ato biblioteca $esperada …\`; veio \`acervo $ato $*\`." >&2
-    echo "  $SPEC" >&2
-    exit 2
+    _recusar_json 2 "valor-fora-da-lista" "acervo $ato" "$particao $entidade" \
+      "verbo:acervo#$ato" "" "acervo $ato --help" \
+      "campo=<particao> <entidade>" "valor=$particao $entidade" "validos=biblioteca $esperada"
   fi
   shift 2
   case "$ato" in
@@ -699,8 +708,9 @@ transcrever() {
       for a in "$@"; do
         if [ "$a" = --bancada ]; then acordar_conversor; exec "$ATOS/curar" obra --reextrair "$@"; fi
       done
-      echo "acervo converter: falta --bancada <pasta>; converter nao escreve no acervo (o que escreve e \`acervo espelhar\`)." >&2
-      exit 2 ;;
+      _recusar_json 2 "argumento-ausente" "acervo converter biblioteca obra" "$*" \
+        "verbo:acervo#converter" "" "acervo converter --help" \
+        "argumento=--bancada" "formato=<pasta>" ;;
   esac
 }
 
@@ -754,9 +764,13 @@ retirada() {
         apagar)            forma="biblioteca obra <obra> --motivo \"...\"\` ou \`acervo apagar biblioteca espelho [<hex>/<digest>]" ;;
         recolher|repor)    forma="biblioteca espelho [<obra>]" ;;
       esac
-      echo "acervo $ato: a forma e \`acervo $ato $forma\`; veio \`acervo $ato $*\`." >&2
-      echo "  $SPEC" >&2
-      exit 2 ;;
+      if [ -z "$particao" ] || [ -z "$entidade" ]; then
+        _recusar_json 2 "argumento-ausente" "acervo $ato" "$*" \
+          "verbo:acervo#$ato" "" "acervo $ato --help" \
+          "argumento=$forma"
+      fi
+      _recusar_json 2 "forma-invalida" "acervo $ato" "$*" \
+        "verbo:acervo#$ato" "" "acervo $ato --help" ;;
   esac
   shift 2
   case "$ato:$entidade" in

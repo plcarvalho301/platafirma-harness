@@ -153,9 +153,31 @@ USO = """uso:
 Read-only. E o golden record: a lista (b) do chapeu e GERADA disto, nao editada a mao.
 """
 
+def _emitir_recusa_listar(recusa):
+    lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from cliente_io.recusa import escrever_lista
+
+    sys.exit(escrever_lista([recusa], verbo="acervo", ato="listar"))
+
+
 def morre(msg, code=2):
-    sys.stderr.write(msg.rstrip("\n") + "\n")
-    sys.exit(code)
+    if code == 0:
+        sys.stdout.write(msg.rstrip("\n") + "\n")
+        sys.exit(0)
+    lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from cliente_io.recusa import Recusa
+
+    codigo = {
+        1: "chave-inexistente",
+        2: "forma-invalida",
+        3: "dependencia-indisponivel",
+        4: "acesso-negado",
+    }.get(code, "indeterminavel")
+    _emitir_recusa_listar(Recusa(saida=code, codigo=codigo, onde="acervo listar", recebido=str(msg)[:200]))
 
 def _lit(s):
     return "'" + str(s).replace("'", "''") + "'"
@@ -1138,15 +1160,38 @@ def listar_obra_qualidade(por_obra, quero_json):
 
 
 def main(argv):
-    if not argv or argv[0] in ("-h", "--help", "ajuda"):
-        morre(USO, 0 if argv else 2)
+    if argv and argv[0] in ("-h", "--help", "ajuda"):
+        morre(USO, 0)
+    if not argv:
+        lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        from ajuda.servir import construir_recusa_argumento_ausente
+
+        _emitir_recusa_listar(
+            construir_recusa_argumento_ausente(
+                "acervo", "listar", "<particao> <entidade>", formato="biblioteca obra|conceitos|topologia", onde="acervo listar"
+            )
+        )
 
     alvo, resto = argv[0], argv[1:]
     if alvo == "ferramental":
         _recusar_ferramental(resto)
     if alvo not in ("conceitos", "topologia", "obra"):
-        morre("acervo listar: alvo desconhecido %r (hoje 'conceitos', 'topologia' e 'obra')\n\n%s"
-              % (alvo, USO))
+        lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        if alvo.startswith("-"):
+            from ajuda.servir import construir_recusa_flag
+
+            _emitir_recusa_listar(construir_recusa_flag("acervo", "listar", alvo))
+        from ajuda.servir import construir_recusa_valor_fora_da_lista
+
+        _emitir_recusa_listar(
+            construir_recusa_valor_fora_da_lista(
+                "acervo", "listar", "<entidade>", alvo, ("obra", "conceitos", "topologia"), onde="acervo listar"
+            )
+        )
 
     quero_json = False
     so_oficio = False
