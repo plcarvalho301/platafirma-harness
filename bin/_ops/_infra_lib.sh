@@ -199,7 +199,11 @@ timers() {
     [ "${#_f[@]}" -gt 0 ] && printf '%s\t%s %s %s\n' "${_f[${#_f[@]}-1]}" "${_f[0]:-}" "${_f[1]:-}" "${_f[2]:-}"
   done
 }
-e_conteiner()      { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
+e_conteiner() {
+  local nomes
+  nomes="$(docker ps -a --format '{{.Names}}' 2>/dev/null || true)"
+  [ -n "$nomes" ] && grep -Fxe "$1" >/dev/null <<<"$nomes"
+}
 e_rede()           { docker network ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"; }
 e_volume()         { docker volume ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"; }
 e_unit()           { systemctl --user cat -- "$1" >/dev/null 2>&1; }
@@ -503,14 +507,17 @@ except (AttributeError, KeyError, TypeError, ValueError):
 # Resolve os contêineres de uma stack: primeiro pelo projeto compose (stack_conteineres),
 # depois pela projeção de topologia (lib/topologia.py). Emite "nome estado saude" ordenado.
 _conteineres_da_stack() {  # $1=slug
-  local slug="$1" linhas
-  linhas="$(stack_conteineres "$slug" | sort)"
+  local slug="$1" linhas ps_json py
+  linhas="$(stack_conteineres "$slug" | sort || true)"
   if [ -n "$linhas" ]; then
     printf '%s\n' "$linhas"
     return 0
   fi
-  docker ps -a --format '{{json .}}' 2>/dev/null \
-    | PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 - "$slug" <<'PY'
+  ps_json="$(docker ps -a --format '{{json .}}' 2>/dev/null || true)"
+  [ -n "$ps_json" ] || return 0
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  [ -n "$py" ] || return 0
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -c '
 import json, re, sys
 from topologia import carregar_topologia_projecao, stack_do_container
 
@@ -541,19 +548,22 @@ for linha in sys.stdin:
         achados.append((nome, estado, saude))
 for nome, estado, saude in sorted(achados):
     print(f"{nome} {estado} {saude}")
-PY
+' "$slug" <<<"$ps_json"
 }
 
 _estado_texto() {
   local alvo="${1:-}"
   if [ -n "$alvo" ]; then
-    e_conteiner "$alvo" && { docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E "^$alvo\\s" || echo "$alvo: não está em execução"; return; }
+    if e_conteiner "$alvo"; then
+      docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E "^$alvo\\s" || echo "$alvo: não está em execução"
+      return
+    fi
     if e_unit "$alvo"; then
       systemctl --user status "$alvo" --no-pager -n 0 || true
       return
     fi
     local st_linhas nome est saude
-    st_linhas="$(_conteineres_da_stack "$alvo")"
+    st_linhas="$(_conteineres_da_stack "$alvo" || true)"
     if [ -n "$st_linhas" ]; then
       while read -r nome est saude; do
         [ -n "$nome" ] || continue
