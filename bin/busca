@@ -70,6 +70,7 @@ from busca.nome import (
 )
 from busca.pedido import ler_contexto, receber_pedido
 from busca.plano import montar_plano
+from busca.projecao import executar_ler_projecao, pede_projecao
 from busca.retorno import (
     TAMANHO_PAGINA_PADRAO,
     montar_retorno_condicao,
@@ -1220,7 +1221,7 @@ def _executar_via_leitor_ou_local(
             inteiro=True,
         )
         if eh_laudo_ont
-        else pedido.seletor
+        else getattr(pedido, "seletor", None)
     )
     pedido_envio = dataclasses.replace(pedido, seletor=seletor_envio) if eh_laudo_ont else pedido
     if cliente is not None:
@@ -1514,6 +1515,8 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
 
 
 def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
+    if pede_projecao(resto):
+        return executar_ler_projecao(resto, arvore=_RAIZ, saida=saida, erro=erro, env=kw.get("env"))
     if "--fichas" in resto:
         return _executar_fichas(resto, saida=saida, erro=erro, **kw)
     cfg = ler_config_leitura(env=kw.get("env"))

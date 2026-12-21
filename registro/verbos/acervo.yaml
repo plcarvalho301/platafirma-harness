@@ -5,6 +5,7 @@ operacoes:
   - nome: pipeline
     ato_catalogo: escrever
     escrita: true
+    operacao: a incorporação de obras ao acervo
     resumo: incorpora pasta, retoma lote ou consulta job do acervo
     uso:
       - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
@@ -36,6 +37,7 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
+    operacao: a leitura no acervo
     resumo: lê obra, conceito, banco declarado ou objeto analítico
     uso:
       - "acervo ler <particao> <entidade> <seletor> [--json]"
@@ -118,6 +120,7 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
+    operacao: a listagem do acervo
     resumo: lista obras, conceitos, indicações, bancos ou objetos analíticos
     uso:
       - "acervo listar <particao> <entidade> [--sobre <t>] [--termo <t>] [--json]"
@@ -197,6 +200,7 @@ operacoes:
   - nome: escrever
     ato_catalogo: escrever
     escrita: true
+    operacao: a gravação na wiki do acervo
     resumo: grava página ou arquivo na wiki ou registra obra não adquirida na biblioteca
     uso:
       - "acervo escrever casa pagina <titulo>"
@@ -208,6 +212,7 @@ operacoes:
   - nome: ingerir
     ato_catalogo: escrever
     escrita: true
+    operacao: a entrada do lote na biblioteca
     resumo: incorpora lote na biblioteca ou relê fichas de obras
     uso:
       - "acervo ingerir biblioteca <raiz> [--apply]"
@@ -225,6 +230,7 @@ operacoes:
   - nome: curar
     ato_catalogo: escrever
     escrita: true
+    operacao: a curadoria do acervo
     resumo: executa curadoria de obras, conceitos em lote ou revisões de wiki
     uso:
       - "acervo curar conceitos --indicacoes <lote|todas> [--apply]"
@@ -239,6 +245,7 @@ operacoes:
   - nome: catalogar
     ato_catalogo: escrever
     escrita: true
+    operacao: a catalogação da obra
     resumo: preenche metadados bibliográficos, domínio e espécie documental de obras ou conclui catalogação de job
     uso:
       - "acervo catalogar biblioteca obra <obra> [--titulo <t>] [--resumo <t>] [--dominio <slug>] [--subdominio <slug>] [--especie <slug>] [--subtipo <slug>] [--emitido-por <lista>] [--publicacao <t>] [--id-canonico <id>] [--apply]"
@@ -274,6 +281,7 @@ operacoes:
   - nome: definir
     ato_catalogo: escrever
     escrita: true
+    operacao: a definição do conceito no tesauro
     resumo: define conceito no tesauro do acervo
     uso:
       - "acervo definir <slug> [<args>...]"
@@ -283,6 +291,7 @@ operacoes:
   - nome: relacionar
     ato_catalogo: escrever
     escrita: true
+    operacao: a ligação no tesauro
     resumo: liga conceitos ou obras no tesauro do acervo
     uso:
       - "acervo relacionar <origem> <destino> [<args>...]"
@@ -292,6 +301,7 @@ operacoes:
   - nome: desrelacionar
     ato_catalogo: escrever
     escrita: true
+    operacao: a retirada da ligação no tesauro
     resumo: desfaz relação entre conceitos ou obras no tesauro
     uso:
       - "acervo desrelacionar <origem> <destino> [<args>...]"
@@ -301,6 +311,7 @@ operacoes:
   - nome: derivar
     ato_catalogo: escrever
     escrita: true
+    operacao: a classificação derivada da obra
     resumo: gera derivações de classificação de obras
     uso:
       - "acervo derivar <alvo> [<args>...]"
@@ -309,6 +320,7 @@ operacoes:
   - nome: desderivar
     ato_catalogo: escrever
     escrita: true
+    operacao: a remoção da classificação derivada da obra
     resumo: remove derivações de classificação de obras
     uso:
       - "acervo desderivar <alvo> [<args>...]"
@@ -317,6 +329,7 @@ operacoes:
   - nome: empacotar
     ato_catalogo: ler
     escrita: false
+    operacao: o empacotamento da obra
     resumo: empacota dados de obra para classificação ou transcrição
     uso:
       - "acervo empacotar <alvo> [<args>...]"
@@ -325,6 +338,7 @@ operacoes:
   - nome: espelhar
     ato_catalogo: escrever
     escrita: true
+    operacao: a geração do espelho de leitura da obra
     resumo: gera espelho de leitura de obra no acervo
     uso:
       - "acervo espelhar <alvo> [<args>...]"
@@ -334,6 +348,7 @@ operacoes:
   - nome: recortar
     ato_catalogo: escrever
     escrita: true
+    operacao: o recorte das seções da obra
     resumo: recorta seções da impressão de uma obra
     uso:
       - "acervo recortar <alvo> [<args>...]"
@@ -342,6 +357,7 @@ operacoes:
   - nome: promover
     ato_catalogo: escrever
     escrita: true
+    operacao: a entrada da impressão da obra em serviço
     resumo: promove impressão ou transcrição selada para serviço
     uso:
       - "acervo promover <alvo> [<args>...]"
@@ -351,6 +367,7 @@ operacoes:
   - nome: julgar
     ato_catalogo: escrever
     escrita: true
+    operacao: o julgamento da transcrição da obra
     resumo: julga qualidade de transcrição de uma obra
     uso:
       - "acervo julgar <alvo> [<args>...]"
@@ -359,6 +376,7 @@ operacoes:
   - nome: converter
     ato_catalogo: escrever
     escrita: true
+    operacao: a conversão do arquivo da obra
     resumo: converte arquivo original de obra para formato de leitura
     uso:
       - "acervo converter <alvo> [<args>...]"
@@ -367,6 +385,7 @@ operacoes:
   - nome: recolher
     ato_catalogo: escrever
     escrita: true
+    operacao: o recolhimento dos arquivos temporários de transcrição
     resumo: recolhe artefatos temporários de transcrição no balde
     uso:
       - "acervo recolher <alvo> [<args>...]"
@@ -375,6 +394,7 @@ operacoes:
   - nome: repor
     ato_catalogo: escrever
     escrita: true
+    operacao: a reposição do arquivo da obra
     resumo: repõe arquivo de obra no balde de armazenamento
     uso:
       - "acervo repor <alvo> [<args>...]"
@@ -383,6 +403,7 @@ operacoes:
   - nome: reparar
     ato_catalogo: escrever
     escrita: true
+    operacao: o reparo da obra
     resumo: coloca obra quebrada em reparo temporário (até 7 dias) e tira sua impressão de serviço
     uso:
       - "acervo reparar biblioteca obra <obra> --motivo <m> [--dias <1..7>] [--apply] [--json]"
@@ -400,6 +421,7 @@ operacoes:
   - nome: retirar
     ato_catalogo: escrever
     escrita: true
+    operacao: a retirada do conceito ou da revisão da wiki
     resumo: retira conceito do tesauro ou revisão da wiki (obra não se retira; use reparar ou apagar)
     uso:
       - "acervo retirar biblioteca conceito <slug> [--motivo <m>]"
@@ -410,6 +432,7 @@ operacoes:
   - nome: restaurar
     ato_catalogo: escrever
     escrita: true
+    operacao: a restauração da revisão da wiki
     resumo: restaura revisão da wiki (obra não tem estado retirado)
     uso:
       - "acervo restaurar casa revisao <revid>"
@@ -418,6 +441,7 @@ operacoes:
   - nome: apagar
     ato_catalogo: apagar
     escrita: true
+    operacao: a remoção definitiva da obra ou da análise
     resumo: expurga obra da biblioteca com registro de auditoria ou descarta objeto analítico
     uso:
       - "acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]"
@@ -437,6 +461,7 @@ operacoes:
   - nome: extrato
     ato_catalogo: ler
     escrita: false
+    operacao: o extrato do acervo
     resumo: gera extrato estruturado do acervo
     uso:
       - "acervo extrato [<args>...]"
@@ -445,6 +470,7 @@ operacoes:
   - nome: exportar
     ato_catalogo: escrever
     escrita: true
+    operacao: a exportação do acervo
     resumo: exporta projeções do acervo para o repositório
     uso:
       - "acervo exportar [<args>...]"
@@ -454,6 +480,7 @@ operacoes:
   - nome: balde
     ato_catalogo: escrever
     escrita: true
+    operacao: o cuidado dos arquivos guardados do acervo
     resumo: opera e varre objetos no balde MinIO do acervo
     uso:
       - "acervo balde varrer [<args>...]"
@@ -462,6 +489,7 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
+    operacao: a criação do conceito ou da tabela de análise
     resumo: cria conceito no tesauro ou carrega tabela de pouso analítico
     uso:
       - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
@@ -472,6 +500,7 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
+    operacao: a alteração do conceito
     resumo: atualiza atributos ou rótulos de conceito conferindo a versão
     uso:
       - "acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--json]"
@@ -481,6 +510,7 @@ operacoes:
   - nome: renomear
     ato_catalogo: escrever
     escrita: true
+    operacao: a troca do nome do conceito
     resumo: troca o slug de um conceito preservando o anterior como sinônimo
     uso:
       - "acervo renomear [biblioteca] conceito <atual> <novo> --motivo <m> [--json]"
@@ -490,6 +520,7 @@ operacoes:
   - nome: admitir
     ato_catalogo: escrever
     escrita: true
+    operacao: a admissão das indicações de conceito
     resumo: admite indicações de conceito pendentes no tesauro
     uso:
       - "acervo admitir [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
@@ -499,6 +530,7 @@ operacoes:
   - nome: descartar
     ato_catalogo: escrever
     escrita: true
+    operacao: o descarte das indicações de conceito
     resumo: descarta indicações de conceito pendentes
     uso:
       - "acervo descartar [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
@@ -508,6 +540,7 @@ operacoes:
   - nome: ensaiar
     ato_catalogo: ler
     escrita: false
+    operacao: o ensaio da mudança no tesauro
     resumo: ensaia operação de escrita do tesauro sem gravar
     uso:
       - "acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]"
@@ -517,6 +550,7 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
+    operacao: o disparo do processamento do acervo
     resumo: despacha pipeline declarado do acervo, preparação ou montagem de receita analítica ou marcação de seções de espelhos
     uso:
       - "acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]"
@@ -528,6 +562,7 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
+    operacao: a conferência do acervo
     resumo: verifica invariantes do acervo, declarações de cópia, antipadrões do acervo ou execução analítica
     uso:
       - "acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]"
@@ -547,6 +582,7 @@ operacoes:
 
   - nome: consultar
     escrita: false
+    operacao: a consulta ao banco de dados
     resumo: consulta banco declarado em SQL somente de leitura
     uso:
       - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
@@ -560,6 +596,7 @@ operacoes:
 
   - nome: entregar
     escrita: true
+    operacao: a entrega da análise
     resumo: entrega base ou resultado analítico a sujeito autorizado
     uso:
       - "acervo entregar <objeto_id> <sujeito|todos>"
@@ -571,100 +608,102 @@ exemplos:
 
 codigos:
   - codigo: obra-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
     cura: "Liste as obras da biblioteca ou busque pelo assunto."
     proximo: "acervo listar biblioteca obra"
   - codigo: impressao-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A impressão {impressao} não existe para a obra informada."
     cura: "Confira as impressões disponíveis da obra antes de repetir."
     proximo: "acervo listar biblioteca obra --situacao"
   - codigo: lote-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [pipeline]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O lote {lote} não foi encontrado no pipeline do acervo."
     cura: "Confira o identificador do lote antes de retomar."
     proximo: "acervo pipeline --help"
   - codigo: job-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [pipeline, catalogar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O job {job} não existe no acervo."
     cura: "Confira o identificador do job devolvido na incorporação."
     proximo: "acervo pipeline --help"
   - codigo: arquivo-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O arquivo {caminho} não foi encontrado na entrada ou no balde."
     cura: "Confira o caminho do arquivo antes de repetir."
     proximo: "acervo listar --help"
   - codigo: ato-retirado
-    classe_saida: erro
+    situacao: lugar-errado
     regra: "verbo:acervo#o-que-sai-do-verbo"
     diagnostico: "O ato {ato} saiu do verbo acervo."
     cura: "Use o verbo vigente para esta operação (busca, casa ou analise)."
     proximo: "busca ler verbo:acervo"
   - codigo: motivo-ausente
-    classe_saida: erro
+    situacao: falta-algo
     atos: [retirar, restaurar, apagar, curar, trocar, renomear, admitir, descartar]
     regra: "verbo:acervo#o-que-expoe"
     diagnostico: "O ato {ato} exige --motivo preenchido."
     cura: "Informe uma justificativa em --motivo e reenvie."
     proximo: "acervo retirar --help"
   - codigo: obra-sem-procedencia
-    classe_saida: erro
+    situacao: falta-algo
     atos: [ingerir, pipeline]
     regra: "referencia:ato#como-o-verbo-aceita-um-ato"
     diagnostico: "A obra {obra} não declara procedência obrigatória."
     cura: "Preencha a procedência da obra antes de incorporar."
     proximo: "acervo ingerir --help"
   - codigo: combinacao-invalida
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A combinação de opções informada não é permitida em acervo {ato}."
     cura: "Escolha apenas uma das opções mutuamente exclusivas."
     proximo: "acervo pipeline --help"
   - codigo: referencia-ativa
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [apagar]
     regra: "verbo:acervo#atos-do-plano-de-dados-e-distribuicoes"
     diagnostico: "O item {chave} possui referências ativas e não pode ser apagado."
     cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
     proximo: "acervo retirar --help"
   - codigo: sql-invalido
-    classe_saida: engano
+    situacao: estado-nao-permite
+    frase: "O banco não aceitou a consulta por tabela, coluna ou expressão inválida; nada foi alterado."
     atos: [consultar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna ou expressão inválida."
     cura: "Confira as tabelas e colunas do banco antes de repetir a consulta."
     proximo: "acervo ler banco {banco}"
   - codigo: dependencia-indisponivel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O serviço ou balde do acervo não respondeu."
     cura: "Confira a saúde da stack do acervo antes de repetir."
     proximo: "ops listar instancia"
   - codigo: origem-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [ingerir, despachar, pipeline]
     regra: "configuracao:ingestao"
     diagnostico: "A origem {origem} não foi encontrada no caminho local nem no Drive."
     cura: "Informe um caminho local ou pasta do Drive existente e repita."
     proximo: "acervo despachar --help"
   - codigo: portao-entrada-reprovado
-    classe_saida: engano
+    situacao: estado-nao-permite
+    frase: "O lote não passou na conferência de entrada e não foi incorporado."
     atos: [ingerir, despachar, pipeline]
     regra: "configuracao:ingestao"
     diagnostico: "A conferência do Portão 1 ou da integridade de entrada reprovou o lote."
     cura: "Confira o manifesto e os arquivos da pasta de origem antes de repetir."
     proximo: "acervo ingerir --help"
   - codigo: conversor-nao-saudavel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [despachar, pipeline]
     regra: "configuracao:ingestao"
@@ -672,7 +711,7 @@ codigos:
     cura: "Verifique a saúde de stack:conversor e a disponibilidade da GPU antes de repetir."
     proximo: "ops listar instancia"
   - codigo: balde-indisponivel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [ingerir, despachar, pipeline]
     regra: "configuracao:ingestao"
@@ -680,7 +719,8 @@ codigos:
     cura: "Confira a saúde da stack do acervo e do MinIO antes de repetir."
     proximo: "ops listar instancia"
   - codigo: fecho-conversor-falhou
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [despachar, pipeline]
     regra: "configuracao:ingestao"
     diagnostico: "O desligamento de stack:conversor na cláusula fecho falhou após o prazo."

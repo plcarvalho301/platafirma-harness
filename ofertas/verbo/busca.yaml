@@ -72,11 +72,12 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Abre ficha, shape, referência, documento ou card aberto pela chave lógica.
+    resumo: Abre ficha, shape, referência, documento, card aberto ou projeção compilada pela chave lógica.
     forma:
       - "busca ler <chave> [--linhas <faixa>] [--termo <txt>] [--inteiro] [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <faixa>] [--verboso] [--json]"
       - "busca ler shape:<classe> --fichas"
+      - "busca ler projecao:<slug> [--json]"
     exemplo: "busca ler shape:verbo"
     obrigacao:
       manda:
@@ -99,6 +100,8 @@ operacoes:
       - card-terminal
       - chave-inexistente
       - caminho-protegido
+      - projecao-nao-autorizada
+      - projecao-indisponivel
   - nome: listar
     ato_catalogo: ler
     modo: leitura
@@ -152,6 +155,22 @@ codigos:
     regra: "verbo:busca"
     diagnostico: "O card está em estado terminal e fica fora da leitura comum."
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
+  - codigo: projecao-nao-autorizada
+    classe_saida: quebra
+    saida: 3
+    atos:
+      - ler
+    regra: "verbo:busca"
+    diagnostico: "A vista da projeção pedida não existe ou não lista verbo:busca entre os leitores."
+    cura: "Leia uma projeção cuja vista liste verbo:busca entre os leitores."
+  - codigo: projecao-indisponivel
+    classe_saida: quebra
+    saida: 3
+    atos:
+      - ler
+    regra: "verbo:busca"
+    diagnostico: "O retrato compilado falta, está ilegível ou não bate com o próprio digest."
+    cura: "Registre o defeito e confira a última promoção do harness."
   - codigo: digest-ilegivel
     classe_saida: indeterminavel
     saida: 5

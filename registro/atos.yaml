@@ -8,6 +8,7 @@ atos:
     formas:
       ler:
         escrita: false
+        operacao: a leitura do objeto
         resumo: devolve o objeto pedido pela chave, fatiado quando grande
         uso:
           - "{verbo} ler <chave> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
@@ -25,6 +26,7 @@ atos:
         exemplo: "{verbo} ler <chave>"
       listar:
         escrita: false
+        operacao: a listagem das chaves
         resumo: enumera chaves gravadas de uma classe ou coleção
         uso:
           - "{verbo} listar [<classe>] [--json]"
@@ -39,6 +41,7 @@ atos:
     formas:
       gravar:
         escrita: true
+        operacao: a gravação do objeto
         resumo: declara o estado desejado de um objeto de regime declarativo
         uso:
           - "{verbo} gravar --de-arquivo <caminho> [--pedido <id>] [--json]"
@@ -52,6 +55,7 @@ atos:
         exemplo: "{verbo} gravar --de-arquivo pedido.yaml"
       criar:
         escrita: true
+        operacao: a criação do objeto
         resumo: cria objeto novo e recusa se a chave já existir
         uso:
           - "{verbo} criar --de-arquivo <caminho> [--pedido <id>] [--json]"
@@ -65,6 +69,7 @@ atos:
         exemplo: "{verbo} criar --de-arquivo novo.yaml"
       trocar:
         escrita: true
+        operacao: a alteração do objeto
         resumo: altera campos de objeto existente conferindo a versão lida
         uso:
           - "{verbo} trocar <chave> --versao <v> --de-arquivo <caminho> [--pedido <id>] [--json]"
@@ -80,6 +85,7 @@ atos:
         exemplo: "{verbo} trocar <chave> --versao <v> --de-arquivo mudanca.yaml"
       retirar:
         escrita: true
+        operacao: a retirada do objeto de circulação
         resumo: tira de circulação ativa objeto de vida controlada preservando histórico
         uso:
           - "{verbo} retirar <chave> --versao <v> --motivo <texto> [--pedido <id>] [--json]"
@@ -95,6 +101,7 @@ atos:
         exemplo: "{verbo} retirar <chave> --versao <v> --motivo \"substituído\""
       restaurar:
         escrita: true
+        operacao: a volta do objeto à circulação
         resumo: devolve à circulação ativa objeto retirado
         uso:
           - "{verbo} restaurar <chave> --versao <v> --motivo <texto> [--pedido <id>] [--json]"
@@ -110,6 +117,7 @@ atos:
         exemplo: "{verbo} restaurar <chave> --versao <v> --motivo \"reativado\""
       ensaiar:
         escrita: false
+        operacao: a conferência do pedido sem gravar
         resumo: valida o pedido contra todas as réguas sem gravar
         uso:
           - "{verbo} ensaiar --de-arquivo <caminho> [--json]"
@@ -126,6 +134,7 @@ atos:
     formas:
       apagar:
         escrita: true
+        operacao: a remoção do objeto
         resumo: remove objeto descartável conferindo versão e referências
         uso:
           - "{verbo} apagar <chave> --versao <v> [--motivo <texto>] [--pedido <id>] [--json]"
@@ -141,6 +150,7 @@ atos:
         exemplo: "{verbo} apagar <chave> --versao <v>"
       recompor:
         escrita: true
+        operacao: a substituição do objeto inteiro
         resumo: substitui o corpo inteiro de objeto existente na mesma transação
         uso:
           - "{verbo} recompor <chave> --versao <v> --de-arquivo <caminho> [--pedido <id>] [--json]"
@@ -161,6 +171,7 @@ atos:
     formas:
       verificar:
         escrita: false
+        operacao: a conferência do alvo
         resumo: confere conformidade do alvo contra as réguas aplicáveis
         uso:
           - "{verbo} verificar [<alvo>] [--escopo <escopo>] [--json]"
@@ -177,6 +188,7 @@ atos:
     formas:
       despachar:
         escrita: true
+        operacao: o disparo da execução
         resumo: dispara operação assíncrona e devolve chave de execução para leitura
         uso:
           - "{verbo} despachar <operacao> [--entrada <caminho>] [--esperar [--ate <seg>]] [--pedido <id>] [--json]"
@@ -218,129 +230,133 @@ variantes_flag_comuns:
 
 codigos_comuns:
   - codigo: ok
-    classe_saida: fez
+    situacao: feito-com-ressalva
+    frase: "A operação foi concluída."
     regra: "referencia:verbo#o-retorno-de-sucesso"
     diagnostico: "Operação concluída."
     cura: "Siga o fluxo com o resultado devolvido."
     proximo: ""
   - codigo: ja-feito
-    classe_saida: fez
+    situacao: feito-com-ressalva
+    frase: "O pedido já tinha sido aplicado; esta chamada não alterou nada."
     regra: "referencia:ato#quando-repetir-e-seguro"
     diagnostico: "O pedido {pedido} já havia sido aplicado."
     cura: "Siga o fluxo aproveitando o resultado já gravado."
     proximo: ""
   - codigo: sem-mudanca
-    classe_saida: fez
+    situacao: feito-com-ressalva
+    frase: "O alvo já estava como pedido; nada foi alterado."
     regra: "referencia:verbo#o-retorno-de-sucesso"
     diagnostico: "O estado de {chave} já coincide com o solicitado."
     cura: "Nenhuma escrita adicional é necessária."
     proximo: ""
   - codigo: em-andamento
-    classe_saida: fez
+    situacao: feito-com-ressalva
     regra: "referencia:verbo#o-executor"
     diagnostico: "A execução {execucao} segue em andamento além do prazo de espera."
     cura: "Acompanhe a execução pela chave devolvida até concluir."
     proximo: "{verbo} ler execucao {execucao}"
   - codigo: parcial
-    classe_saida: fez
+    situacao: feito-com-ressalva
     regra: "referencia:verbo#o-retorno-de-sucesso"
     diagnostico: "A operação concluiu em parte para {chave}."
     cura: "Siga pela continuação devolvida ou revise os itens pendentes."
     proximo: ""
   - codigo: chave-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     regra: "referencia:verbo#o-erro"
     diagnostico: "A chave {chave} não existe neste verbo."
     cura: "Procure o objeto no fichário ou na biblioteca e repita com a chave certa."
     proximo: "busca consultar {chave}"
   - codigo: classe-fora-do-verbo
-    classe_saida: engano
+    situacao: nao-existe
     regra: "referencia:ato#classe-fora-do-verbo"
     diagnostico: "A classe {classe} não faz parte do alcance do verbo {verbo}."
     cura: "Chame o verbo que alcança a classe pedida."
     proximo: "{verbo_dono}"
   - codigo: ato-nao-aceito
-    classe_saida: erro
+    situacao: lugar-errado
     regra: "referencia:ato#ato-nao-aceito"
     diagnostico: "O verbo {verbo} não aceita o ato {ato}."
     cura: "Use um ato aceito pelo verbo ou consulte o verbo dono da ação."
     proximo: "{verbo_dono}"
   - codigo: ato-desconhecido
-    classe_saida: erro
+    situacao: nome-errado
     regra: "referencia:verbo#a-chamada"
     diagnostico: "O ato {ato} não está declarado no verbo {verbo}."
     cura: "Escolha um ato declarado pelo verbo e consulte a ajuda dele."
     proximo: "{verbo} {ato_sugerido} --help"
   - codigo: flag-desconhecida
-    classe_saida: erro
+    situacao: nome-errado
     regra: "referencia:verbo#ato-ou-flag"
     diagnostico: "A opção {flag} não está declarada em {verbo} {ato}."
     cura: "Remova ou substitua a opção conforme a ajuda do ato."
     proximo: "{verbo} {ato} --help"
   - codigo: forma-invalida
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "referencia:verbo#a-chamada"
     diagnostico: "Os argumentos enviados não cumprem a sinopse de {verbo} {ato}."
     cura: "Ajuste os argumentos conforme a sinopse na ajuda do ato."
     proximo: "{verbo} {ato} --help"
   - codigo: forma-fora-do-regime
-    classe_saida: erro
+    situacao: nome-errado
     regra: "referencia:ato#forma-fora-do-regime"
     diagnostico: "A forma {forma} não corresponde ao regime da classe {classe}."
     cura: "Use a forma de escrita compatível com o regime da classe."
     proximo: "{verbo} {ato} --help"
   - codigo: variante-em-escrita
-    classe_saida: erro
+    situacao: nome-errado
     regra: "referencia:verbo#as-variantes"
     diagnostico: "A variante {variante} não é aceita em ato de escrita."
     cura: "Reenvie a chamada usando o nome canônico {ato_canonico}."
     proximo: "{verbo} {ato_canonico} --help"
   - codigo: variante-desativada
-    classe_saida: erro
+    situacao: lugar-errado
     regra: "referencia:verbo#as-variantes"
     diagnostico: "A variante {variante} teve o ato {ato} desativado em favor do verbo canônico."
     cura: "Reenvie a chamada usando o comando correspondente no verbo canônico."
     proximo: ""
   - codigo: versao-divergente
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "referencia:ato#versao-divergente"
     diagnostico: "A versão enviada ({versao_enviada}) diverge da gravada ({versao_atual})."
     cura: "Releia o objeto para obter a versão atual antes de reenviar a alteração."
     proximo: "{verbo} ler {chave}"
   - codigo: nao-declarado
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "configuracao:catalogo-de-atos#precedencia-fixa-e-normalizacao-de-borda"
     diagnostico: "O código {codigo_original} não está declarado na tabela de desfechos de {verbo}."
     cura: "Consulte o diagnóstico devolvido e declare o código no registro do verbo quando aplicável."
     proximo: ""
   - codigo: morada-sem-resposta
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "referencia:ato#morada-sem-resposta"
     diagnostico: "A morada {morada} não respondeu dentro do prazo da chamada."
     cura: "Confira a saúde da dependência antes de repetir a operação."
     proximo: "ops listar instancia"
   - codigo: acesso-negado
-    classe_saida: bloqueio
+    situacao: politica-negou
     regra: "referencia:verbo#o-erro"
     diagnostico: "A política de acesso negou {verbo} {ato} ao sujeito da chamada."
     cura: "A política negou esta ação para a conta atual; devolva a decisão ao dono."
     proximo: ""
   - codigo: tempo-esgotado
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     regra: "referencia:verbo#o-executor"
     diagnostico: "A execução de {verbo} {ato} ultrapassou o prazo máximo."
     cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
     proximo: ""
   - codigo: indeterminavel
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     regra: "referencia:verbo#o-erro"
     diagnostico: "A execução de {verbo} {ato} parou antes de devolver resultado conclusivo."
     cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
     proximo: ""
   - codigo: teto-atingido
-    classe_saida: bloqueio
-    dispara: null
+    situacao: limite-da-sessao
+    dispara: parada:teto-de-delegacao
+    frase: "A delegação chegou ao teto de chamadas, e esta não rodou."
     regra: "referencia:delegacao#o-que-limita-a-delegacao"
     diagnostico: "A delegação {delegacao} atingiu o teto de chamadas ({chamadas_usadas}/{teto_chamadas})."
     cura: "Encerre a execução sob parou-no-teto devolvendo o trabalho parcial sem novas chamadas."

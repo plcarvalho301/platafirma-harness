@@ -14,6 +14,7 @@ exemplo: "verbo: dev\nexemplos:\n  - \"dev estado bancada platafirma-casa --json
 invariantes:
   - "Chaves duplicadas no YAML são recusadas pelo leitor estrito."
   - "Todo ato declarado deve existir no executável bin/<verbo>."
+  - "Todo código aponta uma ficha situacao:<slug> existente, de onde vêm saída, quem resolve, frase, gatilho e parada."
   - "Remoção de código de desfecho publicado na main é recusada sem depreciação."
 obrigacao:
   manda:
@@ -47,6 +48,7 @@ recusas:
   - chave-duplicada
   - chave-desconhecida
   - violacao-de-esquema
+  - situacao-inexistente
   - divergencia-executavel
 codigos:
   - codigo: yaml-invalido
@@ -69,6 +71,11 @@ codigos:
     saida: 4
     diagnostico: "Campo obrigatório ausente ou valor fora do tipo/padrão de atendente.schema.json."
     correcao: "Ajuste o arquivo conforme o ponteiro apontado pelo compilador."
+  - codigo: situacao-inexistente
+    classe: corrigir
+    saida: 4
+    diagnostico: "Um código do verbo aponta situação que a Olaria não tem."
+    correcao: "Aponte uma ficha listada em busca consultar --classe situacao."
   - codigo: divergencia-executavel
     classe: corrigir
     saida: 4

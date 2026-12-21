@@ -73,6 +73,7 @@ _CLASSES_COMPOSTAS = (
     "instrucao",
     "fluxo-de-valor",
     "ciclo",
+    "situacao",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -943,9 +944,9 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/vista-alcance.yaml",
         "registro/porta.yaml",
         "registro/atos.yaml",
-        "registro/desfechos/mapa-padrao-de-destino.yaml",
-        "registro/esquemas/mapa-padrao-de-destino.schema.json",
         "registro/esquemas/atos.schema.json",
+        "registro/esquemas/desfechante/molde/v1.schema.json",
+        "registro/esquemas/projecao-desfechos.schema.json",
         "registro/esquemas/delegacao.schema.json",
         "registro/esquemas/pipeline.schema.json",
         "registro/esquemas/atendente.schema.json",
@@ -1314,18 +1315,8 @@ def _compilar_desfechos_composto(
 ) -> dict[str, dict[str, Any]]:
     if not (ctx.arvore_harness / "registro" / "atos.yaml").is_file():
         return {}
-    from .desfechos import ErroCompilacaoDesfechos, compilar_desfechos
+    from .desfechos import ErroCompilacaoDesfechos, compilar_desfechos, conferir_documento
 
-    fichas_parada = por_classe.get("parada", ())
-    paradas_validas = (
-        frozenset(
-            f"parada:{slug}"
-            for ficha in fichas_parada
-            if (slug := _slug_da_ficha(ficha, "parada"))
-        )
-        if fichas_parada
-        else None
-    )
     retrato_ant = _ler_desfechos_anterior(ctx.base_projecoes)
     verbos_desfechos = (
         VERBOS_COM_GATILHO | frozenset({"canal"})
@@ -1336,7 +1327,8 @@ def _compilar_desfechos_composto(
         conteudo = compilar_desfechos(
             ctx.arvore_harness,
             verbos_compilados=verbos_desfechos,
-            paradas_validas=paradas_validas,
+            fichas_situacao=por_classe.get("situacao", ()),
+            fichas_parada=por_classe.get("parada", ()),
             retrato_anterior=retrato_ant,
         )
     except ErroCompilacaoDesfechos as exc:
@@ -1350,10 +1342,10 @@ def _compilar_desfechos_composto(
             )
 
     fichas_proc = [
-        "classe:parada",
-        "configuracao:mapa-padrao-de-destino",
-        "configuracao:catalogo-de-atos",
-        "configuracao:registro-de-verbos",
+        "shape:situacao",
+        "shape:parada",
+        "declaracao:catalogo-de-atos",
+        "declaracao:registro-de-verbos",
     ]
     proc = _construir_procedencia(
         fichas=fichas_proc,
@@ -1367,6 +1359,10 @@ def _compilar_desfechos_composto(
         "procedencia": proc,
         **conteudo,
     }
+    try:
+        conferir_documento(ctx.arvore_harness, payload)
+    except ErroCompilacaoDesfechos as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
     _gravar_json_canonico(ctx.estagio / "desfechos.json", payload)
     return {
         "desfechos": {

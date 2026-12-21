@@ -5,6 +5,7 @@ operacoes:
   - nome: buscar
     ato_catalogo: ler
     escrita: false
+    operacao: a busca na biblioteca
     resumo: busca trechos na biblioteca pelo sentido
     uso:
       - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto trecho|secao|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--json]"
@@ -30,6 +31,7 @@ operacoes:
   - nome: consultar
     ato_catalogo: ler
     escrita: false
+    operacao: a consulta ao fichário
     resumo: consulta fichas da casa por nome ou por condição
     uso:
       - "busca consultar <termo> [--ligacoes com|sem] [--json]"
@@ -60,10 +62,12 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), laudo da ontologia (laudo:ontologia:<uuid>), obra ou documento pela chave lógica
+    operacao: a leitura na casa
+    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), laudo da ontologia (laudo:ontologia:<uuid>), projeção compilada (projecao:<slug>), obra ou documento pela chave lógica
     uso:
       - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <a-b>] [--verboso] [--json]"
+      - "busca ler projecao:<slug> [--json]"
       - "busca ler shape:<classe> --fichas [--json]"
     flags:
       - flag: "--linhas <a-b>"
@@ -89,7 +93,7 @@ operacoes:
       - flag: "--com-decisoes-ancestrais"
         resumo: inclui decisões herdadas na leitura de ficha
       - flag: "--verboso"
-        resumo: no laudo gravado da ontologia, lista os avisos de ligação opcional ausente em ficha (9.11) que o modo padrão oculta; outra chave recusa
+        resumo: no laudo da ontologia, lista os avisos de ligação opcional ausente (9.11)
       - flag: "--fichas"
         resumo: em shape:<classe>, lê o conjunto inteiro das fichas da classe no YAML que casa recompor aceita
       - flag: "--json"
@@ -99,6 +103,7 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
+    operacao: a listagem do fichário
     resumo: lista chaves de uma classe da casa, de um tipo do catálogo (tipo-de-ligacao, axioma, tipo-de-evento) ou referencia para referências de classe
     uso:
       - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
@@ -133,6 +138,7 @@ operacoes:
   - nome: ler-analise
     ato_catalogo: ler
     escrita: false
+    operacao: a leitura de análise ou de card entregue
     resumo: lê base publicada, resultado ou execução de análise e histórico de card em estado terminal
     uso:
       - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
@@ -156,6 +162,7 @@ operacoes:
   - nome: pesquisar
     ato_catalogo: ler
     escrita: false
+    operacao: a pesquisa na web
     resumo: pesquisa na web aberta pela conta isolada (pf-coleta) e publica lotes assinados na área de troca; puxar-lote fica reservado ao dono via pf osint
     uso:
       - "busca pesquisar <consultar|api|resolver|ler|percorrer|coletar|historico|manifesto|citacoes|saude|bancada|publicar-lote> [args...]"
@@ -180,146 +187,163 @@ variantes:
 
 codigos:
   - codigo: termo-nao-casou
-    classe_saida: fez
+    situacao: feito-com-ressalva
+    frase: "O termo não casou com nenhuma ficha."
     atos: [consultar]
     regra: "interface-de-verbo:busca#consulta-exata-e-busca-por-nome"
     diagnostico: "O termo {termo} não casou com nenhuma ficha do cadastro."
     cura: "Consulte os candidatos próximos ou busque nas referências da casa ou na biblioteca."
     proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
   - codigo: termo-nao-casou
-    classe_saida: engano
+    situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "O termo {termo} não casou com nenhuma ficha ao tentar ler."
     cura: "Confira os candidatos mais próximos ou procure nas referências da casa."
     proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
   - codigo: classe-desconhecida
-    classe_saida: erro
+    situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A classe {classe} não existe no catálogo da casa."
     cura: "Liste as classes gravadas e informe um slug válido."
     proximo: "busca listar shape"
   - codigo: propriedade-desconhecida
-    classe_saida: erro
+    situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A propriedade {propriedade} não existe na classe {classe}."
     cura: "Leia a shape da classe para conferir os nomes de propriedades válidos."
     proximo: "busca ler shape:{classe}"
   - codigo: ligacao-desconhecida
-    classe_saida: erro
+    situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A ligação {ligacao} não está declarada no catálogo."
     cura: "Liste os tipos de ligação válidos antes de filtrar."
     proximo: "busca listar tipo-de-ligacao"
   - codigo: valor-fora-do-dicionario
-    classe_saida: erro
+    situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "O valor {valor} não pertence ao dicionário {dicionario}."
     cura: "Leia o dicionário para consultar os valores aceitos."
     proximo: "busca ler dicionario:{dicionario}"
   - codigo: condicao-mal-formada
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [consultar, listar]
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A condição de consulta está mal formada."
     cura: "Ajuste os filtros conforme a sinopse do ato."
     proximo: "busca consultar --help"
   - codigo: caminho-solto-recusado
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
     diagnostico: "Caminho solto de arquivo ({caminho}) não é aceito em busca ler."
     cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
     proximo: "busca ler --help"
   - codigo: combinacao-invalida
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [ler, listar]
     regra: "interface-de-verbo:busca#listagem-de-chaves"
     diagnostico: "A combinação de opções enviada não é permitida neste ato."
     cura: "Use apenas um recorte compatível por chamada."
     proximo: "busca listar --help"
   - codigo: flag-invalida
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "O valor da opção {flag} é inválido."
     cura: "Informe um valor compatível com o formato da opção."
     proximo: "busca ler --help"
   - codigo: flag-sem-valor
-    classe_saida: erro
+    situacao: falta-algo
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "A opção {flag} exige um valor."
     cura: "Informe o valor imediatamente após a opção."
     proximo: "busca ler --help"
   - codigo: chave-ausente
-    classe_saida: erro
+    situacao: falta-algo
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
     diagnostico: "Nenhuma chave foi informada em busca ler."
     cura: "Informe a chave lógica do objeto a ler."
     proximo: "busca ler --help"
   - codigo: leitura-recusada
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
     diagnostico: "A leitura da chave {chave} foi recusada na validação."
     cura: "Revise a chave e as opções de fatiamento antes de repetir."
     proximo: "busca ler --help"
   - codigo: dependencia-indisponivel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "A fonte {fonte} da busca está fora do ar."
     cura: "Aguarde a recuperação da dependência antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: projecao-nao-autorizada
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [ler]
+    regra: "verbo:busca#leitura-de-projecoes-compiladas"
+    diagnostico: "A vista da projeção pedida não existe ou não lista verbo:busca entre os leitores."
+    cura: "Leia uma projeção cuja vista liste verbo:busca entre os leitores."
+    proximo: "busca consultar --classe vista"
+  - codigo: projecao-indisponivel
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [ler]
+    regra: "verbo:busca#leitura-de-projecoes-compiladas"
+    diagnostico: "O retrato compilado falta, está ilegível ou não bate com o próprio digest."
+    cura: "Registre o defeito e confira a última promoção do harness."
+    proximo: "ops verificar instancia release:harness --regua declarado"
   - codigo: caminho-protegido
-    classe_saida: bloqueio
+    situacao: politica-negou
     atos: [ler]
     regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
     diagnostico: "O alvo aponta caminho vedado de segredo, fila ou política."
     cura: "O leitor bloqueia caminhos vedados por política; devolva ao dono."
     proximo: ""
   - codigo: digest-ilegivel
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
     diagnostico: "O digest do universo de busca está ausente ou ilegível."
     cura: "Repita a leitura após conferir a publicação do universo de busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"
   - codigo: falha-interna
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "A busca sofreu falha inesperada antes de concluir."
     cura: "Repita a chamada; se persistir, inspecione a saúde da stack busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"
   - codigo: card-terminal
-    classe_saida: erro
+    situacao: lugar-errado
     atos: [ler]
     regra: "interface-de-verbo:busca#portao-de-card-terminal"
     diagnostico: "O card {chave} está em estado terminal e fica fora da leitura comum."
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
     proximo: "busca ler-analise card:{chave}"
   - codigo: card-ativo
-    classe_saida: erro
+    situacao: lugar-errado
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
     diagnostico: "O card {chave} ainda está aberto no funil."
     cura: "Leia cards abertos pela leitura comum em tarefas ler."
     proximo: "tarefas ler {chave}"
   - codigo: classe-fora-do-ato-analitico
-    classe_saida: erro
+    situacao: lugar-errado
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
     diagnostico: "A chave {chave} pertence ao fichário ou à biblioteca, fora da leitura analítica."
     cura: "Use busca ler para fichário e biblioteca."
     proximo: "busca ler {chave}"
   - codigo: objeto-vencido
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
     diagnostico: "O objeto analítico {chave} venceu e não pode mais ser lido."
     cura: "Liste os objetos ativos em acervo listar analise."
     proximo: "acervo listar analise"
   - codigo: ato-reservado-ao-dono
-    classe_saida: erro
+    situacao: lugar-errado
     atos: [pesquisar]
     regra: "politica:0007-isolamento-por-conta"
     diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."

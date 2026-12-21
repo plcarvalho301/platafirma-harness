@@ -89,6 +89,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     exige_sessao: false
+    operacao: a abertura da sessão
     resumo: abre sessão nova (alias chegar), grava estado da sessão (incluindo cópia do chapéu vestido) e devolve roteiro e pauta
     uso:
       - "expediente abrir --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--escape-incidente <motivo>] [--sessao-id <uuid>] [--json]"
@@ -118,6 +119,7 @@ operacoes:
     exige_sessao: false
     subcomandos:
       - lousa
+    operacao: a leitura da sessão ou da mesa de trabalho
     resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
     uso:
       - "expediente ler [--sessao-id <uuid>] [--inteiro] [--json]"
@@ -148,6 +150,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     exige_sessao: true
+    operacao: a anotação na mesa de trabalho
     resumo: grava ponteiros e notas do dono em um item da lousa da cadeira da sessão
     uso:
       - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] [--versao <v>] [--sessao-id <uuid>] [--json]"
@@ -173,6 +176,7 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     exige_sessao: true
+    operacao: o encerramento do item da mesa de trabalho
     resumo: encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão
     uso:
       - "expediente riscar <chave> [--sessao-id <uuid>] [--json]"
@@ -190,6 +194,7 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     exige_sessao: true
+    operacao: o encerramento da sessão
     resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa estado da sessão preservando a lousa
     uso:
       - "expediente descansar [--sessao-id <uuid>] [--json]"
@@ -210,98 +215,98 @@ variantes:
 
 codigos:
   - codigo: sem-sessao
-    classe_saida: erro
+    situacao: falta-algo
     atos: [ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
     diagnostico: "O ato {ato} exige sessão aberta."
     cura: "Informe um --sessao-id ativo ou abra a sessão antes com expediente abrir."
     proximo: "expediente abrir --help"
   - codigo: sessao-ja-aberta
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
     diagnostico: "A sessão {sessao_id} já está aberta nesta conversa."
     cura: "Use expediente ler para remontar o contexto."
     proximo: "expediente ler --help"
   - codigo: cadeira-desconhecida
-    classe_saida: erro
+    situacao: nome-errado
     atos: [abrir]
     regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
     diagnostico: "A cadeira {cadeira} não consta nas fichas de cadeira da casa."
     cura: "Informe um slug de cadeira declarado na casa em --cadeira."
     proximo: "busca listar cadeira"
   - codigo: posto-dessincronizado
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-de-carimbo"
     diagnostico: "O posto local está dessincronizado (recebido {carimbo_recebido}; vigente {carimbo_vigente})."
     cura: "Atualize o posto (git pull && ./sincroniza.sh) e reabra a sessão; em incidente no próprio posto, informe escape_incidente."
     proximo: "expediente abrir --help"
   - codigo: observacoes-invalidas
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [descansar]
     regra: "interface-de-verbo:expediente#descansar"
     diagnostico: "As observações enviadas no descanso não são JSON válido."
     cura: "Envie um objeto JSON válido em stdin ou deixe stdin vazio no descanso."
     proximo: "expediente descansar --help"
   - codigo: campo-proibido-na-lousa
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "shape:lousa"
     diagnostico: "A lousa guarda apenas ponteiros e notas do dono; estado, critério de fecho, próxima jogada, ocasião, afirmação e sangria não entram nela."
     cura: "O estado do trabalho é do card no rastreador e a próxima jogada é da persona. Grave na lousa apenas ponteiros (--ponteiro) e notas do dono (--nota ou --corpo)."
     proximo: "expediente anotar --help"
   - codigo: item-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave com `expediente ler lousa`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
     proximo: "expediente ler lousa"
   - codigo: giro-sem-registro
-    classe_saida: engano
+    situacao: nao-existe
     atos: [ler]
     regra: "padrao-de-interface:recepcao"
     diagnostico: "A sessão não guarda registro da chamada pedida."
     cura: "Confira o número do giro e se a sessão ainda está aberta; o registro dura até 48 horas e acaba no descanso."
     proximo: "expediente ler --help"
   - codigo: cadeira-ausente
-    classe_saida: erro
+    situacao: falta-algo
     atos: [ler]
     regra: "referencia:lousa"
     diagnostico: "A leitura da lousa não recebeu `--cadeira` nem sessão aberta."
     cura: "Informe `--cadeira <slug>` ou uma sessão aberta."
     proximo: "expediente ler --help"
   - codigo: combinacao-invalida
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
     cura: "Use apenas uma forma de edição do corpo por chamada."
     proximo: "expediente anotar --help"
   - codigo: argumento-ausente
-    classe_saida: erro
+    situacao: falta-algo
     atos: [anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "A chamada omitiu a chave do trabalho ou a alteração a gravar."
     cura: "Informe a chave do item e, em anotar, ao menos um ponteiro (--ponteiro) ou uma nota do dono (--nota, --corpo ou --stdin)."
     proximo: "expediente anotar --help"
   - codigo: conflito-de-versao
-    classe_saida: engano
+    situacao: estado-nao-permite
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "A versão informada diverge da versão vigente na lousa."
     cura: "Releia o item com `expediente ler <chave>` para obter a versão vigente."
     proximo: "expediente ler"
   - codigo: corpo-excedido
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "O conteúdo do item na lousa excede o teto de 1.500 tokens."
     cura: "Reduza ou remova o que venceu antes de gravar."
     proximo: "expediente ler"
   - codigo: memoria-fora
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [ler, anotar, riscar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
@@ -309,7 +314,8 @@ codigos:
     cura: "Confira a saúde do Valkey da cadeira antes de repetir."
     proximo: "ops listar instancia"
   - codigo: orcamento-excedido
-    classe_saida: erro
+    situacao: limite-da-sessao
+    frase: "A janela da sessão encheu, e esta chamada não rodou."
     dispara: parada:janela-cheia
     atos: [abrir, ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
@@ -317,7 +323,7 @@ codigos:
     cura: "Encerre o expediente com `expediente descansar` e retome o trabalho em nova sessão."
     proximo: "expediente descansar --help"
   - codigo: dependencia-indisponivel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [abrir, ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
@@ -325,7 +331,7 @@ codigos:
     cura: "Confira a saúde da dependência de sessão antes de repetir."
     proximo: "ops listar instancia"
   - codigo: tipo-incompativel-na-memoria
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     regra: "interface-de-verbo:expediente#preservacao-do-trabalho-no-descanso"
     diagnostico: "A chave {chave} na memória de trabalho está com tipo incompatível ({tipo})."
     cura: "Inspecione a chave incompatível na memória de trabalho antes de repetir."

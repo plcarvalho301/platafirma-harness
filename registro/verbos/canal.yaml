@@ -62,6 +62,7 @@ operacoes:
     ato_catalogo: despachar
     escrita: false
     exige_sessao: false
+    operacao: o pedido feito pela tela
     resumo: valida a vista de canal e encaminha ato unitário ou lote de leitura ao verbo dono pelo mesmo decisor de acesso das cadeiras
     uso:
       - "canal --vista <slug> --verbo <verbo> --ato <ato> [--args <a...>] [--turno-fonte face]"
@@ -87,25 +88,25 @@ exemplos:
 
 codigos:
   - codigo: ato-nao-declarado
-    classe_saida: bloqueio
+    situacao: politica-negou
     regra: "2026.4820.r13"
     diagnostico: "O ato {verbo} {ato} não está declarado na tela {vista}."
     cura: "Declare o ato na ficha tela correspondente e recompile as projeções na promoção."
     proximo: "busca listar tela"
   - codigo: vista-desconhecida
-    classe_saida: bloqueio
+    situacao: politica-negou
     regra: "2026.4820.r13"
     diagnostico: "A tela {vista} não consta na projeção vigente de vistas de canal."
     cura: "Confira o slug da tela publicada na casa antes de repetir o pedido."
     proximo: "busca listar tela"
   - codigo: escrita-em-lote-recusada
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "2026.4820.r13"
     diagnostico: "O ato de escrita {verbo} {ato} não é aceito dentro de um lote de canal."
     cura: "Envie cada gravação de tela num pedido unitário com fundamento em turno_texto."
     proximo: ""
   - codigo: lote-excedido
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     regra: "verbo:canal#o-que-trava"
     diagnostico: "O lote de canal recebeu {recebido} itens e ultrapassou o teto de {teto}."
     cura: "Divida a leitura da vista em lotes de até 12 itens."

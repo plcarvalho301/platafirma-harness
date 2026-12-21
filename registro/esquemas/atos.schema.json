@@ -1,10 +1,25 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://platafirma.interno/esquemas/atos.schema.json",
+  "$schema": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
+  "$id": "https://platafirma.interno/esquemas/atos/v1.schema.json",
   "title": "Catálogo comum de atos e desfechos",
-  "description": "Esquema estrito de registro/atos.yaml (configuracao:catalogo-de-atos).",
+  "description": "Forma fechada de registro/atos.yaml (declaracao:catalogo-de-atos).",
+  "examples": [{"atos": {"ler": {"ato": "ler", "resumo": "resumo do ato", "formas": {"ler": {"escrita": false, "resumo": "resumo da forma", "operacao": "a operação pedida", "uso": ["{verbo} ler <chave>"], "exemplo": "{verbo} ler <chave>"}}}, "escrever": {"ato": "escrever", "resumo": "resumo do ato", "formas": {"gravar": {"escrita": false, "resumo": "resumo da forma", "operacao": "a operação pedida", "uso": ["{verbo} gravar <chave>"], "exemplo": "{verbo} gravar <chave>"}}}, "apagar": {"ato": "apagar", "resumo": "resumo do ato", "formas": {"apagar": {"escrita": false, "resumo": "resumo da forma", "operacao": "a operação pedida", "uso": ["{verbo} apagar <chave>"], "exemplo": "{verbo} apagar <chave>"}}}, "verificar": {"ato": "verificar", "resumo": "resumo do ato", "formas": {"verificar": {"escrita": false, "resumo": "resumo da forma", "operacao": "a operação pedida", "uso": ["{verbo} verificar <chave>"], "exemplo": "{verbo} verificar <chave>"}}}, "despachar": {"ato": "despachar", "resumo": "resumo do ato", "formas": {"despachar": {"escrita": false, "resumo": "resumo da forma", "operacao": "a operação pedida", "uso": ["{verbo} despachar <chave>"], "exemplo": "{verbo} despachar <chave>"}}}}, "variantes_comuns": {"ver": "ler"}, "variantes_flag_comuns": {"-h": "--help"}, "codigos_comuns": [{"codigo": "chave-inexistente", "situacao": "nao-existe", "regra": "referencia:verbo#o-erro", "diagnostico": "A chave {chave} não existe neste verbo.", "cura": "Procure o objeto no fichário."}]}],
+  "x-pf-declaracao": {
+    "versao": "1.1.0",
+    "sentido": "entrada",
+    "dono_da_forma": "quem-le",
+    "leitura_do_que_entra": "recusa-o-desconhecido",
+    "lugar": "platafirma-harness@registro/atos.yaml",
+    "formato": "yaml",
+    "credencial": "Commit aprovado na esteira em platafirma-harness.",
+    "antes": ["Rodar a verificação do harness na bancada."],
+    "muda": "Alimenta desfechos.json e a ajuda dos verbos na promoção.",
+    "invariantes": ["Todo código aponta uma ficha de situação que existe na Olaria.", "classe_saida, quando declarada, é a da situação.", "Na saída 4 a parada é obrigatória; nas saídas 0, 1, 2 e 5 ela é nula.", "Chave duplicada no YAML é recusada."],
+    "codigos": [{"codigo": "chave-duplicada", "classe": "corrigir", "saida": 2, "diagnostico": "O mesmo mapeamento declara a mesma chave mais de uma vez.", "cura": "Remova a chave duplicada."}, {"codigo": "chave-desconhecida", "classe": "corrigir", "saida": 2, "diagnostico": "A chave não está declarada no esquema.", "cura": "Remova a chave ou acrescente-a ao esquema no mesmo commit."}, {"codigo": "situacao-inexistente", "classe": "corrigir", "saida": 2, "diagnostico": "O código aponta situação que a Olaria não tem.", "cura": "Aponte uma ficha listada em busca consultar --classe situacao."}]
+  },
   "type": "object",
   "additionalProperties": false,
+  "unevaluatedProperties": false,
   "required": [
     "atos",
     "variantes_comuns",
@@ -63,6 +78,8 @@
     }
   },
   "$defs": {
+    "fato": {"type": "object", "additionalProperties": false, "required": ["obrigatorio", "significado"], "properties": {"obrigatorio": {"type": "boolean"}, "significado": {"type": "string", "minLength": 1}}},
+    "traducao": {"type": "object", "additionalProperties": false, "required": ["origem", "sinal"], "properties": {"origem": {"type": "string", "minLength": 1}, "sinal": {"type": "string", "minLength": 1}, "parte": {"type": "string", "minLength": 1}}},
     "flag_decl": {
       "type": "object",
       "additionalProperties": false,
@@ -98,6 +115,7 @@
         "exemplo"
       ],
       "properties": {
+        "operacao": {"type": "string", "minLength": 1},
         "escrita": {
           "type": "boolean"
         },
@@ -161,12 +179,17 @@
       "additionalProperties": false,
       "required": [
         "codigo",
-        "classe_saida",
         "regra",
         "diagnostico",
         "cura"
       ],
       "properties": {
+        "situacao": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+        "frase": {"type": "string", "minLength": 1},
+        "fatos": {"type": "object", "additionalProperties": {"$ref": "#/$defs/fato"}},
+        "traduz": {"type": "array", "items": {"$ref": "#/$defs/traducao"}},
+        "base_basta": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}},
+        "moldes": {"type": "array", "items": {"type": "object", "allOf": [{"$ref": "https://platafirma.interno/esquemas/desfechante/molde/v1.schema.json"}]}},
         "codigo": {
           "type": "string",
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"

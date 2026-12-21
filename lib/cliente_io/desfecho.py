@@ -2,8 +2,8 @@
 
 Recebe código, fatos, verbo e ato (e opcionalmente a saída antiga), resolve classe,
 saída numérica, escopo, destino (`dispara`) e deixas a partir do retrato imutável
-`projecoes/current/desfechos.json` (carregado uma vez por processo, com compilação
-local na bancada quando o retrato ainda não foi promovido), e emite o contrato
+`projecoes/current/desfechos.json` (carregado uma vez por processo; sem ele, vale a
+reserva `MAPA_PADRAO_RESERVA`), e emite o contrato
 aditivo em `--json` (sucesso) e na última linha de `stderr` (falha), sem alterar
 a primeira linha de `stdout` em texto e sem frase de controle colada na cura.
 """
@@ -46,7 +46,7 @@ class _RetratoCarregado:
     motivo_falha: str = ""
 
 
-_CACHE_RETRATO: dict[tuple[str, str], _RetratoCarregado] = {}
+_CACHE_RETRATO: dict[str, _RetratoCarregado] = {}
 
 
 def limpar_cache_retrato() -> None:
@@ -165,46 +165,17 @@ def _ler_json_retrato(caminho: Path) -> _RetratoCarregado:
     return _RetratoCarregado(bruto)
 
 
-def _compilar_local_bancada(arvore: Path) -> _RetratoCarregado:
-    if not (arvore / "registro" / "desfechos" / "mapa-padrao-de-destino.yaml").is_file():
-        return _RetratoCarregado(None, "mapa padrão de desfechos ausente na árvore local")
-    try:
-        from projecoes.compilador import VERBOS_COM_GATILHO
-        from projecoes.desfechos import ErroCompilacaoDesfechos, compilar_desfechos
-    except ImportError as exc:
-        return _RetratoCarregado(None, f"compilador local indisponível: {exc}")
-    try:
-        dados = compilar_desfechos(arvore, verbos_compilados=VERBOS_COM_GATILHO)
-    except ErroCompilacaoDesfechos as exc:
-        return _RetratoCarregado(None, f"falha ao compilar desfechos locais: {exc}")
-    return _RetratoCarregado(dados)
-
-
 def carregar_retrato(
     *,
     caminho_retrato: Path | str | None = None,
-    arvore: Path | str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any] | None:
-    """Lê o retrato compilado uma vez por processo, com reserva local na bancada."""
+    """Lê o retrato compilado uma vez por processo; ausente ou ilegível, devolve `None`."""
     caminho = Path(caminho_retrato) if caminho_retrato is not None else _caminho_retrato_padrao(env)
-    arvore_eff = Path(arvore) if arvore is not None else Path(__file__).resolve().parents[2]
-    chave_cache = (str(caminho), str(arvore_eff))
-    if chave_cache in _CACHE_RETRATO:
-        return _CACHE_RETRATO[chave_cache].dados
-
-    if caminho.exists():
-        res = _ler_json_retrato(caminho)
-        _CACHE_RETRATO[chave_cache] = res
-        return res.dados
-
-    if caminho_retrato is not None:
-        _CACHE_RETRATO[chave_cache] = _RetratoCarregado(None, f"retrato ausente em {caminho}")
-        return None
-
-    res_local = _compilar_local_bancada(arvore_eff)
-    _CACHE_RETRATO[chave_cache] = res_local
-    return res_local.dados
+    chave_cache = str(caminho)
+    if chave_cache not in _CACHE_RETRATO:
+        _CACHE_RETRATO[chave_cache] = _ler_json_retrato(caminho)
+    return _CACHE_RETRATO[chave_cache].dados
 
 
 def _interpolar_diagnostico(molde: str, fatos: Mapping[str, Any]) -> str:
@@ -262,7 +233,7 @@ def _resolver_sem_retrato(ped: PedidoDesfecho, fatos: dict[str, Any]) -> Desfech
             diagnostico="O retrato compilado de desfechos está ausente ou ilegível.",
             onde=ped.onde or "projecoes/current/desfechos.json",
             recebido=recebido,
-            regra="configuracao:mapa-padrao-de-destino#leitores-e-comportamento-na-falha",
+            regra="vista:projecao-desfechos#contrapartida",
             cura="Recompile ou promova as projeções antes de repetir a chamada.",
             proximo="ops listar arvore-da-release release",
             codigo_erro="morada-sem-resposta",
@@ -322,7 +293,6 @@ def _resolver_nao_declarado(
     retrato: Mapping[str, Any],
     fatos: dict[str, Any],
 ) -> DesfechoResolvido:
-    mapa_padrao = retrato.get("mapa_padrao") if isinstance(retrato.get("mapa_padrao"), Mapping) else MAPA_PADRAO_RESERVA
     escopos = retrato.get("escopos") if isinstance(retrato.get("escopos"), Mapping) else {}
     comuns = escopos.get("comum") if isinstance(escopos.get("comum"), Mapping) else {}
     base_nd = comuns.get("nao-declarado") if isinstance(comuns.get("nao-declarado"), Mapping) else {}
@@ -332,7 +302,7 @@ def _resolver_nao_declarado(
     else:
         saida = ped.saida_antiga if ped.saida_antiga in CLASSES_SAIDA else 5
     classe = CLASSES_SAIDA[saida]
-    dispara = mapa_padrao.get(classe, MAPA_PADRAO_RESERVA[classe])
+    dispara = MAPA_PADRAO_RESERVA[classe]
 
     fatos_nd = {**fatos, "contorno": "nao-declarado"}
     if ped.codigo:
@@ -364,12 +334,11 @@ def resolver_desfecho(
     pedido: PedidoDesfecho,
     *,
     caminho_retrato: Path | str | None = None,
-    arvore: Path | str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> DesfechoResolvido:
     """Resolve um `PedidoDesfecho` contra o retrato compilado ou em contorno controlado."""
     fatos = _montar_fatos(pedido)
-    retrato = carregar_retrato(caminho_retrato=caminho_retrato, arvore=arvore, env=env)
+    retrato = carregar_retrato(caminho_retrato=caminho_retrato, env=env)
     if retrato is None:
         return _resolver_sem_retrato(pedido, fatos)
 
@@ -460,7 +429,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--regra", default="")
     parser.add_argument("--cura", default="")
     parser.add_argument("--proximo", default="")
-    parser.add_argument("--arvore", default=None)
     parser.add_argument("--retrato", default=None)
     parser.add_argument("--somente-json", action="store_true")
     ns = parser.parse_args(list(argv) if argv is not None else None)
@@ -477,7 +445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cura_reserva=ns.cura,
         proximo_reserva=ns.proximo,
     )
-    resolvido = resolver_desfecho(ped, caminho_retrato=ns.retrato, arvore=ns.arvore)
+    resolvido = resolver_desfecho(ped, caminho_retrato=ns.retrato)
     if resolvido.saida == 0:
         sys.stdout.write(json.dumps({"desfecho": resolvido.bloco_desfecho()}, ensure_ascii=False) + "\n")
         sys.stdout.flush()

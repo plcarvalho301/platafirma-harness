@@ -3,7 +3,7 @@
 
 Regras cumpridas:
 - Usa o despachante comum (`ajuda.servir`) para ajuda, atos desconhecidos e opções inválidas.
-- Lê os códigos comuns e suas saídas de `registro/atos.yaml` como fonte única.
+- Lê as saídas dos códigos comuns do retrato compilado de desfechos.
 - Converte a chamada uma vez num `PedidoDev` tipado; recusa conteúdo ou mensagem por argumento.
 - Dado vai somente em `stdout`; avisos e recusas vão em `stderr`.
 - Toda recusa sai na última linha de `stderr` em JSON com os 6 campos canônicos
@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-import yaml
 from ajuda.servir import (
     DetalheRecusaUso,
     avaliar_pedido_ajuda,
@@ -29,6 +28,7 @@ from ajuda.servir import (
     construir_recusa_flag,
     construir_recusa_uso,
 )
+from cliente_io.desfecho import carregar_retrato
 from cliente_io.recusa import Recusa, escrever_lista
 
 from .bancada import (
@@ -175,40 +175,10 @@ class _ServicosDespacho:
     arvore: Path | None
 
 
-def _raiz_arvore(arvore: Path | None) -> Path:
-    return arvore if arvore is not None else Path(__file__).resolve().parents[2]
-
-
-_CLASSE_PARA_SAIDA: dict[str, int] = {
-    "fez": 0,
-    "engano": 1,
-    "erro": 2,
-    "quebra": 3,
-    "bloqueio": 4,
-    "indeterminavel": 5,
-}
-
-
-def _saidas_catalogo_comum(arvore: Path | None) -> dict[str, int]:
-    caminho = _raiz_arvore(arvore) / "registro" / "atos.yaml"
-    try:
-        bruto = yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}
-    except OSError as exc:
-        raise ErroDev(
-            3,
-            "dependencia-indisponivel",
-            DetalheErro(onde="registro/atos.yaml", recebido=str(caminho), regra=f"Catálogo comum ilegível: {exc}"),
-        ) from exc
-    saidas: dict[str, int] = {}
-    for item in bruto.get("codigos_comuns") or ():
-        if not isinstance(item, Mapping) or not item.get("codigo"):
-            continue
-        classe = item.get("classe_saida")
-        if isinstance(classe, str) and classe in _CLASSE_PARA_SAIDA:
-            saidas[str(item["codigo"])] = _CLASSE_PARA_SAIDA[classe]
-        elif item.get("saida") is not None:
-            saidas[str(item["codigo"])] = int(item["saida"])
-    return saidas
+def _saidas_catalogo_comum() -> dict[str, int]:
+    """Saídas dos códigos comuns no retrato; sem retrato, vale a saída que a recusa já traz."""
+    escopos = (carregar_retrato() or {}).get("escopos") or {}
+    return {codigo: int(entrada["saida"]) for codigo, entrada in (escopos.get("comum") or {}).items()}
 
 
 def _sanitizar_recebido(valor: str) -> str:
@@ -882,7 +852,7 @@ def executar_chamada(
     out = sys.stdout if c.stdout is None else c.stdout
     err = sys.stderr if c.stderr is None else c.stderr
     env = os.environ if c.env is None else c.env
-    saidas_comuns = _saidas_catalogo_comum(c.arvore)
+    saidas_comuns = _saidas_catalogo_comum()
 
     resp_ajuda = avaliar_pedido_ajuda("dev", argv, arvore=c.arvore)
     if resp_ajuda.atendido:

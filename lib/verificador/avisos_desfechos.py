@@ -1,11 +1,13 @@
 """Coleta avisos informativos de desfechos para o verificador (story #4629 / #4941).
 
 Lê os avisos gravados no retrato compilado (`desfechos.json`) da árvore verificada
-ou compila localmente a partir do registro da árvore do harness (restrito aos nove
-verbos de `VERBOS_COM_GATILHO`), devolvendo `Apontamento` com severidade `aviso`
-sem barrar a promoção. Quando a compilação falha por esquema inválido ou o retrato
-da árvore está corrompido sem `registro/atos.yaml` para recompilação, devolve
-`Apontamento` com severidade `bloqueante` apontando arquivo e chave.
+ou compila o registro da árvore do harness (restrito aos nove verbos de
+`VERBOS_COM_GATILHO`) com as situações e as paradas lidas da Olaria, devolvendo
+`Apontamento` com severidade `aviso` sem barrar a promoção. Quando a compilação falha
+por esquema inválido ou o retrato da árvore está corrompido sem `registro/atos.yaml`
+para recompilação, devolve `Apontamento` com severidade `bloqueante` apontando arquivo
+e chave. Sem o leitor da Olaria, devolve um aviso só: a promoção confere as situações
+de novo.
 """
 from __future__ import annotations
 
@@ -15,7 +17,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from projecoes.compilador import VERBOS_COM_GATILHO
+from projecoes.compilador import (
+    VERBOS_COM_GATILHO,
+    ErroProjecao,
+    _abrir_cliente_leitor,
+    _coletar_classes_pelo_leitor,
+)
 from projecoes.desfechos import ErroCompilacaoDesfechos, compilar_desfechos
 
 from .tipos import AlvoVerificado, Apontamento
@@ -116,6 +123,32 @@ def _traduzir_erro_bloqueante(alvo_chave: str, erro: str) -> Apontamento:
     )
 
 
+def _apontar_da_compilacao(alvo: AlvoVerificado, arvore: Path) -> tuple[Apontamento, ...]:
+    """Compila a árvore verificada contra as situações e as paradas da Olaria."""
+    try:
+        _, fichas = _coletar_classes_pelo_leitor(_abrir_cliente_leitor(), ("situacao", "parada"))
+    except (ErroProjecao, ImportError, OSError) as exc:
+        aviso = {
+            "codigo": "situacoes-nao-conferidas",
+            "lugar": "registro/atos.yaml",
+            "detalhe": f"as situações não foram conferidas, porque a Olaria não respondeu: {exc}",
+        }
+        return (_traduzir_aviso(alvo.chave, aviso),)
+
+    try:
+        compilado = compilar_desfechos(
+            arvore,
+            verbos_compilados=VERBOS_COM_GATILHO,
+            fichas_situacao=fichas["situacao"],
+            fichas_parada=fichas["parada"],
+        )
+    except ErroCompilacaoDesfechos as exc:
+        return tuple(_traduzir_erro_bloqueante(alvo.chave, e) for e in exc.erros)
+
+    avisos = compilado.get("avisos") or ()
+    return tuple(_traduzir_aviso(alvo.chave, a) for a in avisos if isinstance(a, Mapping))
+
+
 def coletar_apontamentos_desfechos(
     alvo: AlvoVerificado,
     *,
@@ -151,10 +184,4 @@ def coletar_apontamentos_desfechos(
             )
         return ()
 
-    try:
-        compilado = compilar_desfechos(arvore, verbos_compilados=VERBOS_COM_GATILHO)
-    except ErroCompilacaoDesfechos as exc:
-        return tuple(_traduzir_erro_bloqueante(alvo.chave, e) for e in exc.erros)
-
-    avisos = compilado.get("avisos") or ()
-    return tuple(_traduzir_aviso(alvo.chave, a) for a in avisos if isinstance(a, Mapping))
+    return _apontar_da_compilacao(alvo, arvore)

@@ -8,6 +8,7 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
+    operacao: a conferência do perímetro de segurança
     resumo: verifica perímetro (alcance, pdp, sessao-orfa, politica, identidade, casco, isolacao, segredo)
     uso:
       - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
@@ -21,6 +22,7 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
+    operacao: a leitura das concessões de acesso
     resumo: lê concessões (ou histórico) de um sujeito ou o vocabulário de acesso
     uso:
       - "seg ler concessao <sujeito> [--historico] [--json]"
@@ -35,6 +37,7 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
+    operacao: a listagem das concessões de acesso
     resumo: lista concessões vigentes (ou histórico) ou o vocabulário de acesso
     uso:
       - "seg listar concessao [<sujeito>] [--historico] [--json]"
@@ -49,6 +52,7 @@ operacoes:
   - nome: ensaiar
     ato_catalogo: escrever
     escrita: false
+    operacao: o ensaio do desligamento da conta
     resumo: simula o desligamento de um sujeito sem alterar estado
     uso:
       - "seg ensaiar sujeito <sujeito>"
@@ -59,6 +63,7 @@ operacoes:
     tipos: [concessao]
     porque: avalia decisão do PDP para ação e recursos sem alterar estado
     escrita: false
+    operacao: a avaliação do acesso
     resumo: avalia se um sujeito pode executar uma ação sobre um ou mais recursos
     uso:
       - "seg decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--json]"
@@ -88,6 +93,7 @@ operacoes:
     tipos: [concessao]
     porque: grava ato de concessão ou veto no registro de acesso com fundamento e PF_SUJEITO
     escrita: true
+    operacao: a concessão de acesso
     resumo: grava ato de concessão ou veto para um sujeito (autor via PF_SUJEITO)
     uso:
       - "seg conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
@@ -111,6 +117,7 @@ operacoes:
     tipos: [concessao]
     porque: grava ato de revogação referenciando concessão anterior com fundamento e PF_SUJEITO
     escrita: true
+    operacao: a revogação do acesso
     resumo: revoga um ato de concessão pelo UUID (autor via PF_SUJEITO)
     uso:
       - "seg revogar <ato-uuid> --fundamento <texto>"
@@ -124,6 +131,7 @@ operacoes:
     tipos: [vocabulario]
     porque: sincroniza os eixos do PAP (politica.yaml) para o vocabulário de acesso no banco
     escrita: true
+    operacao: a importação do vocabulário de acesso
     resumo: importa o vocabulário de politica.yaml para o registro de concessões
     uso:
       - "seg importar [politica]"
@@ -134,6 +142,7 @@ operacoes:
     tipos: [sujeito]
     porque: coordena desabilitação no realm, remoção em bancada e exclusão de segredos sem volta
     escrita: true
+    operacao: o desligamento da conta
     resumo: executa o desligamento definitivo de um sujeito (para simular use seg ensaiar sujeito)
     uso:
       - "seg desligar <sujeito>"
@@ -143,6 +152,7 @@ operacoes:
     ato_catalogo: verificar
     escrita: false
     tempo_maximo: 600s
+    operacao: a avaliação de segurança do servidor
     resumo: avalia o casco com OpenSCAP, lista falhas ou repassa argumentos via --
     uso:
       - "seg oscap avaliar <perfil>"
@@ -156,6 +166,7 @@ operacoes:
   - nome: isolacao
     ato_catalogo: verificar
     escrita: false
+    operacao: a medição do isolamento das contas
     resumo: mede no host a isolação de cada conta segregada
     uso:
       - "seg isolacao medir [<conta>...]"
@@ -166,6 +177,7 @@ operacoes:
   - nome: ssg
     ato_catalogo: escrever
     escrita: true
+    operacao: a geração da régua de segurança do servidor
     resumo: deriva o datastream SCAP removendo CPE de SO
     uso:
       - "seg ssg derivar <datastream>"
@@ -176,6 +188,7 @@ operacoes:
   - nome: keycloak
     ato_catalogo: escrever
     escrita: true
+    operacao: a administração do serviço de identidade
     resumo: refaz a sessão kcadm no contêiner ou repassa comando nativo via --
     uso:
       - "seg keycloak entrar"
@@ -187,6 +200,7 @@ operacoes:
   - nome: openssl
     ato_catalogo: ler
     escrita: false
+    operacao: a operação de criptografia
     resumo: repassa comando nativo ao openssl carregado com oqsprovider
     uso:
       - "seg openssl -- <args-nativos>..."
@@ -195,6 +209,7 @@ operacoes:
   - nome: segredo
     ato_catalogo: escrever
     escrita: true
+    operacao: a operação com o segredo
     resumo: lê, lista, resume, grava, gera, importa, rotaciona, confere exigidos ou apaga segredos
     uso:
       - "seg segredo ler <stack>/<nome>|<nome>"
@@ -253,122 +268,123 @@ variantes_flag:
 
 codigos:
   - codigo: segredo-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O segredo {alvo} não existe no cofre."
     cura: "Liste os segredos disponíveis para conferir stack e nome."
     proximo: "seg segredo listar"
   - codigo: arquivo-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O arquivo {caminho} não foi encontrado."
     cura: "Confira o caminho do arquivo informado antes de repetir."
     proximo: "seg segredo --help"
   - codigo: stack-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A stack {stack} não consta no registro."
     cura: "Confira os nomes das stacks declaradas antes de repetir."
     proximo: "ops listar instancia"
   - codigo: segredo-exigido-ausente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "Faltam segredos exigidos pelas stacks no cofre."
     cura: "Gere ou grave os segredos ausentes apontados na lista."
     proximo: "seg segredo exigidos"
   - codigo: cliente-keycloak-inexistente
-    classe_saida: engano
+    situacao: nao-existe
     atos: [segredo, keycloak]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O cliente {cliente} não foi encontrado no Keycloak."
     cura: "Confira o clientId cadastrado no Keycloak antes de rotacionar."
     proximo: "seg keycloak --help"
   - codigo: alvo-invalido
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [segredo, ler, listar, ensaiar]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "O alvo {alvo} foge do formato esperado ou aponta classe fora do alcance."
     cura: "Informe um alvo válido conforme a sinopse do ato."
     proximo: "seg --help"
   - codigo: nome-ambiguo
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [segredo]
     regra: "interface-de-verbo:seg#erros"
     diagnostico: "O nome de segredo {nome} aparece em mais de uma stack."
     cura: "Qualifique o segredo informando <stack>/<nome>."
     proximo: "seg segredo listar"
   - codigo: entrada-vazia
-    classe_saida: erro
+    situacao: falta-algo
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "A entrada padrão está vazia ao gravar o segredo {alvo}."
     cura: "Envie o valor do segredo pela entrada padrão."
     proximo: "seg segredo --help"
   - codigo: permissao-insegura
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "O diretório ou arquivo {caminho} está fora das permissões 0700/0600."
     cura: "Ajuste as permissões do cofre para 0700 no diretório e 0600 no arquivo."
     proximo: "seg segredo listar"
   - codigo: isolamento-quebrado
-    classe_saida: erro
+    situacao: nao-cumpre-a-regra
     atos: [isolacao]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A medição de isolamento acusou quebra na conta {conta}."
     cura: "Inspecione a evidência de isolamento e corrija a permissão da conta."
     proximo: "seg isolacao medir"
   - codigo: perfil-ausente
-    classe_saida: erro
+    situacao: falta-algo
     atos: [oscap]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "Falta o perfil explícito ou o datastream derivado para avaliar o casco."
     cura: "Derive o datastream com seg ssg derivar e informe o perfil em seg oscap avaliar."
     proximo: "seg oscap --help"
   - codigo: flag-por-removida
-    saida: 2
+    situacao: nome-errado
     atos: [conceder, revogar, importar, desligar]
     regra: "A opção `--por` foi retirada; o autor é sempre PF_SUJEITO do ambiente."
     cura: "Remova `--por` e execute com PF_SUJEITO injetado pela porta."
     proximo: "seg conceder --help"
   - codigo: forma-obsoleta-decidir
-    saida: 2
+    situacao: nao-cumpre-a-regra
     atos: [decidir]
     regra: "As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais."
     cura: "Passe `<acao>` e `<recurso>` como argumentos posicionais."
     proximo: "seg decidir --help"
   - codigo: sem-sujeito
-    saida: 3
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [conceder, revogar, desligar]
     regra: "O autor de escrita em seg é sempre PF_SUJEITO do ambiente."
     cura: "Execute pela porta ou com PF_SUJEITO autenticado no ambiente."
     proximo: "seg --help"
   - codigo: dependencia-indisponivel
-    classe_saida: quebra
+    situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A dependência {dependencia} necessária para seg {ato} está indisponível."
     cura: "Confira a disponibilidade da dependência antes de repetir."
     proximo: "ops listar instancia"
   - codigo: leitura-em-tty-proibida
-    classe_saida: bloqueio
+    situacao: politica-negou
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "A leitura de segredo em terminal interativo (TTY) é proibida."
     cura: "Chame seg segredo ler apenas de dentro do processo consumidor fora de TTY."
     proximo: ""
   - codigo: leitura-pela-porta-proibida
-    classe_saida: bloqueio
+    situacao: politica-negou
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "A leitura de segredo diretamente pela porta é proibida."
     cura: "Credenciais não cruzam a borda da porta; use seg segredo listar ou resumo."
     proximo: "seg segredo listar"
   - codigo: medicao-incompleta
-    classe_saida: indeterminavel
+    situacao: resultado-incerto
     atos: [isolacao]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A medição de isolamento de contas não chegou ao fim."

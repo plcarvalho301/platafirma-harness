@@ -13,7 +13,8 @@ forma:
 exemplo: "atos:\n  ler:\n    resumo: lê ficha, arquivo ou recurso"
 invariantes:
   - "Chaves duplicadas no YAML são recusadas pelo leitor estrito."
-  - "Todo destino de parada citado nos códigos comuns deve existir como ficha parada:<slug>."
+  - "Todo código comum aponta uma ficha situacao:<slug> existente, de onde vêm saída, quem resolve, frase, gatilho e parada."
+  - "Toda parada citada existe como ficha parada:<slug> e está entre as que a situação dispara."
 obrigacao:
   manda:
     - nome: atos
@@ -36,6 +37,7 @@ recusas:
   - chave-duplicada
   - chave-desconhecida
   - violacao-de-esquema
+  - situacao-inexistente
 codigos:
   - codigo: yaml-invalido
     classe: corrigir
@@ -57,3 +59,8 @@ codigos:
     saida: 4
     diagnostico: "Estrutura ou código comum viola atos.schema.json."
     correcao: "Corrija os campos apontados pelo compilador de desfechos."
+  - codigo: situacao-inexistente
+    classe: corrigir
+    saida: 4
+    diagnostico: "Um código comum aponta situação que a Olaria não tem."
+    correcao: "Aponte uma ficha listada em busca consultar --classe situacao."

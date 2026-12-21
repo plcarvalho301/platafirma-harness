@@ -1,0 +1,41 @@
+{
+  "$schema": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
+  "$id": "https://platafirma.interno/esquemas/desfechante/molde/v1.schema.json",
+  "title": "Molde de recusa",
+  "description": "Forma fechada de um molde declarado num código de desfecho: os fatos que ele exige, a orientação e a próxima chamada em uma de quatro formas.",
+  "type": "object",
+  "additionalProperties": false,
+  "unevaluatedProperties": false,
+  "required": ["id", "exige_fatos", "cura", "proximo"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$"},
+    "atos": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}},
+    "exige_fatos": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "onde": {"type": "string", "minLength": 1},
+    "regra": {"type": "string", "minLength": 1},
+    "cura": {"type": "string", "minLength": 1},
+    "proximo": {"oneOf": [{"$ref": "#/$defs/refaz"}, {"$ref": "#/$defs/chama"}, {"$ref": "#/$defs/repete"}, {"$ref": "#/$defs/ao_dono"}]}
+  },
+  "$defs": {
+    "refaz": {"type": "object", "additionalProperties": false, "required": ["tipo"], "properties": {"tipo": {"const": "refaz"}, "trocar": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}, "acrescentar": {"type": "array", "items": {"type": "string", "minLength": 1}}, "retirar": {"type": "array", "items": {"type": "string", "minLength": 1}}, "preencher": {"type": "array", "items": {"type": "string", "minLength": 1}}}, "minProperties": 2},
+    "chama": {"type": "object", "additionalProperties": false, "required": ["tipo", "verbo", "ato", "args"], "properties": {"tipo": {"const": "chama"}, "verbo": {"type": "string", "minLength": 1}, "ato": {"type": "string", "minLength": 1}, "args": {"type": "array", "items": {"type": "string"}}, "preencher": {"type": "array", "items": {"type": "string", "minLength": 1}}}},
+    "repete": {"type": "object", "additionalProperties": false, "required": ["tipo", "vezes", "apos_s", "mesmo_pedido"], "properties": {"tipo": {"const": "repete"}, "vezes": {"type": "integer", "minimum": 1}, "apos_s": {"type": "integer", "minimum": 0}, "mesmo_pedido": {"type": "boolean"}}},
+    "ao_dono": {"type": "object", "additionalProperties": false, "required": ["tipo", "texto"], "properties": {"tipo": {"const": "ao_dono"}, "texto": {"type": "string", "minLength": 1}}}
+  },
+  "examples": [
+    {"id": "classe-parecida", "atos": ["consultar"], "exige_fatos": ["classe_parecida"], "cura": "Troque a classe pela parecida.", "proximo": {"tipo": "refaz", "trocar": {"--classe": "{classe_parecida}"}}}
+  ],
+  "x-pf-declaracao": {
+    "versao": "1.0.0",
+    "sentido": "entrada",
+    "dono_da_forma": "quem-le",
+    "leitura_do_que_entra": "recusa-o-desconhecido",
+    "lugar": "platafirma-harness@registro/verbos/<verbo>.yaml",
+    "formato": "yaml",
+    "credencial": "Commit aprovado na esteira em platafirma-harness.",
+    "antes": ["Rodar a verificação do harness na bancada."],
+    "muda": "Dá ao desfechante a orientação e a próxima chamada do caso.",
+    "invariantes": ["Todo marcador do molde está em fatos do código, salvo verbo, ato e operacao.", "O id não se repete no mesmo código."],
+    "codigos": [{"codigo": "chave-desconhecida", "classe": "corrigir", "saida": 2, "diagnostico": "A chave não está declarada no esquema.", "cura": "Remova a chave ou acrescente-a ao esquema no mesmo commit."}, {"codigo": "fato-nao-declarado", "classe": "corrigir", "saida": 2, "diagnostico": "O molde usa fato que o código não declara.", "cura": "Declare o fato em fatos do código."}]
+  }
+}
