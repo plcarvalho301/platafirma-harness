@@ -225,7 +225,7 @@ operacoes:
       - flag: "--frase-leitura <texto>"
         resumo: frase de leitura com o juízo do desenho
       - flag: "--ficha <chave>"
-        resumo: chave opcional da ficha vinculada em casa.ficha
+        resumo: chave opcional do produto ou capacidade ilustrada (em figura, cria a ficha e o arquivo da figura) ou ficha vinculada
       - flag: "--id <id>"
         resumo: identificador de desenho existente para gravar nova versão de retoque
       - flag: "--data <AAAA-MM-DD>"

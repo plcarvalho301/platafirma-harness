@@ -179,7 +179,7 @@ operacoes:
           tipo: string
           significado: Identificador desenho:<id> e endereço permanente na Taipa.
           pode_faltar: false
-      muda: "Grava o desenho e o documento HTML no banco casa e publica na Taipa."
+      muda: "Grava o desenho no banco casa, publica na Taipa e, para figura com ficha de produto ou capacidade, cria a ficha da figura e o arquivo na área da casa."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
