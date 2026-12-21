@@ -2,7 +2,7 @@
 
 É o único ponto que um verbo ou outra stack importa (biblioteca:desfechante). Todo import
 interno fica no topo: a porta tira o pacote de `sys.modules` depois da carga, e o import
-feito na hora da chamada não acharia mais os módulos.
+feito na hora da chamada não acharia mais os módulos (ensaio alcance 5240).
 """
 
 import dataclasses as _dataclasses
