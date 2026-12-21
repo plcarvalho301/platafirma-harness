@@ -561,12 +561,6 @@ codigos:
     diagnostico: "A régua {regua} não possui motor determinístico disponível."
     cura: "Escolha um gabarito ou suíte com motor determinístico registrado."
     proximo: "ops verificar --help"
-  - codigo: variante-desativada
-    situacao: lugar-errado
-    regra: "interface-de-verbo:ops#objeto"
-    diagnostico: "A variante {variante} teve o ato {ato} desativado em favor de ops."
-    cura: "Chame a forma canônica diretamente no verbo ops."
-    proximo: "ops ler --help"
   - codigo: ato-sem-sucessor
     situacao: lugar-errado
     regra: "interface-de-verbo:ops#objeto"
