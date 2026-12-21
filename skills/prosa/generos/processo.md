@@ -6,21 +6,37 @@ Levar quem executa da entrada ao resultado.
 - **Classes:** procedimento, missão, exploração, instrução e laço. As seções canônicas de cada classe e as regras de composição e nomeação moram em `busca ler referencia:processo` (e a publicação segue `busca ler instrucao:escrever-processo`).
 - **Pergunta do leitor:** como conduzir este trabalho da entrada ao resultado conferido?
 
-A voz é a descritiva, a mais genérica, porque o processo junta quando serve, a inclinação e os passos. O passo em si começa pelo verbo do ato.
+A voz é a descritiva, a mais genérica, porque o processo junta fronteira, inclinação e condução do trabalho. No passo de procedimento ou instrução, o texto começa pelo verbo do ato.
 
-Três leitores chegam ao texto. Quem executa, no meio do trabalho, lê o passo em que está. Quem recebe o resultado precisa saber o que vem pronto. O dono volta quando o processo travou, para achar o passo que faltou ou a passagem mal definida.
+Três leitores chegam ao texto. Quem executa, no meio do trabalho, lê o passo ou a manobra em que está. Quem recebe o resultado precisa saber o que vem pronto. O dono volta quando o processo travou, para achar o passo que faltou, a fronteira mal traçada ou a passagem mal definida.
 
 ## O que entrega
 
-1. Quando serve: a situação que pede o processo, a entrada pronta, o vizinho que se confunde e quando não serve.
-2. A inclinação no topo, quando o processo pede um jeito próprio de julgar: «diante de X, prefiro Y em vez de W, porque Z», valendo só enquanto o processo corre.
-3. Os passos ou as etapas, cada um com a conferência.
-4. A falha no próprio passo.
-5. Como se confere o resultado: conforme, divergente e «não consegui olhar».
+A estrutura segue a natureza do percurso (trabalho previsível ou trabalho sob incerteza densa):
+
+- **Em procedimento ou instrução (trabalho previsível e mapeado):**
+  1. Quando serve: a situação que pede o texto, a entrada pronta, o vizinho que se confunde e quando não serve. Quando um procedimento conduz sozinho um fluxo maduro sem missão (como procedimento central chamando procedimentos auxiliares), declara aqui também as regras duras e a borda de autoridade.
+  2. A inclinação no topo (opcional no procedimento, ausente na instrução), quando o trabalho pede um jeito próprio de julgar: «diante de X, prefiro Y em vez de W, porque Z», valendo só enquanto o processo corre.
+  3. Os passos em ordem obrigatória (no procedimento) ou o comando atômico (na instrução), cada passo com a conferência.
+  4. A falha no próprio passo, escrevendo apenas o desvio da tabela de saídas de `referencia:processo`.
+  5. Como se confere o resultado: Conforme, Divergente (com cura) e Não consegui olhar.
+- **Em missão (trabalho com objetivo direcional claro e incerteza densa no percurso):**
+  1. Norte direcional e porquê: o objetivo de negócio, por que ele importa e o critério de avanço (estado de chegada observável em processo aberto sobre fluxo de valor; sinais de convergência ou deriva em curadoria assíncrona contínua sobre patrimônio).
+  2. Fronteira e resultados proibidos: quando a missão entra, qual vizinha confunde, o que fica fora e os invariantes que nenhuma executora flexibiliza sem decisão do dono.
+  3. Preferências sob tensão: as inclinações de julgamento sob incerteza, cada uma com os dois lados e o motivo («diante de X, prefiro Y em vez de W, porque Z»).
+  4. Borda de autoridade: o que a executora decide sozinha, o limite único da autonomia e o que sobe ao dono.
+  5. Mapa de manobras: as manobras acionadas pelo sinal do terreno apontando procedimentos, instruções e explorações pela chave, junto da conferência nos três desfechos (Conforme, Divergente e Não consegui olhar).
 
 ## Régua
 
-### Os passos
+### A missão sob incerteza densa
+
+- **Missão só entra sob incerteza densa.** Fluxo direcional, maduro e previsível dispensa missão e corre por procedimento central acionando procedimentos auxiliares pela ligação `chama`, sem exigir missão prévia.
+- **Cinco peças, sem roteiro sequencial.** Escreva a missão nas cinco peças acima, sem lista de estágios, subtítulos por estágio, passos numerados de execução nem comandos de escrita no corpo.
+- **Estado de chegada ou convergência.** Declare estado de chegada observável em processo aberto sobre fluxo de valor; em curadoria assíncrona contínua, declare sinais de convergência ou deriva do patrimônio e dispense vínculo a fluxo linear.
+- **Aponte pela chave.** Mova sequências previsíveis ao procedimento e comandos reutilizáveis à instrução, chamando ambos pela chave no mapa de manobras.
+
+### Os passos (procedimento e instrução)
 
 - **Um ato por passo, começando pelo verbo.** «Rode», «abra», «grave».
 - **O passo acaba onde o trabalho poderia mudar de mão.** O que nunca muda de mão é um passo só, por mais atos de ferramenta que tenha.
@@ -28,7 +44,7 @@ Três leitores chegam ao texto. Quem executa, no meio do trabalho, lê o passo e
 - **A escolha vira opções com letra,** (a), (b), (c), cada uma com o sinal que a reconhece e o caminho que abre.
 - **O ato da ferramenta escrito como se chama,** literal, pronto para copiar.
 
-### Os dois ganchos de cada passo
+### Os dois ganchos de cada passo (procedimento e instrução)
 
 - **A busca, antes do comando.** A chamada que acha o estado vivo do que o passo vai tocar, pelo nome da classe que ele toca, e o que fazer quando volta vazia.
 - **A conferência, depois de todo comando que escreve.** A chamada que confere o resultado no ar, e o que cada saída autoriza. O que o processo não conferiu no ar não está feito.
@@ -37,7 +53,7 @@ A recusa do verbo já traz a próxima chamada. O passo manda segui-la, e não li
 
 ### O que fica no texto
 
-O padrão de uma classe, a cura de cada recusa e a regra de outro documento chegam pela busca e pelo verbo, e não se copiam. Fica só o que é deste processo e de nenhum outro: o critério que fecha cada passo, a ordem onde importa, quando parar de buscar, o que não se faz e a passagem ao processo seguinte, pelo nome.
+O padrão de uma classe, a cura de cada recusa e a regra de outro documento chegam pela busca e pelo verbo, e não se copiam. Fica só o que é deste processo e de nenhum outro: o critério que fecha cada passo ou manobra, a ordem onde importa, quando parar de buscar, o que não se faz e a passagem ao processo seguinte, pelo nome.
 
 Exemplo:
 
