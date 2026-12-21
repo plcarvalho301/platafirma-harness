@@ -35,6 +35,7 @@ from ..servidor_visual import (
 )
 from ..tipos import (
     REGUA_CONFERIR_TELAS_BANCADA,
+    ROTAS_SUBVISTA_FICHARIO,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
@@ -1163,7 +1164,7 @@ class ProvedorServidorDasTelas:
             rota_base = {
                 "tela:hub": "/",
                 "tela:lousa": "/lousa/",
-                "tela:fichario": "/fichario/fichas" if subvista == "fichario" else "/fichario/",
+                "tela:fichario": ROTAS_SUBVISTA_FICHARIO[subvista or "catalogo"],
                 "tela:figuras": "/figuras/",
             }.get(alvo_chave, "/")
             for largura in recorte.larguras:

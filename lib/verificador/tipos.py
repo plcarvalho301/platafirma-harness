@@ -47,7 +47,15 @@ ESTADOS_VISUAIS_TELA = frozenset({"cheio", "vazio", "carregando", "erro", "velho
 DIMENSOES_RECORTE_VISUAL = frozenset({"largura", "tema", "estado", "exemplo", "subvista"})
 TETO_COMBINACOES_RECORTE_VISUAL = 8
 SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
-SUBVISTAS_FICHARIO = ("catalogo", "fichario")
+ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
+    {
+        "catalogo": "/fichario/",
+        "fichario": "/fichario/fichas",
+        "desfechos": "/fichario/desfechos",
+        "situacao": "/fichario/ficha/situacao:falta-algo",
+    }
+)
+SUBVISTAS_FICHARIO = tuple(ROTAS_SUBVISTA_FICHARIO)
 SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "tela:rastreador": SUBVISTAS_RASTREADOR,
