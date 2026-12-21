@@ -1134,6 +1134,8 @@ def _renderizar_resultado_leitor_listar(
         rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if rec:
             _escrever_recusa_json(rec, erro, saida=exit_code or 5, ato="listar")
+        else:
+            _falha_interna_ato("listar", [], erro)
         return exit_code or 5
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
     if como_json:
@@ -1303,9 +1305,35 @@ def _executar_via_leitor_ou_local(
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
 
 
+def _falha_interna_ato(
+    ato: str,
+    resto: list[str],
+    erro: TextIO,
+    *,
+    proximo: str = "ops verificar instancia stack:busca --regua declarado",
+) -> int:
+    falha = Recusa(
+        5,
+        "falha-interna",
+        onde=f"busca {ato}",
+        recebido=" ".join(resto),
+        regra=REGRA_ATOS,
+        cura="Repita a chamada; se persistir, inspecione a saúde da stack busca.",
+        proximo=proximo,
+    )
+    return escrever_lista([falha], fluxo=erro, verbo="busca", ato=ato)
+
+
 def ato_listar(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
     """Executa `busca listar` pelo leitor único (quando ligado) ou pelo processo local."""
-    return _executar_via_leitor_ou_local("listar", resto, saida=saida, erro=erro, **kw)
+    try:
+        return _executar_via_leitor_ou_local("listar", resto, saida=saida, erro=erro, **kw)
+    except Recusas as exc:
+        return escrever_lista(exc.erros, fluxo=erro, verbo="busca", ato="listar")
+    except Recusa as r:
+        return escrever_lista([r], fluxo=erro, verbo="busca", ato="listar")
+    except Exception:  # noqa: BLE001 - fronteira do verbo: qualquer falha não mapeada sai 5 como falha-interna
+        return _falha_interna_ato("listar", resto, erro)
 
 
 def ato_ler_analise(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
