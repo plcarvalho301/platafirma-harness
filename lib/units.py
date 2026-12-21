@@ -227,6 +227,8 @@ _INSTALADORES_DAS_STACKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "porta.service",
             "porta-delegacao.socket",
             "porta-delegacao.service",
+            "porta-cadeira-delegada.socket",
+            "porta-cadeira-delegada.service",
             "porta-tunel.service",
         ),
     ),

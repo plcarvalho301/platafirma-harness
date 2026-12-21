@@ -2248,6 +2248,20 @@ reiniciar_porta() {
   fi
   if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
     XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+    systemctl --user cat porta-cadeira-delegada.service >/dev/null 2>&1; then
+    local out_cad="" rc_cad=0
+    out_cad="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      "$ops_bin" reiniciar porta-cadeira-delegada 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_cad=$?
+    if [ "$rc_cad" -eq 0 ]; then
+      printf 'cadeira:   %s\n' "$(tail -n 1 <<<"$out_cad")"
+    else
+      printf 'cadeira:   AVISO — ops reiniciar porta-cadeira-delegada saiu %s: %s\n' \
+        "$rc_cad" "$(tail -n 1 <<<"$out_cad")" >&2
+    fi
+  fi
+  if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
+    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
     systemctl --user cat porta-telas.service >/dev/null 2>&1; then
     local out_telas="" rc_telas=0
     out_telas="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
