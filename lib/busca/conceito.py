@@ -89,12 +89,14 @@ def _rodar_acervo(
     exe = _caminho_acervo(bin_acervo)
     if not exe.is_file():
         raise ErroDependenciaConceito(3, "dependencia-indisponivel", "executável do verbo acervo ausente")
+    env_filho = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
     try:
         proc = subprocess.run(
             [str(exe), *args],
             capture_output=True,
             text=True,
             timeout=prazo,
+            env=env_filho,
             check=False,
         )
     except subprocess.TimeoutExpired:
