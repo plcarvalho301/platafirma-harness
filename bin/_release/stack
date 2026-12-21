@@ -648,6 +648,26 @@ for t, dg in vistas:
   return 0
 }
 
+# Confere na montagem que cada biblioteca declarada em importa pela stack existe no ambiente alvo (5231.r6).
+verificar_bibliotecas_importadas() {
+  local bibs script out="" rc=0
+  bibs="$(lista "$STACK" bibliotecas 2>/dev/null || true)"
+  [ -n "$bibs" ] || return 0
+  script="$AQUI/bibliotecas_importadas.py"
+  [ -f "$script" ] || return 0
+  local -a args=(verificar-montagem --repo "$REPO" --sha "$SHA" --arvore "$ARVORE" --stack "$STACK")
+  if [ -n "${DEPLOY_TOPO_ARQUIVO:-}" ] && [ -r "${DEPLOY_TOPO_ARQUIVO}" ]; then
+    args+=(--stacks-arquivo "$DEPLOY_TOPO_ARQUIVO")
+  fi
+  out="$(PF_RELEASE_RAIZ="$PF_RELEASE_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+    PLATAFIRMA_RELEASE="$PLATAFIRMA_RELEASE" python3 "$script" "${args[@]}" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "erro: biblioteca importada ausente para stack '$STACK': $out" >&2
+    return 3
+  fi
+  return 0
+}
+
 # constroi so a imagem que falta: a do sha que ja existe no docker nao se reconstroi
 garantir_imagens() {  # [--profile teste] ; 0 prontas, 3 build falhou
   local linhas nome img faltam=()
@@ -846,11 +866,14 @@ case "$ATO" in
     # Stack parada (sob demanda ou desligada, #4404): a promocao nao a liga e deixa pronta a imagem do current.
     if [ -z "$(compose ps -q --status running 2>/dev/null)" ]; then
       rc=0
-      if imagem_pinada; then
-        garantir_imagens || rc=$?
-      elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then
-        garantir_biblioteca_ui || rc=$?
-        [ "$rc" -ne 0 ] || compose build || rc=$?
+      verificar_bibliotecas_importadas || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        if imagem_pinada; then
+          garantir_imagens || rc=$?
+        elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then
+          garantir_biblioteca_ui || rc=$?
+          [ "$rc" -ne 0 ] || compose build || rc=$?
+        fi
       fi
       if [ "$rc" -eq 0 ]; then
         gravar_atual "$SHA"; gravar_servido "$SHA"
@@ -864,12 +887,15 @@ case "$ATO" in
     fi
     # Stack de pe: recria sempre na arvore do current (r15, #4404), sem pular por inalterada.
     rc=0
-    if imagem_pinada; then
-      garantir_imagens || rc=$?
-      [ "$rc" -ne 0 ] || compose up -d --no-build --force-recreate "$@" || rc=$?
-    else
-      garantir_biblioteca_ui || rc=$?
-      [ "$rc" -ne 0 ] || compose up -d --build --force-recreate "$@" || rc=$?
+    verificar_bibliotecas_importadas || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      if imagem_pinada; then
+        garantir_imagens || rc=$?
+        [ "$rc" -ne 0 ] || compose up -d --no-build --force-recreate "$@" || rc=$?
+      else
+        garantir_biblioteca_ui || rc=$?
+        [ "$rc" -ne 0 ] || compose up -d --build --force-recreate "$@" || rc=$?
+      fi
     fi
     if [ "$rc" -eq 0 ]; then gravar_atual "$SHA"; gravar_servido "$SHA"; fi
     exit "$rc"
@@ -1043,6 +1069,7 @@ case "$ATO" in
     # Confere declaracao x-platafirma.desenvolvimento antes de construir imagem ou subir conteiner.
     PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" python3 -m ops_dev_implantacao \
       tem-declaracao "${COMPOSE_FILE_ARGS[@]}" || exit $?
+    verificar_bibliotecas_importadas || exit $?
     if imagem_pinada; then
       garantir_imagens || exit $?
     elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then

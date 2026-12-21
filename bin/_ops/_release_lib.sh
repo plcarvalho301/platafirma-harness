@@ -1268,6 +1268,31 @@ gate_biblioteca() {  # $1=repo $2=sha $3=sha no ar (ou vazio)
   esac
 }
 
+# Confere na montagem que toda biblioteca declarada por importa nas stacks da família existe no ambiente alvo (5231.r6).
+gate_bibliotecas_importadas() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" py script out="" rc=0
+  script="$AQUI/_release/bibliotecas_importadas.py"
+  [ -f "$script" ] || return 0
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  [ -n "$py" ] || return 0
+  out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+    PLATAFIRMA_RELEASE="$ATALHOS" PF_PROJECOES_DIR="$PROJECOES_DIR" \
+    "$py" "$script" verificar-montagem --repo "$repo" --sha "$sha" --arvore "$PROD_RAIZ/$repo/$sha" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'bibliotecas: ERRO — biblioteca importada ausente na montagem de %s %s: %s\n' "$repo" "${sha:0:7}" "$out" >&2
+    return 3
+  fi
+  local verif_csv=""
+  verif_csv="$("$py" - "$out" <<'PY' 2>/dev/null || true
+import json, sys
+d = json.loads(sys.argv[1])
+print(", ".join(f"{v['stack']}:{v['biblioteca']}" for v in (d.get("verificadas") or [])))
+PY
+)"
+  [ -z "$verif_csv" ] || printf 'bibliotecas: conferidas na montagem (%s)\n' "$verif_csv"
+  return 0
+}
+
 STACKS_RESTANTES=()
 STACKS_PENDENTES=()
 
@@ -2011,11 +2036,74 @@ _reiniciar_leitor_escritor() {
   return 0
 }
 
+# Detecta bibliotecas alteradas no diff entre atual e sha e reinicia serviços de pé consumidores (regra 5231.r6).
+PORTA_REINICIAR_POR_BIBLIOTECA=0
+_reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
+  local repo="$1" sha="${2:-}" atual="${3:-}" py script esp out="" rc=0
+  PORTA_REINICIAR_POR_BIBLIOTECA=0
+  script="$AQUI/_release/bibliotecas_importadas.py"
+  [ -f "$script" ] || return 0
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  [ -n "$py" ] || return 0
+  esp="$(espelho_de "$repo")"
+  out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+    PF_PROJECOES_DIR="$PROJECOES_DIR" \
+    "$py" "$script" consumidoras-afetadas --repo "$repo" --sha "$sha" \
+    ${atual:+--anterior "$atual"} --espelho "$esp" 2>/dev/null)" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+    return 0
+  fi
+  local resumo_bib="" bibs_csv stacks_csv diff_ind
+  resumo_bib="$("$py" - "$out" <<'PY' 2>/dev/null || true
+import json, sys
+d = json.loads(sys.argv[1])
+bibs = ",".join(str(b) for b in (d.get("bibliotecas_alteradas") or []))
+sts = ",".join(str(s) for s in (d.get("stacks_consumidoras") or []))
+ind = "1" if d.get("diff_indisponivel") else "0"
+print(f"{bibs}\t{sts}\t{ind}")
+PY
+)"
+  [ -n "$resumo_bib" ] || return 0
+  IFS=$'\t' read -r bibs_csv stacks_csv diff_ind <<<"$resumo_bib"
+  if [ -z "$stacks_csv" ]; then
+    if [ "$repo" = "$FAMILIA_BIN" ]; then
+      printf 'bibliotecas: nenhuma biblioteca importada por outras stacks mudou — porta mantida\n'
+    fi
+    return 0
+  fi
+  local nota_diff=""
+  [ "$diff_ind" = "1" ] && nota_diff=" (diff indisponível)"
+  printf 'bibliotecas: alteradas (%s)%s — reiniciando serviço de pé de: %s\n' "$bibs_csv" "$nota_diff" "$stacks_csv"
+  local st_cons ajud_st="$AQUI/_release/stack"
+  IFS=',' read -ra _st_lista <<<"$stacks_csv"
+  for st_cons in "${_st_lista[@]}"; do
+    [ -n "$st_cons" ] || continue
+    case "$st_cons" in
+      porta)
+        PORTA_REINICIAR_POR_BIBLIOTECA=1
+        ;;
+      leitor-escritor)
+        if [ "${PROJECAO_ATIVADA:-0}" -ne 1 ] && [ "$repo" != "platafirma-leitor-escritor" ]; then
+          _reiniciar_leitor_escritor
+        fi
+        ;;
+      *)
+        if [ -x "$ajud_st" ] && [ -n "$("$ajud_st" compose "$st_cons" ps -q --status running 2>/dev/null || true)" ]; then
+          "$ajud_st" compose "$st_cons" up -d --no-build --force-recreate >/dev/null 2>&1 \
+            || printf 'bibliotecas: AVISO — falha ao reiniciar stack consumidora %s\n' "$st_cons" >&2
+        fi
+        ;;
+    esac
+  done
+  return 0
+}
+
 reiniciar_porta() {
   # A tela sai antes do restart. O infra desta release agenda a porta para daqui a
   # 5 s: destacar sem adiar podia matar esta chamada antes do exit 0.
   resumo_imprime
   local repo="$1" sha="${2:-}" atual="${3:-}"
+  PORTA_REINICIAR_POR_BIBLIOTECA=0
   if [ "$repo" = "$FAMILIA_BIN" ]; then
     # Promover o harness converge clones e units e reinicia o agregador (#4693), sem reiniciar a porta.
     local inst="$PLATAFIRMA_RELEASE/harness/deploy-harness/instalar" saida_i rc_i=0
@@ -2086,23 +2174,30 @@ reiniciar_porta() {
     if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then
       _reiniciar_leitor_escritor
     fi
-    return 0
-  fi
-  if [ "$repo" = "platafirma-leitor-escritor" ]; then
+    _reiniciar_consumidoras_bibliotecas "$repo" "$sha" "$atual"
+    [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ] || return 0
+  elif [ "$repo" = "platafirma-leitor-escritor" ]; then
     _reiniciar_leitor_escritor
-    return 0
+    _reiniciar_consumidoras_bibliotecas "$repo" "$sha" "$atual"
+    [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ] || return 0
+  else
+    if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then
+      _reiniciar_leitor_escritor
+    fi
+    _reiniciar_consumidoras_bibliotecas "$repo" "$sha" "$atual"
   fi
-  if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then
-    _reiniciar_leitor_escritor
-  fi
-  # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
-  # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao
-  # dele entre a subida do harness e a t3 trocaria current/core sem reiniciar a porta, e o
-  # expurgo seguinte levaria a arvore em que ela roda (incidente #4407).
+  # A porta reinicia com a familia em que mora (platafirma-porta ou platafirma-core)
+  # ou quando uma biblioteca importada por stack:porta mudou nesta promoção (regra 5231.r6).
   case "$repo" in
     platafirma-porta) [ -e "$ATALHOS/porta" ] || return 0 ;;
     platafirma-core) [ -f "$ATALHOS/core/porta/app.py" ] || return 0 ;;
-    *) return 0 ;;
+    *)
+      if [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; then
+        [ -e "$ATALHOS/porta" ] || [ -f "$ATALHOS/core/porta/app.py" ] || return 0
+      else
+        return 0
+      fi
+      ;;
   esac
   if [ "${PROMOVER_SEM_REINICIAR_PORTA:-0}" -eq 1 ]; then
     printf 'porta:     restart adiado (--sem-reiniciar-porta)\n'
@@ -2137,6 +2232,34 @@ reiniciar_porta() {
     xdg=""
   fi
   xdg="${xdg:-/run/user/$(id -u)}"
+  if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
+    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+    systemctl --user cat porta-delegacao.service >/dev/null 2>&1; then
+    local out_del="" rc_del=0
+    out_del="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      "$ops_bin" reiniciar porta-delegacao 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_del=$?
+    if [ "$rc_del" -eq 0 ]; then
+      printf 'delegacao: %s\n' "$(tail -n 1 <<<"$out_del")"
+    else
+      printf 'delegacao: AVISO — ops reiniciar porta-delegacao saiu %s: %s\n' \
+        "$rc_del" "$(tail -n 1 <<<"$out_del")" >&2
+    fi
+  fi
+  if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
+    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+    systemctl --user cat porta-telas.service >/dev/null 2>&1; then
+    local out_telas="" rc_telas=0
+    out_telas="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      "$ops_bin" reiniciar porta-telas 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_telas=$?
+    if [ "$rc_telas" -eq 0 ]; then
+      printf 'telas:     %s\n' "$(tail -n 1 <<<"$out_telas")"
+    else
+      printf 'telas:     AVISO — ops reiniciar porta-telas saiu %s: %s\n' \
+        "$rc_telas" "$(tail -n 1 <<<"$out_telas")" >&2
+    fi
+  fi
   local porta_inicio_antes=""
   if command -v systemctl >/dev/null 2>&1; then
     porta_inicio_antes="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
@@ -2154,34 +2277,6 @@ reiniciar_porta() {
     printf 'porta:     %s\n' "$(tail -n 1 <<<"$out")"
   else
     printf 'porta:     AVISO — ops reiniciar porta saiu %s: %s\n' "$rc" "$(tail -n 1 <<<"$out")" >&2
-  fi
-  if [ "$repo" = "platafirma-porta" ] && command -v systemctl >/dev/null 2>&1 && \
-    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-    systemctl --user cat porta-delegacao.service >/dev/null 2>&1; then
-    local out_del="" rc_del=0
-    out_del="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
-      "$ops_bin" reiniciar porta-delegacao 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_del=$?
-    if [ "$rc_del" -eq 0 ]; then
-      printf 'delegacao: %s\n' "$(tail -n 1 <<<"$out_del")"
-    else
-      printf 'delegacao: AVISO — ops reiniciar porta-delegacao saiu %s: %s\n' \
-        "$rc_del" "$(tail -n 1 <<<"$out_del")" >&2
-    fi
-  fi
-  if [ "$repo" = "platafirma-porta" ] && command -v systemctl >/dev/null 2>&1 && \
-    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-    systemctl --user cat porta-telas.service >/dev/null 2>&1; then
-    local out_telas="" rc_telas=0
-    out_telas="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
-      "$ops_bin" reiniciar porta-telas 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_telas=$?
-    if [ "$rc_telas" -eq 0 ]; then
-      printf 'telas:     %s\n' "$(tail -n 1 <<<"$out_telas")"
-    else
-      printf 'telas:     AVISO — ops reiniciar porta-telas saiu %s: %s\n' \
-        "$rc_telas" "$(tail -n 1 <<<"$out_telas")" >&2
-    fi
   fi
   return 0
 }
@@ -3546,6 +3641,7 @@ cmd_promover() {
     gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_configuracao_porta (exit $rc)" "$atual"; exit "$rc"; }
     gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_eventos_porta (exit $rc)" "$atual"; exit "$rc"; }
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_biblioteca (exit $rc)" "$atual"; exit "$rc"; }
+    gate_bibliotecas_importadas "$repo" "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_bibliotecas_importadas (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then
       _promover_salvar_estado_montar "$repo" "$sha"
