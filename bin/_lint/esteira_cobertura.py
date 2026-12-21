@@ -115,7 +115,7 @@ def _componentes_alterados(
         return [c for c in componentes if str(c.get("chave") or "") == ctx.alvo] if ctx.alvo.startswith("componente:") else componentes, []
 
     alterados = [Path(p).as_posix() for p in ctx.git.arquivos_alterados(ctx.sha_main, ctx.sha)]
-    tocados: list[Mapping[str, Any]] = []
+    com_caminho: list[tuple[Mapping[str, Any], list[str]]] = []
     avisos: list[AchadoEsteira] = []
 
     for comp in componentes:
@@ -131,9 +131,25 @@ def _componentes_alterados(
                 )
             )
             continue
-        if any(_arquivo_toca_caminho(arq, caminhos) for arq in alterados):
-            tocados.append(comp)
+        com_caminho.append((comp, caminhos))
 
+    tocados_chaves: set[str] = set()
+    for arq in alterados:
+        melhor_tam = -1
+        donos_arq: list[str] = []
+        for comp, caminhos in com_caminho:
+            chave = str(comp.get("chave") or "").strip()
+            tam = max((len(c) for c in caminhos if _arquivo_toca_caminho(arq, (c,))), default=-1)
+            if tam < 0:
+                continue
+            if tam > melhor_tam:
+                melhor_tam = tam
+                donos_arq = [chave]
+            elif tam == melhor_tam and chave not in donos_arq:
+                donos_arq.append(chave)
+        tocados_chaves.update(donos_arq)
+
+    tocados = [comp for comp, _ in com_caminho if str(comp.get("chave") or "").strip() in tocados_chaves]
     return tocados, avisos
 
 
@@ -152,7 +168,7 @@ def _eh_componente_de_verbo(comp: Mapping[str, Any]) -> bool:
     if chave.startswith("componente:verbo-"):
         return True
     cheg = (comp.get("ligacoes") or {}).get("chegada") or {}
-    apoios = cheg.get("apoia-se-em") or []
+    apoios = list(cheg.get("implementado-por") or []) + list(cheg.get("apoia-se-em") or [])
     return any(str(a).startswith(("verbo:", "interface-de-verbo:")) for a in apoios)
 
 
@@ -244,17 +260,31 @@ def verbo_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
 
 
 def _servicos_da_stack(fichario: LeitorFicharioEsteira, stack_chave: str) -> list[str]:
+    servicos: list[str] = []
+    leitor_classe = getattr(fichario, "fichas_da_classe", None)
+    if callable(leitor_classe):
+        for ficha_srv in leitor_classe("servico", ""):
+            if not isinstance(ficha_srv, Mapping):
+                continue
+            chave_srv = str(ficha_srv.get("chave") or "").strip()
+            ligs_s = ficha_srv.get("ligacoes") if isinstance(ficha_srv.get("ligacoes"), Mapping) else {}
+            saida_s = ligs_s.get("saida") if isinstance(ligs_s.get("saida"), Mapping) else ligs_s
+            alvos_st = saida_s.get("faz-parte-de") or []
+            if isinstance(alvos_st, str):
+                alvos_st = [alvos_st]
+            if chave_srv and stack_chave in alvos_st and chave_srv not in servicos:
+                servicos.append(chave_srv)
+
     ficha_stack = fichario.ficha(stack_chave)
     if not isinstance(ficha_stack, Mapping):
-        return []
+        return servicos
     ligs = ficha_stack.get("ligacoes") if isinstance(ficha_stack.get("ligacoes"), Mapping) else {}
     cheg = ligs.get("chegada") if isinstance(ligs.get("chegada"), Mapping) else {}
     saida = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else {}
     candidatos = list(cheg.get("faz-parte-de") or []) + list(saida.get("contem") or []) + list(ficha_stack.get("servicos") or [])
-    servicos: list[str] = []
     for ch in candidatos:
         chave = str(ch).strip()
-        if not chave or chave in servicos:
+        if not chave or chave in servicos or chave.startswith("componente:"):
             continue
         if chave.startswith("servico:"):
             servicos.append(chave)

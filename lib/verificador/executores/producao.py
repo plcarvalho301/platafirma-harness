@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,21 @@ _ENV_GATE_CHAVES = frozenset(
 )
 
 _ESTADO_SERVICO_DECLARADO = "declarado"
+_PREFIXO_FAMILIA = "platafirma-"
+_RELEASE_UNICA_CHAVE = "release:casa"
+_MODOS_SUBIDA_SEM_DAEMON = frozenset({"executor-dos-verbos", "cliente-do-agente"})
+_QUANDO_VIVE_TRANSITORIO = frozenset({"durante-a-chamada", "durante-o-evento"})
+
+_SQL_ATRIBUTOS_FIXA = """
+SELECT t.chave_humana AS alvo,
+       coalesce(l.atributos, '{}'::jsonb) AS atributos
+  FROM casa.ligacao l
+  JOIN casa.propriedade p ON p.id = l.propriedade
+  JOIN casa.ficha t ON t.uuid = l.para
+ WHERE l."de" = $1::uuid
+   AND p.slug = 'fixa'
+ ORDER BY l.posicao NULLS LAST, t.chave_humana
+"""
 
 _SQL_LISTAR_CLASSE = """
 SELECT f.uuid::text AS uuid,
@@ -112,6 +127,7 @@ class FichaProducao:
     saida: Mapping[str, tuple[str, ...]]
     chegada: Mapping[str, tuple[str, ...]]
     estado: str = ""
+    saida_atributos: Mapping[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,15 +227,47 @@ def _ler_servido_json(
     return dados if isinstance(dados, dict) else {}
 
 
+def _extrair_alvos_e_atributos(valor: object) -> tuple[tuple[str, ...], tuple[dict[str, Any], ...]]:
+    itens = valor if isinstance(valor, list | tuple) else ([valor] if valor is not None else [])
+    alvos: list[str] = []
+    attrs: list[dict[str, Any]] = []
+    for item in itens:
+        if isinstance(item, Mapping):
+            alvo = str(item.get("alvo") or item.get("chave") or "").strip()
+            if alvo:
+                alvos.append(alvo)
+                attrs.append({"alvo": alvo, **dict(item)})
+        else:
+            texto = str(item).strip()
+            if texto:
+                alvos.append(texto)
+    return tuple(alvos), tuple(attrs)
+
+
 def _converter_ficha_crua(
-    chave: str, classe: str, bruto: Mapping[str, Any], *, estado: str = ""
+    chave: str,
+    classe: str,
+    bruto: Mapping[str, Any],
+    *,
+    estado: str = "",
+    saida_atributos_extra: Mapping[str, tuple[dict[str, Any], ...]] | None = None,
 ) -> FichaProducao:
     dados_brutos = bruto.get("dados") or bruto.get("campos") or {}
     dados = dict(dados_brutos) if isinstance(dados_brutos, Mapping) else {}
     ligs = bruto.get("ligacoes") if isinstance(bruto.get("ligacoes"), Mapping) else {}
     saida_raw = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else {}
     cheg_raw = ligs.get("chegada") if isinstance(ligs.get("chegada"), Mapping) else {}
-    saida = {str(k): _lista_str(v) for k, v in saida_raw.items()}
+    saida: dict[str, tuple[str, ...]] = {}
+    saida_attrs: dict[str, tuple[dict[str, Any], ...]] = {}
+    for k, v in saida_raw.items():
+        alvos_k, attrs_k = _extrair_alvos_e_atributos(v)
+        saida[str(k)] = alvos_k
+        if attrs_k:
+            saida_attrs[str(k)] = attrs_k
+    if saida_atributos_extra:
+        for k, v in saida_atributos_extra.items():
+            if v:
+                saida_attrs[str(k)] = v
     chegada = {str(k): _lista_str(v) for k, v in cheg_raw.items()}
     estado_norm = (
         estado or str(bruto.get("estado") or "").strip() or _primeiro_str(dados, "estado")
@@ -231,6 +279,7 @@ def _converter_ficha_crua(
         saida=saida,
         chegada=chegada,
         estado=estado_norm,
+        saida_atributos=saida_attrs,
     )
 
 
@@ -256,7 +305,30 @@ def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProduc
         except Recusa as exc:
             raise traduzir_recusa_retrato(exc) from exc
         if det and isinstance(det[0].get("ficha"), Mapping):
-            out[chave] = _converter_ficha_crua(chave, classe, det[0]["ficha"], estado=estado_f)
+            extra_attrs: dict[str, tuple[dict[str, Any], ...]] | None = None
+            if classe == "release":
+                try:
+                    linhas_fixa = retrato.consultar(_SQL_ATRIBUTOS_FIXA, uuid_f)
+                except Recusa as exc:
+                    raise traduzir_recusa_retrato(exc) from exc
+                if linhas_fixa:
+                    extra_attrs = {
+                        "fixa": tuple(
+                            {
+                                "alvo": str(ln.get("alvo") or "").strip(),
+                                **(dict(ln["atributos"]) if isinstance(ln.get("atributos"), Mapping) else {}),
+                            }
+                            for ln in linhas_fixa
+                            if str(ln.get("alvo") or "").strip()
+                        )
+                    }
+            out[chave] = _converter_ficha_crua(
+                chave,
+                classe,
+                det[0]["ficha"],
+                estado=estado_f,
+                saida_atributos_extra=extra_attrs,
+            )
     return out
 
 
@@ -777,6 +849,104 @@ def _achar_ficha_servico(
     return None
 
 
+def _repo_de_compose(composes: Sequence[str]) -> str:
+    for bruto in composes:
+        texto = str(bruto or "").strip()
+        if "/current/" not in texto:
+            continue
+        curta = texto.split("/current/", 1)[1].split("/", 1)[0].strip()
+        if curta:
+            return curta if curta.startswith(_PREFIXO_FAMILIA) else f"{_PREFIXO_FAMILIA}{curta}"
+    return ""
+
+
+def _repositorio_da_stack(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    ctx: ContextoProducao,
+) -> str:
+    for item in ctx.topologia:
+        if str(item.get("slug") or "").strip() == slug_stack:
+            repo_topo = str(item.get("repo") or "").strip()
+            if repo_topo:
+                return repo_topo
+            break
+    if ficha_stack is not None:
+        repo_comp = _repo_de_compose(_lista_str(ficha_stack.dados.get("compose")))
+        if repo_comp:
+            return repo_comp
+        fam_legado = _primeiro_str(ficha_stack.dados, "familia-de-release")
+        if fam_legado:
+            return fam_legado
+    return slug_stack
+
+
+def _stack_do_servico(
+    ficha_svc: FichaProducao,
+    fichas_stack: Mapping[str, FichaProducao],
+) -> tuple[str, FichaProducao | None]:
+    for alvo in ficha_svc.saida.get("faz-parte-de", ()):
+        if alvo.startswith("stack:"):
+            slug = alvo.removeprefix("stack:").strip()
+            if slug:
+                return slug, fichas_stack.get(alvo)
+    st, _ = normalizar_chave_servico(ficha_svc.chave)
+    return st, (fichas_stack.get(f"stack:{st}") if st else None)
+
+
+def _fixas_da_release(ficha_rel: FichaProducao) -> list[tuple[str, dict[str, Any]]]:
+    por_alvo: dict[str, dict[str, Any]] = {}
+    for entry in ficha_rel.saida_atributos.get("fixa", ()):
+        alvo = str(entry.get("alvo") or "").strip()
+        if alvo.startswith("stack:"):
+            por_alvo[alvo] = dict(entry)
+    for alvo in ficha_rel.saida.get("fixa", ()):
+        if alvo.startswith("stack:") and alvo not in por_alvo:
+            por_alvo[alvo] = {"alvo": alvo}
+    return [(alvo, por_alvo[alvo]) for alvo in sorted(por_alvo)]
+
+
+def _digests_de_linha_fixa(attrs: Mapping[str, Any], ctx: ContextoProducao) -> list[str]:
+    bruto = attrs.get("imagens") if attrs.get("imagens") is not None else attrs.get("digests")
+    itens = bruto if isinstance(bruto, list | tuple) else ([bruto] if bruto is not None else [])
+    digests: list[str] = []
+    for item in itens:
+        if isinstance(item, Mapping):
+            cand = str(item.get("digest") or item.get("alvo") or "").strip()
+        else:
+            cand = str(item or "").strip()
+        if not cand:
+            continue
+        if cand in ctx.fichas_imagem:
+            dig = _digest_da_ficha_imagem(ctx.fichas_imagem[cand])
+            if dig:
+                digests.append(dig)
+                continue
+        dig_norm = _normalizar_hex_digest(cand)
+        if dig_norm:
+            digests.append(dig_norm)
+        else:
+            m = _RE_SUFIXO_HEX.search(cand)
+            if m:
+                digests.append(m.group(1).lower())
+    return list(dict.fromkeys(digests))
+
+
+def _linha_fixa_para_stack(
+    slug_stack: str,
+    ctx: ContextoProducao,
+) -> tuple[str, list[str]] | None:
+    ficha_unica = ctx.fichas_release.get(_RELEASE_UNICA_CHAVE)
+    if ficha_unica is None:
+        return None
+    alvo_esperado = f"stack:{slug_stack}"
+    for alvo, attrs in _fixas_da_release(ficha_unica):
+        if alvo == alvo_esperado:
+            sha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
+            return sha, _digests_de_linha_fixa(attrs, ctx)
+    return None
+
+
 def _servicos_da_stack(
     slug_stack: str,
     ficha_stack: FichaProducao | None,
@@ -789,8 +959,11 @@ def _servicos_da_stack(
             if ch in fichas_servico:
                 encontrados[ch] = fichas_servico[ch]
     for chave, ficha in fichas_servico.items():
-        if chave_stack in ficha.saida.get("faz-parte-de", ()):
+        stacks_decl = [a for a in ficha.saida.get("faz-parte-de", ()) if a.startswith("stack:")]
+        if chave_stack in stacks_decl:
             encontrados[chave] = ficha
+            continue
+        if stacks_decl:
             continue
         st, _ = normalizar_chave_servico(chave)
         if st == slug_stack:
@@ -909,7 +1082,7 @@ def _verificar_servico_host(
                 )
             )
         sha_servido = str(dados_unit.get("sha_servido") or "").strip().lower()
-        fam = _primeiro_str(ficha_stack.dados, "familia-de-release") if ficha_stack else st
+        fam = _repositorio_da_stack(slug_stack, ficha_stack, ctx)
         releases = ctx.retrato_host.get("releases") or {}
         rel_info = releases.get(fam) or releases.get(st) or releases.get(f"platafirma-{st}")
         sha_atual = str((rel_info or {}).get("sha") or "").strip().lower()
@@ -997,9 +1170,12 @@ def _verificar_servico_conteiner(
     ctx: ContextoProducao,
     ficha_stack: FichaProducao | None = None,
 ) -> VereditoItem:
-    st, nome = normalizar_chave_servico(ficha_svc.chave)
-    f_stack = ficha_stack if ficha_stack is not None else ctx.fichas_stack.get(f"stack:{st}")
-    sob_demanda = _stack_sob_demanda(st, f_stack, ctx)
+    st_chave, nome = normalizar_chave_servico(ficha_svc.chave)
+    st_lig, f_stack_lig = _stack_do_servico(ficha_svc, ctx.fichas_stack)
+    f_stack = ficha_stack if ficha_stack is not None else f_stack_lig
+    st = _slug_stack_servico(ficha_svc, f_stack, st_lig or st_chave)
+    quando_vive = _primeiro_str(ficha_svc.dados, "quando-vive").strip().lower()
+    sob_demanda = _stack_sob_demanda(st, f_stack, ctx) or quando_vive == "sob-demanda"
     declarado = _servico_declarado(ficha_svc)
     if conteiner is None:
         if declarado:
@@ -1127,7 +1303,8 @@ def _verificar_servico_conteiner(
 
 
 def _servico_em_conta_coleta(ficha_svc: FichaProducao) -> bool:
-    return _CONTA_COLETA in ficha_svc.saida.get("mora-em", ())
+    contas = ficha_svc.saida.get("roda-em", ()) or ficha_svc.saida.get("mora-em", ())
+    return _CONTA_COLETA in contas
 
 
 def _comando_ajudante_coleta(
@@ -1333,14 +1510,42 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
         )
     if _servico_em_conta_coleta(ficha_svc):
         return _verificar_servico_coleta(alvo_chave, ficha_svc, ctx), None
-    forma_stack = _primeiro_str(ficha_stack.dados, "forma") if ficha_stack else ""
-    eh_host = (
-        bool(_primeiro_str(ficha_svc.dados, "unidade"))
-        or bool(_primeiro_str(ficha_svc.dados, "soquete"))
-        or forma_stack == "host"
-    )
-    if eh_host:
+    quem_poe = _primeiro_str(ficha_svc.dados, "quem-poe-de-pe").strip().lower()
+    quando_vive = _primeiro_str(ficha_svc.dados, "quando-vive").strip().lower()
+    if quem_poe in _MODOS_SUBIDA_SEM_DAEMON:
+        return (
+            item_veredito(
+                alvo_chave,
+                "sim",
+                ctx.regua.servico,
+                servido={"modo": quem_poe, "quem_poe_de_pe": quem_poe},
+            ),
+            None,
+        )
+    if quem_poe == "systemd":
         return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), None
+    if quem_poe != "docker":
+        if quando_vive in _QUANDO_VIVE_TRANSITORIO:
+            return (
+                item_veredito(
+                    alvo_chave,
+                    "sim",
+                    ctx.regua.servico,
+                    servido={"modo": quando_vive, "quando_vive": quando_vive},
+                ),
+                None,
+            )
+        forma_stack = _primeiro_str(ficha_stack.dados, "forma") if ficha_stack else ""
+        sem_compose = ficha_stack is not None and not _lista_str(ficha_stack.dados.get("compose"))
+        sem_conteiner_decl = not _primeiro_str(ficha_svc.dados, "conteiner")
+        eh_host = (
+            bool(_primeiro_str(ficha_svc.dados, "unidade"))
+            or bool(_primeiro_str(ficha_svc.dados, "soquete"))
+            or forma_stack == "host"
+            or (sem_compose and forma_stack != "conteiner" and sem_conteiner_decl)
+        )
+        if eh_host:
+            return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), None
     cont = _casar_conteiner_do_servico(ficha_svc, conteineres_stack)
     item = _verificar_servico_conteiner(
         alvo_chave, ficha_svc, cont, digests_release, ctx, ficha_stack=ficha_stack
@@ -1690,6 +1895,10 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
             proximo="busca listar stack",
         )
 
+    if not digests_release:
+        linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
+        if linha_fixa is not None:
+            digests_release = tuple(linha_fixa[1])
     servicos = _servicos_da_stack(slug_stack, ficha_stack, ctx.fichas_servico)
     itens: list[VereditoItem] = []
     casados: set[str] = set()
@@ -1739,8 +1948,7 @@ def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
     casados: set[str] = set()
     for chave_svc in sorted(ctx.fichas_servico):
         ficha_svc = ctx.fichas_servico[chave_svc]
-        st, _ = normalizar_chave_servico(chave_svc)
-        ficha_stack = ctx.fichas_stack.get(f"stack:{st}")
+        st, ficha_stack = _stack_do_servico(ficha_svc, ctx.fichas_stack)
         conts_st = _conteineres_da_stack(st, ficha_stack, ctx)
         item, nome_cont = _verificar_servico_ficha(
             chave_svc, ficha_svc, ficha_stack, conts_st, (), ctx
@@ -1794,7 +2002,10 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
 
     st, nome = normalizar_chave_servico(chave_alvo)
     ficha_svc = _achar_ficha_servico(chave_alvo, ctx.fichas_servico)
-    ficha_stack = ctx.fichas_stack.get(f"stack:{st}") if st else None
+    if ficha_svc is not None:
+        st, ficha_stack = _stack_do_servico(ficha_svc, ctx.fichas_stack)
+    else:
+        ficha_stack = ctx.fichas_stack.get(f"stack:{st}") if st else None
     conts_stack = _conteineres_da_stack(st, ficha_stack, ctx) if st else []
     if not conts_stack:
         conts_stack = [
@@ -1857,10 +2068,76 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
     return [item]
 
 
+def _checar_sha_release_servido(
+    chave_alvo: str,
+    fam: str,
+    sha_esperado: str,
+    rel_serv: Mapping[str, Any] | None,
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    sha_ped_low = sha_esperado.strip().lower()
+    if not sha_ped_low:
+        return []
+    sha_serv = str((rel_serv or {}).get("sha") or "").strip().lower()
+    if sha_serv and not (sha_serv.startswith(sha_ped_low) or sha_ped_low.startswith(sha_serv)):
+        ap = (
+            "PR4",
+            f"release:{fam}",
+            f"revisão servida ({sha_serv[:12]}) diverge do sha da release verificada ({sha_ped_low[:12]})",
+            f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
+        )
+        serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
+        return [item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=serv)]
+    if not sha_serv and isinstance(rel_serv, Mapping):
+        ap = (
+            "PR4",
+            f"release:{fam}",
+            f"release '{fam}' sem sha servido no host (esperado {sha_ped_low[:12]})",
+            f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
+        )
+        return [item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=dict(rel_serv))]
+    return []
+
+
+def _verificar_release_unica(
+    chave_alvo: str,
+    ficha_rel: FichaProducao,
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    releases = ctx.retrato_host.get("releases") or {}
+    itens: list[VereditoItem] = []
+    for alvo_stack, attrs in _fixas_da_release(ficha_rel):
+        st_slug = alvo_stack.removeprefix("stack:")
+        ficha_st = ctx.fichas_stack.get(alvo_stack)
+        fam = _repositorio_da_stack(st_slug, ficha_st, ctx)
+        rel_serv = releases.get(fam) or releases.get(st_slug) or releases.get(f"platafirma-{st_slug}")
+        sha_linha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
+        itens.extend(_checar_sha_release_servido(f"release:{st_slug}:{sha_linha}" if sha_linha else chave_alvo, fam, sha_linha, rel_serv, ctx))
+        digests_linha = _digests_de_linha_fixa(attrs, ctx)
+        itens.extend(
+            _verificar_stack(
+                st_slug,
+                ctx,
+                digests_release=tuple(digests_linha),
+                profundidade=1,
+                visitados={chave_alvo},
+                itens_acumulados=itens,
+            )
+        )
+    if not itens:
+        itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido={"fixas": 0}))
+    return itens
+
+
 def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem]:
+    ficha_rel = ctx.fichas_release.get(chave_alvo)
+    if ficha_rel is not None and not ficha_rel.saida.get("release-de", ()) and (
+        chave_alvo == _RELEASE_UNICA_CHAVE or _fixas_da_release(ficha_rel)
+    ):
+        return _verificar_release_unica(chave_alvo, ficha_rel, ctx)
+
     resto = chave_alvo.removeprefix("release:")
     slug_stack, _, sha_pedido = resto.partition(":")
-    ficha_rel = ctx.fichas_release.get(chave_alvo)
     digests_release: list[str] = []
     if ficha_rel is not None:
         stacks_rel = ficha_rel.saida.get("release-de", ())
@@ -1875,40 +2152,28 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
             if dig:
                 digests_release.append(dig)
 
+    linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
+    if linha_fixa is not None:
+        if not sha_pedido and linha_fixa[0]:
+            sha_pedido = linha_fixa[0]
+        if not digests_release and linha_fixa[1]:
+            digests_release = list(linha_fixa[1])
+
     releases = ctx.retrato_host.get("releases") or {}
     ficha_st = ctx.fichas_stack.get(f"stack:{slug_stack}")
-    fam = _primeiro_str(ficha_st.dados, "familia-de-release") if ficha_st else slug_stack
+    fam = _repositorio_da_stack(slug_stack, ficha_st, ctx)
     rel_serv = (
         releases.get(fam) or releases.get(slug_stack) or releases.get(f"platafirma-{slug_stack}")
     )
     sha_serv = str((rel_serv or {}).get("sha") or "").strip().lower()
 
-    itens: list[VereditoItem] = []
-    if sha_pedido:
-        sha_ped_low = sha_pedido.strip().lower()
-        if sha_serv and not (sha_serv.startswith(sha_ped_low) or sha_ped_low.startswith(sha_serv)):
-            ap = (
-                "PR4",
-                f"release:{fam}",
-                f"revisão servida ({sha_serv[:12]}) diverge do sha da release verificada ({sha_ped_low[:12]})",
-                f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
-            )
-            serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
-            itens.append(item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=serv))
-        elif not sha_serv and isinstance(rel_serv, Mapping):
-            ap = (
-                "PR4",
-                f"release:{fam}",
-                f"release '{fam}' sem sha servido no host (esperado {sha_ped_low[:12]})",
-                f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
-            )
-            itens.append(item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=dict(rel_serv)))
+    itens = _checar_sha_release_servido(chave_alvo, fam, sha_pedido, rel_serv, ctx)
 
     if ficha_st is None and rel_serv is not None:
         stacks_da_familia = [
             ch.removeprefix("stack:")
             for ch, f_st in sorted(ctx.fichas_stack.items())
-            if _primeiro_str(f_st.dados, "familia-de-release") == fam
+            if _repositorio_da_stack(ch.removeprefix("stack:"), f_st, ctx) == fam
         ]
         if stacks_da_familia:
             for st_slug in stacks_da_familia:

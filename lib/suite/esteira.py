@@ -25,6 +25,13 @@ from analise.unidade import executar as executar_unidade_isolada
 
 from suite import consulta as _consulta
 from suite.admissao import DubleOlaria, OlariaIndisponivelErro, admitir
+from suite.alcance import (
+    ARQUIVOS_RAIO_TOTAL,
+    arquivo_sob_prefixo as _arquivo_sob_prefixo,
+    calcular_alcance_mapa,
+    extrair_caminhos_ficha as _caminhos_de_ficha_componente,
+    extrair_ligacoes_saida as _extrair_ligacoes_saida,
+)
 from suite.coletor import (
     PRAZO_QUARENTENA_DIAS,
     CasoSelecionado,
@@ -54,20 +61,7 @@ _MIN_LEN_HASH = 7
 _MIN_COLUNAS_DOCKER = 2
 _SAIDA_NAO_MEDIDO = 3
 
-ARQUIVOS_RAIO_TOTAL = frozenset(
-    {
-        "uv.lock",
-        "pyproject.toml",
-        "package.json",
-        "package-lock.json",
-        "requirements.txt",
-        "requirements-teste.txt",
-        "pytest.ini",
-        "conftest.py",
-        "setup.cfg",
-        "tox.ini",
-    }
-)
+# ARQUIVOS_RAIO_TOTAL reexportado de suite.alcance
 
 _SCRIPT_RUNNER_ISOLADO = """\
 import json
@@ -498,6 +492,10 @@ class PlanoSelecaoRodada:
     casos: tuple[CasoSelecionado, ...]
     sem_testes_declarados: bool
     componentes_sem_verificacao: tuple[str, ...]
+    servicos_alcancados: tuple[str, ...] = ()
+    stacks_alcancadas: tuple[str, ...] = ()
+    bibliotecas_alcancadas: tuple[str, ...] = ()
+    motivos_alcanca_todos: tuple[str, ...] = ()
 
 
 def carregar_coletor_servido() -> Any:
@@ -681,52 +679,24 @@ _como_lista_str = _consulta._como_lista_str
 _resolver_leitor_ontologia = _consulta._resolver_leitor
 
 
-def _caminhos_de_ficha_componente(ficha: Mapping[str, Any]) -> list[str]:
-    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
-    brutos = _como_lista_str(dados.get("caminho") if isinstance(dados, Mapping) else None)
-    prefixos: list[str] = []
-    for c in brutos:
-        limpo = c.strip("/")
-        if not limpo:
-            continue
-        prefixos.append(limpo)
-    return list(dict.fromkeys(prefixos))
-
-
-def _stack_de_ficha_componente(ficha: Mapping[str, Any] | None) -> str:
+def _stack_de_ficha_componente(
+    ficha: Mapping[str, Any] | None,
+    stacks_por_servico: Mapping[str, Iterable[str]] | None = None,
+) -> str:
     if not isinstance(ficha, Mapping):
         return "harness"
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
-        return "harness"
-    for a in _como_lista_str(ligs.get("faz-parte-de")) + _como_lista_str(ligs.get("componente-de")):
-        if a.startswith("stack:"):
-            return a.removeprefix("stack:")
-        if ":" in a:
-            return a.split(":", 1)[0]
+    if stacks_por_servico:
+        for srv in _extrair_ligacoes_saida(ficha, ("compoe",)):
+            stacks = sorted(stacks_por_servico.get(srv, ()))
+            if stacks:
+                return stacks[0].removeprefix("stack:")
     return "harness"
 
 
-def _servicos_de_ficha_componente(ficha: Mapping[str, Any] | None, servicos_conhecidos: Iterable[str]) -> list[str]:
+def _servicos_de_ficha_componente(ficha: Mapping[str, Any] | None, _servicos_conhecidos: Iterable[str] = ()) -> list[str]:
     if not isinstance(ficha, Mapping):
         return []
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
-        return []
-    afetados: list[str] = []
-    for a in _como_lista_str(ligs.get("faz-parte-de")) + _como_lista_str(ligs.get("componente-de")):
-        if a.startswith("stack:"):
-            stack_slug = a.removeprefix("stack:")
-            afetados.extend(srv for srv in servicos_conhecidos if srv.startswith(f"{stack_slug}:"))
-        elif ":" in a:
-            afetados.append(a)
-    return list(dict.fromkeys(afetados))
-
-
-def _arquivo_sob_prefixo(arquivo: str, prefixo: str) -> bool:
-    arq = arquivo.strip("/")
-    pref = prefixo.strip("/")
-    return arq == pref or arq.startswith(f"{pref}/")
+    return _extrair_ligacoes_saida(ficha, ("compoe",))
 
 
 def _inferir_prefixo_de_vinculo(raiz: Path, v: VinculoArquivo) -> str:
@@ -785,27 +755,36 @@ def _mapear_alcance_diff(
     arquivos_mudados: Sequence[str],
     vinculos_validos: Sequence[tuple[str, VinculoArquivo]],
     leitor: Any,
-) -> tuple[bool, set[str], set[str], dict[str, str]]:
-    alcanca_todos = any(Path(arq).name in ARQUIVOS_RAIO_TOTAL for arq in arquivos_mudados)
+    *,
+    repositorio: str = "",
+) -> tuple[bool, set[str], set[str], dict[str, str], tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     fichas_comp = _ler_fichas_seguro(leitor, "componente")
     fichas_srv = _ler_fichas_seguro(leitor, "servico")
+    fichas_stack = _ler_fichas_seguro(leitor, "stack")
+    fichas_bib = _ler_fichas_seguro(leitor, "biblioteca")
 
     servicos_conhecidos = {str(f.get("chave")) for f in fichas_srv if isinstance(f, Mapping) and f.get("chave")}
     for _, v in vinculos_validos:
         servicos_conhecidos.update(ex for ex in v.exige if inferir_classe_entidade(ex, papel="exige") == "servico")
 
-    prefixos_por_comp, ficha_por_comp, stack_por_comp = _indexar_componentes(
+    _, ficha_por_comp, stack_por_comp = _indexar_componentes(
         raiz,
         fichas_comp,
         vinculos_validos,
     )
-
-    componentes_alcancados = {
-        comp
-        for arq in arquivos_mudados
-        for comp, prefs in prefixos_por_comp.items()
-        if any(_arquivo_sob_prefixo(arq, p) for p in prefs)
-    }
+    vinculo_por_arquivo = {rel: v for rel, v in vinculos_validos}
+    alcance = calcular_alcance_mapa(
+        arquivos_mudados,
+        fichas_comp,
+        fichas_srv,
+        fichas_stack,
+        fichas_bib,
+        repositorio=repositorio,
+        vinculo_por_arquivo=vinculo_por_arquivo,
+    )
+    stack_por_comp.update(alcance.stack_por_componente)
+    alcanca_todos = alcance.raio_total
+    componentes_alcancados = set(alcance.componentes)
 
     entidades_mudadas: set[str] = set()
     if alcanca_todos:
@@ -815,8 +794,9 @@ def _mapear_alcance_diff(
                 entidades_mudadas.add(v.verifica)
         entidades_mudadas.update(servicos_conhecidos)
     else:
-        for comp in componentes_alcancados:
-            entidades_mudadas.update(_servicos_de_ficha_componente(ficha_por_comp.get(comp), servicos_conhecidos))
+        entidades_mudadas.update(alcance.servicos)
+        entidades_mudadas.update(alcance.stacks)
+        entidades_mudadas.update(alcance.bibliotecas)
         entidades_mudadas.update(
             _entidades_verifica_mudadas(
                 arquivos_mudados,
@@ -827,7 +807,16 @@ def _mapear_alcance_diff(
             )
         )
 
-    return alcanca_todos, componentes_alcancados, entidades_mudadas, stack_por_comp
+    return (
+        alcanca_todos,
+        componentes_alcancados,
+        entidades_mudadas,
+        stack_por_comp,
+        alcance.servicos,
+        alcance.stacks,
+        alcance.bibliotecas,
+        alcance.motivos_raio_total,
+    )
 
 
 _PASTAS_ALVO_VERIFICA = ("registro/", "contratos/", "politica-acesso/", "instancias/", "referencias/")
@@ -929,11 +918,21 @@ def selecionar_casos_rodada(arvore: str | Path, **opcoes: Any) -> PlanoSelecaoRo
             vinculos_validos.append((rel, v))
 
     sem_testes = len(vinculos_validos) == 0
-    alcanca_todos, comps_alcancados, ents_mudadas, stack_por_comp = _mapear_alcance_diff(
+    (
+        alcanca_todos,
+        comps_alcancados,
+        ents_mudadas,
+        stack_por_comp,
+        srvs_alcancados,
+        stacks_alcancadas,
+        bibs_alcancadas,
+        motivos_todos,
+    ) = _mapear_alcance_diff(
         raiz,
         lista_mud,
         vinculos_validos,
         leitor_res,
+        repositorio=repositorio,
     )
     if modo == "completo":
         alcanca_todos = True
@@ -995,6 +994,10 @@ def selecionar_casos_rodada(arvore: str | Path, **opcoes: Any) -> PlanoSelecaoRo
         casos=tuple(casos_selecionados),
         sem_testes_declarados=sem_testes,
         componentes_sem_verificacao=tuple(comps_sem_verif),
+        servicos_alcancados=srvs_alcancados,
+        stacks_alcancadas=stacks_alcancadas,
+        bibliotecas_alcancadas=bibs_alcancadas,
+        motivos_alcanca_todos=motivos_todos,
     )
 
 

@@ -503,14 +503,14 @@ def _validar_ator_cadeirinha(
         )
         return None, erros
     modelo_slug = mods_cad[0]
-    roda_alvos = [a.removeprefix("modelo:") for a in _alvos_ligacao(ctx.ficha_del, "roda") if a.startswith("modelo:")]
-    if roda_alvos and roda_alvos != [modelo_slug]:
+    modelo_alvos = _modelos_da_delegacao(ctx.ficha_del)
+    if modelo_alvos and modelo_alvos != [modelo_slug]:
         erros.append(
             ErroDelegacaoItem(
                 ctx.slug,
-                "roda",
+                "usa",
                 "2026.4777.r2",
-                f"modelo em roda ({roda_alvos}) diverge do modelo da cadeirinha:{cad_slug} ({modelo_slug})",
+                f"modelo em usa/roda ({modelo_alvos}) diverge do modelo da cadeirinha:{cad_slug} ({modelo_slug})",
             )
         )
     veste = {a.removeprefix("perfil:") for a in _alvos_ligacao(ficha_cad, "veste") if a.startswith("perfil:")}
@@ -571,6 +571,15 @@ def _validar_instrumento_e_forca(
     return instrumento, forca, erros
 
 
+def _modelos_da_delegacao(ficha_del: Mapping[str, Any]) -> list[str]:
+    """Lê o modelo em `usa` (mapa novo) com convivência em `roda` (mapa antigo)."""
+    em_usa = [a.removeprefix("modelo:") for a in _alvos_ligacao(ficha_del, "usa") if a.startswith("modelo:")]
+    if em_usa:
+        return list(dict.fromkeys(em_usa))
+    em_roda = [a.removeprefix("modelo:") for a in _alvos_ligacao(ficha_del, "roda") if a.startswith("modelo:")]
+    return list(dict.fromkeys(em_roda))
+
+
 def _validar_ator_especialista(
     ctx: _CtxDelegacao,
     persona_slug: str | None,
@@ -589,17 +598,20 @@ def _validar_ator_especialista(
             )
     instrumento, forca, err_inst = _validar_instrumento_e_forca(ctx.slug, ctx.ficha_del)
     erros.extend(err_inst)
-    roda_alvos = [a.removeprefix("modelo:") for a in _alvos_ligacao(ctx.ficha_del, "roda") if a.startswith("modelo:")]
-    if len(roda_alvos) != 1 or roda_alvos[0] not in ctx.insumos.modelos:
+    modelo_alvos = _modelos_da_delegacao(ctx.ficha_del)
+    if len(modelo_alvos) != 1 or modelo_alvos[0] not in ctx.insumos.modelos:
         erros.append(
             ErroDelegacaoItem(
-                ctx.slug, "roda", "2026.4777.r2", f"especialista exige exatamente 1 modelo válido em roda (recebido: {roda_alvos})"
+                ctx.slug,
+                "usa",
+                "2026.4777.r2",
+                f"especialista exige exatamente 1 modelo válido em usa/roda (recebido: {modelo_alvos})",
             )
         )
         return None, erros
     if erros:
         return None, erros
-    modelo_slug = roda_alvos[0]
+    modelo_slug = modelo_alvos[0]
     if persona_slug is not None:
         ficha_p = ctx.insumos.personas[persona_slug]
         ator = {

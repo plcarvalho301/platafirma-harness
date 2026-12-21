@@ -16,6 +16,11 @@ from typing import Any
 import yaml
 
 from suite.admissao import SERVICOS_CONHECIDOS_PREFIXO, OlariaIndisponivelErro
+from suite.alcance import (
+    cadeia_componentes_pai,
+    extrair_ligacoes_chegada,
+    extrair_ligacoes_saida,
+)
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import (
     VinculoArquivo,
@@ -790,41 +795,90 @@ def _avaliar_entidade(
     return None, est_str
 
 
+def _ler_fichas_consulta(leitor: Any, classe: str) -> list[dict[str, Any]]:
+    try:
+        return list(leitor.ler_fichas(classe))
+    except OlariaIndisponivelErro:
+        raise
+    except Exception:  # noqa: BLE001 — dublês mínimos podem não suportar todas as classes
+        return []
+
+
+def _ler_ficha_interface(leitor: Any, alvo: str) -> dict[str, Any] | None:
+    classe_inf = inferir_classe_entidade(alvo, papel="verifica")
+    for cls in dict.fromkeys((classe_inf, "biblioteca", "api", "verbo", "interface", "contrato-da-porta")):
+        ficha = leitor.ler_ficha(cls, alvo)
+        if isinstance(ficha, dict):
+            return ficha
+    return None
+
+
+def _cadeia_e_servicos_do_componente(leitor: Any, componente: str) -> tuple[set[str], set[str]]:
+    pais_por_comp: dict[str, set[str]] = {}
+    ficha_por_comp: dict[str, Mapping[str, Any]] = {}
+    for f in _ler_fichas_consulta(leitor, "componente"):
+        ch = normalizar_componente(str(f.get("chave") or ""))
+        if not ch:
+            continue
+        ficha_por_comp[ch] = f
+        pais_por_comp[ch] = {
+            normalizar_componente(a) or a
+            for a in extrair_ligacoes_saida(f, ("faz-parte-de",))
+            if a.startswith("componente:")
+        }
+    comp_norm = normalizar_componente(componente) or componente
+    if comp_norm not in ficha_por_comp:
+        ficha_direta = leitor.ler_ficha("componente", componente)
+        if isinstance(ficha_direta, Mapping):
+            ficha_por_comp[comp_norm] = ficha_direta
+    cadeia = cadeia_componentes_pai(comp_norm, pais_por_comp)
+    servicos: set[str] = set()
+    for c in cadeia:
+        fc = ficha_por_comp.get(c)
+        if isinstance(fc, Mapping):
+            servicos.update(extrair_ligacoes_saida(fc, ("compoe",)))
+    return cadeia, servicos
+
+
 def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -> str | None:
     if not alvo:
         return None
     slug_comp = extrair_slug_componente(componente) or componente
-    chaves_comp = {componente, slug_comp, f"componente:{slug_comp}"}
+    cadeia, servicos_do_comp = _cadeia_e_servicos_do_componente(leitor, componente)
+    chaves_comp = set(cadeia) | {componente, slug_comp, f"componente:{slug_comp}"}
 
-    ficha_iface = leitor.ler_ficha("interface", alvo) or leitor.ler_ficha("contrato-da-porta", alvo)
+    ficha_iface = _ler_ficha_interface(leitor, alvo)
     if isinstance(ficha_iface, dict):
-        ligs_if = ficha_iface.get("ligacoes") or {}
-        garantidores = set(_como_lista_str(ligs_if.get("apoia-se-em"))) | set(
-            _como_lista_str(ligs_if.get("garantido-por"))
+        garantidores = set(
+            extrair_ligacoes_saida(ficha_iface, ("implementado-por", "apoia-se-em", "garantido-por"))
         )
-        if garantidores & chaves_comp:
+        if garantidores & (chaves_comp | servicos_do_comp):
             return "fornece"
 
-    ficha_comp = leitor.ler_ficha("componente", componente)
-    ligs_comp = (ficha_comp.get("ligacoes") or {}) if isinstance(ficha_comp, dict) else {}
-    if alvo in _como_lista_str(ligs_comp.get("expoe")) or alvo in _como_lista_str(ligs_comp.get("fornece")):
-        return "fornece"
-    if alvo in _como_lista_str(ligs_comp.get("consome")):
-        return "consome"
-
-    servicos_do_comp = (
-        set(_como_lista_str(ligs_comp.get("faz-parte-de")))
-        | set(_como_lista_str(ligs_comp.get("componente-de")))
-        | set(_como_lista_str(ligs_comp.get("servico")))
-    )
+    stacks_do_comp: set[str] = set()
     for srv_chave in servicos_do_comp:
         ficha_srv = leitor.ler_ficha("servico", srv_chave)
         if not isinstance(ficha_srv, dict):
             continue
-        ligs_srv = ficha_srv.get("ligacoes") or {}
-        if alvo in _como_lista_str(ligs_srv.get("expoe")):
+        if alvo in extrair_ligacoes_saida(ficha_srv, ("expoe", "fornece")):
             return "fornece"
-        if alvo in _como_lista_str(ligs_srv.get("consome")):
+        if alvo in extrair_ligacoes_saida(ficha_srv, ("consome", "chama")):
+            return "consome"
+        stacks_do_comp.update(
+            a for a in extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)) if a.startswith("stack:")
+        )
+
+    if alvo.startswith("biblioteca:"):
+        for st_chave in stacks_do_comp:
+            ficha_st = leitor.ler_ficha("stack", st_chave)
+            if isinstance(ficha_st, dict) and alvo in extrair_ligacoes_saida(ficha_st, ("importa",)):
+                return "consome"
+
+    ficha_comp = leitor.ler_ficha("componente", componente)
+    if isinstance(ficha_comp, dict):
+        if alvo in extrair_ligacoes_saida(ficha_comp, ("expoe", "fornece")):
+            return "fornece"
+        if alvo in extrair_ligacoes_saida(ficha_comp, ("consome",)):
             return "consome"
 
     return "lado não declarado"
@@ -898,22 +952,53 @@ def _coletar_vinculos_com_componente(raiz: Path) -> list[VinculoArquivo]:
 
 
 def _componentes_da_stack(leitor: Any, chave_stack: str, slug_stack: str) -> set[str]:
-    pertencentes: set[str] = set()
-    prefixo_srv = f"{slug_stack}:"
-    for ficha in leitor.ler_fichas("componente"):
+    alvos_stack = {chave_stack, slug_stack}
+    servicos_stack: set[str] = set()
+    for f_srv in _ler_fichas_consulta(leitor, "servico"):
+        ch_srv = str(f_srv.get("chave") or "").strip()
+        if ch_srv and (set(extrair_ligacoes_saida(f_srv, ("faz-parte-de",))) & alvos_stack):
+            servicos_stack.add(ch_srv)
+
+    ficha_st = leitor.ler_ficha("stack", chave_stack)
+    bibs_importadas: set[str] = set()
+    if isinstance(ficha_st, Mapping):
+        bibs_importadas.update(
+            a for a in extrair_ligacoes_saida(ficha_st, ("importa",)) if a.startswith("biblioteca:")
+        )
+        for orig in extrair_ligacoes_chegada(ficha_st, ("faz-parte-de",)):
+            if orig.startswith("servico:"):
+                servicos_stack.add(orig)
+
+    comps_de_bib: set[str] = set()
+    if bibs_importadas:
+        for f_bib in _ler_fichas_consulta(leitor, "biblioteca"):
+            ch_bib = str(f_bib.get("chave") or "").strip()
+            if ch_bib not in bibs_importadas:
+                continue
+            for impl in extrair_ligacoes_saida(f_bib, ("implementado-por", "apoia-se-em")):
+                if impl.startswith("componente:"):
+                    comps_de_bib.add(normalizar_componente(impl) or impl)
+
+    fichas_comp = _ler_fichas_consulta(leitor, "componente")
+    compoe_por_comp: dict[str, set[str]] = {}
+    pais_por_comp: dict[str, set[str]] = {}
+    for ficha in fichas_comp:
         ch_comp = normalizar_componente(str(ficha.get("chave") or ""))
         if not ch_comp:
             continue
-        ligs = ficha.get("ligacoes") or {}
-        alvos = (
-            _como_lista_str(ligs.get("faz-parte-de"))
-            + _como_lista_str(ligs.get("componente-de"))
-            + _como_lista_str(ligs.get("stack"))
-        )
-        for d in alvos:
-            if d in (chave_stack, slug_stack) or d.startswith(prefixo_srv):
-                pertencentes.add(ch_comp)
-                break
+        compoe_por_comp[ch_comp] = set(extrair_ligacoes_saida(ficha, ("compoe",)))
+        pais_por_comp[ch_comp] = {
+            normalizar_componente(a) or a
+            for a in extrair_ligacoes_saida(ficha, ("faz-parte-de",))
+            if a.startswith("componente:")
+        }
+
+    pertencentes: set[str] = set(comps_de_bib)
+    for ch_comp in compoe_por_comp:
+        cadeia = cadeia_componentes_pai(ch_comp, pais_por_comp)
+        srvs = set().union(*(compoe_por_comp.get(c, set()) for c in cadeia))
+        if srvs & servicos_stack:
+            pertencentes.add(ch_comp)
     return pertencentes
 
 

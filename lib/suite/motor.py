@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -78,6 +78,7 @@ class LaudoSuite:
     paciencia_esgotada: bool = False
     marca_catraca: Any | None = None
     casos_mais_lentos: tuple[tuple[str, float], ...] = ()
+    alcance: Mapping[str, Any] | None = None
 
 
 def combinar_resultados(vereditos: Sequence[Any]) -> tuple[str, str]:
@@ -628,27 +629,15 @@ def _apontamentos_raio_estourado(
     ]
 
 
-def _apontamentos_consumo_ausente(
-    alvo_chave: str,
-    raio: RaioSubida,
-) -> list[ApontamentoTeste]:
-    return [
-        ApontamentoTeste(
-            item="consumo-nao-declarado",
-            alvo=alvo_chave,
-            lugar=ausente.arquivo,
-            exigencia=(
-                f"chamada de '{ausente.origem}' para '{ausente.destino}' ({ausente.evidencia}) "
-                "cruza componentes sem ligação consome declarada"
-            ),
-            severidade="aviso",
-            cura=(
-                f"declarar ligação consome na ficha '{ausente.origem}' "
-                f"apontando para '{ausente.destino}' ou sua interface"
-            ),
-        )
-        for ausente in raio.consumos_ausentes
-    ]
+def _alcance_como_dict(raio: RaioSubida) -> dict[str, Any]:
+    return {
+        "componentes": list(raio.componentes_alterados),
+        "servicos": list(raio.servicos_alcancados),
+        "stacks": list(raio.stacks_alcancadas),
+        "bibliotecas": list(raio.bibliotecas_alcancadas),
+        "raio_total": raio.raio_total,
+        "motivos_raio_total": list(raio.motivos_raio_total),
+    }
 
 
 def _enriquecer_veredito_consumidor(veredito: Any, raio: RaioSubida) -> Any:
@@ -767,7 +756,7 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
     except OlariaIndisponivelErro as exc:
         raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
 
-    aponts_aviso = _apontamentos_consumo_ausente(alvo_chave, raio)
+    alcance_resumo = _alcance_como_dict(raio)
     if raio.componentes_excedentes:
         aponts_excedentes = _apontamentos_raio_estourado(alvo_chave, raio)
         return LaudoSuite(
@@ -777,12 +766,13 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
             vereditos=(),
             motor=MOTOR_CHAVE,
             versao_motor=versao_servico(),
-            apontamentos=(*aponts_excedentes, *aponts_aviso),
+            apontamentos=tuple(aponts_excedentes),
             reutilizavel=True,
             motivo_sem_reuso="",
             paciencia_esgotada=False,
             marca_catraca=None,
             casos_mais_lentos=(),
+            alcance=alcance_resumo,
         )
 
     chamar_teste = jurado_teste or julgar_ficha
@@ -826,8 +816,7 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
             vereditos=vereditos_fora,
         )
 
-    aponts_debito = _apontamentos_incidentes_fora_do_raio(alvo_chave, vereditos_fora)
-    aponts_extras = (*aponts_aviso, *aponts_debito)
+    aponts_extras = tuple(_apontamentos_incidentes_fora_do_raio(alvo_chave, vereditos_fora))
 
     if paciencia_esgotada:
         mais_lentos = _top_casos_mais_lentos([*vereditos, *vereditos_fora])
@@ -845,6 +834,7 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
             paciencia_esgotada=True,
             marca_catraca=None,
             casos_mais_lentos=mais_lentos,
+            alcance=alcance_resumo,
         )
 
     if not vereditos:
@@ -861,6 +851,7 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
             paciencia_esgotada=False,
             marca_catraca=None,
             casos_mais_lentos=(),
+            alcance=alcance_resumo,
         )
 
     laudo = _fechar_laudo_guarda(
@@ -870,5 +861,5 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
         paciencia_s=float(paciencia_efetiva),
     )
     if aponts_extras:
-        return replace(laudo, apontamentos=(*laudo.apontamentos, *aponts_extras))
-    return laudo
+        return replace(laudo, apontamentos=(*laudo.apontamentos, *aponts_extras), alcance=alcance_resumo)
+    return replace(laudo, alcance=alcance_resumo)

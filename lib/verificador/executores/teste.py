@@ -418,6 +418,8 @@ def _laudo_para_veredito_suite(
         f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{versao_motor}"
         f"|{regua_chave}|{ambiente.ambiente_chave}"
     )
+    alcance = getattr(laudo, "alcance", None)
+    medida = {"alcance": dict(alcance)} if isinstance(alcance, Mapping) else None
     return VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
         resultado=laudo.resultado,
@@ -429,6 +431,7 @@ def _laudo_para_veredito_suite(
         itens=itens,
         apontamentos=apontamentos,
         marca_catraca=laudo.marca_catraca,
+        medida=medida,
     )
 
 

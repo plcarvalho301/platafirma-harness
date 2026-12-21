@@ -56,13 +56,23 @@ _RE_ESCADA_BUSCA = (
     ("listar", re.compile(r"\blistar\b", re.IGNORECASE)),
     ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
 )
-_CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho", "capacidade")
+_PREFIXO_FAMILIA = "platafirma-"
+_CLASSES_BASE = (
+    "shape",
+    "stack",
+    "repositorio",
+    "servico",
+    "substrato",
+    "componente",
+    "tela",
+    "gatilho",
+    "capacidade",
+)
 _CLASSES_COMPOSTAS = (
     "pipeline",
     "configuracao",
     "verbo",
     "ato",
-    "substrato",
     "parada",
     "delegacao",
     "perfil",
@@ -332,59 +342,143 @@ def _normalizar_compose(valor: Any) -> Any:
     return str(valor or "").strip()
 
 
-def compilar_stacks(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _repo_de_compose(compose_val: Any) -> str:
+    """Extrai o repositório a partir de caminhos sob `/current/<familia>/...` no campo `compose`."""
+    caminhos = compose_val if isinstance(compose_val, list) else ([compose_val] if compose_val else [])
+    for bruto in caminhos:
+        texto = str(bruto or "").strip()
+        if "/current/" not in texto:
+            continue
+        resto = texto.split("/current/", 1)[1]
+        curta = resto.split("/", 1)[0].strip()
+        if curta:
+            return curta if curta.startswith(_PREFIXO_FAMILIA) else f"{_PREFIXO_FAMILIA}{curta}"
+    return ""
+
+
+def _indexar_repos_por_stack(
+    fichas_servico: Sequence[Mapping[str, Any]],
+    fichas_componente: Sequence[Mapping[str, Any]],
+) -> dict[str, str]:
+    """Deriva o repositório de cada stack pelos componentes que compõem seus serviços."""
+    stacks_por_servico: dict[str, list[str]] = {}
+    for ficha_srv in fichas_servico:
+        chave_srv = str(ficha_srv.get("chave") or "").strip()
+        if not chave_srv:
+            continue
+        stacks = [
+            alvo.removeprefix("stack:").strip()
+            for alvo in _alvos_ligacao(ficha_srv, "faz-parte-de")
+            if alvo.startswith("stack:") and alvo.removeprefix("stack:").strip()
+        ]
+        if stacks:
+            stacks_por_servico[chave_srv] = stacks
+
+    contagem: dict[str, dict[str, int]] = {}
+    for ficha_comp in fichas_componente:
+        repos = [
+            alvo.removeprefix("repositorio:").strip()
+            for alvo in _alvos_ligacao(ficha_comp, "versiona-se-em")
+            if alvo.removeprefix("repositorio:").strip()
+        ]
+        if not repos:
+            continue
+        repo = repos[0]
+        for srv in _alvos_ligacao(ficha_comp, "compoe"):
+            for stack_slug in stacks_por_servico.get(srv, ()):
+                mapa = contagem.setdefault(stack_slug, {})
+                mapa[repo] = mapa.get(repo, 0) + 1
+
+    resolvidos: dict[str, str] = {}
+    for stack_slug, mapa in contagem.items():
+        ordenados = sorted(mapa.items(), key=lambda par: (-par[1], par[0]))
+        if len(ordenados) == 1 or ordenados[0][1] > ordenados[1][1]:
+            resolvidos[stack_slug] = ordenados[0][0]
+    return resolvidos
+
+
+def _resolver_repo_stack(
+    ficha: Mapping[str, Any],
+    slug: str,
+    compose_val: Any,
+    repo_por_stack: Mapping[str, str],
+) -> str:
+    repo_compose = _repo_de_compose(compose_val)
+    if repo_compose:
+        return repo_compose
+    repo_comp = repo_por_stack.get(slug, "")
+    if repo_comp:
+        return repo_comp
+    alvos_repo = _alvos_ligacao(ficha, "vem-de") or _alvos_ligacao(ficha, "repositorio")
+    if alvos_repo:
+        return alvos_repo[0].removeprefix("repositorio:")
+    return str(
+        _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "repo", padrao=""))
+    ).strip()
+
+
+def _hosts_da_stack(ficha: Mapping[str, Any]) -> list[str]:
+    alvos = [a for a in _alvos_ligacao(ficha, "roda-em") if a.startswith("host:")]
+    if not alvos:
+        alvos = [a for a in _alvos_ligacao(ficha, "mora-em") if a.startswith("host:")]
+    return sorted({a.removeprefix("host:").strip() for a in alvos if a.removeprefix("host:").strip()})
+
+
+def _bibliotecas_da_stack(ficha: Mapping[str, Any]) -> list[str]:
+    alvos = [a for a in _alvos_ligacao(ficha, "importa") if a.startswith("biblioteca:")]
+    return sorted({a.removeprefix("biblioteca:").strip() for a in alvos if a.removeprefix("biblioteca:").strip()})
+
+
+def _compilar_uma_stack(
+    ficha: Mapping[str, Any],
+    slug: str,
+    repo_por_stack: Mapping[str, str],
+) -> dict[str, Any]:
+    compose_val = _normalizar_compose(_primeiro_campo(ficha, "compose", padrao=""))
+    rotas_bruto = _primeiro_campo(ficha, "rotas", padrao=None)
+    rotas = (
+        _escalar(rotas_bruto, None)
+        if isinstance(rotas_bruto, list) and len(rotas_bruto) == 1
+        else rotas_bruto
+    )
+    return {
+        "slug": slug,
+        "forma": str(_escalar(_primeiro_campo(ficha, "forma", padrao="conteiner"))).strip() or "conteiner",
+        "repo": _resolver_repo_stack(ficha, slug, compose_val, repo_por_stack),
+        "hosts": _hosts_da_stack(ficha),
+        "bibliotecas": _bibliotecas_da_stack(ficha),
+        "papel": str(_escalar(_primeiro_campo(ficha, "papel", "resumo", padrao=""))).strip(),
+        "critico": bool(_escalar(_primeiro_campo(ficha, "critico", padrao=False), False)),
+        "projeto": str(_escalar(_primeiro_campo(ficha, "projeto", padrao="")) or "").strip(),
+        "compose": compose_val,
+        "profiles": _lista_texto(_primeiro_campo(ficha, "profiles", "perfis")),
+        "via_atualizacao": str(
+            _escalar(_primeiro_campo(ficha, "via", "via-de-atualizacao", "via_atualizacao", padrao="")) or ""
+        ).strip(),
+        "pre_build": str(_escalar(_primeiro_campo(ficha, "pre-build", "pre_build", padrao="")) or "").strip(),
+        "pre_requisitos": _lista_texto(_primeiro_campo(ficha, "pre-requisitos", "pre_requisitos")),
+        "depois": _lista_texto(_primeiro_campo(ficha, "depois")),
+        "rotas": rotas if rotas is not None else [],
+        "segredos": _lista_texto(_primeiro_campo(ficha, "segredos", padrao=[])),
+        "reversao": _escalar(_primeiro_campo(ficha, "volta", "reversao", padrao=None), None),
+        "gate": _escalar(_primeiro_campo(ficha, "gate", padrao=None), None),
+        "nota": str(_escalar(_primeiro_campo(ficha, "nota", padrao="")) or "").strip(),
+    }
+
+
+def compilar_stacks(
+    fichas_stack: Sequence[Mapping[str, Any]],
+    fichas_servico: Sequence[Mapping[str, Any]] = (),
+    fichas_componente: Sequence[Mapping[str, Any]] = (),
+) -> list[dict[str, Any]]:
     """Compila a projeção operacional de stacks a partir das fichas de `stack`."""
+    repo_por_stack = _indexar_repos_por_stack(fichas_servico, fichas_componente)
     itens: list[dict[str, Any]] = []
     for ficha in fichas_stack:
         slug = _slug_da_ficha(ficha, "stack")
         if not slug:
             continue
-        repo = str(
-            _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "repo", padrao=""))
-        ).strip()
-        if not repo:
-            alvos_repo = _alvos_ligacao(ficha, "vem-de") or _alvos_ligacao(ficha, "repositorio")
-            if alvos_repo:
-                repo = alvos_repo[0].removeprefix("repositorio:")
-        forma = str(_escalar(_primeiro_campo(ficha, "forma", padrao="conteiner"))).strip() or "conteiner"
-        papel = str(_escalar(_primeiro_campo(ficha, "papel", "resumo", padrao=""))).strip()
-        critico = bool(_escalar(_primeiro_campo(ficha, "critico", padrao=False), False))
-        projeto = str(_escalar(_primeiro_campo(ficha, "projeto", padrao="")) or "").strip()
-        compose_val = _normalizar_compose(_primeiro_campo(ficha, "compose", padrao=""))
-        profiles = _lista_texto(_primeiro_campo(ficha, "profiles", "perfis"))
-        via = str(
-            _escalar(_primeiro_campo(ficha, "via", "via-de-atualizacao", "via_atualizacao", padrao="")) or ""
-        ).strip()
-        pre_build = str(_escalar(_primeiro_campo(ficha, "pre-build", "pre_build", padrao="")) or "").strip()
-        pre_reqs = _lista_texto(_primeiro_campo(ficha, "pre-requisitos", "pre_requisitos"))
-        depois = _lista_texto(_primeiro_campo(ficha, "depois"))
-        rotas_bruto = _primeiro_campo(ficha, "rotas", padrao=None)
-        rotas = _escalar(rotas_bruto, None) if isinstance(rotas_bruto, list) and len(rotas_bruto) == 1 else rotas_bruto
-        segredos = _lista_texto(_primeiro_campo(ficha, "segredos", padrao=[]))
-        reversao = _escalar(_primeiro_campo(ficha, "volta", "reversao", padrao=None), None)
-        gate = _escalar(_primeiro_campo(ficha, "gate", padrao=None), None)
-        nota = str(_escalar(_primeiro_campo(ficha, "nota", padrao="")) or "").strip()
-        itens.append(
-            {
-                "slug": slug,
-                "forma": forma,
-                "repo": repo,
-                "papel": papel,
-                "critico": critico,
-                "projeto": projeto,
-                "compose": compose_val,
-                "profiles": profiles,
-                "via_atualizacao": via,
-                "pre_build": pre_build,
-                "pre_requisitos": pre_reqs,
-                "depois": depois,
-                "rotas": rotas if rotas is not None else [],
-                "segredos": segredos,
-                "reversao": reversao,
-                "gate": gate,
-                "nota": nota,
-            }
-        )
+        itens.append(_compilar_uma_stack(ficha, slug, repo_por_stack))
     itens.sort(key=lambda item: item["slug"])
     return itens
 
@@ -417,21 +511,19 @@ def compilar_familias(fichas_repo: Sequence[Mapping[str, Any]]) -> dict[str, str
     return dict(sorted(familias.items()))
 
 
-def compilar_bancos(fichas_servico: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Compila o inventário de bancos da casa a partir das fichas de `servico`."""
+def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Compila o inventário de bancos da casa a partir das fichas de `substrato`."""
     bancos: dict[str, dict[str, Any]] = {}
-    for ficha in fichas_servico:
+    for ficha in fichas_substrato:
         conteiner = str(_escalar(_primeiro_campo(ficha, "conteiner", "container", padrao="")) or "").strip()
         base = str(_escalar(_primeiro_campo(ficha, "base", "banco-base", "banco_base", padrao="")) or "").strip()
         dono = str(_escalar(_primeiro_campo(ficha, "dono-banco", "dono_banco", "dono", padrao="")) or "").strip()
-        if not (conteiner and base and dono):
-            continue
         slug_banco = str(
             _escalar(_primeiro_campo(ficha, "banco-slug", "banco_slug", "banco", padrao="")) or ""
         ).strip()
-        if not slug_banco:
-            slug_banco = _slug_da_ficha(ficha, "servico")
-        if not slug_banco or slug_banco in _BANCOS_FORA_DA_CASA:
+        if not (slug_banco and conteiner and base and dono):
+            continue
+        if slug_banco in _BANCOS_FORA_DA_CASA:
             continue
         entrada: dict[str, Any] = {
             "conteiner": conteiner,
@@ -1625,9 +1717,18 @@ def _montar_pacotes_json(
     ts: str,
 ) -> dict[str, tuple[str, list[str], dict[str, Any]]]:
     specs = (
-        ("stacks", "stacks.json", ["classe:stack"], compilar_stacks(por_classe.get("stack", ()))),
+        (
+            "stacks",
+            "stacks.json",
+            ["classe:stack", "classe:servico", "classe:componente"],
+            compilar_stacks(
+                por_classe.get("stack", ()),
+                por_classe.get("servico", ()),
+                por_classe.get("componente", ()),
+            ),
+        ),
         ("familias", "familias.json", ["classe:repositorio"], compilar_familias(por_classe.get("repositorio", ()))),
-        ("bancos", "bancos.json", ["classe:servico"], compilar_bancos(por_classe.get("servico", ()))),
+        ("bancos", "bancos.json", ["classe:substrato"], compilar_bancos(por_classe.get("substrato", ()))),
         ("telas", "telas.json", ["classe:tela"], compilar_telas(por_classe.get("tela", ()))),
         ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
         ("gatilhos", "gatilhos.json", ["classe:gatilho"], compilar_gatilhos(por_classe.get("gatilho", ()))),

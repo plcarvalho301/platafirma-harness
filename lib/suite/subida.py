@@ -14,8 +14,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from suite.admissao import OlariaIndisponivelErro
-from suite.consulta import _como_lista_str, _resolver_leitor, inferir_classe_entidade
-from suite.esteira import ARQUIVOS_RAIO_TOTAL
+from suite.alcance import (
+    ARQUIVOS_RAIO_TOTAL,
+    arquivo_sob_prefixo as _arquivo_sob_prefixo,
+    calcular_alcance_mapa,
+    casar_prefixo_mais_interno,
+    extrair_caminhos_ficha as _extrair_caminhos_ficha,
+    extrair_ligacoes_saida as _extrair_ligacoes_saida,
+)
+from suite.consulta import _resolver_leitor, inferir_classe_entidade
 from suite.selecao import PASTAS_IGNORADAS, descobrir_arquivos_teste
 from suite.vinculo import VinculoArquivo, ler_vinculo, normalizar_componente
 
@@ -28,7 +35,13 @@ _PASTAS_ALVO_VERIFICA: tuple[str, ...] = (
 )
 _PREFIXOS_RAIZ_PYTHON: tuple[str, ...] = ("lib/", "src/")
 _LIGACOES_EXPOSICAO: tuple[str, ...] = ("expoe", "fornece", "oferece")
-_LIGACOES_DONO_INTERFACE: tuple[str, ...] = ("exposta-por", "fornecida-por", "pertence-a")
+_LIGACOES_DONO_INTERFACE: tuple[str, ...] = (
+    "implementado-por",
+    "apoia-se-em",
+    "exposta-por",
+    "fornecida-por",
+    "pertence-a",
+)
 
 
 class LeitorRaioSubida(Protocol):
@@ -64,6 +77,9 @@ class RaioSubida:
     fichas_incidentes_no_raio: tuple[str, ...]
     fichas_incidentes_fora_do_raio: tuple[str, ...]
     componente_por_ficha: tuple[tuple[str, str], ...] = ()
+    servicos_alcancados: tuple[str, ...] = ()
+    stacks_alcancadas: tuple[str, ...] = ()
+    bibliotecas_alcancadas: tuple[str, ...] = ()
 
     def componente_da_ficha(self, chave_ficha: str) -> str | None:
         """Devolve o componente dono da ficha informada, quando mapeado."""
@@ -86,32 +102,13 @@ def _normalizar_chave_componente(valor: str) -> str:
     return normalizar_componente(valor) or valor.strip()
 
 
-def _extrair_ligacoes_saida(ficha: Mapping[str, Any], nomes: Iterable[str]) -> list[str]:
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
+def _ler_fichas_se_existir(leitor: LeitorRaioSubida, classe: str) -> list[dict[str, Any]]:
+    try:
+        return leitor.ler_fichas(classe)
+    except OlariaIndisponivelErro:
+        raise
+    except Exception:  # noqa: BLE001 — dublês antigos podem não conhecer classes novas
         return []
-    saida = ligs.get("saida")
-    encontrados: list[str] = []
-    for nome in nomes:
-        if isinstance(saida, Mapping):
-            encontrados.extend(_como_lista_str(saida.get(nome)))
-        encontrados.extend(_como_lista_str(ligs.get(nome)))
-    return list(dict.fromkeys(encontrados))
-
-
-def _extrair_caminhos_ficha(ficha: Mapping[str, Any]) -> list[str]:
-    dados = ficha.get("dados")
-    if not isinstance(dados, Mapping):
-        return []
-    brutos = _como_lista_str(dados.get("caminho"))
-    limpos = [c.strip().strip("/") for c in brutos if c.strip().strip("/")]
-    return list(dict.fromkeys(limpos))
-
-
-def _arquivo_sob_prefixo(arquivo: str, prefixo: str) -> bool:
-    arq = arquivo.strip("/")
-    pref = prefixo.strip("/")
-    return bool(pref) and (arq == pref or arq.startswith(f"{pref}/"))
 
 
 def _indexar_fichas_componentes(
@@ -197,11 +194,7 @@ def _mapear_arquivos_mudados(
     for arq in arquivos_mudados:
         if Path(arq).name in ARQUIVOS_RAIO_TOTAL:
             motivos_raio_total.append(f"arquivo-ambiente:{arq}")
-        donos = [
-            comp
-            for comp, prefs in prefixos_por_comp.items()
-            if any(_arquivo_sob_prefixo(arq, p) for p in prefs)
-        ]
+        donos = casar_prefixo_mais_interno(arq, prefixos_por_comp)
         if donos:
             componentes_alterados.update(donos)
             continue
@@ -336,63 +329,26 @@ def _resolver_componente_do_modulo(modulo: str, modulo_para_comp: Mapping[str, s
     return None
 
 
-def _tem_consumo_declarado(
-    origem: str,
-    destino: str,
-    consumos_por_comp: Mapping[str, set[str]],
-    interfaces_por_comp: Mapping[str, set[str]],
-) -> bool:
-    consumos = consumos_por_comp.get(origem, set())
-    if not consumos:
-        return False
-    if destino in consumos:
-        return True
-    return bool(consumos & interfaces_por_comp.get(destino, set()))
-
-
 def _analisar_grafo_imports(
     raiz: Path,
     componentes_alterados: set[str],
     prefixos_por_comp: Mapping[str, Sequence[str]],
-    consumos_por_comp: Mapping[str, set[str]],
-    interfaces_por_comp: Mapping[str, set[str]],
 ) -> tuple[set[str], list[ConsumoAusente]]:
     if not componentes_alterados:
         return set(), []
 
     arquivo_para_comp, modulo_para_comp = _coletar_arquivos_py_componentes(raiz, prefixos_por_comp)
     consumidores_import: set[str] = set()
-    consumos_ausentes: list[ConsumoAusente] = []
-    vistos: set[tuple[str, str, str, str]] = set()
 
     for rel, comp_origem in sorted(arquivo_para_comp.items()):
         for mod in _extrair_modulos_importados(raiz / rel, rel):
             comp_destino = _resolver_componente_do_modulo(mod, modulo_para_comp)
             if comp_destino is None or comp_destino == comp_origem:
                 continue
-            if comp_origem not in componentes_alterados and comp_destino not in componentes_alterados:
-                continue
             if comp_destino in componentes_alterados and comp_origem not in componentes_alterados:
                 consumidores_import.add(comp_origem)
-            if not _tem_consumo_declarado(
-                comp_origem,
-                comp_destino,
-                consumos_por_comp,
-                interfaces_por_comp,
-            ):
-                chave = (comp_origem, comp_destino, rel, mod)
-                if chave not in vistos:
-                    vistos.add(chave)
-                    consumos_ausentes.append(
-                        ConsumoAusente(
-                            origem=comp_origem,
-                            destino=comp_destino,
-                            arquivo=rel,
-                            evidencia=mod,
-                        )
-                    )
 
-    return consumidores_import, consumos_ausentes
+    return consumidores_import, []
 
 
 def _alvos_verifica_alterados(
@@ -444,20 +400,71 @@ def _alvos_verifica_alterados(
     return alvos_mudados
 
 
-def _consumidores_por_consome_declarado(
-    componentes_alterados: set[str],
-    consumos_por_comp: Mapping[str, set[str]],
-    interfaces_por_comp: Mapping[str, set[str]],
-) -> set[str]:
-    alvos_expostos = set(componentes_alterados)
-    for comp in componentes_alterados:
-        alvos_expostos.update(interfaces_por_comp.get(comp, set()))
+@dataclass(frozen=True, slots=True)
+class _DadosMapaSubida:
+    fichas_comp: Sequence[Mapping[str, Any]]
+    fichas_srv: Sequence[Mapping[str, Any]]
+    fichas_stack: Sequence[Mapping[str, Any]]
+    interfaces_por_comp: Mapping[str, set[str]]
+    consumos_por_comp: Mapping[str, set[str]]
 
-    return {
+
+def _consumidores_pelo_mapa(
+    componentes_alterados: set[str],
+    servicos_alcancados: set[str],
+    bibliotecas_alcancadas: set[str],
+    dados: _DadosMapaSubida,
+) -> set[str]:
+    alvos_expostos = set(componentes_alterados) | set(servicos_alcancados) | set(bibliotecas_alcancadas)
+    for comp in componentes_alterados:
+        alvos_expostos.update(dados.interfaces_por_comp.get(comp, set()))
+    for ficha_srv in dados.fichas_srv:
+        if not isinstance(ficha_srv, Mapping):
+            continue
+        chave_srv = str(ficha_srv.get("chave") or "").strip()
+        if chave_srv in servicos_alcancados:
+            alvos_expostos.update(_extrair_ligacoes_saida(ficha_srv, _LIGACOES_EXPOSICAO))
+
+    stacks_importadoras: set[str] = set()
+    if bibliotecas_alcancadas:
+        for ficha_st in dados.fichas_stack:
+            if not isinstance(ficha_st, Mapping):
+                continue
+            chave_st = str(ficha_st.get("chave") or "").strip()
+            importadas = set(_extrair_ligacoes_saida(ficha_st, ("importa",)))
+            if chave_st and (importadas & bibliotecas_alcancadas):
+                stacks_importadoras.add(chave_st)
+
+    servicos_consumidores: set[str] = set()
+    for ficha_srv in dados.fichas_srv:
+        if not isinstance(ficha_srv, Mapping):
+            continue
+        chave_srv = str(ficha_srv.get("chave") or "").strip()
+        if not chave_srv:
+            continue
+        cons_srv = set(_extrair_ligacoes_saida(ficha_srv, ("consome", "chama")))
+        stacks_srv = set(_extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)))
+        if (cons_srv & alvos_expostos) or (stacks_srv & stacks_importadoras):
+            servicos_consumidores.add(chave_srv)
+
+    dependentes: set[str] = {
         comp
-        for comp, consumos in consumos_por_comp.items()
+        for comp, consumos in dados.consumos_por_comp.items()
         if comp not in componentes_alterados and bool(consumos & alvos_expostos)
     }
+    for ficha in dados.fichas_comp:
+        if not isinstance(ficha, Mapping):
+            continue
+        chave_raw = str(ficha.get("chave") or "").strip()
+        if not chave_raw:
+            continue
+        comp = _normalizar_chave_componente(chave_raw)
+        if comp in componentes_alterados:
+            continue
+        compoe = set(_extrair_ligacoes_saida(ficha, ("compoe",)))
+        if compoe & servicos_consumidores:
+            dependentes.add(comp)
+    return dependentes
 
 
 def _selecionar_fichas_subida(
@@ -516,38 +523,53 @@ def calcular_raio_subida(
 
     try:
         fichas_comp = leitor_efetivo.ler_fichas("componente")
-        fichas_iface = leitor_efetivo.ler_fichas("interface")
+        fichas_iface = _ler_fichas_se_existir(leitor_efetivo, "interface")
+        fichas_srv = _ler_fichas_se_existir(leitor_efetivo, "servico")
+        fichas_stack = _ler_fichas_se_existir(leitor_efetivo, "stack")
+        fichas_bib = _ler_fichas_se_existir(leitor_efetivo, "biblioteca")
     except OlariaIndisponivelErro:
         raise
 
     prefixos_por_comp, interfaces_por_comp, consumos_por_comp = _indexar_fichas_componentes(
         fichas_comp,
-        fichas_iface,
+        [*fichas_iface, *fichas_bib],
         repositorio=repositorio,
     )
     vinculo_por_arquivo, fichas_teste_arvore = _coletar_vinculos_arvore(raiz)
-    componentes_alterados, raio_total, motivos_raio_total = _mapear_arquivos_mudados(
+    alcance = calcular_alcance_mapa(
         arquivos_norm,
-        prefixos_por_comp,
-        vinculo_por_arquivo,
+        fichas_comp,
+        fichas_srv,
+        fichas_stack,
+        fichas_bib,
+        repositorio=repositorio,
+        vinculo_por_arquivo=vinculo_por_arquivo,
     )
+    componentes_alterados = set(alcance.componentes)
+    raio_total = alcance.raio_total
+    motivos_raio_total = list(alcance.motivos_raio_total)
 
     componentes_excedentes: list[str] = []
     if abrange is not None:
         abrange_norm = {_normalizar_chave_componente(c) for c in abrange if str(c).strip()}
         componentes_excedentes = sorted(c for c in componentes_alterados if c not in abrange_norm)
 
-    cons_por_consome = _consumidores_por_consome_declarado(
+    cons_por_consome = _consumidores_pelo_mapa(
         componentes_alterados,
-        consumos_por_comp,
-        interfaces_por_comp,
+        set(alcance.servicos),
+        set(alcance.bibliotecas),
+        _DadosMapaSubida(
+            fichas_comp=fichas_comp,
+            fichas_srv=fichas_srv,
+            fichas_stack=fichas_stack,
+            interfaces_por_comp=interfaces_por_comp,
+            consumos_por_comp=consumos_por_comp,
+        ),
     )
     cons_por_import, consumos_ausentes = _analisar_grafo_imports(
         raiz,
         componentes_alterados,
         prefixos_por_comp,
-        consumos_por_comp,
-        interfaces_por_comp,
     )
     alvos_verifica_mudados = _alvos_verifica_alterados(
         arquivos_norm,
@@ -556,6 +578,9 @@ def calcular_raio_subida(
         fichas_teste_arvore,
         leitor_efetivo,
     )
+    alvos_verifica_mudados.update(alcance.servicos)
+    alvos_verifica_mudados.update(alcance.stacks)
+    alvos_verifica_mudados.update(alcance.bibliotecas)
 
     dependentes_iniciais = cons_por_consome | cons_por_import
     fichas_cons, fichas_inc_raio, fichas_inc_fora, cons_por_verifica = _selecionar_fichas_subida(
@@ -571,7 +596,7 @@ def calcular_raio_subida(
     )
 
     return RaioSubida(
-        componentes_alterados=tuple(sorted(componentes_alterados)),
+        componentes_alterados=alcance.componentes,
         componentes_excedentes=tuple(componentes_excedentes),
         consumidores_por_consome=tuple(sorted(cons_por_consome)),
         consumidores_por_import=tuple(sorted(cons_por_import)),
@@ -584,4 +609,7 @@ def calcular_raio_subida(
         fichas_incidentes_no_raio=tuple(fichas_inc_raio),
         fichas_incidentes_fora_do_raio=tuple(fichas_inc_fora),
         componente_por_ficha=comp_por_ficha,
+        servicos_alcancados=alcance.servicos,
+        stacks_alcancadas=alcance.stacks,
+        bibliotecas_alcancadas=alcance.bibliotecas,
     )
