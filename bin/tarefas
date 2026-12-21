@@ -146,7 +146,7 @@ uso:
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
                 [--complexidade simples|medio|complexo]
                 [--capacidade <c>]...
-                [--missao missao:<slug>] [--produto <slug>]
+                [--produto <slug>]
                 [--estado <estado>] [--registro "<porquê>"]
                                           default: story. Débito técnico não é card: `dt admitir`.
                                           `--nivel ideia` guarda uma ideia, ou um balde de ideias
@@ -178,7 +178,7 @@ uso:
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
                 [--complexidade simples|medio|complexo]
                 [--capacidade <c>]...
-                [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto]
+                [--produto <slug>|--sem-produto]
                 [--trecho --antes "<txt>" --depois "<txt>" [--bruto]]
                                           troca título, corpo, cadeira, nível, originação, executor e/ou complexidade (o corpo é
                                           substituído inteiro); não mexe no estado — mover é
@@ -693,6 +693,11 @@ _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
     elif [ "$cod_mig" = "posto-em-disputa" ]; then
       fatos_json=$(printf '%s' "$fatos_json" | jq -c 'if has("apos_s") then . else . + {apos_s: 1} end' 2>/dev/null || printf '%s' "$fatos_json")
       saida_mig=5
+    elif [ "$cod_mig" = "passagem-inexistente" ] || [ "$cod_mig" = "pai-antes-do-estagio-minimo" ] \
+      || [ "$cod_mig" = "filhas-abertas-impedem" ] || [ "$cod_mig" = "insumos-em-escrita-impedem" ] \
+      || [ "$cod_mig" = "aceite-pendente" ] || [ "$cod_mig" = "inventario-incompleto" ] \
+      || [ "$cod_mig" = "estado-calculado-pelas-filhas" ] || [ "$cod_mig" = "declaracao-dora-ausente" ]; then
+      saida_mig=1
     fi
     PF_TAREFAS_API_CORPO="$corpo" PF_TAREFAS_CARD_ROTA="$card_rota" \
       _tarefas_recusar "$saida_mig" "$cod_mig" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
@@ -1721,7 +1726,6 @@ ler() {
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
       + (if ((.capacidades // []) | length) > 0 then "\n  capacidades: " + (.capacidades | join(", ")) else "" end)
-      + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
@@ -1755,7 +1759,6 @@ ler() {
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
       + (if ((.capacidades // []) | length) > 0 then "\n  capacidades: " + (.capacidades | join(", ")) else "" end)
-      + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
@@ -2026,7 +2029,7 @@ criar() {
   # a task é o passo da story e só nasce com `--nivel task --pai <story>`; débito técnico
   # é `tarefas dt admitir`, que não passa por aqui.
   local desc="" nivel="story" cadeira="" tem_cadeira=0 pai="" classe="planejado"
-  local originacao="" executor="" complexidade="" registro="" estado_opt="" missao="" produto="" fluxo_opt=""
+  local originacao="" executor="" complexidade="" registro="" estado_opt="" produto="" fluxo_opt=""
   local capacidades_json='[]' tem_capacidades=0
   local secoes_cli_json='{}' tem_secoes_cli=0
   while [ $# -gt 0 ]; do
@@ -2072,7 +2075,6 @@ criar() {
         capacidades_json=$(printf '%s' "$capacidades_json" | jq -c --arg c "$cap_s" 'if index($c) then . else . + [$c] end')
         tem_capacidades=1
         shift 2 ;;
-      --missao)       missao="${2:?--missao pede a chave da missão (missao:<slug>)}"; shift 2 ;;
       --produto)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
           local msg_pr="--produto exige o slug do produto (ex.: rastreador ou produto:rastreador)"
@@ -2138,9 +2140,6 @@ criar() {
   local nivel_slug="story"
   case "$n" in 0) nivel_slug=epico ;; 1) nivel_slug=feature ;; 2) nivel_slug=story ;; 3) nivel_slug=task ;; 4) nivel_slug=ideia ;; 5) nivel_slug=pequena-entrega ;; esac
   [ "$classe" = "incidente" ] && nivel_slug=incidente
-  if [ -n "$missao" ]; then
-    _confere_missao "$missao" "$nivel_slug"
-  fi
   local secoes_final_json="$secoes_cli_json" tem_secoes="$tem_secoes_cli"
   local desc_para_ra="$desc" fluxo_estagio_inicial=""
   local exige_fluxo_cli=0
@@ -2340,7 +2339,7 @@ PY
   local resp_criar chave_criada
   resp_criar=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
         --arg p "$pai" --arg cl "$classe" --arg e "$est" \
-        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg m "$missao" --arg pr "$produto" --arg fl "$fluxo_opt" \
+        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg pr "$produto" --arg fl "$fluxo_opt" \
         --argjson caps "$capacidades_json" --argjson tem_caps "$tem_capacidades" \
         --argjson secs "$secoes_final_json" --argjson tem_secs "$tem_secoes" \
      '{titulo:$t, classe:$cl, estado:$e}
@@ -2352,7 +2351,6 @@ PY
       + (if $o == "" then {} else {tipo_demanda:$o} end)
       + (if $x == "" then {} else {executor:$x} end)
       + (if $cx == "" then {} else {complexidade:$cx} end)
-      + (if $m == "" then {} else {missao:$m} end)
       + (if $pr == "" then {} else {produto:$pr} end)
       + (if $tem_caps == 1 then {capacidades:$caps} else {} end)
       + (if $r == "" then {} else {registro:$r} end)' \
@@ -2371,42 +2369,13 @@ PY
 # PATCH que trocasse corpo e estado juntos regrediria a coluna sem ninguém pedir. A régua do
 # corpo por nível é da API, como em `criar` — este verbo não a duplica.
 
-# _confere_missao <chave> <nivel> -- confere no fichário, antes da API, que a chave é de uma
-# missão e que a marca conduz dela cita o nível do card (#5006). A marca é <nível>:<estado>,
-# com papel opcional depois de @, e os níveis se comparam sem acento. A recusa sai 2 sem chamar
-# a API; sem leitura do fichário sai 1, porque gravar sem conferir deixaria missão não conferida.
-# _recusa_missao <chave> <regra> -- a recusa da missão sai com código forma-invalida e saída 2.
-_recusa_missao() {
-  jq -cn --arg r "$1" --arg g "$2" '{codigo:"forma-invalida", onde:"--missao", recebido:$r, regra:$g, cura:"grave uma missão do fichário que conduza o nível do card", proximo:"busca listar missao"}' >&2
-  exit 2
-}
-
-_confere_missao() {
-  local chave="$1" nivel="$2" busca_bin j classe niveis
-  busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
-  if ! j=$("$busca_bin" consultar "$chave" --json 2>/dev/null) \
-     || ! printf '%s' "$j" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    echo "recusado: não consegui ler o fichário para conferir a missão $chave (busca consultar $chave)" >&2
-    exit 1
-  fi
-  classe=$(printf '%s' "$j" | jq -r '.ficha.classe // ""')
-  if [ "$classe" != "missao" ]; then
-    _recusa_missao "$chave" "a chave não é de missão no fichário (achei: ${classe:+ficha da classe }${classe:-nenhuma ficha})"
-  fi
-  niveis=$(printf '%s' "$j" | jq -r '[(.ficha.dados.conduz // [])[] | split("@")[0] | split(":")[0] | gsub("é"; "e")] | unique | join(", ")')
-  nivel=$(printf '%s' "$nivel" | sed 's/é/e/g')
-  if ! printf '%s' "$j" | jq -e --arg n "$nivel" '[(.ficha.dados.conduz // [])[] | split("@")[0] | split(":")[0] | gsub("é"; "e")] | index([$n]) != null' >/dev/null; then
-    _recusa_missao "$chave" "a missão não conduz ${nivel:-o nível do card} (ela marca: ${niveis:-nenhum nível})"
-  fi
-}
-
 editar() {
   if [ $# -lt 1 ] || [ -z "$1" ]; then
     _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'
     exit 2
   fi
   local alvo="$1"; shift
-  local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed="" missao="" tem_missao=0 produto="" tem_produto=0
+  local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed="" produto="" tem_produto=0
   local secao_chave="" tem_secao=0
   local capacidades_json='[]' tem_capacidades=0
   local trecho=0 antes="" tem_antes=0 depois="" tem_depois=0 bruto=0
@@ -2433,8 +2402,6 @@ editar() {
         capacidades_json=$(printf '%s' "$capacidades_json" | jq -c --arg c "$cap_s" 'if index($c) then . else . + [$c] end')
         tem_capacidades=1
         shift 2 ;;
-      --missao)       missao="${2:?--missao pede a chave da missão (missao:<slug>)}"; tem_missao=1; shift 2 ;;
-      --sem-missao)   missao=""; tem_missao=1; shift ;;
       --produto)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
           local msg_pr="--produto exige o slug do produto (ex.: rastreador ou produto:rastreador; use --sem-produto para apagar)"
@@ -2484,8 +2451,8 @@ editar() {
   fi
   if [ "$tem_secao" -eq 1 ]; then
     if [ -n "$titulo" ] || [ "$tem_cadeira" -eq 1 ] || [ -n "$nivel" ] || [ -n "$originacao" ] \
-       || [ -n "$executor" ] || [ -n "$complexidade" ] || [ "$tem_missao" -eq 1 ] || [ "$tem_capacidades" -eq 1 ] || [ "$tem_produto" -eq 1 ]; then
-      local msg_comb="--secao não combina com opções de metadado do card (--titulo, --cadeira, --nivel, --originacao, --executor, --complexidade, --capacidade, --missao ou --produto)"
+       || [ -n "$executor" ] || [ -n "$complexidade" ] || [ "$tem_capacidades" -eq 1 ] || [ "$tem_produto" -eq 1 ]; then
+      local msg_comb="--secao não combina com opções de metadado do card (--titulo, --cadeira, --nivel, --originacao, --executor, --complexidade, --capacidade ou --produto)"
       printf '%s\n' "$msg_comb" >&2
       _emitir_erro 2 "combinacao-invalida" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_comb" "tarefas editar --help"
       return 2
@@ -2530,7 +2497,7 @@ editar() {
   fi
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
-     && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_missao" -eq 0 ] && [ "$tem_capacidades" -eq 0 ] && [ "$tem_produto" -eq 0 ]; then
+     && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_capacidades" -eq 0 ] && [ "$tem_produto" -eq 0 ]; then
     _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "$alvo" '{"argumento":"campo a alterar","formato":"--titulo, --desc, --desc-stdin, --secao, --trecho ou campo de metadado"}'
     exit 2
   fi
@@ -2558,16 +2525,101 @@ editar() {
     _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--desc" '{"argumento":"--desc","formato":"corpo não vazio"}'
     exit 2
   fi
-  # A missão se confere no fichário antes da API (#5006); --sem-missao apaga e não confere nada.
-  # O nível é o do --nivel do mesmo pedido ou, sem ele, o do card lido pela API.
-  if [ "$tem_missao" -eq 1 ] && [ -n "$missao" ]; then
-    local nivel_m="" card_j
-    case "$nivel" in
-      0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; 4) nivel_m=ideia ;; 5) nivel_m=pequena-entrega ;;
-      *) card_j=$(busca GET "/itens/$id") || exit 1
-         nivel_m=$(printf '%s' "$card_j" | jq -r 'if .classe == "incidente" then "incidente" else (.nivel_nome // "") end') ;;
-    esac
-    _confere_missao "$missao" "$nivel_m"
+  if [ "$trecho" -eq 1 ] || [ -n "$tem_desc" ]; then
+    local secoes_resp="" regime_card=""
+    secoes_resp=$(PF_DESFECHO_ARQUIVO="" busca GET "/itens/$id/secoes" 2>/dev/null || true)
+    if [ -n "$secoes_resp" ] && printf '%s' "$secoes_resp" | jq -e 'type == "object"' >/dev/null 2>&1; then
+      regime_card=$(printf '%s' "$secoes_resp" | jq -r '.regime_corpo // ""' 2>/dev/null || true)
+    fi
+    if [ "$regime_card" = "secoes" ]; then
+      local ref_cmd_ed; ref_cmd_ed=$(_ref_comando "$id")
+      [ -n "$ref_cmd_ed" ] || ref_cmd_ed="$alvo"
+      if [ "$trecho" -eq 1 ]; then
+        local py_tr arq_sec res_tr tr_status tr_sec tr_fatos rc_tr=0
+        py_tr=$(_pf_ajuda_python) || py_tr="python3"
+        arq_sec=$(mktemp)
+        printf '%s' "$secoes_resp" >"$arq_sec"
+        res_tr=$(PF_SECOES_ARQ="$arq_sec" PF_ANTES="$antes" PF_CARD="$ref_cmd_ed" "$py_tr" - <<'PY'
+import json, os
+
+with open(os.environ["PF_SECOES_ARQ"], encoding="utf-8") as f:
+    dados = json.load(f)
+antes = os.environ["PF_ANTES"]
+card = os.environ["PF_CARD"]
+secoes = dados.get("secoes") or []
+todas = [str(s.get("chave") or "") for s in secoes if s.get("chave")]
+
+def contar(texto: str, agulha: str) -> int:
+    total = 0
+    pos = 0
+    while True:
+        idx = texto.find(agulha, pos)
+        if idx < 0:
+            break
+        total += 1
+        pos = idx + 1
+    return total
+
+casadas = []
+total_oc = 0
+for s in secoes:
+    ch = str(s.get("chave") or "")
+    txt = str(s.get("texto") or "")
+    n = contar(txt, antes)
+    if n > 0:
+        casadas.append((ch, n))
+        total_oc += n
+
+if total_oc == 1 and len(casadas) == 1:
+    print(json.dumps({"status": "unico", "secao": casadas[0][0]}, ensure_ascii=False))
+else:
+    cand = [ch for ch, _ in casadas] if casadas else todas
+    prim = cand[0] if cand else ""
+    if total_oc == 0:
+        det = f"o trecho --antes não foi encontrado em nenhuma seção de {card}"
+    else:
+        det = f"o trecho --antes ocorre {total_oc} vezes em {card} ({', '.join(f'{c}: {n}' for c, n in casadas)})"
+    fatos = {"card": card, "ocorrencias": total_oc, "detalhe": det}
+    if cand:
+        fatos["secoes"] = cand
+    if prim:
+        fatos["secao"] = prim
+    print(json.dumps({"status": "recusar", "fatos": fatos}, ensure_ascii=False))
+PY
+        ) || rc_tr=$?
+        rm -f "$arq_sec"
+        [ "$rc_tr" -eq 0 ] || return "$rc_tr"
+        tr_status=$(printf '%s' "$res_tr" | jq -r '.status // ""')
+        if [ "$tr_status" = "unico" ]; then
+          tr_sec=$(printf '%s' "$res_tr" | jq -r '.secao // ""')
+          local sec_enc_auto corpo_sec_auto resp_sec_auto
+          sec_enc_auto=$(_url_enc "$tr_sec")
+          corpo_sec_auto=$(jq -n --arg a "$antes" --arg d "$depois" '{trecho: {antes: $a, depois: $d}}')
+          resp_sec_auto=$(printf '%s' "$corpo_sec_auto" | envia PATCH "/itens/$id/secoes/$sec_enc_auto") || return $?
+          if [ -z "$titulo" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] && [ -z "$originacao" ] \
+             && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$tem_capacidades" -eq 0 ] && [ "$tem_produto" -eq 0 ]; then
+            printf '%s' "$resp_sec_auto" | jq -r --arg it "$(rotulo_de "$id")" '
+              "seção \(.chave) (\(.rotulo // .chave)) de \($it) gravada"
+              + (if .alterada == false then " · sem alteração" else "" end)'
+            _registrar_escopo_sessao "$id"
+            return 0
+          fi
+          trecho=0
+        else
+          tr_fatos=$(printf '%s' "$res_tr" | jq -c '.fatos // {}')
+          _tarefas_recusar 2 "trecho-invalido" "tarefas editar" "$ref_cmd_ed" "$tr_fatos" "nenhum" ""
+          return $?
+        fi
+      elif [ -n "$tem_desc" ]; then
+        local fatos_sec_ob
+        fatos_sec_ob=$(printf '%s' "$secoes_resp" | jq -c --arg card "$ref_cmd_ed" '
+          [(.secoes // [])[] | .chave | select(type == "string" and length > 0)] as $ch
+          | {card: $card}
+            + (if ($ch | length) > 0 then {secoes: $ch, secao: $ch[0]} else {} end)')
+        _tarefas_recusar 2 "secao-obrigatoria" "tarefas editar" "$ref_cmd_ed" "$fatos_sec_ob" "nenhum" ""
+        return $?
+      fi
+    fi
   fi
   local html=""
   [ -n "$tem_desc" ] && html="$(printf '%s' "$desc" | para_html)"
@@ -2586,7 +2638,7 @@ editar() {
   arq_html=$(mktemp)
   printf '%s' "$html" >"$arq_html"
   corpo_patch=$(jq -n --arg t "$titulo" --rawfile d "$arq_html" --argjson tem_d "$tem_d" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
-        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" --arg m "$missao" \
+        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" \
         --argjson tpr "$tem_produto" --arg pr "$produto" \
         --argjson tcap "$tem_capacidades" --argjson caps "$capacidades_json" \
         --argjson tr "$trecho" --arg ta "$antes_h" --arg td "$depois_h" \
@@ -2599,19 +2651,17 @@ editar() {
       + (if $x == "" then {} else {executor:$x} end)
       + (if $cx == "" then {} else {complexidade:$cx} end)
       + (if $tcap == 1 then {capacidades:$caps} else {} end)
-      + (if $tm == 1 then {missao: (if $m == "" then null else $m end)} else {} end)
       + (if $tpr == 1 then {produto: (if $pr == "" then null else $pr end)} else {} end)')
   rm -f "$arq_html"
   resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id") || return $?
   printf '%s' "$resp_patch" \
-    | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" --argjson tpr "$tem_produto" --argjson tcap "$tem_capacidades" "$JQ_ROT"'
+    | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tpr "$tem_produto" --argjson tcap "$tem_capacidades" "$JQ_ROT"'
         "item \(rotn) editado: \(.titulo)"
         + (if $tc == 1 then " · cadeira \(.cadeira // "nenhuma")" else "" end)
         + (if $n != "" then " · nível \(.nivel_nome // .nivel)" else "" end)
         + (if $o != "" then " · originação \(.tipo_demanda // "?")" else "" end)
         + (if $x != "" then " · executor \(.executor // "?")" else "" end)
         + (if $cx != "" then " · complexidade \(.complexidade_nome // .complexidade // "?")" else "" end)
-        + (if $tm == 1 then " · missão \(.missao // "nenhuma")" else "" end)
         + (if $tpr == 1 then " · produto \(.produto // "nenhum")" else "" end)
         + (if $tcap == 1 then " · capacidades " + ((.capacidades // []) | join(", ")) else "" end)
         + " · estado \(.estado_nome) (inalterado)"'
@@ -4581,6 +4631,13 @@ _inv_story() { # <story> → a chave canônica dela, ou sai 2
 inv_ligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
+  if [ "$INV_LISTA" = "pecas" ]; then
+    local feat_ref; feat_ref=$(_ref_comando "$INV_FEATURE")
+    local fatos_inv
+    fatos_inv=$(jq -cn --arg ch "$1" --arg f "$feat_ref" --arg s "$2" '{chave: $ch, feature: $f, story: $s}')
+    _tarefas_recusar 2 "item-inventario-nao-ligavel" "tarefas inventario ligar" "$1" "$fatos_inv" "nenhum" ""
+    return $?
+  fi
   local story resp; story=$(_inv_story "$2") || return $?
   local rot_s; rot_s=$(rotulo_de "$story" n)
   resp=$(jq -cn --arg s "$story" '{story: $s}' \
@@ -4592,6 +4649,13 @@ inv_ligar() {
 inv_desligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
+  if [ "$INV_LISTA" = "pecas" ]; then
+    local feat_ref; feat_ref=$(_ref_comando "$INV_FEATURE")
+    local fatos_inv
+    fatos_inv=$(jq -cn --arg ch "$1" --arg f "$feat_ref" --arg s "$2" '{chave: $ch, feature: $f, story: $s}')
+    _tarefas_recusar 2 "item-inventario-nao-ligavel" "tarefas inventario desligar" "$1" "$fatos_inv" "nenhum" ""
+    return $?
+  fi
   local story resp; story=$(_inv_story "$2") || return $?
   local rot_s; rot_s=$(rotulo_de "$story" n)
   resp=$(busca DELETE "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories/$story") || return $?

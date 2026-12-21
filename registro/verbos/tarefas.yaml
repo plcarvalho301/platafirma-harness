@@ -104,7 +104,7 @@ operacoes:
     operacao: a criação do card
     resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
       - flag: "--desc <txt>"
         resumo: corpo do card em texto
@@ -130,8 +130,6 @@ operacoes:
         resumo: "simples, medio ou complexo"
       - flag: "--capacidade <slug>"
         resumo: "capacidade tocada (obrigatória fora de task; repetível; slug ou capacidade:<slug>)"
-      - flag: "--missao <chave>"
-        resumo: "missão (missao:<slug>), conferida no fichário contra o nível"
       - flag: "--produto <slug>"
         resumo: "produto da ideia (slug ou produto:<slug>)"
       - flag: "--estado <estado>"
@@ -146,7 +144,7 @@ operacoes:
     operacao: a alteração do card
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--secao <chave>"
         resumo: edita só uma seção sem alterar as demais
@@ -170,10 +168,6 @@ operacoes:
         resumo: "simples, medio ou complexo"
       - flag: "--capacidade <slug>"
         resumo: "substitui capacidades (repetível; slug ou capacidade:<slug>)"
-      - flag: "--missao <chave>"
-        resumo: "grava ou troca missão (missao:<slug>), conferida contra o nível"
-      - flag: "--sem-missao"
-        resumo: apaga a missão do card
       - flag: "--produto <slug>"
         resumo: "grava ou troca produto da ideia (slug ou produto:<slug>)"
       - flag: "--sem-produto"
@@ -623,12 +617,12 @@ operacoes:
           - "tarefas inventario cortar <chave>"
         exemplo: "tarefas inventario cortar 2026.5004.p3"
       - nome: ligar
-        resumo: liga item do inventário a uma story
+        resumo: liga regra (.r<n>) ou produto documental (.d<n>) do inventário a uma story
         uso:
           - "tarefas inventario ligar <chave> <story>"
         exemplo: "tarefas inventario ligar 2026.5004.r10 5012"
       - nome: desligar
-        resumo: desliga item do inventário de uma story
+        resumo: desliga regra (.r<n>) ou produto documental (.d<n>) do inventário de uma story
         uso:
           - "tarefas inventario desligar <chave> <story>"
         exemplo: "tarefas inventario desligar 2026.5004.r10 5012"
@@ -826,10 +820,37 @@ codigos:
       card:
         obrigatorio: false
         significado: "Chave do card onde o trecho foi aplicado."
+      secao:
+        obrigatorio: false
+        significado: "Seção sugerida para repetir a edição por trecho."
+      secoes:
+        obrigatorio: false
+        significado: "Seções disponíveis ou candidatas no card."
+      ocorrencias:
+        obrigatorio: false
+        significado: "Quantidade de ocorrências do trecho --antes encontradas."
       detalhe:
         obrigatorio: false
-        significado: "Motivo devolvido pela API do rastreador para a recusa do trecho."
+        significado: "Motivo devolvido para a recusa do trecho."
     moldes:
+      - id: trecho-invalido-secao-detalhe
+        atos: [editar]
+        exige_fatos: [card, secao, secoes, detalhe]
+        cura: "{detalhe}. Seções de {card}: {secoes}. Repita informando --secao {secao} com --trecho e um --antes único."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: editar
+          args: ["{card}", "--secao", "{secao}", "--trecho", "--antes", "<antes>", "--depois", "<depois>"]
+      - id: trecho-invalido-secao
+        atos: [editar]
+        exige_fatos: [card, secao, secoes]
+        cura: "O card {card} guarda o corpo por seção ({secoes}). Repita informando --secao {secao} com --trecho."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: editar
+          args: ["{card}", "--secao", "{secao}", "--trecho", "--antes", "<antes>", "--depois", "<depois>"]
       - id: trecho-invalido-detalhe
         atos: [editar]
         exige_fatos: [card, detalhe]
@@ -839,6 +860,33 @@ codigos:
           verbo: tarefas
           ato: ler
           args: ["{card}"]
+  - codigo: secao-obrigatoria
+    situacao: falta-algo
+    atos: [editar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card {card} guarda o corpo por seção e exige --secao na edição."
+    cura: "Informe a seção desejada com --secao <chave> ao editar o corpo."
+    proximo: "tarefas ler {card}"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card cujo corpo é dividido por seção."
+      secao:
+        obrigatorio: false
+        significado: "Chave da primeira seção disponível no card."
+      secoes:
+        obrigatorio: false
+        significado: "Chaves das seções do card."
+    moldes:
+      - id: secao-obrigatoria-card
+        atos: [editar]
+        exige_fatos: [card, secao, secoes]
+        cura: "O card {card} guarda o corpo por seção ({secoes}); informe a seção desejada com --secao {secao}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: editar
+          args: ["{card}", "--secao", "{secao}", "--desc-stdin"]
   - codigo: pai-ausente
     situacao: falta-algo
     atos: [criar]
@@ -860,6 +908,56 @@ codigos:
     diagnostico: "A operação {ato} exige --motivo preenchido."
     cura: "Informe o motivo exigido em --motivo e reenvie."
     proximo: "tarefas {ato} --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card cuja transição exige motivo."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino que exige motivo."
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela máquina de estados."
+    moldes:
+      - id: motivo-ausente-mover
+        atos: [mover]
+        exige_fatos: [card, destino]
+        cura: "A passagem de {card} para {destino} exige --motivo preenchido."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: mover
+          args: ["{card}", "{destino}", "--motivo", "<motivo>"]
+  - codigo: motivo-fora-da-lista
+    situacao: nome-errado
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O motivo informado não está entre os motivos aceitos para esta passagem."
+    cura: "Informe um motivo válido em --motivo conforme a regra da passagem."
+    proximo: "tarefas mover --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card em transição."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino da transição."
+      validos:
+        obrigatorio: false
+        significado: "Lista de motivos aceitos pela passagem."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: motivo-fora-da-lista-validos
+        atos: [mover]
+        exige_fatos: [card, destino, validos]
+        cura: "O motivo para levar {card} a {destino} está fora da lista aceita ({validos})."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: mover
+          args: ["{card}", "{destino}", "--motivo", "<motivo>"]
   - codigo: cascata-exigida
     situacao: falta-algo
     atos: [mover, fechar, apagar]
@@ -1186,3 +1284,333 @@ codigos:
     diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
     cura: "Confira a saúde da dependência antes de repetir a operação."
     proximo: "ops listar instancia"
+  - codigo: item-inventario-nao-ligavel
+    situacao: nao-cumpre-a-regra
+    atos: [inventario]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Só regra de negócio (.r<n>) e produto documental (.d<n>) se ligam a story; peça (.p<n>) não tem vínculo direto com story."
+    cura: "Leia o inventário da feature para escolher a regra (.r<n>) ou o produto documental (.d<n>) correspondente e ligue essa chave à story."
+    proximo: "tarefas inventario --help"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave do item do inventário informado."
+      feature:
+        obrigatorio: false
+        significado: "Chave da feature dona do inventário."
+      story:
+        obrigatorio: false
+        significado: "Chave da story alvo."
+    moldes:
+      - id: item-inventario-nao-ligavel-feature
+        atos: [inventario]
+        exige_fatos: [chave, feature, story]
+        cura: "A chave {chave} é uma peça (.p<n>), e só regras (.r<n>) ou produtos documentais (.d<n>) se ligam a stories. Leia o inventário de {feature} para escolher a regra ou o produto documental e ligue-o à story {story}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: inventario
+          args: ["ler", "{feature}"]
+  - codigo: passagem-inexistente
+    situacao: estado-nao-permite
+    atos: [mover, fechar, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O fluxo do card não declara passagem direta do estado atual para o destino pedido."
+    cura: "Escolha um dos destinos permitidos a partir do estado atual ou use --encadear quando houver caminho válido."
+    proximo: "tarefas estados"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card em transição."
+      origem:
+        obrigatorio: false
+        significado: "Estado atual do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      fluxo:
+        obrigatorio: false
+        significado: "Fluxo de valor do card."
+      destinos:
+        obrigatorio: false
+        significado: "Destinos diretos permitidos a partir do estado atual."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: passagem-inexistente-destinos
+        atos: [mover]
+        exige_fatos: [card, origem, destino, fluxo, destinos]
+        cura: "No fluxo {fluxo}, não há passagem direta de {origem} para {destino} em {card}. Destinos diretos a partir de {origem}: {destinos}. Avance por um deles ou use --encadear."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: mover
+          args: ["{card}", "{destino}", "--encadear"]
+      - id: passagem-inexistente-sem-destinos
+        atos: [mover]
+        exige_fatos: [card, origem, destino, fluxo]
+        cura: "No fluxo {fluxo}, o card {card} em {origem} não tem passagem para {destino}. Leia o fluxo para conferir os estágios permitidos."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: fluxo
+          args: ["ler", "{fluxo}"]
+      - id: passagem-inexistente-detalhe
+        exige_fatos: [detalhe]
+        cura: "A passagem foi recusada: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: estados
+          args: []
+  - codigo: pai-antes-do-estagio-minimo
+    situacao: estado-nao-permite
+    atos: [mover, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card pai ainda não atingiu o estágio mínimo exigido para esta passagem."
+    cura: "Avance o card pai até o estágio mínimo exigido antes de mover a filha."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card filha."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino da filha."
+      pai:
+        obrigatorio: false
+        significado: "Chave do card pai."
+      pai_estado:
+        obrigatorio: false
+        significado: "Estado atual do card pai."
+      estado_minimo:
+        obrigatorio: false
+        significado: "Estágio mínimo exigido no card pai."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: pai-antes-do-estagio-minimo-fatos
+        exige_fatos: [card, destino, pai, pai_estado, estado_minimo]
+        cura: "Para levar {card} a {destino}, o card pai {pai} precisa estar ao menos em {estado_minimo} (hoje está em {pai_estado}). Avance o pai primeiro."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: mover
+          args: ["{pai}", "{estado_minimo}"]
+      - id: pai-antes-do-estagio-minimo-detalhe
+        exige_fatos: [card, detalhe]
+        cura: "A transição de {card} foi barrada pelo estágio do card pai: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+  - codigo: filhas-abertas-impedem
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Filhas ainda abertas impedem a passagem do card para o destino pedido."
+    cura: "Feche as filhas pendentes ou use --cascata quando a operação admitir fecho em cascata."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card pai."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      filhas_abertas:
+        obrigatorio: false
+        significado: "Chaves das filhas ainda abertas."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: filhas-abertas-impedem-lista
+        exige_fatos: [card, destino, filhas_abertas]
+        cura: "O card {card} não pode ir a {destino} com filhas ainda abertas: {filhas_abertas}. Feche as filhas pendentes primeiro."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+  - codigo: insumos-em-escrita-impedem
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Insumos ainda em escrita impedem a passagem do card."
+    cura: "Integre ou descarte os insumos pendentes do card antes de mover."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      insumos_pendentes:
+        obrigatorio: false
+        significado: "Identificadores dos insumos ainda em escrita."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: insumos-em-escrita-impedem-lista
+        exige_fatos: [card, destino, insumos_pendentes]
+        cura: "O card {card} não pode ir a {destino} com insumos ainda em escrita: {insumos_pendentes}. Integre ou descarte cada insumo antes de mover."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: insumo
+          args: ["listar", "{card}"]
+  - codigo: aceite-pendente
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O aceite do card ainda tem linhas sem veredito sim."
+    cura: "Leia e grave o veredito sim para todas as linhas do aceite antes de mover."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: aceite-pendente-card
+        exige_fatos: [card, destino]
+        cura: "O card {card} não pode ir a {destino} porque ainda há linha do aceite sem veredito sim. Leia e grave o aceite antes de mover."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: aceite
+          args: ["ler", "{card}"]
+  - codigo: inventario-incompleto
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O inventário do card não cumpre os requisitos da passagem."
+    cura: "Leia o inventário da feature e complete os itens ou vínculos pendentes."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      faltam:
+        obrigatorio: false
+        significado: "Requisitos pendentes no inventário."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: inventario-incompleto-faltam
+        exige_fatos: [card, destino, faltam]
+        cura: "O card {card} não pode ir a {destino} porque o inventário está incompleto: {faltam}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: inventario
+          args: ["ler", "{card}"]
+      - id: inventario-incompleto-detalhe
+        exige_fatos: [card, detalhe]
+        cura: "O inventário de {card} barrou a passagem: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: inventario
+          args: ["ler", "{card}"]
+  - codigo: campo-obrigatorio-na-passagem
+    situacao: falta-algo
+    atos: [mover, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Faltam campos, seções ou registros obrigatórios para concluir esta passagem."
+    cura: "Preencha os itens exigidos pela passagem antes de repetir."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      faltam:
+        obrigatorio: false
+        significado: "Campos, seções ou registros ausentes."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: campo-obrigatorio-na-passagem-faltam
+        exige_fatos: [card, destino, faltam]
+        cura: "A passagem de {card} para {destino} exige preencher antes: {faltam}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+      - id: campo-obrigatorio-na-passagem-detalhe
+        exige_fatos: [card, detalhe]
+        cura: "Falta dado obrigatório para mover {card}: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+  - codigo: estado-calculado-pelas-filhas
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O estado deste card é calculado pelas filhas e não muda diretamente."
+    cura: "Avance as filhas do card para que o estado derivado acompanhe."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card cujo estado é derivado das filhas."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: estado-calculado-pelas-filhas-card
+        exige_fatos: [card]
+        cura: "O estado de {card} é calculado pelas filhas; avance as filhas em vez de mover o pai diretamente."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+  - codigo: declaracao-dora-ausente
+    situacao: estado-nao-permite
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A passagem exige declaração de entrega ou conclusão ausente no card."
+    cura: "Preencha a declaração exigida no card antes de mover."
+    proximo: "tarefas listar"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card."
+      destino:
+        obrigatorio: false
+        significado: "Estado destino pedido."
+      detalhe:
+        obrigatorio: false
+        significado: "Detalhe devolvido pela máquina de estados."
+    moldes:
+      - id: declaracao-dora-ausente-card
+        exige_fatos: [card, destino]
+        cura: "A passagem de {card} para {destino} exige a declaração de entrega ou conclusão pendente; leia o card para preencher o que falta."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]

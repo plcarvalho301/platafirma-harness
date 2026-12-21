@@ -223,7 +223,7 @@ operacoes:
     modo: escrita
     resumo: Cria novo card no funil passando pela regra de antes do verificador único fora de captada.
     forma:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <chave>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <chave>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     opcoes:
       - opcao: "--nivel <nivel>"
         resumo: Nível do card (épico, feature, story, task, ideia ou pequena-entrega).
@@ -284,7 +284,7 @@ operacoes:
     modo: escrita
     resumo: Altera metadados, título ou corpo de um card existente sem alterar seu estado.
     forma:
-      - "tarefas editar <chave> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
+      - "tarefas editar <chave> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>|--sem-produto] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
     opcoes:
       - opcao: "--secao <chave>"
         resumo: Grava ou edita apenas a seção informada sem alterar as demais (PUT/PATCH /itens/{ref}/secoes/{chave}).
@@ -325,6 +325,7 @@ operacoes:
       - card-apagado
       - argumento-invalido
       - trecho-invalido
+      - secao-obrigatoria
       - valor-fora-do-registro
       - sujeito-ausente
       - catalogo-indisponivel
@@ -527,7 +528,17 @@ operacoes:
       - forma-de-card-invalida
       - transicao-invalida
       - transicao-recusada
+      - passagem-inexistente
       - motivo-ausente
+      - motivo-fora-da-lista
+      - pai-antes-do-estagio-minimo
+      - filhas-abertas-impedem
+      - insumos-em-escrita-impedem
+      - aceite-pendente
+      - inventario-incompleto
+      - campo-obrigatorio-na-passagem
+      - estado-calculado-pelas-filhas
+      - declaracao-dora-ausente
       - cascata-exigida
       - comentarios-por-apagar
       - posto-em-disputa
@@ -952,6 +963,7 @@ operacoes:
       - card-inexistente
       - card-terminal
       - argumento-invalido
+      - item-inventario-nao-ligavel
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -1419,3 +1431,99 @@ codigos:
     diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
     cura: "Confira a saúde da dependência antes de repetir a operação."
     proximo: "ops listar instancia"
+  - codigo: secao-obrigatoria
+    classe_saida: erro
+    saida: 2
+    atos: [editar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card {card} guarda o corpo por seção e exige --secao na edição."
+    cura: "Informe a seção desejada com --secao <chave> ao editar o corpo."
+    proximo: "tarefas ler {card}"
+  - codigo: motivo-fora-da-lista
+    classe_saida: erro
+    saida: 2
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O motivo informado não está entre os motivos aceitos para esta passagem."
+    cura: "Informe um motivo válido em --motivo conforme a regra da passagem."
+    proximo: "tarefas mover --help"
+  - codigo: item-inventario-nao-ligavel
+    classe_saida: erro
+    saida: 2
+    atos: [inventario]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Só regra de negócio (.r<n>) e produto documental (.d<n>) se ligam a story; peça (.p<n>) não tem vínculo direto com story."
+    cura: "Leia o inventário da feature para escolher a regra (.r<n>) ou o produto documental (.d<n>) correspondente e ligue essa chave à story."
+    proximo: "tarefas inventario --help"
+  - codigo: passagem-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O fluxo do card não declara passagem direta do estado atual para o destino pedido."
+    cura: "Escolha um dos destinos permitidos a partir do estado atual ou use --encadear quando houver caminho válido."
+    proximo: "tarefas estados"
+  - codigo: pai-antes-do-estagio-minimo
+    classe_saida: engano
+    saida: 1
+    atos: [mover, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card pai ainda não atingiu o estágio mínimo exigido para esta passagem."
+    cura: "Avance o card pai até o estágio mínimo exigido antes de mover a filha."
+    proximo: "tarefas listar"
+  - codigo: filhas-abertas-impedem
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Filhas ainda abertas impedem a passagem do card para o destino pedido."
+    cura: "Feche as filhas pendentes ou use --cascata quando a operação admitir fecho em cascata."
+    proximo: "tarefas listar"
+  - codigo: insumos-em-escrita-impedem
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Insumos ainda em escrita impedem a passagem do card."
+    cura: "Integre ou descarte os insumos pendentes do card antes de mover."
+    proximo: "tarefas listar"
+  - codigo: aceite-pendente
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O aceite do card ainda tem linhas sem veredito sim."
+    cura: "Leia e grave o veredito sim para todas as linhas do aceite antes de mover."
+    proximo: "tarefas listar"
+  - codigo: inventario-incompleto
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O inventário do card não cumpre os requisitos da passagem."
+    cura: "Leia o inventário da feature e complete os itens ou vínculos pendentes."
+    proximo: "tarefas listar"
+  - codigo: campo-obrigatorio-na-passagem
+    classe_saida: erro
+    saida: 2
+    atos: [mover, criar, pedir, converter]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Faltam campos, seções ou registros obrigatórios para concluir esta passagem."
+    cura: "Preencha os itens exigidos pela passagem antes de repetir."
+    proximo: "tarefas listar"
+  - codigo: estado-calculado-pelas-filhas
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O estado deste card é calculado pelas filhas e não muda diretamente."
+    cura: "Avance as filhas do card para que o estado derivado acompanhe."
+    proximo: "tarefas listar"
+  - codigo: declaracao-dora-ausente
+    classe_saida: engano
+    saida: 1
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A passagem exige declaração de entrega ou conclusão ausente no card."
+    cura: "Preencha a declaração exigida no card antes de mover."
+    proximo: "tarefas listar"
