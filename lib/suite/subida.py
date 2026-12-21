@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from suite.admissao import OlariaIndisponivelErro
 from suite.alcance import (
     ARQUIVOS_RAIO_TOTAL,
+    cadeia_componentes_pai,
     calcular_alcance_mapa,
     casar_prefixo_mais_interno,
 )
@@ -37,6 +38,22 @@ _PASTAS_ALVO_VERIFICA: tuple[str, ...] = (
 )
 _PREFIXOS_RAIZ_PYTHON: tuple[str, ...] = ("lib/", "src/")
 _LIGACOES_EXPOSICAO: tuple[str, ...] = ("expoe", "fornece", "oferece")
+# Filhas de `padrao-de-interface` na Olaria. A classe mãe não tem ficha, e a leitura é por classe
+# exata; `biblioteca` se lê à parte, no cálculo do alcance.
+_CLASSES_INTERFACE: tuple[str, ...] = (
+    "api",
+    "arranque",
+    "declaracao",
+    "diagrama",
+    "esquema",
+    "habilidade",
+    "indice",
+    "login",
+    "recepcao",
+    "tela",
+    "verbo",
+    "vista",
+)
 _LIGACOES_DONO_INTERFACE: tuple[str, ...] = (
     "implementado-por",
     "apoia-se-em",
@@ -126,6 +143,9 @@ def _indexar_fichas_componentes(
     prefixos_por_comp: dict[str, list[str]] = {}
     interfaces_por_comp: dict[str, set[str]] = {}
     consumos_por_comp: dict[str, set[str]] = {}
+    comps_por_servico: dict[str, set[str]] = {}
+    compoe_por_comp: dict[str, set[str]] = {}
+    pais_por_comp: dict[str, set[str]] = {}
 
     for ficha in fichas_comp:
         if not isinstance(ficha, Mapping):
@@ -146,6 +166,17 @@ def _indexar_fichas_componentes(
         consumos_por_comp.setdefault(comp, set()).update(
             _extrair_ligacoes_saida(ficha, ("consome",))
         )
+        compoe_por_comp[comp] = set(_extrair_ligacoes_saida(ficha, ("compoe",)))
+        pais_por_comp[comp] = {
+            _normalizar_chave_componente(pai)
+            for pai in _extrair_ligacoes_saida(ficha, ("faz-parte-de",))
+            if pai.startswith("componente:")
+        }
+
+    for comp in prefixos_por_comp:
+        for ancestral in cadeia_componentes_pai(comp, pais_por_comp):
+            for servico in compoe_por_comp.get(ancestral, ()):
+                comps_por_servico.setdefault(servico, set()).add(comp)
 
     for ficha_if in fichas_iface:
         if not isinstance(ficha_if, Mapping):
@@ -157,6 +188,8 @@ def _indexar_fichas_componentes(
             comp_dono = _normalizar_chave_componente(dono)
             if comp_dono in prefixos_por_comp:
                 interfaces_por_comp.setdefault(comp_dono, set()).add(chave_if)
+            for comp in comps_por_servico.get(dono, ()):
+                interfaces_por_comp.setdefault(comp, set()).add(chave_if)
 
     return prefixos_por_comp, interfaces_por_comp, consumos_por_comp
 
@@ -524,7 +557,9 @@ def calcular_raio_subida(
     arquivos_norm = sorted({str(p).strip().lstrip("./") for p in arquivos_mudados if str(p).strip()})
 
     fichas_comp = leitor_efetivo.ler_fichas("componente")
-    fichas_iface = _ler_fichas_se_existir(leitor_efetivo, "interface")
+    fichas_iface = [
+        ficha for classe in _CLASSES_INTERFACE for ficha in _ler_fichas_se_existir(leitor_efetivo, classe)
+    ]
     fichas_srv = _ler_fichas_se_existir(leitor_efetivo, "servico")
     fichas_stack = _ler_fichas_se_existir(leitor_efetivo, "stack")
     fichas_bib = _ler_fichas_se_existir(leitor_efetivo, "biblioteca")

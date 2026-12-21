@@ -143,6 +143,7 @@ class ContextoProducao:
     fichas_stack: Mapping[str, FichaProducao]
     fichas_imagem: Mapping[str, FichaProducao]
     fichas_release: Mapping[str, FichaProducao]
+    fichas_substrato: Mapping[str, FichaProducao]
     topologia: tuple[dict[str, Any], ...]
     limite_mono: float
 
@@ -341,6 +342,7 @@ def _carregar_fichas_producao(
     dict[str, FichaProducao],
     dict[str, FichaProducao],
     dict[str, FichaProducao],
+    dict[str, FichaProducao],
 ]:
     if ambiente.fichario_producao is not None:
         fp = ambiente.fichario_producao
@@ -361,14 +363,19 @@ def _carregar_fichas_producao(
                 k: _converter_ficha_crua(k, "release", v) if isinstance(v, Mapping) else v
                 for k, v in fp.get("release", {}).items()
             },
+            {
+                k: _converter_ficha_crua(k, "substrato", v) if isinstance(v, Mapping) else v
+                for k, v in fp.get("substrato", {}).items()
+            },
         )
     if retrato is None:
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}
     return (
         _carregar_classe_retrato(retrato, "servico"),
         _carregar_classe_retrato(retrato, "stack"),
         _carregar_classe_retrato(retrato, "imagem"),
         _carregar_classe_retrato(retrato, "release"),
+        _carregar_classe_retrato(retrato, "substrato"),
     )
 
 
@@ -1631,6 +1638,69 @@ def _item_achado_sem_ficha(
     )
 
 
+def _conteineres_do_compose(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    ctx: ContextoProducao,
+) -> set[str]:
+    """Nomes dos contêineres que o compose da stack sempre põe de pé (fora os de `profiles`)."""
+    composes = _lista_str(ficha_stack.dados.get("compose")) if ficha_stack else ()
+    if not composes:
+        item_topo = next((i for i in ctx.topologia if str(i.get("slug") or "").strip() == slug_stack), {})
+        composes = _lista_str(item_topo.get("compose"))
+    projeto = _primeiro_str(ficha_stack.dados, "projeto") if ficha_stack else ""
+    nomes: set[str] = set()
+    for caminho in composes:
+        try:
+            doc = yaml.safe_load(_resolver_compose_stack(caminho).read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        servicos = doc.get("services") if isinstance(doc, Mapping) else None
+        if not isinstance(servicos, Mapping):
+            continue
+        projeto_doc = str(doc.get("name") or projeto or slug_stack)
+        for nome, corpo in servicos.items():
+            if isinstance(corpo, Mapping) and not corpo.get("profiles"):
+                nomes.add(str(corpo.get("container_name") or f"{projeto_doc}-{nome}-1"))
+    return nomes
+
+
+def _itens_de_substrato(  # noqa: PLR0913 -- mesma fronteira de _verificar_servico_ficha
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    conteineres_stack: Sequence[Mapping[str, Any]],
+    casados: set[str],
+    digests_release: Sequence[str],
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    """Confere o banco que não tem ficha de serviço pela ficha do substrato que nomeia o contêiner.
+
+    O banco que só um serviço usa é parte dele (`shape:servico`), e o contêiner fica declarado no
+    substrato. O contêiner conferido entra em `casados`; o que o compose declara e não está no
+    host sai divergente, como saía pela ficha de serviço.
+    """
+    no_host = {str(c.get("nome") or ""): c for c in conteineres_stack}
+    esperados: set[str] | None = None
+    itens: list[VereditoItem] = []
+    for chave in sorted(ctx.fichas_substrato):
+        ficha_sub = ctx.fichas_substrato[chave]
+        nome = _primeiro_str(ficha_sub.dados, "conteiner")
+        if not nome or nome in casados:
+            continue
+        if nome not in no_host:
+            if esperados is None:
+                esperados = _conteineres_do_compose(slug_stack, ficha_stack, ctx)
+            if nome not in esperados:
+                continue
+        casados.add(nome)
+        itens.append(
+            _verificar_servico_conteiner(
+                chave, ficha_sub, no_host.get(nome), digests_release, ctx, ficha_stack=ficha_stack
+            )
+        )
+    return itens
+
+
 _HTTP_OK_SONDA = 200
 
 
@@ -1912,6 +1982,9 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
         if nome_cont:
             casados.add(nome_cont)
 
+    itens.extend(
+        _itens_de_substrato(slug_stack, ficha_stack, conts_stack, casados, digests_release, ctx)
+    )
     for c in conts_stack:
         c_nome = str(c.get("nome") or "")
         if c_nome and c_nome not in casados:
@@ -1957,6 +2030,11 @@ def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
         itens.append(item)
         if nome_cont:
             casados.add(nome_cont)
+
+    for chave_st, ficha_st in sorted(ctx.fichas_stack.items()):
+        slug = chave_st.removeprefix("stack:")
+        conts_st = _conteineres_da_stack(slug, ficha_st, ctx)
+        itens.extend(_itens_de_substrato(slug, ficha_st, conts_st, casados, (), ctx))
 
     for c in ctx.retrato_host.get("conteineres") or []:
         if not isinstance(c, Mapping):
@@ -2021,6 +2099,21 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
             (c for c in conts_stack if c.get("nome") == nome or c.get("servico_compose") == nome),
             None,
         )
+        nome_cont = str((cont_encontrado or {}).get("nome") or "")
+        ficha_sub = next(
+            (
+                f
+                for f in ctx.fichas_substrato.values()
+                if nome_cont and _primeiro_str(f.dados, "conteiner") == nome_cont
+            ),
+            None,
+        )
+        if ficha_sub is not None:
+            return [
+                _verificar_servico_conteiner(
+                    ficha_sub.chave, ficha_sub, cont_encontrado, (), ctx, ficha_stack=ficha_stack
+                )
+            ]
         prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
         unit_encontrada: dict[str, Any] | None = None
         if cont_encontrado is None:
@@ -2377,7 +2470,7 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
     retrato_host = _ler_servido_json(adaptador, "host", "host:casa", "", prazo_ms)
 
     try:
-        fichas_svc, fichas_stack, fichas_img, fichas_rel = _carregar_fichas_producao(
+        fichas_svc, fichas_stack, fichas_img, fichas_rel, fichas_sub = _carregar_fichas_producao(
             retrato, ambiente
         )
     except Recusa as exc:
@@ -2396,6 +2489,7 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
         fichas_stack=fichas_stack,
         fichas_imagem=fichas_img,
         fichas_release=fichas_rel,
+        fichas_substrato=fichas_sub,
         topologia=_carregar_topologia_segura(ambiente),
         limite_mono=limite_mono,
     )

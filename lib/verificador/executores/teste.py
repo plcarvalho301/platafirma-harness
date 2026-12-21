@@ -447,13 +447,10 @@ def _selecionar_fichas_sincronizacao(
         return ()
     try:
         fichas_comp = leitor.ler_fichas("componente")
-        fichas_iface = leitor.ler_fichas("interface")
     except OlariaIndisponivelErro as exc:
         raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
 
-    prefixos_por_comp, _, _ = _indexar_fichas_componentes(
-        fichas_comp, fichas_iface, repositorio=repositorio
-    )
+    prefixos_por_comp, _, _ = _indexar_fichas_componentes(fichas_comp, (), repositorio=repositorio)
     vinculo_por_arquivo, fichas_por_chave = _coletar_vinculos_arvore(raiz)
     componentes_alterados, _, _ = _mapear_arquivos_mudados(
         arquivos_mudados, prefixos_por_comp, vinculo_por_arquivo

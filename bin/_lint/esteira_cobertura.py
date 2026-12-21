@@ -163,13 +163,17 @@ def _stack_do_contexto(ctx: ContextoGuarda) -> str:
     return ""
 
 
-def _eh_componente_de_verbo(comp: Mapping[str, Any]) -> bool:
-    chave = str(comp.get("chave") or "").strip()
-    if chave.startswith("componente:verbo-"):
+def _implementa_verbo(ficha: Mapping[str, Any] | None) -> bool:
+    cheg = ((ficha or {}).get("ligacoes") or {}).get("chegada") or {}
+    return any(str(a).startswith("verbo:") for a in cheg.get("implementado-por") or [])
+
+
+def _eh_componente_de_verbo(comp: Mapping[str, Any], fichario: LeitorFicharioEsteira) -> bool:
+    """True quando o componente, ou um serviço que ele compõe, implementa um verbo."""
+    if str(comp.get("chave") or "").strip().startswith("componente:verbo-") or _implementa_verbo(comp):
         return True
-    cheg = (comp.get("ligacoes") or {}).get("chegada") or {}
-    apoios = list(cheg.get("implementado-por") or []) + list(cheg.get("apoia-se-em") or [])
-    return any(str(a).startswith(("verbo:", "interface-de-verbo:")) for a in apoios)
+    saida = (comp.get("ligacoes") or {}).get("saida") or {}
+    return any(_implementa_verbo(fichario.ficha(str(srv))) for srv in saida.get("compoe") or [])
 
 
 def _toca_substrato_direto(comp: Mapping[str, Any]) -> bool:
@@ -245,7 +249,7 @@ def verbo_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
     achados: list[AchadoEsteira] = []
     for comp in tocados:
         chave = str(comp.get("chave") or "").strip()
-        if not chave or not _eh_componente_de_verbo(comp) or not _toca_substrato_direto(comp):
+        if not chave or not _toca_substrato_direto(comp) or not _eh_componente_de_verbo(comp, ctx.fichario):
             continue
         tem_vigente, ja_teve = _avaliar_cobertura_construcao(fichas_teste, chave, validos)
         achado = _achado_cobertura(
