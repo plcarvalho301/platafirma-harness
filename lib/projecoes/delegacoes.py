@@ -59,6 +59,7 @@ SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
     "parou-no-teto",
     "parou-por-decisao-de-negocio",
 )
+FORMA_CADEIRA = "cadeira"
 _OPS_LEITURA: frozenset[str] = frozenset(
     {"ler", "listar", "buscar", "consultar", "estado", "diff", "historico", "comentarios", "modelos", "estados", "carteira", "status", "tipos"}
 )
@@ -901,10 +902,32 @@ def _resolver_atos_por_verbo(
     return mapa, erros
 
 
+def _superficie_da_cadeira(ctx: _CtxDelegacao) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
+    """Todos os verbos servidos: a cadeira delegada alcança o mesmo que quem a chamou.
+
+    A recusa de delegar de novo é da porta, no pré-voo do despacho, e não um recorte daqui.
+    """
+    erros: list[ErroDelegacaoItem] = []
+    if ctx.fonte.get("atos_permitidos"):
+        erros.append(
+            ErroDelegacaoItem(
+                ctx.slug, "atos_permitidos", "2026.5153.r1", "delegação de forma cadeira não leva recorte de atos"
+            )
+        )
+    ops_por_verbo = ctx.insumos.ops_por_verbo
+    return {
+        "verbos": sorted(ops_por_verbo),
+        "atos_catalogo": sorted({ato for ops in ops_por_verbo.values() for ato in ops.values()}),
+        "atos_por_verbo": {verbo: sorted(ops) for verbo, ops in sorted(ops_por_verbo.items())},
+    }, erros
+
+
 def _validar_superficie_e_fronteiras(
     ctx: _CtxDelegacao,
     ficha_perfil: Mapping[str, Any],
 ) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
+    if ctx.fonte.get("forma") == FORMA_CADEIRA:
+        return _superficie_da_cadeira(ctx)
     erros: list[ErroDelegacaoItem] = []
     verbos_perf, err_vp = _validar_alvos_alcanca(
         ctx.slug, "perfil/alcanca", _alvos_ligacao(ficha_perfil, "alcanca"), ctx.insumos
@@ -1060,6 +1083,9 @@ def _compilar_uma_delegacao(
             "fronteira": _dado_escalar(ficha_perfil, "fronteira"),
         },
     }
+    # A forma só entra na projeção de quem a declara, para não mudar o digest das outras.
+    if fonte.get("forma"):
+        corpo["forma"] = str(fonte["forma"])
     if ator_res.modelo_slug is not None:
         ficha_modelo = insumos.modelos[ator_res.modelo_slug]
         digest_modelo = _dado_escalar(ficha_modelo, "digest") or None

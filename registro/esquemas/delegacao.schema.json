@@ -21,6 +21,14 @@
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
+    "forma": {
+      "description": "Por qual entrada o delegado trabalha. A cadeira usa a entrada local da porta normal, com todos os verbos servidos e sem atos_permitidos; a cadeirinha usa a porta de delegação, com a superfície do perfil. Sem o campo, vale cadeirinha.",
+      "type": "string",
+      "enum": [
+        "cadeira",
+        "cadeirinha"
+      ]
+    },
     "ator_dinamico": {
       "description": "Marca a delegação cujo ator é a persona escolhida no despacho.",
       "type": "string",
