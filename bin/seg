@@ -87,9 +87,34 @@ _seg_desligar_py() {
 }
 
 _seg_recusar() {
-  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
-  printf '{"codigo": "%s", "onde": "%s", "recebido": "%s", "regra": "%s", "cura": "%s", "proximo": "%s"}\n' \
-    "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" >&2
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="${7:-}"
+  shift 7 || true
+  local py rc
+  py="$(_pf_ajuda_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -n "$py" ]; then
+    rc=0
+    PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" - "$saida" "$codigo" "$onde" "$recebido" "$@" <<'PY' || rc=$?
+import sys
+from cliente_io.recusa import Recusa, escrever
+
+saida = int(sys.argv[1]) if sys.argv[1].isdigit() else 3
+codigo, onde, recebido = sys.argv[2:5]
+fatos = {}
+for par in sys.argv[5:]:
+    ch, sep, val = par.partition("=")
+    ch = ch.strip()
+    if not sep or not ch:
+        continue
+    if ch in ("validos", "opcoes", "aceitas"):
+        fatos[ch] = [item for item in val.split(",") if item]
+    else:
+        fatos[ch] = val
+sys.exit(escrever(Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos), verbo="seg"))
+PY
+    exit "$rc"
+  fi
+  printf 'seg (%s): %s\n' "$codigo" "${cura:-$regra}" >&2
   exit "$saida"
 }
 
@@ -239,10 +264,11 @@ cmd_ensaiar() {
     a="$1"
     case "$a" in
       --executar)
-        _seg_recusar 2 "flag-invalida" "seg ensaiar" "$a" \
+        _seg_recusar 2 "flag-desconhecida" "seg ensaiar" "$a" \
           "seg ensaiar nunca altera estado; a execução fica no ato próprio seg desligar." \
           "Use seg desligar <sujeito> para executar o desligamento." \
-          "seg desligar ${sujeito:-<sujeito>}"
+          "seg desligar ${sujeito:-<sujeito>}" \
+          "flag=$a"
         ;;
       -*) ajuda_recusar_flag seg ensaiar "$a" ;;
       *)
@@ -280,10 +306,11 @@ cmd_desligar() {
     a="$1"
     case "$a" in
       --executar|--dry-run|--ensaio)
-        _seg_recusar 2 "flag-invalida" "seg desligar" "$a" \
+        _seg_recusar 2 "flag-desconhecida" "seg desligar" "$a" \
           "Flag não pode trocar o efeito do ato: ensaio é seg ensaiar sujeito <sujeito> e execução é seg desligar <sujeito>." \
           "Use seg ensaiar sujeito <sujeito> para simular ou seg desligar <sujeito> sem flag para executar." \
-          "seg ensaiar sujeito ${sujeito:-<sujeito>}"
+          "seg ensaiar sujeito ${sujeito:-<sujeito>}" \
+          "flag=$a"
         ;;
       -*) ajuda_recusar_flag seg desligar "$a" ;;
       *)
@@ -312,8 +339,8 @@ cmd_desligar() {
 cmd_segredo_ler() {
   local alvo="${1:-}"
   if [ -z "$alvo" ]; then
-    echo "uso: seg segredo ler <stack>/<nome> ou <nome>" >&2
-    exit 2
+    _seg_recusar 2 "argumento-ausente" "seg segredo ler" "(ausente)" "" "" "" \
+      "argumento=<stack>/<nome>"
   fi
 
   # Recusa: (a) stdout e TTY ou (b) processo pai e a porta (PF_PORTA_PID == PPID)

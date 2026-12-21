@@ -18,8 +18,12 @@ _ops_ler_automacao_ou_busca() {
 
 _ops_ler_delegacao() {
   local slug="$1" como_json="$2"
-  if [ -z "$slug" ] || [[ ! "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-    ops_recusar 2 "argumento-invalido" "ops ler fichario" "$slug" \
+  if [ -z "$slug" ]; then
+    ops_recusar 2 "argumento-ausente" "ops ler fichario" "(ausente)" "" "" "" \
+      "argumento=<slug>" "formato=kebab-case"
+  fi
+  if [[ ! "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    ops_recusar 2 "forma-invalida" "ops ler fichario" "$slug" \
       "slug de delegação inválido" "informe um slug em kebab-case" "ops listar fichario delegacao"
   fi
 
@@ -98,8 +102,12 @@ ops_ler_fichario() {
       "leitura de ficha fora de pipeline depende do verbo busca" "verifique o verbo busca na release do harness" "busca ler $chave"
   fi
 
-  if [ -z "$slug" ] || [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
-    ops_recusar 2 "argumento-invalido" "ops ler fichario" "$slug" "slug de pipeline inválido" "informe um slug em kebab-case" "ops listar fichario pipeline"
+  if [ -z "$slug" ]; then
+    ops_recusar 2 "argumento-ausente" "ops ler fichario" "(ausente)" "" "" "" \
+      "argumento=<slug>" "formato=kebab-case"
+  fi
+  if [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
+    ops_recusar 2 "forma-invalida" "ops ler fichario" "$slug" "slug de pipeline inválido" "informe um slug em kebab-case" "ops listar fichario pipeline"
   fi
 
   local proj_pipelines="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/pipelines"

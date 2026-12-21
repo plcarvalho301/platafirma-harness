@@ -17,12 +17,10 @@ ops_ato_escapar() {
     case "$1" in
       --motivo)
         [ "$#" -ge 2 ] || ops_recusar 2 \
-          "flag-invalida" \
+          "argumento-ausente" \
           "ops escapar" \
-          "--motivo" \
-          "a flag --motivo exige um texto explicando o escape" \
-          "informe o motivo após --motivo" \
-          "ops escapar --help"
+          "--motivo" "" "" "" \
+          "argumento=--motivo"
         motivo="$2"
         shift 2
         ;;
@@ -32,12 +30,10 @@ ops_ato_escapar() {
         ;;
       --quadrupla)
         [ "$#" -ge 2 ] || ops_recusar 2 \
-          "flag-invalida" \
+          "argumento-ausente" \
           "ops escapar" \
-          "--quadrupla" \
-          "a flag --quadrupla exige a chave do veredito" \
-          "informe a quádrupla após --quadrupla" \
-          "ops escapar --help"
+          "--quadrupla" "" "" "" \
+          "argumento=--quadrupla"
         quadrupla="$2"
         shift 2
         ;;
@@ -47,12 +43,10 @@ ops_ato_escapar() {
         ;;
       --pedido)
         [ "$#" -ge 2 ] || ops_recusar 2 \
-          "flag-invalida" \
+          "argumento-ausente" \
           "ops escapar" \
-          "--pedido" \
-          "a flag --pedido exige um identificador" \
-          "informe o identificador após --pedido" \
-          "ops escapar --help"
+          "--pedido" "" "" "" \
+          "argumento=--pedido"
         pedido="$2"
         shift 2
         ;;
@@ -68,10 +62,8 @@ ops_ato_escapar() {
         ops_recusar 2 \
           "flag-desconhecida" \
           "ops escapar" \
-          "$1" \
-          "flags aceitas em ops escapar: --motivo, --quadrupla, --pedido, --json" \
-          "remova a flag desconhecida e repita" \
-          "ops escapar --help"
+          "$1" "" "" "" \
+          "flag=$1" "aceitas=--motivo,--quadrupla,--pedido,--json"
         ;;
       *)
         pos+=("$1")
@@ -80,14 +72,19 @@ ops_ato_escapar() {
     esac
   done
 
-  if [ "${#pos[@]}" -ne 3 ]; then
+  if [ "${#pos[@]}" -lt 3 ]; then
     ops_recusar 2 \
-      "forma-invalida" \
+      "argumento-ausente" \
       "ops escapar" \
-      "${pos[*]:-(ausente)}" \
-      "uso: ops escapar <guarda> <repositorio> <sha> --motivo \"<motivo>\" [--quadrupla <chave>] [--pedido <id>] [--json]" \
-      "informe guarda, repositório e sha do commit" \
-      "ops escapar --help"
+      "${pos[*]:-(ausente)}" "" "" "" \
+      "argumento=<guarda> <repositorio> <sha>"
+  fi
+  if [ "${#pos[@]}" -gt 3 ]; then
+    ops_recusar 2 \
+      "argumento-excedente" \
+      "ops escapar" \
+      "${pos[3]}" "" "" "" \
+      "excedente=${pos[3]}" "aceitos=<guarda> <repositorio> <sha>"
   fi
 
   guarda="${pos[0]}"
@@ -119,24 +116,23 @@ import sys
 from suite.portao import EscapeGravacaoErro, EscapeSemMotivo, gravar_escape_guarda
 
 
-from cliente_io.desfecho import PedidoDesfecho, emitir_falha, resolver_desfecho
+from cliente_io.recusa import Recusa, escrever
 
 
 def _recusar(saida: int, codigo: str, onde: str, recebido: str, regra: str, cura: str, proximo: str) -> int:
-    resolvido = resolver_desfecho(
-        PedidoDesfecho(
+    return escrever(
+        Recusa(
+            saida=saida,
             codigo=codigo,
-            verbo="ops",
-            ato="escapar",
-            saida_antiga=saida,
             onde=onde,
             recebido=recebido,
-            regra_reserva=regra,
-            cura_reserva=cura,
-            proximo_reserva=proximo,
-        )
+            regra=regra,
+            cura=cura,
+            proximo=proximo,
+        ),
+        verbo="ops",
+        ato="escapar",
     )
-    return emitir_falha(resolvido)
 
 
 guarda, repo, sha, motivo, quadrupla, pedido, como_json_str = sys.argv[1:8]

@@ -25,12 +25,8 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from cliente_io.desfecho import (
-    PedidoDesfecho,
-    anexar_desfecho_sucesso,
-    emitir_falha,
-    resolver_desfecho,
-)
+from cliente_io.recusa import Recusa, escrever
+from desfechante import Fatos, resolver
 
 VERSAO_FORMATO = 1
 _TIMEOUT_DOCKER_S = 15
@@ -1729,24 +1725,35 @@ def _imprimir_resultado_texto(resultado: Mapping[str, Any], verbo: str) -> None:
             )
 
 
+def anexar_desfecho_sucesso(
+    dados: Mapping[str, Any],
+    *,
+    verbo: str = "ops",
+    ato: str = "migrar",
+) -> dict[str, Any]:
+    """Acrescenta o bloco `desfecho` de sucesso resolvido pelo desfechante."""
+    desf_ok = resolver(Fatos(verbo, ato, "nenhum", codigo="ok"))
+    return {"desfecho": desf_ok.sessao["desfecho"], **dict(dados)}
+
+
 def _emitir_erro(exc: ErroMigracao, env: Mapping[str, str]) -> int:
     det = exc.detalhe
     verbo = (env.get("VERBO_ATUAL") or "ops").strip() or "ops"
     ato = (env.get("ATO_ATUAL") or "migrar").strip() or "migrar"
-    pedido = PedidoDesfecho(
-        codigo=det.codigo,
+    return escrever(
+        Recusa(
+            saida=det.saida,
+            codigo=det.codigo,
+            onde=det.onde,
+            recebido=det.recebido,
+            regra=det.regra,
+            cura=det.cura,
+            proximo=det.proximo,
+            fatos=det.fatos,
+        ),
         verbo=verbo,
         ato=ato,
-        fatos=det.fatos,
-        saida_antiga=det.saida,
-        onde=det.onde,
-        recebido=det.recebido,
-        regra_reserva=det.regra,
-        cura_reserva=det.cura,
-        proximo_reserva=det.proximo,
     )
-    resolvido = resolver_desfecho(pedido, env=env)
-    return emitir_falha(resolvido)
 
 
 def _construir_parser() -> argparse.ArgumentParser:

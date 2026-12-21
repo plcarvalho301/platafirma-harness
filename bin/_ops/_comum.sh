@@ -64,12 +64,12 @@ ops_recusar() {
   local regra="$5"
   local cura="$6"
   local proximo="${7:-}"
-  local -a fato_args=()
+  local -a fatos_pares=()
   if [ "$#" -gt 7 ]; then
     shift 7
     local _fato
     for _fato in "$@"; do
-      [ -n "$_fato" ] && fato_args+=(--fato "$_fato")
+      [ -n "$_fato" ] && fatos_pares+=("$_fato")
     done
   fi
   local py lib_dir rc
@@ -78,39 +78,36 @@ ops_recusar() {
     lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" 2>/dev/null && pwd || true)"
   fi
   py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
-  if [ -n "$py" ] && [ -f "$lib_dir/cliente_io/desfecho.py" ]; then
+  if [ -n "$py" ] && [ -d "$lib_dir/desfechante" ]; then
     rc=0
     PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
-      "$py" -m cliente_io.desfecho \
-        --verbo "${VERBO_ATUAL:-ops}" \
-        --ato "${ATO_ATUAL:-}" \
-        --codigo "$codigo" \
-        --saida "$saida" \
-        --onde "$onde" \
-        --recebido "$recebido" \
-        --regra "$regra" \
-        --cura "$cura" \
-        --proximo "$proximo" \
-        ${fato_args[@]+"${fato_args[@]}"} || rc=$?
+      "$py" - "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-}" "$saida" "$codigo" "$onde" "$recebido" ${fatos_pares[@]+"${fatos_pares[@]}"} <<'PY' || rc=$?
+import sys
+from cliente_io.recusa import Recusa, escrever
+
+verbo, ato = sys.argv[1], sys.argv[2]
+saida = int(sys.argv[3]) if sys.argv[3].isdigit() else 3
+codigo, onde, recebido = sys.argv[4:7]
+fatos = {}
+for par in sys.argv[7:]:
+    ch, sep, val = par.partition("=")
+    ch = ch.strip()
+    if not sep or not ch:
+        continue
+    if ch in ("validos", "opcoes", "aceitas"):
+        fatos[ch] = [item for item in val.split(",") if item]
+    else:
+        fatos[ch] = val
+sys.exit(escrever(Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos), verbo=verbo, ato=ato))
+PY
     exit "$rc"
   fi
-  local e_cod e_onde e_rec e_reg e_cur e_prox classe dispara_json saida_num
+  local saida_num
   case "$saida" in
     0|1|2|3|4|5) saida_num="$saida" ;;
-    *) saida_num="5" ;;
+    *) saida_num="3" ;;
   esac
-  classe="$(_ops_classe_saida "$saida_num")"
-  dispara_json="$(_ops_dispara_padrao_json "$saida_num")"
-  e_cod="$(_ops_json_escapar "$codigo")"
-  e_onde="$(_ops_json_escapar "$onde")"
-  e_rec="$(_ops_json_escapar "${recebido:0:200}")"
-  e_reg="$(_ops_json_escapar "$regra")"
-  e_cur="$(_ops_json_escapar "$cura")"
-  e_prox="$(_ops_json_escapar "$proximo")"
-  printf '{"desfecho":{"saida":%s,"classe_saida":"%s","escopo":"comum","codigo":"nao-declarado","dispara":%s,"fatos":{"codigo_original":"%s","contorno":"retrato-ausente"}},"erro":{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"},"erros":[{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"}]}\n' \
-    "$saida_num" "$classe" "$dispara_json" "$e_cod" \
-    "$e_cod" "$e_onde" "$e_rec" "$e_reg" "$e_cur" "$e_prox" \
-    "$e_cod" "$e_onde" "$e_rec" "$e_reg" "$e_cur" "$e_prox" >&2
+  printf 'ops (%s): %s\n' "$codigo" "${cura:-$regra}" >&2
   exit "$saida_num"
 }
 

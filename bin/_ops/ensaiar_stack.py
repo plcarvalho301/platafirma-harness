@@ -19,12 +19,8 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from cliente_io.desfecho import (
-    PedidoDesfecho,
-    anexar_desfecho_sucesso,
-    emitir_falha,
-    resolver_desfecho,
-)
+from cliente_io.recusa import Recusa, escrever
+from desfechante import Fatos, resolver
 
 _RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
 _IMAGEM_PG_RASTREADOR = "postgres:18.7-trixie"
@@ -523,23 +519,22 @@ def _falhar(
     codigo: str,
     onde: str,
     recebido: str,
-    regra: str,
-    cura: str,
+    regra: str = "",
+    cura: str = "",
+    fatos: Mapping[str, Any] | None = None,
 ) -> int:
-    return emitir_falha(
-        resolver_desfecho(
-            PedidoDesfecho(
-                codigo=codigo,
-                verbo="ops",
-                ato="ensaiar",
-                saida_antiga=saida,
-                onde=onde,
-                recebido=recebido,
-                regra_reserva=regra,
-                cura_reserva=cura,
-                proximo_reserva="ops ensaiar --help",
-            )
-        )
+    return escrever(
+        Recusa(
+            saida=saida,
+            codigo=codigo,
+            onde=onde,
+            recebido=recebido,
+            regra=regra,
+            cura=cura,
+            fatos=fatos or {},
+        ),
+        verbo="ops",
+        ato="ensaiar",
     )
 
 
@@ -551,24 +546,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else 2
 
     if extras:
+        if extras[0].startswith("-"):
+            return _falhar(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="ops ensaiar instancia stack",
+                recebido=extras[0],
+                fatos={
+                    "flag": extras[0],
+                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--json"],
+                },
+            )
         return _falhar(
             saida=2,
-            codigo="flag-desconhecida",
+            codigo="argumento-excedente",
             onde="ops ensaiar instancia stack",
             recebido=extras[0],
-            regra="opções aceitas: --bancada <card>, --so-puro, --modulo <nome>, --json",
-            cura="remova a opção desconhecida e consulte ops ensaiar --help",
+            fatos={"excedente": extras[0]},
         )
 
     stack = ns.stack.strip().removeprefix("stack:")
     if stack != "rastreador":
         return _falhar(
             saida=2,
-            codigo="alvo-invalido",
+            codigo="valor-fora-da-lista",
             onde="ops ensaiar instancia stack",
             recebido=f"stack:{stack}",
-            regra="ensaio de provas por bancada descartável está implementado para stack:rastreador",
-            cura="informe stack:rastreador (ex.: ops ensaiar instancia stack:rastreador --bancada <card>)",
+            fatos={"campo": "stack", "valor": f"stack:{stack}", "validos": ["stack:rastreador"]},
         )
 
     t0 = time.monotonic()
@@ -604,7 +608,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if ns.em_json:
         if ok_geral:
-            print(json.dumps(anexar_desfecho_sucesso(relatorio), ensure_ascii=False))
+            desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
+            envelope = {"desfecho": desf_ok.sessao["desfecho"], **relatorio}
+            print(json.dumps(envelope, ensure_ascii=False))
         else:
             print(json.dumps(relatorio, ensure_ascii=False))
     else:
