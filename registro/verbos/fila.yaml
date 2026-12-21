@@ -265,6 +265,7 @@ variantes_flag:
 codigos:
   - codigo: carta-inexistente
     situacao: nao-existe
+    situacao: nao-existe
     atos: [ler, tratar, enviar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "A carta {msgid} não existe na malha."

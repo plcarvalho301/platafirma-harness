@@ -608,7 +608,7 @@ exemplos:
 
 codigos:
   - codigo: obra-inexistente
-    situacao: nao-existe
+    situacao: situacao-que-nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
     cura: "Liste as obras da biblioteca ou busque pelo assunto."

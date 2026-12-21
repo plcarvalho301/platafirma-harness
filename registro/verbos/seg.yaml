@@ -269,6 +269,7 @@ variantes_flag:
 codigos:
   - codigo: segredo-inexistente
     situacao: nao-existe
+    campo_extra: x
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O segredo {alvo} não existe no cofre."
