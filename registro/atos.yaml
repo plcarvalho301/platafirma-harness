@@ -267,7 +267,31 @@ codigos_comuns:
     regra: "referencia:verbo#o-erro"
     diagnostico: "A chave {chave} não existe neste verbo."
     cura: "Procure o objeto no fichário ou na biblioteca e repita com a chave certa."
-    proximo: "busca consultar {chave}"
+    proximo: "busca consultar --help"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave ou alça não encontrada."
+      onde:
+        obrigatorio: false
+        significado: "Origem informada pela borda quando o alvo é alça de retorno."
+    moldes:
+      - id: retorno-inexistente
+        exige_fatos: [onde]
+        cura: "Nenhum retorno guardado corresponde a esta alça; repita a chamada original que o gerou."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["--help"]
+      - id: chave-no-fichario
+        exige_fatos: [chave]
+        cura: "Procure o objeto no fichário ou na biblioteca e repita com a chave certa."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "consultar"
+          args: ["{chave}"]
   - codigo: classe-fora-do-verbo
     situacao: nao-existe
     regra: "referencia:ato#classe-fora-do-verbo"
@@ -305,7 +329,7 @@ codigos_comuns:
     moldes:
       - id: flag-com-equivalente
         exige_fatos: [flag, equivalente]
-        cura: "Troque a opção {flag} por {equivalente} e repita a chamada."
+        cura: "Troque a opção enviada por {equivalente} e repita a chamada."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -313,7 +337,7 @@ codigos_comuns:
           args: ["--help"]
       - id: flag-com-aceitas
         exige_fatos: [flag, aceitas]
-        cura: "Remova {flag} e use apenas opções aceitas neste ato: {aceitas}."
+        cura: "Remova a opção desconhecida e use apenas opções aceitas neste ato: {aceitas}."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -321,7 +345,7 @@ codigos_comuns:
           args: ["--help"]
       - id: flag-sem-variante
         exige_fatos: [flag]
-        cura: "Remova a opção {flag}, que não é declarada neste ato."
+        cura: "Remova a opção desconhecida, que não é declarada neste ato."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -345,14 +369,18 @@ codigos_comuns:
         exige_fatos: [argumento, formato]
         cura: "Repita informando {argumento} ({formato})."
         proximo:
-          tipo: refaz
-          preencher: ["argumento"]
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
       - id: argumento-simples
         exige_fatos: [argumento]
         cura: "Repita informando o argumento obrigatório {argumento}."
         proximo:
-          tipo: refaz
-          preencher: ["argumento"]
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: valor-fora-da-lista
     situacao: nome-errado
     regra: "referencia:verbo#a-chamada"
@@ -375,7 +403,7 @@ codigos_comuns:
     moldes:
       - id: valor-com-equivalente
         exige_fatos: [campo, valor, validos, equivalente]
-        cura: "Troque {valor} em {campo} por {equivalente} (valores aceitos: {validos})."
+        cura: "Use {equivalente} em {campo} (valores aceitos: {validos})."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -383,7 +411,7 @@ codigos_comuns:
           args: ["--help"]
       - id: valor-com-lista
         exige_fatos: [campo, valor, validos]
-        cura: "O valor {valor} não vale para {campo}; escolha um de: {validos}."
+        cura: "Escolha um valor aceito para {campo}: {validos}."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -405,7 +433,7 @@ codigos_comuns:
     moldes:
       - id: excedente-com-aceitos
         exige_fatos: [excedente, aceitos]
-        cura: "Remova o argumento excedente {excedente}; este ato aceita apenas {aceitos}."
+        cura: "Remova o argumento excedente; este ato aceita apenas {aceitos}."
         proximo:
           tipo: chama
           verbo: "{verbo}"
@@ -413,7 +441,7 @@ codigos_comuns:
           args: ["--help"]
       - id: excedente-simples
         exige_fatos: [excedente]
-        cura: "Remova o argumento excedente {excedente} e repita a chamada."
+        cura: "Remova o argumento excedente e repita a chamada."
         proximo:
           tipo: chama
           verbo: "{verbo}"

@@ -339,10 +339,17 @@ def construir_recusa_flag(
     if sugerida and (sugerida == flag_limpa or sugerida not in flags_validas):
         sugerida = None
     if not sugerida and flags_validas:
-        candidatas = [f for f in flags_validas if f != flag_limpa]
-        proximas = difflib.get_close_matches(flag_limpa, candidatas, n=1, cutoff=0.6)
-        if proximas:
-            sugerida = proximas[0]
+        nucleo_recebido = flag_limpa.lstrip("-")
+        mapa_nucleo: dict[str, str] = {}
+        for f in flags_validas:
+            if f != flag_limpa:
+                nucleo = f.lstrip("-")
+                if nucleo and nucleo not in mapa_nucleo:
+                    mapa_nucleo[nucleo] = f
+        if nucleo_recebido and mapa_nucleo:
+            proximas = difflib.get_close_matches(nucleo_recebido, list(mapa_nucleo), n=1, cutoff=0.75)
+            if proximas:
+                sugerida = mapa_nucleo[proximas[0]]
 
     fatos_flag: dict[str, Any] = {"flag": flag_limpa}
     if sugerida and sugerida != flag_limpa and sugerida in flags_validas:
@@ -397,7 +404,9 @@ def _normalizar_sintaxe_uso(det: DetalheRecusaUso, verbo: str, ato_ref: str) -> 
         else:
             codigo = "forma-invalida"
     if codigo == "argumento-ausente" and "argumento" not in fatos:
-        fatos["argumento"] = det.onde.removeprefix(f"{verbo} {ato_ref}").strip() or "<argumento>"
+        extraido = det.onde.removeprefix(f"{verbo} {ato_ref}").strip()
+        if extraido and extraido != det.onde.strip():
+            fatos["argumento"] = extraido
     elif codigo == "argumento-excedente" and "excedente" not in fatos and det.recebido:
         fatos["excedente"] = det.recebido
     elif codigo == "flag-desconhecida" and "flag" not in fatos and det.recebido:
