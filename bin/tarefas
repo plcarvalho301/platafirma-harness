@@ -130,11 +130,11 @@ uso:
                                           com --ultimos, ordena por data decrescente e inclui
                                           data na saída
                                           CARD EM ESTADO TERMINAL (entregue, encerrado, cancelado,
-                                          englobado, descartado) NÃO SAI EM ATO DE LEITURA NENHUM:
+                                          descartado) NÃO SAI EM ATO DE LEITURA NENHUM:
                                           listar, listar-tudo, ler, comentarios, sub, espera-dono,
                                           --quadro e api GET o tiram da lista, e o pedido direto
                                           dele sai recusado com exit 1
-  tarefas ler|ver <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]
+  tarefas ler|ver <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]
                                           item em texto: cabeçalho (originação, executor,
                                           quem bloqueia e por quem é bloqueado), ancestrais,
                                           corpo e filhas abertas em ordem de dependência (na
@@ -153,7 +153,7 @@ uso:
                                           de um tema, só com o título: nasce em captada, não tem
                                           pai nem filha, e cada nova ideia do tema entra em
                                           `insumo criar <id>`. Sai só por
-                                          `mover <id> englobada --englobado-em <card>` ou
+                                          `pedir <id> --nivel <...>` ou
                                           `mover <id> descartada --motivo "<txt>"`
                                           `--nivel task` cria o passo de uma story e exige
                                           `--pai <story>`; o título é o que fazer, e a API
@@ -220,7 +220,7 @@ uso:
                                           rascunho de documento ligado a um card, com histórico de
                                           edições e destino (integrado ou descartado); `insumo`
                                           sem sub mostra o uso
-  tarefas mover <id> <estado> [--motivo "<txt>"] [--englobado-em <id>]
+  tarefas mover <id> <estado> [--motivo "<txt>"]
                                           move o card pelo fluxo; a recusa diz para onde
                                           se PODE ir a partir do estado atual. Item com
                                           pai devolve junto o derivado do pai e as irmãs
@@ -234,8 +234,7 @@ uso:
                                           subárvore vai a cancelada sem confirmação; com
                                           comentário, `--cascata` confirma apagá-los. Para mover, `mover`.
   tarefas apagar <id> [--cascata]        APAGA o item. Fora do miolo do fluxo (funil e
-                                         terminal); `--cascata` leva a subárvore e
-                                         os itens englobados por ele junto.
+                                         terminal); `--cascata` leva a subárvore junto.
   tarefas compromisso [--json]            configuração do quadro de compromisso e resumo do balde aberto
   tarefas pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]
                                           pede uma ideia aberta no nível escolhido transferindo insumos
@@ -441,7 +440,7 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
   local id="$1" destino="$2"
   _eh_sessao_irrestrita && return 0
   case "$destino" in
-    cancelada|descartada|englobada|despriorizada|captada|detectado|em-mitigacao|mitigado|resolvido) return 0 ;;
+    cancelada|descartada|despriorizada|captada|detectado|em-mitigacao|mitigado|resolvido) return 0 ;;
   esac
   local ref_cmd aqui py
   ref_cmd=$(_ref_comando "$id")
@@ -756,15 +755,13 @@ envia() { # envia MÉTODO /caminho  (corpo JSON em stdin)
 # --- portão do funil -----------------------------------------------------------
 
 # CARD FORA DO FUNIL NÃO APARECE EM LEITURA: para quem usa o
-# gatilho de tarefas, card em estado terminal (entregue, encerrado, cancelado, englobado,
+# gatilho de tarefas, card em estado terminal (entregue, encerrado, cancelado,
 # descartado, recusado, resolvido, e o que mais o registro marcar terminal) não aparece sob
 # hipótese nenhuma. O portão mora AQUI, no transporte, e não em cada ato: todo GET que um ato
 # de leitura faz ao rastreador passa por ele, e o ato novo que ler card já nasce coberto.
 # O despacho liga o portão (`_SO_FUNIL=1`) só nos atos de leitura; os de escrita seguem
 # vendo o card terminal, porque mover de volta, apagar e reabrir dependem disso.
 #   - card terminal pedido pelo id ou pela chave: recusa, exit 1, sem título nem corpo;
-#   - card englobado lido pelo número antigo (a API devolve o englobante com `resolvido_de`):
-#     recusa, nomeando o englobante, que é o que se lê;
 #   - subrecurso de card terminal (`/itens/<n>/comentarios`): recusa;
 #   - lista, quadro, espera-dono, filhas, ancestrais e vínculos: o card terminal sai da lista,
 #     e o objeto que só o apontava vira null; os totais se recontam.
@@ -772,7 +769,7 @@ envia() { # envia MÉTODO /caminho  (corpo JSON em stdin)
 # confere pelo detalhe dele, um GET por id distinto.
 _SO_FUNIL=0
 _MANTER_FILHAS_TERMINAIS=0
-_FUNIL_TERMOS='["cancelada","descartada","encerrada","englobada","entregue","recusada","resolvido"]'
+_FUNIL_TERMOS='["cancelada","descartada","encerrada","entregue","recusada","resolvido"]'
 JQ_FUNIL='
 def chave_pub:
   if (.chave // "") != "" then (.chave | tostring)
@@ -865,17 +862,6 @@ _funil_recusa() { # _funil_recusa <json do card>
 # O card pedido é terminal? Recusa em saída 1 (engano) com card-terminal. $1 é o JSON do detalhe.
 _funil_confere() {
   local j="$1" t="$_FUNIL_TERMOS"
-  local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then (.rotulo // .chave // empty) else empty end' 2>/dev/null || true)
-  if [ -n "$englobante" ]; then
-    local orig orig_ref msg fatos
-    orig=$(printf '%s' "$j" | jq -r '.resolvido_de | tostring')
-    orig_ref="${orig#\#}"
-    msg="card $orig é terminal (englobada em #$englobante); leia por busca ler-analise card:$orig_ref"
-    fatos=$(jq -cn --arg card "$orig_ref" --arg estado "englobada" --arg eng "$englobante" '{card: $card, estado: $estado, englobada_em: $eng}')
-    printf '%s\n' "$msg" >&2
-    _emitir_erro 1 "card-terminal" "tarefas ${cmd:-ler}" "$orig_ref" "verbo:tarefas#o-que-trava" "$msg" "busca ler-analise card:$orig_ref" "$fatos"
-    return 1
-  fi
   if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'(type == "object" and ((.saida_jeito // "") != "")) or fora(termos_efetivos($t))' >/dev/null 2>&1; then
     _funil_recusa "$j"
     return 1
@@ -1285,7 +1271,7 @@ listar() { # listar [filtros] [--fluxo <slug>] [--paradas] [--ultimos <n>] [--js
   local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
   corpo=$(printf '%s' "$corpo" | jq --argjson ocultar "$ocultar" --arg fl "$filtro_fluxo" '
     ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
-     + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
+     + ["entregue", "recusada", "cancelada", "encerrada", "resolvido"]
      | unique) as $term
     | {
         itens: [
@@ -1633,14 +1619,13 @@ mapa_de() { # mapa_de <id>
 }
 
 ler() {
-  local ref_bruta="" id="" so_cabecalho=0 direto=0 todas_filhas=0 como_json=0
+  local ref_bruta="" id="" so_cabecalho=0 todas_filhas=0 como_json=0
   local -a leitura_args=()
   local lib_harness
   lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
   while [ $# -gt 0 ]; do
     case "$1" in
       --cabecalho) so_cabecalho=1; shift ;;
-      --direto) direto=1; shift ;;
       --todas-filhas) todas_filhas=1; shift ;;
       --json) como_json=1; shift ;;
       --linhas|--offset|--max-bytes)
@@ -1659,7 +1644,7 @@ ler() {
         ;;
     esac
   done
-  [ -n "$ref_bruta" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
+  [ -n "$ref_bruta" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
   fi
@@ -1683,9 +1668,8 @@ ler() {
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
-  local q="" _MANTER_FILHAS_TERMINAIS="$todas_filhas"
-  [ "$direto" -eq 1 ] && q="?direto=1"
-  local j; j=$(busca GET "/itens/$id$q") || return $?
+  local _MANTER_FILHAS_TERMINAIS="$todas_filhas"
+  local j; j=$(busca GET "/itens/$id") || return $?
   local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then (.chave // empty) elif .nivel == 3 then ((.chave // "") | sub("\\.t[0-9]+$"; "")) else empty end' 2>/dev/null || true)
   [ -n "$p_lembrar" ] && _lembra_pai "$p_lembrar"
   _registrar_escopo_sessao "$id"
@@ -1716,7 +1700,6 @@ ler() {
       + (if ((.capacidades // []) | length) > 0 then "\n  capacidades: " + (.capacidades | join(", ")) else "" end)
       + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
-      + (if .resolvido_de then "\n  resolvido de: \(rotk(.resolvido_de) // ("#" + (.resolvido_de | tostring | ltrimstr("#")))) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (if ((.bloqueado_por // []) | length) > 0
@@ -1751,7 +1734,6 @@ ler() {
       + (if ((.capacidades // []) | length) > 0 then "\n  capacidades: " + (.capacidades | join(", ")) else "" end)
       + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
-      + (if .resolvido_de then "\n  resolvido de: \(rotk(.resolvido_de) // ("#" + (.resolvido_de | tostring | ltrimstr("#")))) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (if ((.bloqueado_por // []) | length) > 0
@@ -1792,7 +1774,7 @@ ler() {
     # ler um épico/feature e não enxergar a subárvore era o furo. Puxa os filhos
     # diretos, um por linha (id · estado · cadeira · título), na ordem de dependência que a API
     # já entrega em `.filhas`, com a travada marcada. SÓ ABERTAS: terminal
-    # (entregue, englobada, etc.) fica fora — a mesma régua de fase que `listar` aplica, pela
+    # (entregue, descartada, etc.) fica fora — a mesma régua de fase que `listar` aplica, pela
     # mesma razão. Filha entregue é auditoria, e auditoria é `listar-tudo`, não leitura de card.
     # Card #4223 (R37): as filhas de uma STORY são as tasks dela, e saem todas, na ordem, com o
     # estado de cada uma (`tasks_do_json`); as de feature e de épico seguem só as abertas.
@@ -1826,7 +1808,7 @@ filhas_do_json() {
     termos=$(_funil_termos)
   fi
   printf '%s' "$1" | jq -r --argjson term "$termos" --argjson todas "$incluir_todas" "$JQ_ROT"'
-    ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
+    ($term + ["entregue","recusada","cancelada","encerrada","resolvido"] | unique) as $t
     | mapa_chaves as $m
     | .filhas[]?
     | . as $f
@@ -1848,7 +1830,7 @@ tasks_do_json() {
   printf '%s' "$1" | jq -r --argjson term "${2:-[]}" "$JQ_ROT"'
     def aberta($t): (.estado as $e | ($t | index([$e])) == null);
     def rotulo($t): if aberta($t) then "aberta" elif .estado == "entregue" then "concluída" else .estado end;
-    ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
+    ($term + ["entregue","recusada","cancelada","encerrada","resolvido"] | unique) as $t
     | mapa_chaves as $m
     | [.filhas[]?] as $ts
     | if ($ts | length) == 0 then empty else
@@ -3556,11 +3538,10 @@ insumo() {
 mover() {
   local id; id=$(so_id "${1:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}")
   local destino="${2:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}"; shift 2
-  local motivo="" elo="" q=""
+  local motivo="" q=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --motivo)       motivo="${2:?--motivo pede texto}"; shift 2 ;;
-      --englobado-em) elo=$(so_id "${2:?--englobado-em pede o id que absorveu}"); shift 2 ;;
       # CONFIRMAÇÃO DA CASCATA. O verbo não decide NADA aqui:
       # ele só carrega a declaração até a API, que é quem sabe se há filha aberta e quem
       # NOMEIA quais são na recusa. Repetir a regra do lado do CLI daria duas verdades, e a
@@ -3598,10 +3579,9 @@ mover() {
       fi
     fi
   fi
-  local resp; resp=$(jq -n --arg e "$destino" --arg m "$motivo" --arg g "$elo" \
+  local resp; resp=$(jq -n --arg e "$destino" --arg m "$motivo" \
      '{estado:$e}
-      + (if $m == "" then {} else {motivo:$m} end)
-      + (if $g == "" then {} else {englobado_em:$g} end)' \
+      + (if $m == "" then {} else {motivo:$m} end)' \
     | envia PATCH "/itens/$id$q") || return $?
   # #4250: a filha movida junto é task quando o item é story, e a API a devolve só com o id; o
   # mapa vem do detalhe do item, lido só quando houve filha movida.
@@ -4019,7 +3999,7 @@ subtarefa() {
     _registrar_escopo_sessao "$id"
     local term; term=$(_estados_terminais) || term='[]'
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
-      ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
+      ($term + ["entregue","recusada","cancelada","encerrada","resolvido"] | unique) as $t
       | mapa_chaves as $m
       | .filhas[]?
       | . as $f

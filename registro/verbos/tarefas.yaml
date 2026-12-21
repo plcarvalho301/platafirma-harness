@@ -75,12 +75,10 @@ operacoes:
     escrita: false
     resumo: lê os detalhes, campos e tarefas filhas de um card
     uso:
-      - "tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "tarefas ler <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     flags:
       - flag: "--cabecalho"
         resumo: exibe apenas o cabeçalho do card
-      - flag: "--direto"
-        resumo: lê o item original mesmo se englobado em outro
       - flag: "--todas-filhas"
         resumo: inclui filhas terminais na listagem de filhas
       - flag: "--linhas <faixa>"
@@ -346,12 +344,10 @@ operacoes:
     escrita: true
     resumo: transita um card ou task para o próximo estado válido do fluxo
     uso:
-      - "tarefas mover <id> <estado> [--motivo <txt>] [--englobado-em <id>] [--cascata] [--encadear]"
+      - "tarefas mover <id> <estado> [--motivo <txt>] [--cascata] [--encadear]"
     flags:
       - flag: "--motivo <txt>"
         resumo: justificativa da transição quando exigida
-      - flag: "--englobado-em <id>"
-        resumo: card que absorveu este item (exigido para englobada)
       - flag: "--cascata"
         resumo: "confirma o fechamento que apaga os comentários do card e das filhas abertas que fecham junto; as filhas vão a cancelada sem confirmação"
       - flag: "--encadear"
@@ -776,7 +772,7 @@ codigos:
     classe_saida: engano
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
-    cura: "Consulte o histórico do card encerrado por busca ler-analise ou abra o card englobante indicado."
+    cura: "Consulte o histórico do card encerrado por busca ler-analise."
     proximo: "busca ler-analise card:{card}"
   - codigo: insumo-inexistente
     classe_saida: engano
@@ -940,8 +936,8 @@ codigos:
   - codigo: conflito-de-ideia
     classe_saida: engano
     regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A ideia já foi englobada ou descartada no rastreador."
-    cura: "Leia o card que a englobou ou consulte a fila aberta."
+    diagnostico: "A ideia já foi pedida ou descartada no rastreador."
+    cura: "Consulte o motivo do descarte por busca ler-analise ou liste a fila aberta."
     proximo: "tarefas listar"
   - codigo: sem-rodada-aberta
     classe_saida: engano

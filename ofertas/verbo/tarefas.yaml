@@ -151,12 +151,10 @@ operacoes:
     modo: leitura
     resumo: Lê cabeçalho, ancestrais, vínculos, corpo, inventário e filhas de um card aberto por chave pública.
     forma:
-      - "tarefas ler <chave> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "tarefas ler <chave> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     opcoes:
       - opcao: "--cabecalho"
         resumo: Exibe apenas o cabeçalho e os vínculos do card.
-      - opcao: "--direto"
-        resumo: Lê o item original sem redirecionar quando englobado.
       - opcao: "--todas-filhas"
         resumo: Inclui filhas terminais na listagem de filhas, omitindo bloqueadores já terminais nas travas.
       - opcao: "--json"
@@ -491,12 +489,10 @@ operacoes:
     modo: escrita
     resumo: Transita card ou task para estado destino válido executando a regra de antes no verificador único em sessão normal.
     forma:
-      - "tarefas mover <chave> <estado> [--motivo <txt>] [--englobado-em <chave>] [--cascata] [--encadear]"
+      - "tarefas mover <chave> <estado> [--motivo <txt>] [--cascata] [--encadear]"
     opcoes:
       - opcao: "--motivo <txt>"
         resumo: Código ou justificativa exigida pela transição.
-      - opcao: "--englobado-em <chave>"
-        resumo: Chave pública do card que absorve o item ao mover para englobada.
       - opcao: "--cascata"
         resumo: Confirma transição em cascata quando há filhas abertas.
       - opcao: "--encadear"
@@ -577,7 +573,7 @@ operacoes:
       - "tarefas apagar <chave> [--cascata]"
     opcoes:
       - opcao: "--cascata"
-        resumo: Apaga também a subárvore e itens englobados vinculados.
+        resumo: Apaga também a subárvore vinculada.
     exemplo: "tarefas apagar 4500"
     obrigacao:
       manda:
@@ -671,14 +667,14 @@ operacoes:
           pode_faltar: false
       credencial: Sessão autenticada com sujeito e cadeira declarada em x-pf-cadeira.
       antes:
-        - "A ideia precisa estar aberta em captada e ainda não englobada."
+        - "A ideia precisa estar aberta em captada."
     contrapartida:
       volta:
         - nome: card
           tipo: object
-          significado: Novo card criado e ideia marcada como englobada.
+          significado: Novo card criado e ideia encerrada em descartada.
           pode_faltar: false
-      muda: Cria o novo card, transfere insumos da ideia e engloba a ideia na mesma transação.
+      muda: Cria o novo card, transfere insumos da ideia e encerra a ideia em descartada na mesma transação.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - card-inexistente
@@ -1121,7 +1117,7 @@ codigos:
     saida: 1
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
-    cura: "Consulte o histórico do card encerrado por busca ler-analise ou abra o card englobante indicado."
+    cura: "Consulte o histórico do card encerrado por busca ler-analise."
     proximo: "busca ler-analise card:{card}"
   - codigo: insumo-inexistente
     classe_saida: engano
@@ -1310,8 +1306,8 @@ codigos:
     classe_saida: engano
     saida: 1
     regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A ideia já foi englobada ou descartada no rastreador."
-    cura: "Leia o card que a englobou ou consulte a fila aberta."
+    diagnostico: "A ideia já foi pedida ou descartada no rastreador."
+    cura: "Consulte o motivo do descarte por busca ler-analise ou liste a fila aberta."
     proximo: "tarefas listar"
   - codigo: sem-rodada-aberta
     classe_saida: engano

@@ -42,7 +42,6 @@ ESTADOS_TERMINAIS_PADRAO = frozenset({
     "entregue",
     "recusada",
     "cancelada",
-    "englobada",
     "encerrada",
     "resolvido",
     "descartada",
@@ -138,9 +137,7 @@ def card_eh_terminal(
     item: Mapping[str, Any],
     estados_terminais: set[str] | frozenset[str] = ESTADOS_TERMINAIS_PADRAO,
 ) -> bool:
-    """Verifica se o JSON de um card indica estado terminal ou englobado."""
-    if item.get("resolvido_de") is not None:
-        return True
+    """Verifica se o JSON de um card indica estado terminal."""
     fase = str(item.get("estado_fase") or "").strip().lower()
     natureza = str(item.get("estado_natureza") or "").strip().lower()
     if fase == "terminal" or natureza == "terminal":
@@ -173,22 +170,15 @@ def recusa_card_terminal(
     ref: str,
     *,
     estado: str = "terminal",
-    englobado_em: str | None = None,
     recebido: str | None = None,
 ) -> Recusa:
     """Constrói a recusa contratual de card terminal em `busca ler`."""
     ref_limpa = ref.strip().lstrip("#") or "?"
     chave_alvo = f"card:{ref_limpa}"
-    if englobado_em:
-        cura = (
-            f"card {ref_limpa} é terminal (englobada em #{englobado_em}); "
-            f"leia pelo ato analítico com busca ler-analise {chave_alvo}"
-        )
-    else:
-        cura = (
-            f"card {ref_limpa} está em estado terminal ({estado}); "
-            f"leia pelo ato analítico com busca ler-analise {chave_alvo}"
-        )
+    cura = (
+        f"card {ref_limpa} está em estado terminal ({estado}); "
+        f"leia pelo ato analítico com busca ler-analise {chave_alvo}"
+    )
     return Recusa(
         SAIDA_ERRO,
         "card-terminal",
@@ -289,12 +279,6 @@ def _recusa_de_item_terminal(
 ) -> Recusa | None:
     if not card_eh_terminal(item, terminais):
         return None
-    if item.get("resolvido_de") is not None:
-        return recusa_card_terminal(
-            str(item.get("resolvido_de")),
-            englobado_em=rotulo_card(item, ref_fallback),
-            recebido=chave or f"card:{ref_fallback}",
-        )
     return recusa_card_terminal(
         rotulo_card(item, ref_fallback),
         estado=_estado_legivel(item),
@@ -318,7 +302,7 @@ def _buscar_item_portao(
     if not item_ref:
         return None
     st_item, item = _http_get_json(
-        f"{base}/itens/{urllib.parse.quote(str(item_ref), safe='')}?direto=1",
+        f"{base}/itens/{urllib.parse.quote(str(item_ref), safe='')}",
         headers,
         prazo=PRAZO_PORTAO_HTTP_S,
     )
@@ -1264,7 +1248,7 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
 
     item_id = urllib.parse.quote(str(item_ref), safe="")
     item = _obter_json_rastreador(
-        f"{base}/itens/{item_id}?direto=1",
+        f"{base}/itens/{item_id}",
         headers,
         ped.alvo.chave,
         etapa="ler detalhe do card",

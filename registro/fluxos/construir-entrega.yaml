@@ -130,18 +130,6 @@ estagios:
     fecha_comentarios: true
     derivado_de_filhas: false
     final: true
-  - id: englobada
-    nome: Englobada
-    ordem: 120
-    fase: terminal
-    natureza: terminal
-    classe: planejado
-    papel_coluna: fora_do_quadro
-    espera_dono: false
-    predicado_espera_dono: nunca
-    fecha_comentarios: true
-    derivado_de_filhas: false
-    final: true
   - id: descartada
     nome: Descartada
     ordem: 140
@@ -322,33 +310,6 @@ passagens:
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
-    ganchos:
-      - encerrar_filhas_em_cascata
-  - de: priorizada
-    para: englobada
-    condicoes:
-      - predicado: campos_preenchidos
-        parametros:
-          campos: [englobado_em]
-        dispensavel_por_irrestrito: false
-    ganchos:
-      - encerrar_filhas_em_cascata
-  - de: em-refinamento-tecnico
-    para: englobada
-    condicoes:
-      - predicado: campos_preenchidos
-        parametros:
-          campos: [englobado_em]
-        dispensavel_por_irrestrito: false
-    ganchos:
-      - encerrar_filhas_em_cascata
-  - de: em-execucao
-    para: englobada
-    condicoes:
-      - predicado: campos_preenchidos
-        parametros:
-          campos: [englobado_em]
-        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
 
