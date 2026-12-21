@@ -123,6 +123,21 @@ def _saida_recusa_borda(ato: str, rec: object) -> Saida:
     return Saida(rc, "", buf.getvalue())
 
 
+def _codigo_da_recusa(ato: str, err: object) -> str:
+    """Código próprio da Olaria, que o escritor guarda no começo da regra, se o verbo o declara."""
+    codigo = str(getattr(err, "codigo", "nao-declarado"))
+    original, separador, _ = str(getattr(err, "regra", "")).partition(": ")
+    if codigo != "conteudo-recusado" or not separador:
+        return codigo
+    from desfechante import Fatos, resolver
+
+    try:
+        declarado = resolver(Fatos("casa", ato, "nenhum", codigo=original)).codigo
+    except (OSError, TypeError, ValueError):
+        return codigo
+    return original if declarado == original else codigo
+
+
 def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
     import io
 
@@ -133,7 +148,7 @@ def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
     recusas = [
         Recusa(
             saida=int(getattr(err, "saida", _SAIDA_USO)),
-            codigo=str(getattr(err, "codigo", "nao-declarado")),
+            codigo=_codigo_da_recusa(ato, err),
             onde=str(getattr(err, "onde", f"casa {ato}")),
             recebido=str(getattr(err, "recebido", "")),
             regra=str(getattr(err, "regra", "")),

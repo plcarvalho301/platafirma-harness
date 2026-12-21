@@ -559,8 +559,8 @@ codigos:
   - codigo: componente-caminho-sobreposto
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-ficha"
-    diagnostico: "Dois componentes cobrem caminhos sobrepostos no mesmo repositório."
-    cura: "Ajuste os caminhos dos componentes para que não se sobreponham."
+    diagnostico: "Dois componentes declaram o mesmo caminho no mesmo repositório."
+    cura: "Tire o caminho de um dos dois componentes; o caminho que fica dentro do de outro é aceito."
     proximo: "busca listar componente"
   - codigo: classe-do-framework-sem-shape
     situacao: falta-algo
