@@ -31,4 +31,5 @@ def _principal():
 
 
 if __name__ == "__main__":
+    # verificacao de alcance em bancada descartavel (#5240)
     sys.exit(_principal())
