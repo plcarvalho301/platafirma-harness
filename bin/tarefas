@@ -1868,6 +1868,9 @@ pai_e_irmas() { # pai_e_irmas <id-do-pai>
   local abertas; abertas=$(filhas_do_json "$jp")
   if [ -n "$abertas" ]; then
     printf '  abertas no pai (entrega de negócio NÃO fechou):\n%s\n' "$abertas"
+  elif [ "$(printf '%s' "$jp" | jq -r '.nivel_nome // "" | ascii_downcase')" = "story" ]; then
+    # A executora fecha a story; homologação só com pedido do dono nas Premissas (instrucao:entregar-uma-story).
+    printf '  nenhuma task aberta na story — confira a Avaliação em produção e feche: tarefas mover %s entregue\n' "$pai"
   else
     printf '  nenhuma filha aberta no pai — conferência da gestão operacional ou da cadeira dona, depois o dono dá entregue\n'
   fi
