@@ -608,21 +608,18 @@ exemplos:
 
 codigos:
   - codigo: obra-inexistente
-    saida: 1
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
     cura: "Liste as obras da biblioteca ou busque pelo assunto."
     proximo: "acervo listar biblioteca obra"
   - codigo: impressao-inexistente
-    saida: 1
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A impressão {impressao} não existe para a obra informada."
     cura: "Confira as impressões disponíveis da obra antes de repetir."
     proximo: "acervo listar biblioteca obra --situacao"
   - codigo: lote-inexistente
-    saida: 1
     situacao: nao-existe
     atos: [pipeline]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
@@ -630,7 +627,6 @@ codigos:
     cura: "Confira o identificador do lote antes de retomar."
     proximo: "acervo pipeline --help"
   - codigo: job-inexistente
-    saida: 1
     situacao: nao-existe
     atos: [pipeline, catalogar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
@@ -638,21 +634,18 @@ codigos:
     cura: "Confira o identificador do job devolvido na incorporação."
     proximo: "acervo pipeline --help"
   - codigo: arquivo-inexistente
-    saida: 1
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O arquivo {caminho} não foi encontrado na entrada ou no balde."
     cura: "Confira o caminho do arquivo antes de repetir."
     proximo: "acervo listar --help"
   - codigo: ato-retirado
-    saida: 2
     situacao: lugar-errado
     regra: "verbo:acervo#o-que-sai-do-verbo"
     diagnostico: "O ato {ato} saiu do verbo acervo."
     cura: "Use o verbo vigente para esta operação (busca, casa ou analise)."
     proximo: "busca ler verbo:acervo"
   - codigo: motivo-ausente
-    saida: 2
     situacao: falta-algo
     atos: [retirar, restaurar, apagar, curar, trocar, renomear, admitir, descartar]
     regra: "verbo:acervo#o-que-expoe"
@@ -660,7 +653,6 @@ codigos:
     cura: "Informe uma justificativa em --motivo e reenvie."
     proximo: "acervo retirar --help"
   - codigo: obra-sem-procedencia
-    saida: 2
     situacao: falta-algo
     atos: [ingerir, pipeline]
     regra: "referencia:ato#como-o-verbo-aceita-um-ato"
@@ -668,14 +660,12 @@ codigos:
     cura: "Preencha a procedência da obra antes de incorporar."
     proximo: "acervo ingerir --help"
   - codigo: combinacao-invalida
-    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A combinação de opções informada não é permitida em acervo {ato}."
     cura: "Escolha apenas uma das opções mutuamente exclusivas."
     proximo: "acervo pipeline --help"
   - codigo: referencia-ativa
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [apagar]
     regra: "verbo:acervo#atos-do-plano-de-dados-e-distribuicoes"
@@ -683,7 +673,6 @@ codigos:
     cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
     proximo: "acervo retirar --help"
   - codigo: sql-invalido
-    saida: 1
     situacao: estado-nao-permite
     frase: "O banco não aceitou a consulta por tabela, coluna ou expressão inválida; nada foi alterado."
     atos: [consultar]
@@ -692,7 +681,6 @@ codigos:
     cura: "Confira as tabelas e colunas do banco antes de repetir a consulta."
     proximo: "acervo ler banco {banco}"
   - codigo: dependencia-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
@@ -700,7 +688,6 @@ codigos:
     cura: "Confira a saúde da stack do acervo antes de repetir."
     proximo: "ops listar instancia"
   - codigo: origem-inexistente
-    saida: 1
     situacao: nao-existe
     atos: [ingerir, despachar, pipeline]
     regra: "configuracao:ingestao"
@@ -708,7 +695,6 @@ codigos:
     cura: "Informe um caminho local ou pasta do Drive existente e repita."
     proximo: "acervo despachar --help"
   - codigo: portao-entrada-reprovado
-    saida: 1
     situacao: estado-nao-permite
     frase: "O lote não passou na conferência de entrada e não foi incorporado."
     atos: [ingerir, despachar, pipeline]
@@ -717,7 +703,6 @@ codigos:
     cura: "Confira o manifesto e os arquivos da pasta de origem antes de repetir."
     proximo: "acervo ingerir --help"
   - codigo: conversor-nao-saudavel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [despachar, pipeline]
@@ -726,7 +711,6 @@ codigos:
     cura: "Verifique a saúde de stack:conversor e a disponibilidade da GPU antes de repetir."
     proximo: "ops listar instancia"
   - codigo: balde-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [ingerir, despachar, pipeline]
@@ -735,7 +719,6 @@ codigos:
     cura: "Confira a saúde da stack do acervo e do MinIO antes de repetir."
     proximo: "ops listar instancia"
   - codigo: fecho-conversor-falhou
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [despachar, pipeline]

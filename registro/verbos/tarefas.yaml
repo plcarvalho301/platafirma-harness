@@ -790,21 +790,18 @@ variantes_flag:
 
 codigos:
   - codigo: card-inexistente
-    saida: 1
     situacao: nao-existe
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} não foi encontrado no rastreador."
     cura: "Liste os cards abertos para conferir o número."
     proximo: "tarefas listar"
   - codigo: card-terminal
-    saida: 1
     situacao: estado-nao-permite
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
     cura: "Consulte o histórico do card encerrado por busca ler-analise."
     proximo: "busca ler-analise card:{card}"
   - codigo: insumo-inexistente
-    saida: 1
     situacao: nao-existe
     atos: [insumo]
     regra: "verbo:tarefas#o-que-trava"
@@ -812,7 +809,6 @@ codigos:
     cura: "Liste os insumos do card para conferir o identificador."
     proximo: "tarefas insumo listar {card}"
   - codigo: rodada-aceite-ausente
-    saida: 1
     situacao: nao-existe
     atos: [aceite]
     regra: "verbo:tarefas#o-que-trava"
@@ -820,14 +816,12 @@ codigos:
     cura: "Leia o aceite do card para conferir a rodada e os números de linha."
     proximo: "tarefas aceite ler {card}"
   - codigo: combinacao-invalida
-    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A combinação de opções enviada não é permitida em tarefas {ato}."
     cura: "Remova a opção conflitante conforme a ajuda do ato."
     proximo: "tarefas {ato} --help"
   - codigo: trecho-invalido
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [editar]
     regra: "verbo:tarefas#o-que-trava"
@@ -835,7 +829,6 @@ codigos:
     cura: "Releia o card e informe um trecho --antes único no corpo."
     proximo: "tarefas ler {card}"
   - codigo: pai-ausente
-    saida: 2
     situacao: falta-algo
     atos: [criar]
     regra: "verbo:tarefas#o-que-trava"
@@ -843,7 +836,6 @@ codigos:
     cura: "Informe --pai <story> ao criar a task."
     proximo: "tarefas criar --help"
   - codigo: registro-ausente
-    saida: 2
     situacao: falta-algo
     atos: [criar]
     regra: "verbo:tarefas#o-que-trava"
@@ -851,7 +843,6 @@ codigos:
     cura: "Informe --registro com o motivo de negócio ou vincule a um pai com --pai."
     proximo: "tarefas criar --help"
   - codigo: motivo-ausente
-    saida: 2
     situacao: falta-algo
     atos: [mover, fechar, insumo]
     regra: "verbo:tarefas#o-que-trava"
@@ -859,7 +850,6 @@ codigos:
     cura: "Informe o motivo exigido em --motivo e reenvie."
     proximo: "tarefas {ato} --help"
   - codigo: cascata-exigida
-    saida: 2
     situacao: falta-algo
     atos: [mover, fechar, apagar]
     regra: "verbo:tarefas#o-que-trava"
@@ -867,7 +857,6 @@ codigos:
     cura: "Revise a subárvore afetada e repita com --cascata quando intencional."
     proximo: "tarefas ler {card}"
   - codigo: ciclo-de-bloqueio
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [bloquear]
     regra: "verbo:tarefas#o-que-trava"
@@ -875,7 +864,6 @@ codigos:
     cura: "Remova ou inverta o vínculo que fecha o ciclo."
     proximo: "tarefas bloquear --help"
   - codigo: transicao-invalida
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [mover]
     regra: "verbo:tarefas#o-que-trava"
@@ -883,7 +871,6 @@ codigos:
     cura: "Escolha um dos estados de destino permitidos devolvidos no diagnóstico."
     proximo: "tarefas estados"
   - codigo: veredito-invalido
-    saida: 2
     situacao: nome-errado
     atos: [aceite]
     regra: "verbo:tarefas#o-que-trava"
@@ -891,7 +878,6 @@ codigos:
     cura: "Informe sim, nao ou inconclusivo como veredito."
     proximo: "tarefas aceite --help"
   - codigo: tipo-modelo-invalido
-    saida: 2
     situacao: nome-errado
     atos: [modelo]
     regra: "verbo:tarefas#o-que-trava"
@@ -899,14 +885,12 @@ codigos:
     cura: "Informe um molde válido: épico, feature, story ou task."
     proximo: ""
   - codigo: ato-retirado
-    saida: 2
     situacao: lugar-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O ato {ato} foi retirado do verbo tarefas."
     cura: "Use o ato equivalente em fila para baldes (dt, achado, desvio) ou o recorte por eixo em tarefas listar."
     proximo: "fila listar balde"
   - codigo: rastreador-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:tarefas#o-que-trava"
@@ -914,14 +898,12 @@ codigos:
     cura: "Confira a saúde da stack do rastreador antes de repetir."
     proximo: "ops listar instancia"
   - codigo: sujeito-ausente
-    saida: 4
     situacao: politica-negou
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A escrita no rastreador exige sujeito autenticado em PF_SUJEITO."
     cura: "A conta não tem sujeito autenticado para gravar; devolva ao dono."
     proximo: ""
   - codigo: estagio-proibido
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [criar, mover]
     regra: "verbo:tarefas#o-que-trava"
@@ -929,14 +911,12 @@ codigos:
     cura: "Crie ou mova o card a partir de priorizada, ou use --nivel ideia ou --nivel feature para captar antes da aposta."
     proximo: "tarefas criar --help"
   - codigo: argumento-invalido
-    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Os argumentos ou o corpo enviados não seguem o contrato da API do rastreador."
     cura: "Ajuste os campos informados conforme o diagnóstico devolvido pela API."
     proximo: "tarefas {ato} --help"
   - codigo: transicao-recusada
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [mover, fechar, criar, pedir, converter]
     regra: "verbo:tarefas#o-que-trava"
@@ -944,35 +924,30 @@ codigos:
     cura: "Escolha um dos destinos permitidos ou informe o campo exigido na recusa."
     proximo: "tarefas estados"
   - codigo: valor-fora-do-registro
-    saida: 2
     situacao: nome-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O valor informado está fora do registro ou do catálogo de cadeiras da casa."
     cura: "Informe um valor presente na lista de válidos devolvida no diagnóstico."
     proximo: "tarefas estados"
   - codigo: recusa-de-papel
-    saida: 4
     situacao: politica-negou
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O papel de quem chamou não alcança a operação pedida no rastreador."
     cura: "A conta não tem papel autorizado para este ato; devolva ao dono."
     proximo: ""
   - codigo: origem-estranha
-    saida: 4
     situacao: politica-negou
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Escrita recusada pela borda de origem do rastreador."
     cura: "A borda negou a origem da requisição; devolva ao dono."
     proximo: ""
   - codigo: card-apagado
-    saida: 1
     situacao: nao-existe
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} foi apagado e responde com tombo permanente."
     cura: "Siga pelo card sucessor indicado no tombo ou liste os cards abertos."
     proximo: "tarefas listar"
   - codigo: posto-em-disputa
-    saida: 2
     situacao: nao-cumpre-a-regra
     frase: "Outra escrita ocupou a mesma posição; nada foi alterado."
     atos: [ordenar, criar, mover]
@@ -981,21 +956,18 @@ codigos:
     cura: "Reenvie o ato após um breve intervalo para recalcular o posto."
     proximo: "tarefas {ato} --help"
   - codigo: vinculo-invalido
-    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A hierarquia ou o vínculo pedido viola uma restrição do rastreador."
     cura: "Confira o pai, o nível e o vínculo antes de reenviar."
     proximo: "tarefas {ato} --help"
   - codigo: conflito-de-ideia
-    saida: 1
     situacao: estado-nao-permite
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A ideia já foi pedida ou descartada no rastreador."
     cura: "Consulte o motivo do descarte por busca ler-analise ou liste a fila aberta."
     proximo: "tarefas listar"
   - codigo: sem-rodada-aberta
-    saida: 1
     situacao: estado-nao-permite
     atos: [aceite]
     regra: "verbo:tarefas#o-que-trava"
@@ -1003,7 +975,6 @@ codigos:
     cura: "Leia o aceite do card para conferir o estado da rodada."
     proximo: "tarefas aceite ler {card}"
   - codigo: insumo-estado-invalido
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [insumo]
     regra: "verbo:tarefas#o-que-trava"
@@ -1011,7 +982,6 @@ codigos:
     cura: "Leia o insumo para conferir o estado vigente e escolha o ato admitido."
     proximo: "tarefas insumo listar {card}"
   - codigo: card-entregue
-    saida: 1
     situacao: estado-nao-permite
     atos: [comentar, insumo]
     regra: "verbo:tarefas#o-que-trava"
@@ -1019,21 +989,18 @@ codigos:
     cura: "Abra um novo card referenciando o card entregue quando houver trabalho novo."
     proximo: "tarefas listar"
   - codigo: corpo-grande
-    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O corpo enviado excede o tamanho máximo aceito pela API."
     cura: "Reduza o tamanho do corpo enviado."
     proximo: "tarefas {ato} --help"
   - codigo: metodo-nao-permitido
-    saida: 2
     situacao: lugar-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O caminho chamado não aceita o método HTTP enviado."
     cura: "Confira o ato e os argumentos na ajuda do verbo."
     proximo: "tarefas --help"
   - codigo: limite-de-erros
-    saida: 2
     situacao: nao-cumpre-a-regra
     frase: "O limite de chamadas por minuto foi atingido, e esta não rodou."
     regra: "verbo:tarefas#o-que-trava"
@@ -1041,7 +1008,6 @@ codigos:
     cura: "Aguarde a janela de um minuto antes de repetir a chamada."
     proximo: ""
   - codigo: banco-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:tarefas#o-que-trava"
@@ -1049,7 +1015,6 @@ codigos:
     cura: "Confira a saúde da stack do rastreador."
     proximo: "ops listar instancia"
   - codigo: eventos-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:tarefas#o-que-trava"
@@ -1057,7 +1022,6 @@ codigos:
     cura: "Confira a saúde da stack de eventos."
     proximo: "ops listar instancia"
   - codigo: catalogo-indisponivel
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:tarefas#o-que-trava"
@@ -1065,14 +1029,12 @@ codigos:
     cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
     proximo: "ops listar instancia"
   - codigo: falha-interna
-    saida: 5
     situacao: resultado-incerto
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A API do rastreador devolveu falha interna inesperada."
     cura: "Inspecione os logs do rastreador e abra incidente se o erro persistir."
     proximo: "ops listar instancia"
   - codigo: forma-de-card-invalida
-    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [mover, criar]
     regra: "verbo:tarefas#o-que-trava"
@@ -1080,14 +1042,12 @@ codigos:
     cura: "Ajuste as seções, metadados ou inventário apontados antes de repetir a transição."
     proximo: "tarefas verificar card:{card}"
   - codigo: balde-em-ato-de-card
-    saida: 2
     situacao: lugar-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
     cura: "Use fila ler balde ou fila listar balde para operar entregas pequenas no balde."
     proximo: "fila listar balde"
   - codigo: dependencia-sem-resposta
-    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "verbo:tarefas#o-que-trava"
