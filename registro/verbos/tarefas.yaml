@@ -822,6 +822,23 @@ codigos:
     diagnostico: "O trecho --antes não existe ou ocorre mais de uma vez no corpo do card {card}."
     cura: "Releia o card e informe um trecho --antes único no corpo."
     proximo: "tarefas ler {card}"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card onde o trecho foi aplicado."
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela API do rastreador para a recusa do trecho."
+    moldes:
+      - id: trecho-invalido-detalhe
+        atos: [editar]
+        exige_fatos: [card, detalhe]
+        cura: "O trecho não foi aplicado em {card}: {detalhe}. Releia o card e informe um --antes único."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
   - codigo: pai-ausente
     situacao: falta-algo
     atos: [criar]
@@ -850,6 +867,28 @@ codigos:
     diagnostico: "O card {card} possui filhas abertas e exige confirmação com --cascata."
     cura: "Revise a subárvore afetada e repita com --cascata quando intencional."
     proximo: "tarefas ler {card}"
+  - codigo: comentarios-por-apagar
+    situacao: falta-algo
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card ou as filhas que fecham junto têm comentários que serão apagados no fecho e exigem confirmação com --cascata."
+    cura: "Leve ao corpo do card o que vale guardar dos comentários e repita a chamada com --cascata."
+    proximo: "tarefas {ato} --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card cuja transição apaga comentários."
+      comentarios:
+        obrigatorio: false
+        significado: "Quantidade de comentários que serão apagados no fecho."
+    moldes:
+      - id: comentarios-por-apagar-cascata
+        atos: [mover, fechar]
+        exige_fatos: [comentarios]
+        cura: "O fecho apagará {comentarios} comentários do card ou de filhas abertas. Leve ao corpo o que vale guardar e repita com --cascata."
+        proximo:
+          tipo: refaz
+          acrescentar: ["--cascata"]
   - codigo: ciclo-de-bloqueio
     situacao: nao-cumpre-a-regra
     atos: [bloquear]
@@ -910,6 +949,31 @@ codigos:
     diagnostico: "Os argumentos ou o corpo enviados não seguem o contrato da API do rastreador."
     cura: "Ajuste os campos informados conforme o diagnóstico devolvido pela API."
     proximo: "tarefas {ato} --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card alvo da operação recusada."
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela API do rastreador para a recusa."
+    moldes:
+      - id: argumento-invalido-editar-detalhe
+        atos: [editar]
+        exige_fatos: [card, detalhe]
+        cura: "A edição de {card} foi recusada: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: ler
+          args: ["{card}"]
+      - id: argumento-invalido-detalhe
+        exige_fatos: [detalhe]
+        cura: "O pedido foi recusado: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: transicao-recusada
     situacao: nao-cumpre-a-regra
     atos: [mover, fechar, criar, pedir, converter]
@@ -917,12 +981,44 @@ codigos:
     diagnostico: "A máquina de estados ou um invariante recusou a transição pedida."
     cura: "Escolha um dos destinos permitidos ou informe o campo exigido na recusa."
     proximo: "tarefas estados"
+    fatos:
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela máquina de estados para a recusa."
+      destinos:
+        obrigatorio: false
+        significado: "Destinos permitidos a partir do estado atual."
+    moldes:
+      - id: transicao-recusada-detalhe
+        exige_fatos: [detalhe]
+        cura: "A transição foi recusada: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: estados
+          args: []
   - codigo: valor-fora-do-registro
     situacao: nome-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O valor informado está fora do registro ou do catálogo de cadeiras da casa."
     cura: "Informe um valor presente na lista de válidos devolvida no diagnóstico."
     proximo: "tarefas estados"
+    fatos:
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela API do rastreador para o valor recusado."
+      validos:
+        obrigatorio: false
+        significado: "Valores válidos devolvidos pela API."
+    moldes:
+      - id: valor-fora-do-registro-detalhe
+        exige_fatos: [detalhe]
+        cura: "O valor informado está fora do registro: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: estados
+          args: []
   - codigo: recusa-de-papel
     situacao: politica-negou
     regra: "verbo:tarefas#o-que-trava"
@@ -971,6 +1067,19 @@ codigos:
     diagnostico: "A hierarquia ou o vínculo pedido viola uma restrição do rastreador."
     cura: "Confira o pai, o nível e o vínculo antes de reenviar."
     proximo: "tarefas {ato} --help"
+    fatos:
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo devolvido pela API do rastreador para a recusa do vínculo."
+    moldes:
+      - id: vinculo-invalido-detalhe
+        exige_fatos: [detalhe]
+        cura: "O vínculo foi recusado: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: conflito-de-ideia
     situacao: estado-nao-permite
     regra: "verbo:tarefas#o-que-trava"

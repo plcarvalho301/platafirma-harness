@@ -298,8 +298,10 @@ _tarefas_recusar() { # _tarefas_recusar <saida> <codigo> <onde> <recebido> [fato
   if [ -n "$py" ] && [ -d "$aqui/../lib/desfechante" ]; then
     rc=0
     PYTHONPATH="$aqui/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      PF_TAREFAS_ATO_ARGS_JSON="${_TAREFAS_ATO_ARGS_JSON:-[]}" \
       "$py" - "${cmd:-}" "$saida" "$codigo" "$onde" "$recebido" "$fatos_json" "$efeito" "$falha_crua_json" <<'PY' || rc=$?
 import json
+import os
 import sys
 from cliente_io.recusa import Recusa, escrever
 
@@ -345,8 +347,15 @@ if sys.argv[8]:
     except ValueError:
         falha_raw = None
 
+try:
+    ato_args_raw = json.loads(os.environ.get("PF_TAREFAS_ATO_ARGS_JSON") or "[]")
+    ato_args = tuple(str(a) for a in ato_args_raw) if isinstance(ato_args_raw, list) else ()
+except ValueError:
+    ato_args = ()
+
 fatos = _sanear_fatos(fatos_raw)
-if codigo == "argumento-invalido":
+veio_da_api = isinstance(falha_raw, dict) and falha_raw.get("parte") == "rastreador"
+if codigo == "argumento-invalido" and not veio_da_api:
     if fatos.get("validos"):
         codigo = "valor-fora-da-lista"
     elif fatos.get("excedente"):
@@ -369,6 +378,7 @@ rec = Recusa(
     fatos=fatos,
     efeito=efeito,
     falha_crua=_sanear_falha(falha_raw),
+    args=ato_args,
 )
 sys.exit(escrever(rec, verbo="tarefas", ato=ato))
 PY
@@ -581,14 +591,31 @@ _regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cade
 
 _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
   local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}" metodo="${5:-GET}" curl_rc="${6:-0}"
-  local api_type="" api_cod="" eh_migrada=0 fatos_json='{}'
+  local api_type="" api_cod="" eh_migrada=0 fatos_json='{}' api_detalhe="" card_rota=""
+  if [[ "${rota:-}" =~ /(itens|chaves)/([^/?[:space:]]+) ]]; then
+    card_rota="${BASH_REMATCH[2]}"
+  fi
   if [ -n "$corpo" ] && printf '%s' "$corpo" | jq -e 'type == "object"' >/dev/null 2>&1; then
     api_type=$(printf '%s' "$corpo" | jq -r 'if (.type | type) == "string" then .type else empty end' 2>/dev/null || true)
     api_cod=$(printf '%s' "$corpo" | jq -r 'if (.codigo | type) == "string" then .codigo else empty end' 2>/dev/null || true)
+    api_detalhe=$(printf '%s' "$corpo" | jq -r 'if (.detail | type) == "string" and (.detail | length) > 0 then .detail elif (.erro | type) == "string" and (.erro | length) > 0 then .erro else empty end' 2>/dev/null || true)
     if [[ "$api_type" == https://platafirma.interno/problemas/rastreador/* ]]; then
       eh_migrada=1
       [ -n "$api_cod" ] || api_cod="${api_type#https://platafirma.interno/problemas/rastreador/}"
-      fatos_json=$(printf '%s' "$corpo" | jq -c 'if (.fatos | type) == "object" then .fatos else {} end' 2>/dev/null || printf '{}')
+    elif [[ "$api_type" == urn:platafirma:rastreador:problema:* ]]; then
+      eh_migrada=1
+      [ -n "$api_cod" ] || api_cod="${api_type#urn:platafirma:rastreador:problema:}"
+    fi
+    if [ "$eh_migrada" -eq 1 ]; then
+      fatos_json=$(printf '%s' "$corpo" | jq -c --arg det "$api_detalhe" --arg card "$card_rota" '
+        (if (.fatos | type) == "object" then .fatos else {} end) as $base
+        | ($base
+           + (if $card != "" and (($base.card // "") == "") then {card: $card} else {} end)
+           + (if $det != "" and (($base.detalhe // "") == "") then {detalhe: $det} else {} end)
+           + (if (.comentarios | type) == "number" then {comentarios: .comentarios} else {} end)
+           + (if (.validos | type) == "array" then {validos: .validos} else {} end)
+           + (if (.destinos | type) == "array" then {destinos: .destinos} else {} end))
+      ' 2>/dev/null || printf '{}')
     fi
   fi
   local ato_atual="${cmd:-ler}" onde_ref="tarefas ${cmd:-ler}" efeito_base="desconhecido"
@@ -639,9 +666,21 @@ _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
       ;;
   esac
   if [ "$eh_migrada" -eq 1 ] && [ -n "$api_cod" ]; then
-    local ef_mig="nenhum"
-    case "$http_code" in 5*) ef_mig="$efeito_base" ;; esac
-    _tarefas_recusar 2 "$api_cod" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
+    local ef_mig="nenhum" cod_mig="$api_cod" saida_mig=2
+    case "$http_code" in 5*) ef_mig="$efeito_base"; saida_mig=5 ;; esac
+    if [ "$cod_mig" = "item-inexistente" ]; then
+      case "${rota:-}" in
+        */insumos/*) cod_mig="insumo-inexistente" ;;
+        *)           cod_mig="card-inexistente" ;;
+      esac
+      saida_mig=1
+    elif [ "$cod_mig" = "argumento-invalido" ] && [ "${cmd:-}" = "editar" ] && [[ "$api_detalhe" == *descricao_trecho* ]]; then
+      cod_mig="trecho-invalido"
+    elif [ "$cod_mig" = "posto-em-disputa" ]; then
+      fatos_json=$(printf '%s' "$fatos_json" | jq -c 'if has("apos_s") then . else . + {apos_s: 1} end' 2>/dev/null || printf '%s' "$fatos_json")
+      saida_mig=5
+    fi
+    _tarefas_recusar "$saida_mig" "$cod_mig" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
       "$(jq -cn --arg s "http-${http_code}" '{origem: "http", sinal: $s, parte: "rastreador"}')"
     return $?
   fi
@@ -2525,8 +2564,10 @@ editar() {
       || { echo "não consegui converter o trecho para o formato do corpo (python3)" >&2; exit 1; }
   fi
   # `cadeira: null` tira a cadeira (a API trata o nulo explícito como pedido); ausente não mexe.
-  local corpo_patch resp_patch
-  corpo_patch=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
+  local corpo_patch resp_patch arq_html
+  arq_html=$(mktemp)
+  printf '%s' "$html" >"$arq_html"
+  corpo_patch=$(jq -n --arg t "$titulo" --rawfile d "$arq_html" --argjson tem_d "$tem_d" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
         --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" --arg m "$missao" \
         --argjson tpr "$tem_produto" --arg pr "$produto" \
         --argjson tcap "$tem_capacidades" --argjson caps "$capacidades_json" \
@@ -2542,6 +2583,7 @@ editar() {
       + (if $tcap == 1 then {capacidades:$caps} else {} end)
       + (if $tm == 1 then {missao: (if $m == "" then null else $m end)} else {} end)
       + (if $tpr == 1 then {produto: (if $pr == "" then null else $pr end)} else {} end)')
+  rm -f "$arq_html"
   resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id") || return $?
   printf '%s' "$resp_patch" \
     | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" --argjson tpr "$tem_produto" --argjson tcap "$tem_capacidades" "$JQ_ROT"'
@@ -5058,6 +5100,7 @@ esac
 ajuda_atender_se_pedida tarefas "$@"
 
 cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
+_TAREFAS_ATO_ARGS_JSON=$(jq -cn '$ARGS.positional' --args "$@" 2>/dev/null || printf '[]')
 
 _parece_ref_card() {
   local tok="${1:-}"

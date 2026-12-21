@@ -529,6 +529,7 @@ operacoes:
       - transicao-recusada
       - motivo-ausente
       - cascata-exigida
+      - comentarios-por-apagar
       - posto-em-disputa
       - sujeito-ausente
       - dependencia-sem-resposta
@@ -562,6 +563,7 @@ operacoes:
       - transicao-recusada
       - motivo-ausente
       - cascata-exigida
+      - comentarios-por-apagar
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -1182,6 +1184,14 @@ codigos:
     diagnostico: "O card {card} possui filhas abertas e exige confirmação com --cascata."
     cura: "Revise a subárvore afetada e repita com --cascata quando intencional."
     proximo: "tarefas ler {card}"
+  - codigo: comentarios-por-apagar
+    classe_saida: erro
+    saida: 2
+    atos: [mover, fechar]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O card ou as filhas que fecham junto têm comentários que serão apagados no fecho e exigem confirmação com --cascata."
+    cura: "Leve ao corpo do card o que vale guardar dos comentários e repita a chamada com --cascata."
+    proximo: "tarefas {ato} --help"
   - codigo: ciclo-de-bloqueio
     classe_saida: erro
     saida: 2

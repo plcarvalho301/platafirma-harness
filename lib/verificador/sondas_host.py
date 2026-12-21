@@ -54,6 +54,7 @@ _ROTAS_CRITICAS_RASTREADOR: tuple[str, ...] = (
     "/health",
     "/api/registro",
     "/api/itens?nivel=2",
+    "/api/itens?nivel=4&estado=captada",
     "/api/espera-dono",
 )
 _ENV_GATE_PERMITIDAS = frozenset(
