@@ -16,9 +16,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import referencing
 import yaml
 
-from .desfechos import _CarregadorYamlEstrito, _validar_no
+from .desfechos import _CarregadorYamlEstrito, _conferir_esquema
 
 VERSAO_FORMATO_RASTREADOR: int = 1
 CAMINHO_ESQUEMA_FLUXOS = Path("registro/esquemas/fluxos-rastreador.schema.json")
@@ -314,7 +315,7 @@ def _compilar_fluxos(arvore_harness: Path) -> dict[str, dict[str, Any]]:
             continue
         fluxo_id = str(doc.get("identificador") or arq.stem).strip()
         erros_sem = _checar_condicoes_e_ganchos(rel, fluxo_id, doc)
-        erros_esq = _validar_no(rel, doc, esquema, esquema)
+        erros_esq = _conferir_esquema(rel, doc, esquema, referencing.Registry())
         if erros_sem:
             erros.extend(erros_sem)
         if erros_esq:
