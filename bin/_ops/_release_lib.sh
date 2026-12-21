@@ -3019,12 +3019,16 @@ gravar_release_unica() {  # $1=repo $2=sha
     printf 'release-ficha: AVISO — %s\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi
+  local err_rf err_det=""
+  err_rf="$(mktemp)"
   out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
     PF_PROJECOES_DIR="$PROJECOES_DIR" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" "$script" --repo "$repo" --sha "$sha" 2>/dev/null)" || rc=$?
+    "$py" "$script" --repo "$repo" --sha "$sha" 2>"$err_rf")" || rc=$?
+  err_det="$(tail -n 1 "$err_rf" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
+  rm -f "$err_rf"
   if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
     RELEASE_FICHA_DESFECHO="linha-pendente"
-    RELEASE_FICHA_MOTIVO="falha ao executar gravar_release.py (exit $rc)"
+    RELEASE_FICHA_MOTIVO="falha ao executar gravar_release.py (exit $rc${err_det:+: $err_det})"
     printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi

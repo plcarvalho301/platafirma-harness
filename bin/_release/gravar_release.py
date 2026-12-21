@@ -263,10 +263,10 @@ def _coletar_estado_host(
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     garantir_lib_no_path()
     try:
-        from verificador.sondas_host import SondasHost
+        from verificador.sondas_host import ConfigSondasHost, SondasHost
     except ImportError:
         return _ler_releases_fallback(prod_raiz), []
-    sondas = SondasHost(release_raiz=prod_raiz, env=dict(env))
+    sondas = SondasHost(ConfigSondasHost(release_raiz=prod_raiz, env=dict(env)))
     try:
         releases = sondas.ler_releases_servidas(5000)
     except Exception:  # noqa: BLE001 -- degrada para leitura direta de current no host
