@@ -110,6 +110,9 @@ SQL
       printf "acesso: faltou: autor (chave de sujeito: PF_SUJEITO '%s' não casa identidade nem correlação keycloak vigente de pessoa; a cura é a correlação do sub em identidade.correlacao_externa)\n" "$chave" >&2
       exit 5
     else
+      if [ "${PF_VERBO_ORIGEM:-}" = "seg" ] || [ -n "${PF_DESFECHO_ARQUIVO:-}" ]; then
+        _acesso_recusar 1 "sujeito-inexistente" "${VERBO_SAIDA} ${PF_ATO_ORIGEM:-ler}" "$chave" "${PF_ATO_ORIGEM:-ler}" "sujeito=$chave"
+      fi
       printf "acesso: sujeito não encontrado: %s\n" "$chave" >&2
       exit 1
     fi
@@ -120,6 +123,35 @@ SQL
 . "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
 VERBO_SAIDA="${PF_VERBO_ORIGEM:-acesso}"
+
+_acesso_recusar() {
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" ato="$5"
+  shift 5 || true
+  local py lib_dir rc
+  lib_dir="$(_pf_ajuda_lib)"
+  py="$(_pf_ajuda_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -n "$py" ] && [ -d "$lib_dir/desfechante" ]; then
+    rc=0
+    PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" - "$VERBO_SAIDA" "$ato" "$saida" "$codigo" "$onde" "$recebido" "$@" <<'PY' || rc=$?
+import sys
+from cliente_io.recusa import Recusa, escrever
+
+verbo, ato = sys.argv[1], sys.argv[2]
+saida = int(sys.argv[3])
+codigo, onde, recebido = sys.argv[4:7]
+fatos = {}
+for par in sys.argv[7:]:
+    ch, sep, val = par.partition("=")
+    if sep and ch:
+        fatos[ch] = val
+sys.exit(escrever(Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos), verbo=verbo, ato=ato))
+PY
+    exit "$rc"
+  fi
+  printf '%s: %s: %s\n' "$VERBO_SAIDA" "$codigo" "$recebido" >&2
+  exit "$saida"
+}
 
 uso() {
   ajuda_atender_se_pedida "$VERBO_SAIDA" --help

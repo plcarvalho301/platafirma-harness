@@ -486,7 +486,9 @@ def _adaptar_argv_lote(
 
 def _preparar_entrada_nomes(resto: list[str]) -> tuple[list[str], bytes | None]:
     pos, flags, _ = _separar_flags_e_pos(resto, capturar_yaml=False)
-    if not pos or pos[0] not in _FORMAS_NOMES:
+    if not pos:
+        _recusar_arg_ausente_casa("nomes", "<abrir|encerrar> <termo> <chave> <origem>")
+    if pos[0] not in _FORMAS_NOMES:
         return ["nomes", *resto], None
     sub_ato = pos[0]
     if len(pos) == _POS_DUPLA and (
@@ -579,6 +581,9 @@ def _preparar_argv_gravar(resto: list[str]) -> list[str]:
             )
         )
 
+    if not pos:
+        _recusar_arg_ausente_casa("gravar", "<classe>:<chave> <sha_git>", "com o texto em stdin")
+
     if versao_flag is not None and len(pos) == _POS_DUPLA:
         pos.append(versao_flag)
 
@@ -652,7 +657,7 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
             pos_sem, _, _ = _separar_flags_e_pos(resto, capturar_yaml=False)
             if not pos_sem:
                 args_ato = {
-                    "renomear": ("<chave-atual> <chave-nova>", "--motivo <texto>"),
+                    "renomear": ("<classe> <chave> <nova-chave>", "classe, chave atual e nova chave"),
                     "apagar": ("<chave> <versao>", "UUIDv7 da ficha"),
                     "transitar": ("<chave> <estado>", "novo estado da ficha"),
                     "retirar": ("<chave> <versao>", "--motivo <texto>"),
@@ -665,6 +670,8 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     if ato == "nomes":
         return _preparar_entrada_nomes(resto)
     if ato == "publicar":
+        if not resto:
+            _recusar_arg_ausente_casa("publicar", "--tipo <figura|diagrama> --titulo <texto>", "com HTML em stdin")
         return ["publicar", *resto], _ler_stdin_limitado_bruto(forcar=False)
     pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
     if caminho_yaml is not None and caminho_yaml != "-":

@@ -103,14 +103,17 @@ def ler_execucao(
     verbo = verbo_entrada.strip()
     onde = f"{verbo} ler execucao" if verbo else "ler execucao"
 
+    proximo_ajuda = f"{verbo} ler --help" if verbo else "ops ler --help"
     if not chave:
         raise Recusa(
-            SAIDA_INEXISTENTE,
-            "chave-inexistente",
+            2,
+            "argumento-ausente",
             onde=onde,
             recebido=chave_execucao,
             regra=REGRA_LEITURA_EXECUCAO,
             cura="informe a chave da execução devolvida pelo ato despachar",
+            proximo=proximo_ajuda,
+            fatos={"argumento": "<chave>"},
         )
 
     reg = _buscar_ultimo_evento_execucao(chave, diretorio_oplog)
@@ -118,11 +121,13 @@ def ler_execucao(
     if reg is None or (verbo and verbo_evento and verbo_evento != verbo):
         raise Recusa(
             SAIDA_INEXISTENTE,
-            "chave-inexistente",
+            "execucao-inexistente",
             onde=onde,
             recebido=chave,
             regra=REGRA_LEITURA_EXECUCAO,
-            cura=f"nenhuma execução '{chave}' encontrada para o verbo '{verbo}'",
+            cura="Confira a chave da execução devolvida no despacho.",
+            proximo=proximo_ajuda,
+            fatos={"execucao": chave},
         )
 
     del sujeito

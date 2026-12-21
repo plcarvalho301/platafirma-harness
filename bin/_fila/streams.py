@@ -903,11 +903,14 @@ def _cmd_ler_id(rc, eu: str, msgid: str, json_mode: bool, caixa_dica: str = None
         caixas = todas_caixas
     achou = _achar_na_malha(rc, msgid, caixas)
     if not achou:
-        msg = f"carta nao encontrada: {msgid} (ja tratada, expirada >7d ou id errado)"
-        if json_mode:
-            _falha_json(msg, 1)
-        sys.stderr.write(f"erro: {msg}\n")
-        sys.exit(1)
+        _sair_recusa(
+            1,
+            "carta-inexistente",
+            "fila ler",
+            msgid,
+            ato="ler",
+            fatos={"msgid": msgid},
+        )
     caixa, _t, carta = achou
     carta["para"] = caixa
     if json_mode:

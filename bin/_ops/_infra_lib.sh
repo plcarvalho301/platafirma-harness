@@ -565,8 +565,14 @@ _estado_texto() {
       done <<< "$st_linhas"
       return
     fi
+    if declare -F ops_recusar >/dev/null 2>&1; then
+      ops_recusar 1 "alvo-inexistente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-ler}" "$alvo" \
+        "interface-de-verbo:ops#codigos-de-saida" \
+        "Confira a chave do alvo antes de repetir." \
+        "ops listar instancia" "alvo=$alvo"
+    fi
     echo "$alvo: sem contêiner (parado ou removido) e sem unit de usuário com esse nome"
-    return
+    return 1
   fi
   echo "== contêineres";                        conteineres
   echo; echo "== units de usuário (ativas e falhadas)"; units_vivas
@@ -1400,13 +1406,25 @@ restart() {
 
   # sem bus o `systemctl --user cat` também falha: dizer "não é unit" esconderia a causa
   if ! systemctl --user show-environment >/dev/null 2>&1; then
+    if declare -F ops_recusar >/dev/null 2>&1; then
+      ops_recusar 3 "dependencia-sem-resposta" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-reiniciar}" "$alvo" \
+        "interface-de-verbo:ops#codigos-de-saida" \
+        "Sessão systemd --user indisponível; confira a saúde do host antes de repetir." \
+        "ops ler instancia estado"
+    fi
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS)." >&2
     echo "       '$alvo' não foi achado nem reiniciado; rode como a conta dona das units, com a sessão de usuário viva (loginctl enable-linger)." >&2
     exit 3
   fi
+  if declare -F ops_recusar >/dev/null 2>&1; then
+    ops_recusar 1 "alvo-inexistente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-reiniciar}" "$alvo" \
+      "interface-de-verbo:ops#codigos-de-saida" \
+      "Confira a chave do alvo antes de repetir." \
+      "ops listar instancia" "alvo=$alvo"
+  fi
   echo "erro: '$alvo' não é contêiner conhecido (docker ps -a) nem unit --user (systemctl --user cat)." >&2
   echo "       nada foi reiniciado; confira o nome com: ops ler instancia estado" >&2
-  exit 2
+  exit 1
 }
 
 # `infra remover <alvo> [--ver]` — tira o que ficou de pé fora do declarado (balde #2856 linha 17):

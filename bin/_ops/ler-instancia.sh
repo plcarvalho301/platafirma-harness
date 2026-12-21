@@ -55,7 +55,20 @@ ops_ler_instancia() {
       ;;
     coleta) shift; _coleta_estado_cmd 1 "$@" ;;
     pf-coleta-*) _coleta_estado_cmd 0 "$@" ;;
-    stack:*) shift; estado "${sub#stack:}" "$@" ;;
+    stack:*)
+      shift
+      local _st_slug="${sub#stack:}"
+      if [ -z "$_st_slug" ]; then
+        ajuda_recusar_uso ops ler --codigo argumento-ausente --onde "ops ler instancia" --recebido "stack:" --argumento "<stack>"
+      fi
+      if ! _stack_registrada "$_st_slug"; then
+        ops_recusar 1 "stack-inexistente" "ops ler instancia" "stack:$_st_slug" \
+          "interface-de-verbo:ops#codigos-de-saida" \
+          "Liste as stacks declaradas e informe um slug existente." \
+          "ops listar instancia" "stack=$_st_slug"
+      fi
+      estado "$_st_slug" "$@" ;;
+
     *) estado "$@" ;;
   esac
 }

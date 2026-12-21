@@ -501,7 +501,7 @@ codigos:
           args: ["arvore-da-release", "{familia}"]
   - codigo: alvo-inexistente
     situacao: nao-existe
-    atos: [verificar, ler]
+    atos: [verificar, ler, reiniciar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O alvo {alvo} não existe no fichário nem no estado servido."
     cura: "Confira a chave do alvo antes de repetir."

@@ -821,3 +821,46 @@ codigos:
     diagnostico: "A fornada {pedido} excedeu o teto de tempo e foi desfeita."
     cura: "Divida o lote se for grande ou abra incidente com o id da fornada."
     proximo: "casa verificar"
+  - codigo: alvo-inexistente
+    situacao: nao-existe
+    atos: [verificar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O alvo informado em casa verificar não existe no fichário."
+    cura: "Confira a chave do alvo antes de repetir a verificação."
+    proximo: "busca consultar --classe shape"
+  - codigo: regua-inexistente
+    situacao: nao-existe
+    atos: [verificar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A régua informada em casa verificar não existe no fichário."
+    cura: "Liste os gabaritos declarados antes de repetir."
+    proximo: "busca listar gabarito"
+  - codigo: regua-incompativel
+    situacao: nao-cumpre-a-regra
+    atos: [verificar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O alvo e a régua informados em casa verificar não são compatíveis."
+    cura: "Confira os alvos e réguas aceitos na ajuda de casa verificar."
+    proximo: "casa verificar --help"
+  - codigo: flag-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [verificar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O valor informado em uma opção de casa verificar é inválido."
+    cura: "Ajuste as opções conforme a ajuda de casa verificar."
+    proximo: "casa verificar --help"
+  - codigo: dependencia-sem-resposta
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [verificar]
+    regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
+    diagnostico: "Um serviço exigido por casa verificar não respondeu."
+    cura: "Confira a saúde da stack olaria antes de repetir."
+    proximo: "ops ler instancia stack:olaria"
+  - codigo: falha-interna
+    situacao: resultado-incerto
+    atos: [verificar]
+    regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
+    diagnostico: "O verificador sofreu falha inesperada antes de concluir."
+    cura: "Repita a verificação; se persistir, inspecione a saúde da stack."
+    proximo: "casa verificar --help"

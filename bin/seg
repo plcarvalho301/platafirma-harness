@@ -193,9 +193,9 @@ cmd_ler_ou_listar() {
       [ -n "$alvo" ] && args_out+=("$alvo")
       [ "$como_json" -eq 1 ] && args_out+=(--json)
       if [ "$historico" -eq 1 ]; then
-        exec "$acesso_bin" historico "${args_out[@]}"
+        PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM="$modo" exec "$acesso_bin" historico "${args_out[@]}"
       else
-        exec "$acesso_bin" listar "${args_out[@]}"
+        PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM="$modo" exec "$acesso_bin" listar "${args_out[@]}"
       fi
       ;;
     vocabulario)

@@ -405,7 +405,7 @@ def _normalizar_sintaxe_uso(det: DetalheRecusaUso, verbo: str, ato_ref: str) -> 
             codigo = "forma-invalida"
     if codigo == "argumento-ausente" and "argumento" not in fatos:
         extraido = det.onde.removeprefix(f"{verbo} {ato_ref}").strip()
-        if extraido and extraido != det.onde.strip():
+        if extraido and extraido != det.onde.strip() and (extraido.startswith("-") or extraido.startswith("<")):
             fatos["argumento"] = extraido
     elif codigo == "argumento-excedente" and "excedente" not in fatos and det.recebido:
         fatos["excedente"] = det.recebido

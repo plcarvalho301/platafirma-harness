@@ -28,7 +28,17 @@ ops_ato_reiniciar() {
   local alvo="$1"
   shift
   if [[ "$alvo" == stack:* ]]; then
-    alvo="${alvo#stack:}"
+    local _st_slug="${alvo#stack:}"
+    if [ -z "$_st_slug" ]; then
+      ajuda_recusar_uso ops reiniciar --codigo argumento-ausente --onde "ops reiniciar instancia" --recebido "stack:" --argumento "<stack>"
+    fi
+    if ! _stack_registrada "$_st_slug"; then
+      ops_recusar 1 "stack-inexistente" "ops reiniciar instancia" "stack:$_st_slug" \
+        "interface-de-verbo:ops#codigos-de-saida" \
+        "Liste as stacks declaradas e informe um slug existente." \
+        "ops listar instancia" "stack=$_st_slug"
+    fi
+    alvo="$_st_slug"
     if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
       alvo="$1"
       shift

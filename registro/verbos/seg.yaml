@@ -267,6 +267,13 @@ variantes_flag:
   "--ensaio": "ensaiar"
 
 codigos:
+  - codigo: sujeito-inexistente
+    situacao: nao-existe
+    atos: [ler, listar, conceder, revogar, ensaiar, desligar]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "O sujeito {sujeito} não foi encontrado no registro de identidades."
+    cura: "Confira a contração, o UUID ou o sub do sujeito antes de repetir."
+    proximo: "seg listar concessao"
   - codigo: segredo-inexistente
     situacao: nao-existe
     atos: [segredo]

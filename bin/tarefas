@@ -4598,7 +4598,7 @@ aceite_ler() {
         ;;
     esac
   done
-  [ -n "$id" ] || ajuda_recusar_uso tarefas aceite --codigo "argumento-ausente" --onde "tarefas aceite ler" --recebido "(ausente)" --proximo "tarefas aceite ler --help"
+  [ -n "$id" ] || ajuda_recusar_uso tarefas aceite --codigo "argumento-ausente" --onde "tarefas aceite ler" --recebido "(ausente)" --argumento "<card>" --proximo "tarefas aceite ler --help"
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$id" >/dev/null || exit $?; fi
 
   local q=""

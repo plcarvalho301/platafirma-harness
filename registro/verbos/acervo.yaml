@@ -641,6 +641,13 @@ codigos:
     diagnostico: "O artefato compilado do pipeline {pipeline} não existe."
     cura: "Confira os pipelines declarados na casa antes de repetir a leitura."
     proximo: "acervo ler pipeline ingestao --json"
+  - codigo: execucao-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A execução {execucao} não foi encontrada no acervo."
+    cura: "Confira a chave da execução devolvida no despacho."
+    proximo: "acervo ler --help"
   - codigo: impressao-inexistente
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
