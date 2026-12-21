@@ -365,7 +365,7 @@ codigos_comuns:
     situacao: limite-da-sessao
     dispara: parada:janela-cheia
     frase: "A janela da sessão encheu, e esta chamada não rodou."
-    regra: "parada:janela-cheia"
+    regra: "interface-de-verbo:expediente#codigos-de-saida"
     diagnostico: "A sessão chegou ao teto de tokens que a porta serve por janela."
     cura: "Encerre o turno com o que está pronto e o que falta."
     proximo: ""
