@@ -2,7 +2,7 @@
 
 Lê o dia FECHADO do bruto pelo módulo `oplog` (o único que abre `var/log/ops`), traduz cada linha legível
 em UM evento SEM CONTEÚDO e o entrega à API do acervo (acervo-escrita.yaml
-1.5.0, tag `log`). Roda sem modelo, só com a biblioteca padrão (o `linhagem-ops` roda no python3 do sistema).
+1.7.0, tag `log`). Roda sem modelo, só com a biblioteca padrão (o `linhagem-ops` roda no python3 do sistema).
 
     D5.1  PUT  /acervo/log/dias/{dia}                   o arquivo do dia e o sha256 dos bytes lidos
     D5.2  POST /acervo/log/dias/{dia}/extracoes         abre a passada (retoma a aberta)
@@ -58,6 +58,17 @@ ROTEADOR_VIAS = ("casou", "fallback")
 MOTIVOS_NEGACAO = ("sem_token", "nao_jwt", "assinatura", "audience", "emissor", "expirado", "outro")
 MOTIVOS_PARADA = ("concluiu", "teto_giros", "orcamento_erro", "interrompida")
 FONTES_TOKENS = ("provedor", "estimado")
+DESVIOS_DESFECHANTE = (
+    "promovido-por-efeito",
+    "codigo-fora-da-tabela",
+    "falha-sem-traducao",
+    "saida-sem-desfecho",
+    "arquivo-ilegivel",
+    "processo-interrompido",
+    "tabela-indisponivel",
+    "fato-ausente",
+    "falha-de-molde",
+)
 
 # O bruto começa em 15/09/2026: o primeiro dia que a linhagem cobre.
 INICIO = date(2026, 9, 15)
@@ -96,6 +107,9 @@ _P_SHA = re.compile(r"[0-9a-f]{7,64}")
 _P_INSTANCIA = re.compile(r"[A-Za-z0-9_.-]{1,60}")
 _P_PECA = re.compile(r"[a-z0-9_.-]{1,60}")
 _P_REGRA = re.compile(r"[a-z][a-z0-9_ -]{0,59}")
+_P_CODIGO_ORIGINAL = re.compile(r"^(?=.{1,60}$)[a-z0-9]+(-[a-z0-9]+)*$")
+_P_MOLDE = re.compile(r"^(?=.{1,80}$)(?:base|[a-z0-9]+(?:[._-][a-z0-9]+)*)$")
+_P_PROXIMO_NOME = re.compile(r"^[a-z][a-z0-9_-]{0,59}$")
 _INT32 = 2 ** 31 - 1
 _INT64 = 2 ** 63 - 1
 
@@ -370,7 +384,24 @@ def _giro(reg: dict, inv: Invalidos) -> dict:
         "turno_id": _forma(reg.get("turno_id"), _P_TURNO, "turno_id", inv),
         "turno_fonte": _vocab(reg.get("turno_fonte"), TURNO_FONTES, "turno_fonte", inv),
         "aparado": bool(reg.get("aparado")),
+        **_recusa_giro(reg, inv),
     }
+
+
+def _recusa_giro(reg: dict, inv: Invalidos) -> dict:
+    """Cinco campos opcionais de recusa do desfechante (api:acervo-guarda 1.7.0)."""
+    saida: dict = {}
+    if "codigo_original" in reg:
+        saida["codigo_original"] = _forma(reg.get("codigo_original"), _P_CODIGO_ORIGINAL, "codigo_original", inv)
+    if "desvio" in reg:
+        saida["desvio"] = _vocab(reg.get("desvio"), DESVIOS_DESFECHANTE, "desvio", inv)
+    if "molde" in reg:
+        saida["molde"] = _forma(reg.get("molde"), _P_MOLDE, "molde", inv)
+    if "proximo_verbo" in reg:
+        saida["proximo_verbo"] = _forma(reg.get("proximo_verbo"), _P_PROXIMO_NOME, "proximo_verbo", inv)
+    if "proximo_ato" in reg:
+        saida["proximo_ato"] = _forma(reg.get("proximo_ato"), _P_PROXIMO_NOME, "proximo_ato", inv)
+    return saida
 
 
 def bloco_giro(reg: dict) -> dict:
@@ -660,7 +691,7 @@ class Api:
         self.timeout = timeout if timeout is not None else float(os.environ.get("LINHAGEM_TIMEOUT_S", "180"))
 
     def chamar(self, metodo: str, caminho: str, corpo: dict | None = None, params: dict | None = None,
-               aceita: tuple = (200,), contrato: str = "1.5.0") -> tuple[int, dict | None]:
+               aceita: tuple = (200,), contrato: str = "1.7.0") -> tuple[int, dict | None]:
         url = self.base + caminho + ("?" + urllib.parse.urlencode(params) if params else "")
         cab = {"Accept": "application/json"}
         dados = None
