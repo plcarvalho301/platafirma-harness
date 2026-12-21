@@ -432,8 +432,9 @@ def _coletar_args(args: Sequence[str]) -> _AcumuladorArgs:
         elif tok in _TRATADORES_FLAG:
             if i + 1 >= len(args):
                 ac.erros.append(Recusa(
-                    2, "argumento-fora-do-modo", onde=tok, recebido="", regra=REGRA_FLAGS,
+                    2, "argumento-ausente", onde=tok, recebido="", regra=REGRA_FLAGS,
                     cura=f"{tok} pede um valor", proximo=_proximo_distinto(USO_CLASSE, args),
+                    fatos={"argumento": tok},
                 ))
                 i += 1
                 continue
@@ -441,9 +442,10 @@ def _coletar_args(args: Sequence[str]) -> _AcumuladorArgs:
             i += 1
         elif tok.startswith("--") and any(ch.isalpha() for ch in tok):
             ac.erros.append(Recusa(
-                2, "argumento-fora-do-modo", onde=tok, recebido=tok, regra=REGRA_FLAGS,
+                2, "flag-desconhecida", onde=tok, recebido=tok, regra=REGRA_FLAGS,
                 cura=f"flag desconhecida no consultar; filtros aceitos: {', '.join(FILTROS_DISPONIVEIS)}",
                 proximo=_proximo_distinto(USO_CLASSE, args),
+                fatos={"flag": tok, "aceitas": list(FILTROS_DISPONIVEIS)},
             ))
         else:
             ac.posicionais.append(tok)
@@ -473,9 +475,10 @@ def _conferir_modos(ac: _AcumuladorArgs) -> tuple[str, str | None]:
 
     if ac.classe is not None and termo is not None:
         ac.erros.append(Recusa(
-            2, "argumento-fora-do-modo", onde="termo", recebido=termo, regra=REGRA_PEDIDO,
+            2, "combinacao-invalida", onde="termo", recebido=termo, regra=REGRA_PEDIDO,
             cura="o consultar recebe o termo em posição ou --classe, nunca os dois",
             proximo=_proximo_distinto(f"busca consultar --classe {shlex.quote(ac.classe)}", ac.args),
+            fatos={"opcoes": ["--classe", "<termo>"], "motivo_conflito": "use --classe ou termo posicional"},
         ))
     elif ac.classe is None and termo is not None and tem_filtro_classe:
         ac.erros.append(Recusa(

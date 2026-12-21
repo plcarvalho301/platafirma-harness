@@ -921,6 +921,7 @@ case "$ATO" in
           "acervo listar analise não lista receitas (aceita apenas bases, resultados ou execucoes). Para listar receitas de ambiente da casa, use busca listar receita." \
           "busca listar receita" ;;
       "") conforme "$ATO" "$@" ;;
+      -*) ajuda_recusar_flag acervo listar "$1" ;;
       biblioteca|obra|casa|registro) conforme "$ATO" "$@" ;;
       *)
         avisa "acervo listar <entidade>" "acervo listar <particao> <entidade>"

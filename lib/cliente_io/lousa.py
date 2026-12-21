@@ -2727,12 +2727,14 @@ def _consultar_tarefas_cards(
 ) -> dict[str, object]:
     resultado: dict[str, object] = {}
     prefixo = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
+    env_filho = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
     for card in cards_unicos:
         try:
             proc = subprocess.run(
                 [*prefixo, "ler", card, "--cabecalho"],
                 capture_output=True,
                 text=True,
+                env=env_filho,
                 timeout=timeout_s,
                 check=False,
             )

@@ -542,7 +542,7 @@ def _consumir_flag(
         return prosa_res
     raise Recusa(
         2,
-        "flag-invalida",
+        "flag-desconhecida",
         onde="argumentos",
         recebido=sanitizar_recebido(arg),
         regra=_REGRA_BORDA,
@@ -555,6 +555,15 @@ def _consumir_flag(
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
         ),
+        fatos={
+            "flag": arg,
+            "aceitas": [
+                "--regua", "--orcamento-ms", "--card", "--sha-main", "--servido",
+                "--recorte", "--classe", "--densidade", "--intento", "--lingua",
+                "--avisos", "--gabarito-movel", "--laudo", "--juiz", "--pedido",
+                "--verboso", "--json",
+            ],
+        },
     )
 
 
@@ -958,12 +967,13 @@ def converter_chamada(
     if not posicionais:
         raise Recusa(
             2,
-            "chave-invalida",
+            "argumento-ausente",
             onde="alvo",
             recebido="",
             regra=_REGRA_BORDA,
             cura="informe ao menos um alvo (<classe>:<slug>), classe de produção ou substrato",
             proximo=f"{verbo_limpo} verificar <classe>:<slug> [--regua <chave>]",
+            fatos={"argumento": "<alvo>", "formato": "<classe>:<slug>, classe de produção ou substrato"},
         )
 
     if estado.com_laudo:

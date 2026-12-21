@@ -148,6 +148,16 @@ ops_listar_fichario() {
 
   local classe="${pos[0]:-pipeline}"
   if [ "$classe" = "automacao" ] || [ "$classe" = "job" ]; then
+    if [ -n "$estado" ]; then
+      case "$estado" in
+        viva|caida|caída|planejada) ;;
+        *)
+          ops_recusar 2 "valor-fora-da-lista" "ops listar fichario" "$estado" \
+            "" "" "" \
+            "campo=--estado" "valor=$estado" "validos=viva,caida,planejada"
+          ;;
+      esac
+    fi
     local py
     py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops listar fichario" "python" \
       "listagem de automações exige interpretador Python" "verifique o venv do harness" "ops listar --help"

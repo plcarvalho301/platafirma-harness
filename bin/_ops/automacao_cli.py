@@ -61,6 +61,7 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
+from cliente_io.recusa import Recusa, escrever as _escrever_recusa  # noqa: E402
 import raizes  # noqa: E402
 import units  # noqa: E402
 
@@ -99,9 +100,31 @@ class Falha(Exception):
         self.codigo, self.msg = codigo, msg
 
 
-def _erro(msg: str, codigo: int) -> int:
-    print(f"automacao: {msg}", file=sys.stderr)
-    return codigo
+def _erro(
+    msg: str,
+    codigo: int,
+    *,
+    ato: str = "",
+    codigo_desfecho: str = "",
+    fatos: dict | None = None,
+) -> int:
+    padrao = (
+        "forma-invalida"
+        if codigo == 2
+        else "dependencia-sem-resposta"
+        if codigo == 3
+        else "indeterminavel"
+    )
+    cod = codigo_desfecho or padrao
+    saida_norm = codigo if codigo in (1, 2, 3, 4, 5) else 3
+    rec = Recusa(
+        saida=saida_norm,
+        codigo=cod,
+        onde=f"ops {ato}".strip(),
+        recebido=msg,
+        fatos=fatos or {},
+    )
+    return _escrever_recusa(rec, verbo="ops", ato=ato)
 
 
 def _bin() -> Path:
@@ -109,8 +132,9 @@ def _bin() -> Path:
 
 
 def _roda(argv: list[str], stdin: str | None = None, timeout: int = 120):
+    env_filho = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
     try:
-        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, env=env_filho, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         raise Falha(5, f"{Path(argv[0]).name}: passou de {timeout}s sem resposta") from None
     except OSError as e:

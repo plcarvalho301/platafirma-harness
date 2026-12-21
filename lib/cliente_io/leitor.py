@@ -973,12 +973,13 @@ def _extrair_chaves_ler(est: _EstadoLer, *, verbo: str) -> tuple[str | None, lis
         est.erros.append(
             Recusa(
                 saida=2,
-                codigo="chave-ausente",
+                codigo="argumento-ausente",
                 onde="chave",
                 recebido="",
                 regra="chave-obrigatoria-no-ler",
                 cura="informe ao menos uma chave lógica",
                 proximo=f"{verbo} listar",
+                fatos={"argumento": "<chave>"},
             )
         )
         return None, [], None
@@ -1029,7 +1030,8 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
                 _aplicar_flag_ler(est, tok, val)
                 i += 2 if val is not None else 1
             else:
-                flags_aceitas = ", ".join(sorted(_FLAGS_BOOL_LER | _FLAGS_VALOR_LER))
+                aceitas = sorted(_FLAGS_BOOL_LER | _FLAGS_VALOR_LER)
+                flags_aceitas = ", ".join(aceitas)
                 est.erros.append(
                     Recusa(
                         saida=2,
@@ -1039,6 +1041,7 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
                         regra="flags-do-ato-ler",
                         cura=f"flag desconhecida {tok!r}; flags aceitas: {flags_aceitas}",
                         proximo=f"{verbo} ler <chave>",
+                        fatos={"flag": tok, "aceitas": aceitas},
                     )
                 )
                 i += 1
@@ -1181,7 +1184,8 @@ def _parsear_listar(
             _aplicar_flag_listar(est, tok, val)
             i += 2 if val is not None else 1
         elif tok.startswith("-"):
-            flags_aceitas = ", ".join(sorted({"--json"} | _FLAGS_VALOR_LISTAR))
+            aceitas = sorted({"--json"} | _FLAGS_VALOR_LISTAR)
+            flags_aceitas = ", ".join(aceitas)
             est.erros.append(
                 Recusa(
                     saida=2,
@@ -1191,6 +1195,7 @@ def _parsear_listar(
                     regra="flags-do-ato-listar",
                     cura=f"flag desconhecida {tok!r}; flags aceitas: {flags_aceitas}",
                     proximo=f"{ctx.verbo} listar <classe>",
+                    fatos={"flag": tok, "aceitas": aceitas},
                 )
             )
             i += 1
@@ -1202,12 +1207,13 @@ def _parsear_listar(
         est.erros.append(
             Recusa(
                 saida=2,
-                codigo="chave-mal-formada",
+                codigo="argumento-excedente",
                 onde="argumentos",
                 recebido=sanitizar_recebido(" ".join(est.posicionais[1:])),
                 regra="listar-sem-chaves-posicionais",
                 cura="listar aceita no máximo o nome da classe em posição",
                 proximo=f"{ctx.verbo} listar {est.posicionais[0]}",
+                fatos={"excedente": " ".join(est.posicionais[1:]), "aceitos": "<classe>"},
             )
         )
     classe = est.posicionais[0] if est.posicionais else None

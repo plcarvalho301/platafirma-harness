@@ -896,13 +896,22 @@ def imprimir(r: dict, fluxo: TextIO) -> None:
 
 
 def _escrever_recusa_json(
-    recusa: Mapping[str, Any], fluxo: TextIO, *, saida: int | None = None
+    recusa: Mapping[str, Any], fluxo: TextIO, *, saida: int | None = None, ato: str = ""
 ) -> int:
-    fluxo.write(json.dumps(dict(recusa), ensure_ascii=False) + "\n")
-    fluxo.flush()
-    if saida is not None:
-        return int(saida)
-    return int(recusa.get("saida") or 5)
+    saida_num = int(saida) if saida is not None else int(recusa.get("saida") or 2)
+    if saida_num not in (0, 1, 2, 3, 4, 5):
+        saida_num = 5
+    rec_obj = Recusa(
+        saida=saida_num,
+        codigo=str(recusa.get("codigo") or "nao-declarado"),
+        onde=str(recusa.get("onde") or f"busca {ato}".strip()),
+        recebido=str(recusa.get("recebido") or ""),
+        regra=str(recusa.get("regra") or ""),
+        cura=str(recusa.get("cura") or ""),
+        proximo=str(recusa.get("proximo") or ""),
+        fatos=recusa.get("fatos") if isinstance(recusa.get("fatos"), Mapping) else {},
+    )
+    return escrever(rec_obj, fluxo=fluxo, verbo="busca", ato=ato)
 
 
 def _chave_lote_ler(resp: Mapping[str, Any]) -> str | None:
@@ -937,7 +946,7 @@ def _renderizar_resultado_leitor_ler(
     if not resp.get("ok") and chave_lote is None:
         rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if rec:
-            _escrever_recusa_json(rec, erro)
+            _escrever_recusa_json(rec, erro, saida=exit_code or 5, ato="ler")
         return exit_code or 5
 
     if chave_lote is not None:
@@ -953,7 +962,7 @@ def _renderizar_resultado_leitor_ler(
             if corpo is not None:
                 _renderizar_item_ler_texto(corpo, saida, seletor_laudo=seletor_laudo, verboso=verboso)
             elif isinstance(it.get("recusa"), Mapping):
-                _escrever_recusa_json(it["recusa"], erro)
+                _escrever_recusa_json(it["recusa"], erro, saida=exit_code or 2, ato="ler")
         saida.flush()
         return exit_code
 
@@ -1115,7 +1124,7 @@ def _renderizar_resultado_leitor_listar(
     if not resp.get("ok"):
         rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if rec:
-            _escrever_recusa_json(rec, erro)
+            _escrever_recusa_json(rec, erro, saida=exit_code or 5, ato="listar")
         return exit_code or 5
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
     if como_json:
@@ -1205,9 +1214,7 @@ def _executar_via_leitor_ou_local(
             [forma, *resto], amb, verbo="busca", validar_hmac_cursor=False
         )
     except ErroBorda as exc:
-        erro.write(exc.serializar_stderr())
-        erro.flush()
-        return exc.saida
+        return escrever_lista(exc.recusas, fluxo=erro, verbo="busca", ato=forma)
 
     cursor_bruto = _extrair_cursor_bruto(resto) if forma == "listar" else None
     leitor_local = kw.get("leitor_local")
@@ -1247,7 +1254,7 @@ def _executar_via_leitor_ou_local(
                     cursor=cursor_bruto,
                 )
         except ErroClienteLeitor as exc:
-            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida)
+            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida, ato=forma)
     elif leitor_local is not None:
         cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
         resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido_envio, cursor_bruto), cred)
@@ -1261,7 +1268,7 @@ def _executar_via_leitor_ou_local(
             cura="ative o leitor único em registro/leitura.yaml ou verifique leitor.socket",
             proximo="systemctl status leitor.socket leitor.service",
         )
-        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida)
+        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida, ato=forma)
 
     if forma == "ler":
         resp_f, bloqueados = filtrar_resposta_leitor_ler(
@@ -1273,7 +1280,7 @@ def _executar_via_leitor_ou_local(
             for it in (resp_f.get(chave_lote) or ())
         ):
             for rec_b in bloqueados:
-                _escrever_recusa_json(rec_b, erro)
+                _escrever_recusa_json(rec_b, erro, saida=2, ato="ler")
             return 2
         rc_ler = _renderizar_resultado_leitor_ler(
             resp_f,
@@ -1461,7 +1468,7 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
 
     validado = _classe_de_fichas(resto)
     if isinstance(validado, Recusa):
-        return _escrever_recusa_json(validado.campos(), erro, saida=validado.saida)
+        return _escrever_recusa_json(validado.campos(), erro, saida=validado.saida, ato="ler")
     classe, como_json = validado
     env = kw.get("env")
     amb = os.environ if env is None else env
@@ -1469,9 +1476,7 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
     try:
         ctx, _pedido = parsear_chamada_ler(["ler", f"shape:{classe}"], amb, verbo="busca")
     except ErroBorda as exc:
-        erro.write(exc.serializar_stderr())
-        erro.flush()
-        return exc.saida
+        return escrever_lista(exc.recusas, fluxo=erro, verbo="busca", ato="ler")
 
     leitor_local = kw.get("leitor_local")
     cliente = kw.get("cliente_leitor")
@@ -1484,7 +1489,7 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
             else:
                 resp = cliente.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
         except ErroClienteLeitor as exc:
-            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida)
+            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida, ato="ler")
     elif leitor_local is not None:
         cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
         payload = {
@@ -1503,13 +1508,13 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
             cura="--fichas lê só pelo leitor único; ative-o em registro/leitura.yaml ou verifique leitor.socket",
             proximo="systemctl status leitor.socket leitor.service",
         )
-        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida)
+        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida, ato="ler")
 
     exit_code = int(resp.get("exit_code", 0))
     if not resp.get("ok"):
         rec_resp = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if rec_resp:
-            _escrever_recusa_json(rec_resp, erro)
+            _escrever_recusa_json(rec_resp, erro, saida=exit_code or 5, ato="ler")
         return exit_code or 5
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
     if como_json:

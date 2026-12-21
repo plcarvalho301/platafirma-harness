@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TextIO
 
 from cliente_io.leitor import sanitizar_recebido
-from cliente_io.recusa import Recusa
+from cliente_io.recusa import Recusa, escrever as _escrever_desfecho
 from cliente_io.retrato import Retrato
 
 from .agregador import (
@@ -148,20 +148,17 @@ _TETO_RECEBIDO_ERRO = 200
 _SAIDAS_TRANSITORIAS = (3, 5)
 
 
-def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
-    fluxo.write(json.dumps(recusa.campos(), ensure_ascii=False) + "\n")
-    fluxo.flush()
-    return recusa.saida
+def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO, *, verbo: str = "") -> int:
+    return _escrever_desfecho(recusa, fluxo=fluxo, verbo=verbo, ato="verificar")
 
 
-def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO) -> int:
+def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO, *, verbo: str = "") -> int:
     """Recusa da régua que não fechou, nomeada, com as seguintes listadas como não julgadas."""
-    campos = dict(falha.recusa.campos())
-    campos["regua"] = falha.regua
-    campos["nao_julgadas"] = list(falha.nao_julgadas)
-    fluxo.write(json.dumps(campos, ensure_ascii=False) + "\n")
-    fluxo.flush()
-    return falha.recusa.saida
+    fatos = dict(falha.recusa.fatos)
+    fatos["regua"] = falha.regua
+    fatos["nao_julgadas"] = list(falha.nao_julgadas)
+    rec = replace(falha.recusa, fatos=fatos)
+    return _escrever_desfecho(rec, fluxo=fluxo, verbo=verbo, ato="verificar")
 
 
 def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
@@ -1237,7 +1234,7 @@ def executar(
             )
             out.write(parciais_txt + "\n")
         out.flush()
-        return _escrever_recusa_regua(falha, err)
+        return _escrever_recusa_regua(falha, err, verbo=verbo)
     except ErroVerificacaoParcial as parcial:
         if parcial.itens:
             parcial_txt = (
@@ -1247,9 +1244,9 @@ def executar(
             )
             out.write(parcial_txt + "\n")
             out.flush()
-        return _escrever_recusa_json(parcial.recusa, err)
+        return _escrever_recusa_json(parcial.recusa, err, verbo=verbo)
     except Recusa as recusa:
-        return _escrever_recusa_json(recusa, err)
+        return _escrever_recusa_json(recusa, err, verbo=verbo)
     except Exception as exc:  # noqa: BLE001 — borda: falha inesperada vira saída 5, nunca conforme
         recusa_interna = Recusa(
             5,
@@ -1259,7 +1256,7 @@ def executar(
             regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
             cura="erro interno inesperado no verificador; abra incidente",
         )
-        return _escrever_recusa_json(recusa_interna, err)
+        return _escrever_recusa_json(recusa_interna, err, verbo=verbo)
 
     for veredito in vereditos:
         saida_texto = (
