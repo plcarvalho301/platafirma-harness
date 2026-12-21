@@ -66,6 +66,7 @@ class TransporteMotorFrases:
         prazo_s: float,
         pedido: str | None = None,
         com_juiz: bool = False,
+        gabarito: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Envia `POST /laudo` sem chave de serviço da Olaria e devolve `(status, corpo)`."""
         prazo_pedido = max(_MIN_PRAZO_S, min(float(prazo_s), TETO_MOTOR_S - _FOLGA_PORTA_S))
@@ -76,6 +77,8 @@ class TransporteMotorFrases:
         }
         if pedido:
             corpo_req["pedido"] = pedido
+        if gabarito:
+            corpo_req["gabarito"] = gabarito
         dados = json.dumps(corpo_req, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(self.url + "/laudo", data=dados, method="POST")
         req.add_header("Content-Type", "application/json; charset=utf-8")
@@ -111,8 +114,11 @@ def _invocar_executor_injetado(
     prazo_s: float,
     pedido: str | None,
     com_juiz: bool,
+    gabarito: str | None = None,
 ) -> Any:
     kwargs: dict[str, Any] = {"prazo_s": prazo_s}
+    if gabarito is not None:
+        kwargs["gabarito"] = gabarito
     if pedido is not None:
         kwargs["pedido"] = pedido
     if com_juiz:
@@ -139,6 +145,7 @@ def _consultar_motor(
     prazo_s: float,
     pedido: str | None = None,
     com_juiz: bool = False,
+    gabarito: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
     if prazo_s <= 0:
@@ -159,6 +166,7 @@ def _consultar_motor(
                 prazo_s=prazo_s,
                 pedido=pedido,
                 com_juiz=com_juiz,
+                gabarito=gabarito,
             )
         except Recusa:
             raise
@@ -175,7 +183,13 @@ def _consultar_motor(
 
     transporte = TransporteMotorFrases.do_ambiente(env)
     try:
-        status, corpo = transporte.pedir_laudo(alvos, prazo_s=prazo_s, pedido=pedido, com_juiz=com_juiz)
+        status, corpo = transporte.pedir_laudo(
+            alvos,
+            prazo_s=prazo_s,
+            pedido=pedido,
+            com_juiz=com_juiz,
+            gabarito=gabarito,
+        )
     except MotorFrasesSemResposta as exc:
         raise _recusa_motor_indisponivel(alvos, str(exc)) from exc
     return int(status), corpo
@@ -207,12 +221,14 @@ def executar_laudo_motor_frases(
 ) -> dict[str, Any]:
     """Solicita o laudo ao motor de frases e traduz recusas para o contrato de saídas do verbo."""
     alvos = pedido.alvos or ((pedido.alvo,) if pedido.alvo else ())
+    gabarito = pedido.reguas[0] if pedido.reguas else None
     status, corpo = _consultar_motor(
         alvos,
         ambiente,
         prazo_s=pedido.prazo_s,
         pedido=pedido.pedido_laudo,
         com_juiz=pedido.com_juiz,
+        gabarito=gabarito,
         env=env,
     )
     estado = str(corpo.get("estado") or "").strip()
@@ -237,7 +253,7 @@ def executar_laudo_motor_frases(
                 onde="pedido",
                 recebido=sanitizar_recebido(pedido.pedido_laudo or ""),
                 regra=_REGRA_LAUDO,
-                cura=str(corpo.get("erro") or "o identificador de --pedido já foi usado com outros alvos").strip(),
+                cura=str(corpo.get("erro") or "o identificador de --pedido já foi usado com outros alvos ou outro gabarito").strip(),
                 proximo="casa verificar capacidade:ontologia --laudo",
             )
         erros = corpo.get("erros")
@@ -268,6 +284,10 @@ def executar_laudo_motor_frases(
 
     if status != _HTTP_OK:
         raise _recusa_motor_indisponivel(alvos, f"resposta inesperada do motor de frases (HTTP {status})")
+
+    # o motor que não conhece o gabarito devolveria o laudo da ontologia no lugar do pedido
+    if gabarito is not None and corpo.get("gabarito") != gabarito:
+        raise _recusa_motor_indisponivel(alvos, f"o motor de frases não disse que usou o {gabarito}")
 
     return dict(corpo)
 
@@ -390,6 +410,115 @@ def _formatar_pontos_em_aberto(laudo: Mapping[str, Any]) -> list[str]:
                         linhas.append(f"      * {cod}: {perg}")
                     elif perg or cod:
                         linhas.append(f"      * {perg or cod}")
+        linhas.extend(_formatar_linhas_reunidas(bloco))
+    return linhas
+
+
+def _mapas(valor: object) -> list[Mapping[str, Any]]:
+    return [i for i in valor if isinstance(i, Mapping)] if isinstance(valor, list) else []
+
+
+def _formatar_linhas_reunidas(bloco: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
+    for grupo in _mapas(bloco.get("linhas_reunidas")):
+        usos = _mapas(grupo.get("linhas"))
+        if grupo.get("por") == "processo":
+            citadas = "; ".join(f"{u.get('trecho')} (linha {u.get('linha')})" for u in usos)
+            linhas.append(f"      {grupo.get('valor')} chama: {citadas or '(nenhuma chave)'}")
+            continue
+        linhas.append(f"      {grupo.get('por')} {grupo.get('valor')}:")
+        linhas.extend(f"        {u.get('texto')}, linha {u.get('linha')}: {u.get('trecho')}" for u in usos)
+    return linhas
+
+
+def _formatar_nao_lidos(textos: Mapping[str, Any]) -> list[str]:
+    nao_lidos = _mapas(textos.get("nao_lidos"))
+    if not nao_lidos:
+        return ["  não lidos (0): (nenhum)"]
+    linhas = [f"  não lidos ({len(nao_lidos)}), que não contam como limpos:"]
+    linhas.extend(f"    - {i.get('chave')}: {i.get('motivo')}" for i in nao_lidos)
+    return linhas
+
+
+def _formatar_textos_do_estrato(laudo: Mapping[str, Any]) -> list[str]:
+    textos = laudo.get("textos")
+    if not isinstance(textos, Mapping):
+        return []
+    lidos = _lista_str(textos.get("lidos"))
+    linhas = [f"Textos do estrato ({len(lidos)} lido(s)): {_formatar_chaves_inline(lidos)}"]
+    linhas.extend(_formatar_nao_lidos(textos))
+    aviso = str(textos.get("aviso") or "").strip()
+    if aviso:
+        linhas.append(f"  aviso: {aviso}")
+    return linhas
+
+
+def _formatar_comandos_repetidos(itens: object) -> list[str]:
+    comandos = _mapas(itens)
+    escrevem = sum(1 for c in comandos if c.get("escreve"))
+    linhas = [f"Comandos em mais de um texto ({len(comandos)}; {escrevem} escrevem e vêm primeiro):"]
+    if not comandos:
+        linhas.append("  (nenhum)")
+    for item in comandos:
+        tipo = "escreve" if item.get("escreve") else "só lê"
+        linhas.append(f"  - [{tipo}] {item.get('comando')} — em {item.get('total_textos')} textos")
+        formas: dict[str, None] = {}
+        onde: dict[str, list[str]] = {}
+        for uso in _mapas(item.get("usos")):
+            formas.setdefault(str(uso.get("literal")))
+            onde.setdefault(str(uso.get("texto")), []).append(str(uso.get("linha")))
+        lugares = [t + " (linha " + ", ".join(ns) + ")" for t, ns in onde.items()]
+        linhas.append(f"      formas: {' | '.join(formas)}")
+        linhas.append(f"      onde: {'; '.join(lugares)}")
+    return linhas
+
+
+def _formatar_ligacoes_em_falta(valor: object) -> list[str]:
+    ligacoes = valor if isinstance(valor, Mapping) else {}
+    na_ficha = _mapas(ligacoes.get("falta_na_ficha"))
+    no_texto = _mapas(ligacoes.get("falta_no_texto"))
+    sem_ficha = _mapas(ligacoes.get("chave_sem_ficha"))
+    linhas = [f"Diferenças entre texto e ficha ({len(na_ficha) + len(no_texto) + len(sem_ficha)}):"]
+    for titulo, itens in (
+        ("Falta na ficha: o texto chama e a ficha não liga", na_ficha),
+        ("Chave que o texto chama e que não existe no fichário", sem_ficha),
+    ):
+        linhas.append(f"  {titulo} ({len(itens)}):")
+        for item in itens:
+            nota = "" if item.get("classe_declara_chamada", True) else " [a classe não tem onde declarar chamada]"
+            linhas.append(f"    - {item.get('texto')} → {item.get('chave')}{nota}")
+            linhas.extend(f"        linha {u.get('linha')}: {u.get('trecho')}" for u in _mapas(item.get("linhas")))
+    linhas.append(f"  Falta no texto: a ficha liga e o texto não chama pela chave ({len(no_texto)}):")
+    for item in no_texto:
+        nota = " [o texto cita pelo nome, sem a chave]" if item.get("citada_pelo_nome") else ""
+        linhas.append(f"    - {item.get('texto')} → {item.get('chave')} (ligação {item.get('ligacao')}){nota}")
+    return linhas
+
+
+def _formatar_laudo_dos_processos(laudo: Mapping[str, Any]) -> list[str]:
+    textos_raw = laudo.get("textos")
+    textos = textos_raw if isinstance(textos_raw, Mapping) else {}
+    grupos_raw = laudo.get("grupos")
+    grupos = grupos_raw if isinstance(grupos_raw, Mapping) else {}
+    recorte = _lista_str(textos.get("recorte"))
+    linhas = [f"Textos: {len(recorte)} no recorte, comparados com {textos.get('comparados')} lidos"]
+    linhas.extend(_formatar_nao_lidos(textos))
+    linhas.extend(_formatar_bloco_juiz(laudo))
+    linhas.append("Perguntas do gabarito:")
+    linhas.extend(
+        f"  {p.get('codigo')}. {p.get('pergunta')} — {p.get('resposta')}" for p in _mapas(laudo.get("perguntas"))
+    )
+    copias = _mapas(grupos.get("copias"))
+    linhas.append(f"Cópias inteiras ({len(copias)}):")
+    for item in copias:
+        estado = "igual ao original" if item.get("igual") else "já diferente do original"
+        linhas.append(f"  - {item.get('texto')}, linha {item.get('linha')}: cópia de {item.get('copiada')}, {estado}")
+    linhas.extend(_formatar_comandos_repetidos(grupos.get("comandos_repetidos")))
+    linhas.extend(_formatar_ligacoes_em_falta(grupos.get("ligacoes")))
+    limpos = grupos.get("sem_apontamento")
+    chaves_limpas = _lista_str(limpos.get("chaves")) if isinstance(limpos, Mapping) else []
+    linhas.append(f"Sem apontamento da máquina ({len(chaves_limpas)}): {_formatar_chaves_inline(chaves_limpas)}")
+    linhas.extend(_formatar_pontos_em_aberto(laudo))
     return linhas
 
 
@@ -498,6 +627,8 @@ def formatar_laudo_texto(
             else f"laudo: em-andamento ({andamento}) · recorte: {alvos}"
         )
         linhas_em = [rotulo, f"chave: {chave}", f"ler: {comando}"]
+        if laudo.get("gabarito"):
+            linhas_em.append(f"gabarito: {laudo['gabarito']}")
         if andamento == "concluido":
             linhas_em.append("nota: o laudo terminou e passou do tamanho de uma resposta; leia-o pela chave")
         if laudo.get("pedido"):
@@ -517,6 +648,9 @@ def formatar_laudo_texto(
     ]
     if laudo.get("chave"):
         cabecalho.append(f"chave: {laudo['chave']}")
+    if laudo.get("gabarito"):
+        cabecalho.append(f"gabarito: {laudo['gabarito']}")
+        return "\n".join([*cabecalho, *_formatar_laudo_dos_processos(laudo)])
 
     grupos = laudo.get("grupos")
     grupos_map = grupos if isinstance(grupos, Mapping) else {}
@@ -536,6 +670,7 @@ def formatar_laudo_texto(
         *_formatar_grupo_simples("Dúvida do juiz", grupos_map.get("duvida_do_juiz")),
         *_formatar_grupo_simples("Candidatos", grupos_map.get("candidatos")),
         *_formatar_passou_limpo(limpo_map),
+        *_formatar_textos_do_estrato(laudo),
     ]
     return "\n".join([*cabecalho, *corpo])
 

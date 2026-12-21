@@ -192,6 +192,7 @@ operacoes:
     forma:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--verboso] [--json]"
       - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--verboso] [--json]"
+      - "casa verificar <estrato:processo|shape:<classe>|<processo>...> --laudo --regua gabarito:processos [--pedido <id>] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
@@ -208,7 +209,8 @@ operacoes:
         resumo: Lista um a um os avisos 9.11 de ligação opcional ausente em ficha.
         se_nao_mandar: Resume esses avisos numa linha com quantos e em quantas fichas, sem contá-las como limpas.
       - opcao: "--regua <gabarito>"
-        resumo: Informa a régua explícita para a conferência padrão (não se combina com --laudo).
+        resumo: Informa a régua explícita para a conferência padrão; com --laudo, só gabarito:processos, que confere o texto dos processos.
+        se_nao_mandar: Usa o gabarito da ontologia, na conferência padrão e no laudo.
       - opcao: "--json"
         resumo: Devolve o veredito ou o laudo em JSON.
     exemplo: "casa verificar capacidade:ontologia --laudo"

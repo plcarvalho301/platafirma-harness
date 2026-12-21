@@ -248,6 +248,7 @@ operacoes:
     uso:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--verboso] [--json]"
       - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--verboso] [--json]"
+      - "casa verificar <estrato:processo|shape:<classe>|<processo>...> --laudo --regua gabarito:processos [--pedido <id>] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
@@ -260,7 +261,7 @@ operacoes:
       - flag: "--verboso"
         resumo: lista os avisos 9.11 de ligação opcional ausente, que o padrão resume numa linha
       - flag: "--regua <gabarito>"
-        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas; prosa roda só detectores mecânicos e gabarito:prosa-registro entra só quando pedida)
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas; prosa roda só detectores mecânicos e gabarito:prosa-registro entra só quando pedida); com --laudo, só gabarito:processos, que confere o texto dos processos
       - flag: "--classe <slug>"
         resumo: classe da casa usada para herdar densidade e gênero padrão em rascunho de prosa
       - flag: "--densidade <slug>"

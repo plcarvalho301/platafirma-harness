@@ -55,6 +55,7 @@ from .tipos import (
 )
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
+REGUA_LAUDO_PROCESSOS = "gabarito:processos"
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/@-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
@@ -858,15 +859,18 @@ def _validar_e_normalizar_laudo(
             cura="--laudo é aceito apenas em casa verificar",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
-    if estado.reguas:
+    if estado.reguas and set(estado.reguas) != {REGUA_LAUDO_PROCESSOS}:
         raise Recusa(
             2,
             "regua-incompativel",
             onde="--regua",
             recebido=sanitizar_recebido(", ".join(estado.reguas)),
             regra=_REGRA_BORDA,
-            cura="--laudo aciona o motor de frases com sequência própria de julgamentos e não aceita --regua",
-            proximo="casa verificar capacidade:ontologia --laudo",
+            cura=(
+                f"--laudo só aceita --regua {REGUA_LAUDO_PROCESSOS}, sobre processos; "
+                "sem --regua, o laudo confere a ontologia"
+            ),
+            proximo=f"casa verificar estrato:processo --laudo --regua {REGUA_LAUDO_PROCESSOS}",
         )
     if any(
         (
@@ -888,7 +892,7 @@ def _validar_e_normalizar_laudo(
             onde="flag --laudo",
             recebido="--laudo",
             regra=_REGRA_BORDA,
-            cura="--laudo aceita apenas --juiz, --pedido, --verboso e --json além dos alvos do recorte da ontologia",
+            cura="--laudo aceita apenas --regua gabarito:processos, --juiz, --pedido, --verboso e --json além dos alvos do recorte da ontologia",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
     _recusar_caminhos_soltos(posicionais, verbo_limpo)
@@ -989,7 +993,7 @@ def converter_chamada(
             verbo=verbo_limpo,
             substrato=None,
             alvos=alvos_laudo,
-            reguas=(),
+            reguas=tuple(dict.fromkeys(estado.reguas)),
             como_json=estado.como_json,
             prazo_s=prazo_s,
             com_laudo=True,
