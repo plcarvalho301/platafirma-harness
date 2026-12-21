@@ -43,6 +43,7 @@ JEITOS_ENCERRAMENTO_MANUAL = ("resolvida", "englobada", "cancelada")
 HTTP_TIMEOUT_PADRAO_S = 15.0
 _RE_SLUG_BALDE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 _RE_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RE_CHAVE_FICHA = re.compile(r"^[a-z0-9][a-z0-9_.:/-]{0,255}$")
 
 
 class _ErroParseBalde(Exception):
@@ -860,14 +861,14 @@ def _parsear_pares_dado(itens: list[str], onde: str) -> dict[str, list[str]]:
         chave, valor = bruto.split("=", 1)
         k = chave.strip()
         v = valor.strip()
-        if not k or not v:
+        if not k:
             raise _ErroBalde(
                 saida=2,
                 codigo="forma-invalida",
                 onde=onde,
                 recebido=bruto,
-                regra="opção --dado exige chave e valor não vazios",
-                cura=f"Preencha chave e valor em --dado ({bruto!r}).",
+                regra="opção --dado exige chave não vazia",
+                cura=f"Preencha a chave em --dado ({bruto!r}).",
                 proximo=f"{onde} --help",
             )
         dados.setdefault(k, []).append(v)
@@ -898,6 +899,18 @@ def _validar_campo_lista_texto(
     deduplicar = bool(spec.get("deduplicar", True))
     itens_norm: list[str] = []
     vistos: set[str] = set()
+    if len(itens_brutos) == 1 and not str(itens_brutos[0]).strip():
+        if min_itens == 0:
+            return []
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}=",
+            regra=f"campo {campo!r} exige ao menos {min_itens} item(ns) e não aceita lista vazia",
+            cura=f"Informe ao menos {min_itens} item(ns) em --dado {campo}=<valor> ou use --limpar {campo} para remover.",
+            proximo=f"{onde} --help",
+        )
     for item in itens_brutos:
         txt = str(item).strip()
         if not txt:
@@ -958,6 +971,101 @@ def _validar_campo_lista_texto(
     return itens_norm
 
 
+def _validar_campo_lista_chave_ficha(
+    campo: str, bruto: Any, spec: Mapping[str, Any], *, onde: str
+) -> list[str]:
+    if isinstance(bruto, str):
+        itens_brutos = [bruto]
+    elif isinstance(bruto, (list, tuple)):
+        itens_brutos = list(bruto)
+    else:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}={bruto!r}",
+            regra=f"campo {campo!r} exige lista de chaves de ficha",
+            cura=f"Informe uma chave por opção --dado {campo}=<chave>.",
+            proximo=f"{onde} --help",
+        )
+    min_itens = int(spec.get("min_itens", 0))
+    max_itens = int(spec.get("max_itens", 64))
+    padrao = spec.get("padrao")
+    deduplicar = bool(spec.get("deduplicar", True))
+    if len(itens_brutos) == 1 and not str(itens_brutos[0]).strip():
+        if min_itens == 0:
+            return []
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}=",
+            regra=f"campo {campo!r} exige ao menos {min_itens} item(ns) e não aceita lista vazia",
+            cura=f"Informe ao menos {min_itens} chave(s) em --dado {campo}=<chave> ou use --limpar {campo} para remover.",
+            proximo=f"{onde} --help",
+        )
+    itens_norm: list[str] = []
+    vistos: set[str] = set()
+    for item in itens_brutos:
+        txt = str(item).strip()
+        if not txt:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}=(vazio)",
+                regra=f"campo {campo!r} não aceita item vazio",
+                cura=f"Informe chaves não vazias em --dado {campo}=<chave>.",
+                proximo=f"{onde} --help",
+            )
+        if not _RE_CHAVE_FICHA.fullmatch(txt):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={txt}",
+                regra=f"chave de ficha fora da sintaxe canônica em {campo!r}",
+                cura=f"Corrija a chave {txt!r} em --dado {campo}=<chave>.",
+                proximo=f"{onde} --help",
+            )
+        if padrao is not None and not re.fullmatch(str(padrao), txt):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={txt}",
+                regra=f"item de {campo!r} deve seguir o padrão {padrao!r}",
+                cura=f"Corrija a chave {txt!r} em --dado {campo}=<chave> para o padrão exigido pelo schema.",
+                proximo=f"{onde} --help",
+            )
+        if deduplicar:
+            if txt in vistos:
+                continue
+            vistos.add(txt)
+        itens_norm.append(txt)
+    if len(itens_norm) < min_itens:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo} ({len(itens_norm)} item(ns))",
+            regra=f"campo {campo!r} exige ao menos {min_itens} item(ns)",
+            cura=f"Informe ao menos {min_itens} chave(s) com --dado {campo}=<chave>.",
+            proximo=f"{onde} --help",
+        )
+    if len(itens_norm) > max_itens:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo} ({len(itens_norm)} item(ns))",
+            regra=f"campo {campo!r} aceita no máximo {max_itens} item(ns)",
+            cura=f"Reduza a quantidade de chaves em --dado {campo}=<chave> para até {max_itens}.",
+            proximo=f"{onde} --help",
+        )
+    return itens_norm
+
+
 def _validar_campo_escalar(
     campo: str, bruto: Any, spec: Mapping[str, Any], *, onde: str
 ) -> str:
@@ -975,6 +1083,16 @@ def _validar_campo_escalar(
         valor = str(bruto[0]) if bruto else ""
     else:
         valor = str(bruto)
+    if not valor.strip():
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}=",
+            regra=f"campo {campo!r} não aceita valor vazio",
+            cura=f"Informe um valor não vazio em --dado {campo}=<valor> ou use --limpar {campo} para remover campo opcional.",
+            proximo=f"{onde} --help",
+        )
     tipo = spec.get("tipo")
     if tipo == "enum":
         valores = spec.get("valores") or []
@@ -1008,6 +1126,28 @@ def _validar_campo_escalar(
                 recebido=f"{campo}={valor[:60]}",
                 regra=f"campo {campo!r} aceita no máximo {int(max_len)} caracteres",
                 cura=f"Reduza o valor de --dado {campo}=<valor> para até {int(max_len)} caracteres.",
+                proximo=f"{onde} --help",
+            )
+        padrao = spec.get("padrao")
+        if padrao is not None and not re.fullmatch(str(padrao), valor):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={valor}",
+                regra=f"campo {campo!r} deve seguir o padrão {padrao!r}",
+                cura=f"Corrija --dado {campo}={valor} para o padrão exigido pelo schema.",
+                proximo=f"{onde} --help",
+            )
+    elif tipo == "chave_ficha":
+        if not _RE_CHAVE_FICHA.fullmatch(valor):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={valor}",
+                regra=f"chave de ficha fora da sintaxe canônica em {campo!r}",
+                cura=f"Corrija a chave {valor!r} em --dado {campo}=<chave>.",
                 proximo=f"{onde} --help",
             )
         padrao = spec.get("padrao")
@@ -1064,6 +1204,8 @@ def _validar_dados_contra_schema(
         spec = obrig.get(campo) or opc.get(campo) or {}
         if isinstance(spec, Mapping) and spec.get("tipo") == "lista_texto":
             saida[campo] = _validar_campo_lista_texto(campo, valor, spec, onde=onde)
+        elif isinstance(spec, Mapping) and spec.get("tipo") == "lista_chave_ficha":
+            saida[campo] = _validar_campo_lista_chave_ficha(campo, valor, spec, onde=onde)
         elif isinstance(spec, Mapping):
             saida[campo] = _validar_campo_escalar(campo, valor, spec, onde=onde)
         else:
@@ -1168,6 +1310,7 @@ def _balde_listar(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila listar balde", add_help=False)
     parser.add_argument("slug", nargs="?")
     parser.add_argument("--situacao", choices=list(SITUACOES_BALDE), default="abertas")
+    parser.add_argument("--filtro", dest="filtros", action="append", default=[])
     parser.add_argument("--json", dest="como_json", action="store_true")
     parser.add_argument("--eu", dest="eu")
     parser.add_argument("--sessao-id", dest="sessao_id")
@@ -1175,6 +1318,16 @@ def _balde_listar(argv: list[str]) -> int:
     onde = "fila listar balde"
 
     if not args.slug:
+        if args.filtros:
+            raise _ErroBalde(
+                saida=2,
+                codigo="argumento-ausente",
+                onde=onde,
+                recebido=", ".join(args.filtros),
+                regra="opção --filtro exige informar o slug do balde",
+                cura="Informe o balde antes dos filtros: fila listar balde <slug> --filtro campo=valor.",
+                proximo=f"{onde} --help",
+            )
         schemas = _buscar_schemas_baldes(onde)
         resumo: list[dict[str, Any]] = []
         for sc in schemas:
@@ -1209,7 +1362,72 @@ def _balde_listar(argv: list[str]) -> int:
 
     schema = _buscar_schema_balde(args.slug, onde)
     dest = resolver_destino(schema, onde=onde)
-    qs = urllib.parse.urlencode({"situacao": args.situacao})
+    bloco_dados = schema.get("dados") if isinstance(schema.get("dados"), Mapping) else {}
+    campos_schema = {
+        **(bloco_dados.get("obrigatorios") if isinstance(bloco_dados.get("obrigatorios"), Mapping) else {}),
+        **(bloco_dados.get("opcionais") if isinstance(bloco_dados.get("opcionais"), Mapping) else {}),
+    }
+    pares_qs: list[tuple[str, str]] = [("situacao", args.situacao)]
+    for bruto in list(args.filtros or []):
+        if "=" not in bruto:
+            raise _ErroBalde(
+                saida=2,
+                codigo="forma-invalida",
+                onde=onde,
+                recebido=bruto,
+                regra="opção --filtro exige o formato campo=valor",
+                cura=f"Informe --filtro campo=valor (recebido {bruto!r}).",
+                proximo=f"{onde} --help",
+            )
+        chave, valor = bruto.split("=", 1)
+        campo = chave.strip()
+        val = valor.strip()
+        if not campo:
+            raise _ErroBalde(
+                saida=2,
+                codigo="forma-invalida",
+                onde=onde,
+                recebido=bruto,
+                regra="opção --filtro exige nome de campo não vazio",
+                cura=f"Informe --filtro campo=valor (recebido {bruto!r}).",
+                proximo=f"{onde} --help",
+            )
+        if campo not in campos_schema:
+            aceitos_f = ", ".join(sorted(campos_schema)) or "(nenhum)"
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=bruto,
+                regra=f"campo {campo!r} não pertence ao schema do balde {schema.get('balde')!r}",
+                cura=f"Filtre por um dos campos aceitos: {aceitos_f}.",
+                proximo=f"fila listar balde {schema.get('balde')}",
+            )
+        if not val:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=bruto,
+                regra=f"filtro para {campo!r} não aceita valor vazio",
+                cura=f"Informe --filtro {campo}=<valor> com valor não vazio.",
+                proximo=f"{onde} --help",
+            )
+        spec_f = campos_schema[campo]
+        if isinstance(spec_f, Mapping) and spec_f.get("tipo") == "enum":
+            valores_f = spec_f.get("valores") or []
+            if val not in valores_f:
+                raise _ErroBalde(
+                    saida=2,
+                    codigo="campo-fora-do-schema",
+                    onde=onde,
+                    recebido=bruto,
+                    regra=f"campo {campo!r} aceita apenas {valores_f}",
+                    cura=f"Corrija --filtro {campo}=<valor> para um de: {', '.join(str(v) for v in valores_f)}.",
+                    proximo=f"{onde} --help",
+                )
+        pares_qs.append((campo, val))
+    qs = urllib.parse.urlencode(pares_qs)
     url_l = f"{dest.endereco_http}{dest.rota_leitura}?{qs}"
     leitura = _requisicao_json("GET", url_l, onde=onde, alvo=args.slug)
     if args.como_json:
@@ -1421,6 +1639,7 @@ def _balde_trocar(argv: list[str]) -> int:
     parser.add_argument("--medido-em", dest="medido_em")
     parser.add_argument("--onde", dest="onde_fato")
     parser.add_argument("--dado", dest="dados", action="append", default=[])
+    parser.add_argument("--limpar", dest="limpar", action="append", default=[])
     parser.add_argument("--etiqueta", dest="etiquetas", action="append", default=[])
     parser.add_argument("--apoio", dest="apoios", action="append", default=[])
     parser.add_argument("--causa", dest="causa")
@@ -1431,45 +1650,111 @@ def _balde_trocar(argv: list[str]) -> int:
     onde = "fila trocar balde"
 
     quem, correlacao, superficie = _resolver_autoria_sessao(args, onde)
-    medido_em = _validar_data_medido(args.medido_em, onde)
     causa_uuid = _validar_causa_uuid(args.causa, onde)
+    medido_bruto = (args.medido_em or "").strip()
     onde_fato = (args.onde_fato or "").strip()
-    if not onde_fato:
+    tem_medido = bool(medido_bruto)
+    tem_onde = bool(onde_fato)
+    if tem_medido != tem_onde:
+        faltante = "--medido-em" if not tem_medido else "--onde"
         raise _ErroBalde(
             saida=2,
             codigo="argumento-ausente",
             onde=onde,
-            recebido="--onde (ausente)",
-            regra="fila trocar balde (remedir) exige --medido-em e --onde",
-            cura="Informe --onde \"<evidência atualizada>\" na remediação.",
+            recebido=f"{faltante} (ausente)",
+            regra="fila trocar balde exige --medido-em e --onde juntos quando informa nova medição",
+            cura="Informe --medido-em AAAA-MM-DD e --onde \"<evidência>\" juntos, ou omita ambos ao atualizar apenas --dado ou --limpar.",
             proximo=f"{onde} --help",
         )
+    medido_em: str | None = _validar_data_medido(medido_bruto, onde) if tem_medido else None
     slug_valido = _validar_slug(args.slug, onde)
     dados_brutos = _parsear_pares_dado(list(args.dados or []), onde)
-    _exigir_campos_balde_sem_teste(
-        slug_valido,
-        {
-            "onde": onde_fato,
-            "dados": dados_brutos,
-            "etiquetas": list(args.etiquetas or []),
-            "apoios": list(args.apoios or []),
-        },
-        onde=onde,
-    )
+    limpar_campos: list[str] = []
+    for item_limpar in list(args.limpar or []):
+        c = item_limpar.strip()
+        if not c:
+            raise _ErroBalde(
+                saida=2,
+                codigo="forma-invalida",
+                onde=onde,
+                recebido="--limpar (vazio)",
+                regra="opção --limpar exige nome de campo opcional não vazio",
+                cura="Informe --limpar <campo> com o nome de um campo opcional do schema.",
+                proximo=f"{onde} --help",
+            )
+        if c not in limpar_campos:
+            limpar_campos.append(c)
+    if not tem_medido and not dados_brutos and not limpar_campos:
+        raise _ErroBalde(
+            saida=2,
+            codigo="argumento-ausente",
+            onde=onde,
+            recebido=f"{args.slug} {args.chave}",
+            regra="fila trocar balde exige --medido-em e --onde, ou ao menos um --dado ou --limpar",
+            cura="Informe nova medição (--medido-em e --onde) ou atualize campos com --dado chave=valor ou --limpar campo.",
+            proximo=f"{onde} --help",
+        )
+    conflitos = sorted(set(dados_brutos) & set(limpar_campos))
+    if conflitos:
+        raise _ErroBalde(
+            saida=2,
+            codigo="combinacao-invalida",
+            onde=onde,
+            recebido=", ".join(conflitos),
+            regra=f"não é permitido combinar --dado e --limpar para o mesmo campo: {', '.join(conflitos)}",
+            cura=f"Use apenas --dado {conflitos[0]}=<valor> para substituir ou apenas --limpar {conflitos[0]} para remover.",
+            proximo=f"{onde} --help",
+        )
+    campos_guarda: dict[str, Any] = {
+        "dados": dados_brutos,
+        "etiquetas": list(args.etiquetas or []),
+        "apoios": list(args.apoios or []),
+    }
+    if onde_fato:
+        campos_guarda["onde"] = onde_fato
+    _exigir_campos_balde_sem_teste(slug_valido, campos_guarda, onde=onde)
 
     schema = _buscar_schema_balde(slug_valido, onde)
     dest = resolver_destino(schema, onde=onde)
     token = resolver_token_escrita(dest, onde=onde)
+    bloco_dados = schema.get("dados") if isinstance(schema.get("dados"), Mapping) else {}
+    obrig_schema = bloco_dados.get("obrigatorios") if isinstance(bloco_dados.get("obrigatorios"), Mapping) else {}
+    opc_schema = bloco_dados.get("opcionais") if isinstance(bloco_dados.get("opcionais"), Mapping) else {}
+    for campo in limpar_campos:
+        if campo in obrig_schema:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"--limpar {campo}",
+                regra=f"campo obrigatório {campo!r} não pode ser limpo",
+                cura=f"O campo {campo!r} é obrigatório no balde {schema.get('balde')!r}; atualize-o com --dado {campo}=<valor>.",
+                proximo=f"fila listar balde {schema.get('balde')}",
+            )
+        if campo not in opc_schema:
+            aceitos_opc = ", ".join(sorted(opc_schema)) or "(nenhum)"
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"--limpar {campo}",
+                regra=f"campo {campo!r} não pertence aos opcionais do balde {schema.get('balde')!r}",
+                cura=f"Use --limpar apenas em campos opcionais aceitos: {aceitos_opc}.",
+                proximo=f"fila listar balde {schema.get('balde')}",
+            )
     dados_patch = _validar_dados_contra_schema(dados_brutos, schema, parcial=True, onde=onde)
+    for campo in limpar_campos:
+        dados_patch[campo] = None
     item_chave = args.chave.strip()
-    payload = {
+    payload: dict[str, Any] = {
         "ato": "remedir",
         "balde": schema["balde"],
         "chave": item_chave,
-        "medido_em": medido_em,
-        "onde": onde_fato,
         "dados_patch": dados_patch,
     }
+    if medido_em is not None:
+        payload["medido_em"] = medido_em
+        payload["onde"] = onde_fato
     evento = _montar_envelope(
         schema=schema,
         tipo=TIPO_PONTUAL_BALDE,
@@ -1490,8 +1775,11 @@ def _balde_trocar(argv: list[str]) -> int:
     )
     if args.como_json:
         _escrever_json({"balde": schema["balde"], "chave": item_chave, "evento_id": evento["evento_id"], "resultado": resp})
-    else:
+    elif medido_em is not None:
         _escrever(f"{item_chave}: remedido ({medido_em})")
+    else:
+        campos_atu = ", ".join(sorted(dados_patch))
+        _escrever(f"{item_chave}: atualizado ({campos_atu})")
     return 0
 
 

@@ -71,10 +71,12 @@ operacoes:
     operacao: a listagem dos baldes
     resumo: lista baldes declarados com contagens ou itens de um balde
     uso:
-      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
     flags:
       - flag: "--situacao abertas|saidas|todas"
         resumo: filtra itens do balde pela situação (padrão abertas)
+      - flag: "--filtro <campo=valor>"
+        resumo: filtra itens do balde por campo declarado em dados (repetível; combina por interseção)
       - flag: "--json"
         resumo: emite a lista de baldes ou itens em JSON
     subcomandos:
@@ -83,10 +85,12 @@ operacoes:
       - nome: balde
         resumo: lista baldes declarados com contagens ou itens de um balde
         uso:
-          - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
+          - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
         flags:
           - flag: "--situacao abertas|saidas|todas"
             resumo: filtra itens do balde pela situação (padrão abertas)
+          - flag: "--filtro <campo=valor>"
+            resumo: filtra itens do balde por campo declarado em dados (repetível; combina por interseção)
           - flag: "--json"
             resumo: emite a lista de baldes ou itens em JSON
         exemplo: "fila listar balde"
@@ -98,21 +102,23 @@ operacoes:
     operacao: a alteração do item do balde
     resumo: grava remediação pontual em item de balde declarado
     uso:
-      - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
+      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--json]"
     subcomandos:
       - balde
     subcomandos_detalhe:
       - nome: balde
         resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico (proibido mencionar testes)
         uso:
-          - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
+          - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
           - flag: "--medido-em <AAAA-MM-DD>"
-            resumo: data da nova medição do fato
+            resumo: data da nova medição do fato (opcional ao atualizar apenas --dado ou --limpar; exige --onde junto)
           - flag: "--onde <texto>"
-            resumo: evidência atualizada de onde o fato foi medido
+            resumo: evidência atualizada de onde o fato foi medido (opcional ao atualizar apenas --dado ou --limpar; exige --medido-em junto)
           - flag: "--dado <chave=valor>"
-            resumo: campo opcional do schema atualizado na remediação (repetível; em lista_texto substitui a lista integral)
+            resumo: campo do schema atualizado na remediação (repetível; em listas substitui integralmente e aceita campo= como lista vazia quando min_itens for zero)
+          - flag: "--limpar <campo>"
+            resumo: remove campo opcional do estado vigente do item (repetível; não combina com --dado no mesmo campo)
           - flag: "--etiqueta <chave>"
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"

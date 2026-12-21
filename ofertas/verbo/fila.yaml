@@ -1,5 +1,5 @@
 verbo: fila
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
 atendente: servico:harness:dados
 capacidades:
@@ -15,7 +15,7 @@ operacoes:
     modo: leitura
     resumo: Lista baldes declarados com contagens ou itens de um balde.
     forma:
-      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
     exemplo: "fila listar"
     obrigacao:
       manda:
@@ -37,6 +37,7 @@ operacoes:
       - forma-invalida
       - ato-retirado
       - classe-invalida
+      - campo-fora-do-schema
       - destino-fora-do-perimetro
       - acesso-negado
   - nome: ler
@@ -101,9 +102,9 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Grava evento pontual de remediação em item de balde.
+    resumo: Grava evento pontual de remediação ou atualização parcial de classificação em item de balde.
     forma:
-      - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
+      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--json]"
     exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
     obrigacao:
       manda:
@@ -125,6 +126,7 @@ operacoes:
       - forma-invalida
       - ato-retirado
       - campo-fora-do-schema
+      - combinacao-invalida
       - destino-fora-do-perimetro
       - acesso-negado
       - teste-proibido-no-balde
@@ -179,6 +181,7 @@ codigos:
     classe_saida: erro
     saida: 2
     atos:
+      - listar
       - enviar
       - trocar
       - tratar
