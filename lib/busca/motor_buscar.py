@@ -248,21 +248,27 @@ def _emite_consulta(nome: str, corpo: dict[str, Any], resp: Any, dur_ms: int) ->
         pass
 
 
+def _recusar_buscar(recusa: Any) -> None:
+    from cliente_io.recusa import escrever_lista
+
+    sys.exit(escrever_lista([recusa], verbo="busca", ato="buscar"))
+
+
 def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) -> None:
-    uso = (
-        'motor <inst> buscar <particao> --necessidade "<uma frase que nomeia o assunto pelo termo do acervo>" '
-        "[--sem-lint] [--k N] [--texto trecho|secao|nenhum (padrao: trecho)] [--conceito <slug>] "
-        "[--ordem-id <id>] [--geracao <id|gN>] [--origem " + "|".join(ORIGENS) + "]\n"
-        "  filtro: [--filtro eixo=v1,v2 ...] [--juncao e|ou]; eixos: "
-        + ", ".join(EIXOS_FILTRO)
-        + "; dois valores no mesmo eixo valem por ou, dois eixos por e; --juncao ou junta o conceito ao resto; "
-        "so na biblioteca; [--json] e a saida de sempre, o JSON cru\n"
-        '  posicional: motor <inst> buscar <particao> "<frase>" passa pelo mesmo lint; '
-        "--origem " + "|".join(ORIGENS_LITERAIS) + " manda o texto literal, sem lint nem montagem\n  " + SPEC
+    from ajuda.servir import (
+        construir_recusa_argumento_ausente,
+        construir_recusa_combinacao_invalida,
+        construir_recusa_flag,
+        construir_recusa_valor_fora_da_lista,
     )
+    from cliente_io.recusa import Recusa
+
     if not argv and sys.stdin.isatty():
-        print(uso, file=sys.stderr)
-        sys.exit(2)
+        _recusar_buscar(
+            construir_recusa_argumento_ausente(
+                "busca", "buscar", "<consulta>", formato="frase ou --necessidade <frase>", onde="busca buscar"
+            )
+        )
 
     particao, resto = _resolve_particao(argv)
     corpo: dict[str, Any] = {"particao": particao, "texto": "trecho"}
@@ -297,17 +303,13 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
                 "k", "texto", "conceito", "ordem-id", "origem", "geracao",
                 "necessidade", "piso", "piso-revisor", "instrucao", "filtro", "juncao",
             ):
-                print(
-                    "buscar: flag desconhecida " + repr(a)
-                    + ". conhecidas: --necessidade, --sem-lint, --k, --texto, --conceito, --ordem-id,"
-                    " --origem, --geracao, --previa, --rastro, --piso, --piso-revisor, --instrucao,"
-                    " --filtro, --juncao, --json.\n  " + uso,
-                    file=sys.stderr,
-                )
-                sys.exit(2)
+                _recusar_buscar(construir_recusa_flag("busca", "buscar", a))
             if i + 1 >= len(resto) or resto[i + 1].startswith("--"):
-                print("buscar: a flag " + repr(a) + " exige um valor.\n  " + uso, file=sys.stderr)
-                sys.exit(2)
+                _recusar_buscar(
+                    construir_recusa_argumento_ausente(
+                        "busca", "buscar", a, formato="<valor>", onde=f"busca buscar {a}"
+                    )
+                )
             v = resto[i + 1]
             if nome == "conceito":
                 conceitos.append(v)
@@ -319,21 +321,19 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
                 necessidade = v
             elif nome == "origem":
                 if v not in ORIGENS:
-                    print("buscar: --origem aceita " + "|".join(ORIGENS) + ", recebi " + repr(v) + ".", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(
+                        construir_recusa_valor_fora_da_lista("busca", "buscar", "--origem", v, ORIGENS)
+                    )
                 corpo["origem"] = v
             elif nome in ("piso", "piso-revisor"):
                 if "," in v:
-                    print(f"buscar: --{nome} {v!r} tem virgula decimal; a previa pede ponto (0.61).", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(Recusa(saida=2, codigo="forma-invalida", onde=f"busca buscar --{nome}", recebido=v))
                 try:
                     piso = float(v)
                 except ValueError:
-                    print(f"buscar: --{nome} exige numero, recebi {v!r}.", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(Recusa(saida=2, codigo="forma-invalida", onde=f"busca buscar --{nome}", recebido=v))
                 if not 0 < piso <= 1:
-                    print(f"buscar: --{nome} vai de 0 (exclusivo) a 1, recebi {v!r}.", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(Recusa(saida=2, codigo="forma-invalida", onde=f"busca buscar --{nome}", recebido=v))
                 corpo["aviso_de_cobertura_fraca" if nome == "piso" else "aviso_com_revisor"] = piso
             elif nome == "filtro":
                 eixo, vals = _le_filtro_flag(v)
@@ -347,12 +347,14 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
                 try:
                     corpo["k"] = int(v)
                 except ValueError:
-                    print("buscar: --k exige inteiro, recebi " + repr(v) + ".", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(Recusa(saida=2, codigo="forma-invalida", onde="busca buscar --k", recebido=v))
             else:
                 if v not in ("secao", "trecho", "nenhum"):
-                    print("buscar: --texto aceita secao|trecho|nenhum, recebi " + repr(v) + ".", file=sys.stderr)
-                    sys.exit(2)
+                    _recusar_buscar(
+                        construir_recusa_valor_fora_da_lista(
+                            "busca", "buscar", "--texto", v, ("secao", "trecho", "nenhum")
+                        )
+                    )
                 corpo["texto"] = v
             i += 2
         else:
@@ -364,22 +366,27 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
         corpo["filtro"] = filtro
     if previa:
         if corpo.get("origem") not in (None, "previa"):
-            print(
-                "buscar: --previa e --origem " + corpo["origem"] + " juntos; a previa tem origem propria.\n  " + uso,
-                file=sys.stderr,
+            _recusar_buscar(
+                construir_recusa_combinacao_invalida(
+                    "busca", "buscar", ["--previa", "--origem"], motivo_conflito="a prévia tem origem própria"
+                )
             )
-            sys.exit(2)
         corpo["origem"] = "previa"
     elif any(k in corpo for k in ("aviso_de_cobertura_fraca", "aviso_com_revisor", "instrucao_da_pergunta")):
-        print(
-            "buscar: --piso, --piso-revisor e --instrucao so valem na --previa (fora da serie de cobertura "
-            "e da lista de consultas).\n  " + uso,
-            file=sys.stderr,
+        _recusar_buscar(
+            construir_recusa_combinacao_invalida(
+                "busca",
+                "buscar",
+                ["--piso/--piso-revisor/--instrucao"],
+                motivo_conflito="estas opções só valem com --previa",
+            )
         )
-        sys.exit(2)
     if necessidade is not None and palavras:
-        print("buscar: texto posicional e --necessidade juntos; use um so.\n  " + uso, file=sys.stderr)
-        sys.exit(2)
+        _recusar_buscar(
+            construir_recusa_combinacao_invalida(
+                "busca", "buscar", ["--necessidade", "<consulta>"], motivo_conflito="use um só modo de consulta"
+            )
+        )
 
     pergunta = ""
     if necessidade is not None:
@@ -392,18 +399,23 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
         pergunta = sys.stdin.read().strip()
 
     if not pergunta:
-        print("buscar: nenhuma pergunta informada via argumento ou stdin.\n  " + uso, file=sys.stderr)
-        sys.exit(2)
+        _recusar_buscar(
+            construir_recusa_argumento_ausente(
+                "busca", "buscar", "<consulta>", formato="frase ou --necessidade <frase>", onde="busca buscar"
+            )
+        )
 
     corpo.setdefault("origem", "busca")
     if corpo["origem"] in ORIGENS_LITERAIS:
         if necessidade is not None or sem_lint:
-            print(
-                "buscar: --origem " + corpo["origem"] + " manda o texto literal; --necessidade e "
-                "--sem-lint so valem na origem busca.\n  " + uso,
-                file=sys.stderr,
+            _recusar_buscar(
+                construir_recusa_combinacao_invalida(
+                    "busca",
+                    "buscar",
+                    ["--origem", "--necessidade/--sem-lint"],
+                    motivo_conflito="a origem literal não combina com --necessidade nem --sem-lint",
+                )
             )
-            sys.exit(2)
         corpo["pergunta"] = pergunta
     else:
         bloco = _monta_consulta(pergunta, sem_lint)

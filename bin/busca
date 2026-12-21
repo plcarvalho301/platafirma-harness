@@ -955,6 +955,15 @@ def _renderizar_resultado_leitor_ler(
             saida.write(json.dumps(dict(resp), ensure_ascii=False) + "\n")
             saida.flush()
             return exit_code
+        recusas_lote = [
+            it["recusa"]
+            for it in itens
+            if isinstance(it, Mapping) and _item_lote_ok(it) is None and isinstance(it.get("recusa"), Mapping)
+        ]
+        if exit_code != 0 and recusas_lote:
+            for rec_item in recusas_lote:
+                _escrever_recusa_json(rec_item, erro, saida=exit_code or 2, ato="ler")
+            return exit_code
         for it in itens:
             if not isinstance(it, Mapping):
                 continue

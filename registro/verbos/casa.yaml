@@ -361,6 +361,13 @@ codigos:
     diagnostico: "Nenhum conteúdo YAML foi enviado na chamada."
     cura: "Envie o envelope YAML pela entrada padrão ou por arquivo."
     proximo: "casa {ato} --help"
+  - codigo: yaml-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, recompor, ensaiar]
+    regra: "verbo:casa#a-chamada"
+    diagnostico: "O conteúdo YAML enviado tem erro de sintaxe."
+    cura: "Corrija a sintaxe do YAML enviado e repita a chamada."
+    proximo: "casa {ato} --help"
   - codigo: recorte-parcial
     situacao: nao-cumpre-a-regra
     atos: [criar, trocar, recompor, ensaiar]

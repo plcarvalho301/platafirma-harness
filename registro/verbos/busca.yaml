@@ -265,6 +265,20 @@ codigos:
     diagnostico: "Nenhuma chave foi informada em busca ler."
     cura: "Informe a chave lógica do objeto a ler."
     proximo: "busca ler --help"
+  - codigo: termo-ausente
+    situacao: falta-algo
+    atos: [consultar]
+    regra: "interface-de-verbo:busca#consulta-exata-e-busca-por-nome"
+    diagnostico: "Nenhum termo nem classe foi informado em busca consultar."
+    cura: "Informe um termo de busca ou uma classe com --classe."
+    proximo: "busca consultar --help"
+  - codigo: classe-ausente
+    situacao: falta-algo
+    atos: [consultar]
+    regra: "interface-de-verbo:busca#consulta-exata-e-busca-por-nome"
+    diagnostico: "Os filtros informados exigem --classe em busca consultar."
+    cura: "Informe --classe <classe> junto com os filtros da consulta."
+    proximo: "busca listar shape"
   - codigo: leitura-recusada
     situacao: nao-cumpre-a-regra
     atos: [ler]

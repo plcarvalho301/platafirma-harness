@@ -93,6 +93,14 @@ def _pede_ajuda(argv: list[str]) -> bool:
     return any(tok in _MARCAS_AJUDA_FLAG for tok in antes_sep)
 
 
+class _RecusaBordaCasa(Exception):
+    """Recusa de borda construída antes do repasse ao escritor único."""
+
+    def __init__(self, recusa: object) -> None:
+        super().__init__(str(getattr(recusa, "codigo", "forma-invalida")))
+        self.recusa = recusa
+
+
 def _recusa_ajuda_json(rec: object, *, ato: str = "") -> str:
     import io
 
@@ -102,6 +110,17 @@ def _recusa_ajuda_json(rec: object, *, ato: str = "") -> str:
     buf = io.StringIO()
     escrever_lista([rec], fluxo=buf, verbo="casa", ato=ato)  # type: ignore[list-item]
     return buf.getvalue()
+
+
+def _saida_recusa_borda(ato: str, rec: object) -> Saida:
+    import io
+
+    _garantir_lib_no_path()
+    from cliente_io.recusa import escrever_lista
+
+    buf = io.StringIO()
+    rc = escrever_lista([rec], fluxo=buf, verbo="casa", ato=ato)  # type: ignore[list-item]
+    return Saida(rc, "", buf.getvalue())
 
 
 def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
@@ -585,8 +604,61 @@ def _preparar_argv_gravar(resto: list[str]) -> list[str]:
     return ["gravar", *pos, *flags]
 
 
+def _recusar_arg_ausente_casa(ato: str, argumento: str, formato: str = "") -> None:
+    _garantir_lib_no_path()
+    from ajuda.servir import construir_recusa_argumento_ausente
+
+    raise _RecusaBordaCasa(
+        construir_recusa_argumento_ausente("casa", ato, argumento, formato=formato, onde=f"casa {ato}")
+    )
+
+
+def _validar_yaml_ensaiar(stdin_bytes: bytes) -> None:
+    _garantir_lib_no_path()
+    from cliente_io.recusa import Recusa
+
+    if not stdin_bytes.strip():
+        raise _RecusaBordaCasa(
+            Recusa(saida=_SAIDA_USO, codigo="yaml-ausente", onde="casa ensaiar", recebido="")
+        )
+    try:
+        texto = stdin_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc_utf:
+        raise _RecusaBordaCasa(
+            Recusa(saida=_SAIDA_USO, codigo="yaml-invalido", onde="casa ensaiar", recebido=str(exc_utf)[:200])
+        ) from None
+    import yaml
+
+    try:
+        docs = list(yaml.safe_load_all(texto))
+    except yaml.YAMLError as exc_yaml:
+        raise _RecusaBordaCasa(
+            Recusa(saida=_SAIDA_USO, codigo="yaml-invalido", onde="casa ensaiar", recebido=str(exc_yaml)[:200])
+        ) from None
+    nao_nulos = [doc for doc in docs if doc is not None]
+    if not nao_nulos:
+        raise _RecusaBordaCasa(
+            Recusa(saida=_SAIDA_USO, codigo="yaml-ausente", onde="casa ensaiar", recebido="")
+        )
+    if not all(isinstance(doc, (dict, list)) for doc in nao_nulos):
+        raise _RecusaBordaCasa(
+            Recusa(saida=_SAIDA_USO, codigo="yaml-invalido", onde="casa ensaiar", recebido=texto[:200])
+        )
+
+
 def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], bytes | None]:
     if ato in _ATOS_SEM_ENTRADA:
+        if ato in ("renomear", "apagar", "transitar", "retirar"):
+            pos_sem, _, _ = _separar_flags_e_pos(resto, capturar_yaml=False)
+            if not pos_sem:
+                args_ato = {
+                    "renomear": ("<chave-atual> <chave-nova>", "--motivo <texto>"),
+                    "apagar": ("<chave> <versao>", "UUIDv7 da ficha"),
+                    "transitar": ("<chave> <estado>", "novo estado da ficha"),
+                    "retirar": ("<chave> <versao>", "--motivo <texto>"),
+                }
+                arg_nome, fmt = args_ato[ato]
+                _recusar_arg_ausente_casa(ato, arg_nome, fmt)
         return [ato, *resto], None
     if ato == "gravar":
         return _preparar_argv_gravar(resto), _ler_stdin_limitado_bruto(forcar=False)
@@ -604,6 +676,18 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     else:
         stdin_bytes = _ler_stdin_limitado_bruto(forcar=False)
         tem_entrada = bool(stdin_bytes)
+    if not pos and not tem_entrada:
+        args_entrada = {
+            "criar": ("<arquivo.yaml|->", "YAML da ficha ou classe"),
+            "trocar": ("<chave> <versao>", "com YAML em arquivo ou stdin"),
+            "recompor": ("<classe> <versao>", "com YAML em arquivo ou stdin"),
+            "ensaiar": ("<arquivo.yaml|->", "YAML a validar sem gravar"),
+        }
+        if ato in args_entrada:
+            arg_nome, fmt = args_entrada[ato]
+            _recusar_arg_ausente_casa(ato, arg_nome, fmt)
+    if ato == "ensaiar" and tem_entrada:
+        _validar_yaml_ensaiar(stdin_bytes)
     if ato == "recompor":
         return ["recompor", *pos, *flags], stdin_bytes
     return _adaptar_argv_lote(ato, pos, flags, stdin_bytes, tem_entrada=tem_entrada), stdin_bytes
@@ -640,6 +724,8 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     desligar_core_dump()
     try:
         argv_escritor, stdin_bytes = _preparar_entrada_escritor(ato, resto)
+    except _RecusaBordaCasa as exc:
+        return _saida_recusa_borda(ato, exc.recusa)
     except RecusaEscrita as exc:
         return _saida_recusa_escrita(ato, exc)
     except OSError as exc:
