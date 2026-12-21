@@ -220,6 +220,25 @@ def falha_indeterminavel(erro_ou_resp):
     sys.exit(1)
 
 
+def _recusar_acervo(
+    saida: int,
+    codigo: str,
+    onde: str,
+    *,
+    ato: str = "ler",
+    recebido: str = "",
+    fatos: dict | None = None,
+    regra: str = "verbo:acervo#recusa-e-codigos-de-saida",
+    proximo: str = "acervo ler --help",
+) -> None:
+    from cliente_io.recusa import Recusa, escrever
+
+    sys.exit(escrever(Recusa(
+        saida=saida, codigo=codigo, onde=onde, recebido=recebido,
+        regra=regra, proximo=proximo, fatos=fatos or {},
+    ), verbo="acervo", ato=ato))
+
+
 def falha_problem(resp: requests.Response) -> None:
     if resp.status_code == 401:
         sys.stderr.write("curar: 401 não autorizado pelo motor — falta RAG_API_TOKEN (pelo terminal use bin/pf do posto)\n")
@@ -346,17 +365,45 @@ def formatar_situacao(payload: dict) -> str:
 
 def acao_situacao(obra: str, como_json: bool, headers: dict) -> int:
     if not _UUID_RE.match(obra) and "/" in obra:
-        sys.stderr.write(f"curar: '{obra}': títulos com barra não são aceitos na URL; passe o uuid (consulte com `acervo ler biblioteca ficha \"{obra[:30]}\"`)\n")
-        sys.exit(2)
+        _recusar_acervo(
+            2, "forma-invalida", "acervo ler biblioteca obra",
+            ato="ler", recebido=obra, regra="verbo:acervo#ler", proximo="acervo ler --help",
+        )
     url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao"
     try:
         resp = requests.get(url, headers=headers)
-    except requests.exceptions.RequestException as e:
-        falha_indeterminavel(e)
+    except requests.exceptions.RequestException:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", "acervo ler biblioteca obra",
+            ato="ler", recebido=obra, proximo="ops listar instancia",
+        )
     if resp.status_code >= 500:
-        falha_indeterminavel(resp)
+        _recusar_acervo(
+            3, "dependencia-indisponivel", "acervo ler biblioteca obra",
+            ato="ler", recebido=obra, proximo="ops listar instancia",
+        )
     if resp.status_code != 200:
-        falha_problem(resp)
+        if resp.status_code == 401:
+            _recusar_acervo(4, "acesso-negado", "acervo ler biblioteca obra", ato="ler", recebido=obra)
+        try:
+            pj = resp.json()
+            title = str(pj.get("title") or "")
+        except Exception:
+            title = ""
+        if resp.status_code == 404 or title == "ObraNaoEncontrada":
+            _recusar_acervo(
+                1, "obra-inexistente", "acervo ler biblioteca obra",
+                ato="ler", recebido=obra, fatos={"obra": obra}, proximo="acervo listar biblioteca obra",
+            )
+        eh_uso = resp.status_code in (400, 422)
+        _recusar_acervo(
+            2 if eh_uso else 1,
+            "forma-invalida" if eh_uso else "obra-inexistente",
+            "acervo ler biblioteca obra",
+            ato="ler", recebido=obra,
+            fatos={} if eh_uso else {"obra": obra},
+            proximo="acervo ler --help" if eh_uso else "acervo listar biblioteca obra",
+        )
     data = resp.json()
     if como_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))

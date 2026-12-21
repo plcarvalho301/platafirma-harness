@@ -613,6 +613,34 @@ codigos:
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
     cura: "Liste as obras da biblioteca ou busque pelo assunto."
     proximo: "acervo listar biblioteca obra"
+  - codigo: secao-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A seção {secao} não serve texto na partição informada."
+    cura: "Busque novamente o trecho no acervo para obter o identificador vigente da seção."
+    proximo: "busca buscar --help"
+  - codigo: conceito-inexistente
+    situacao: nao-existe
+    atos: [ler, trocar, renomear]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O conceito {conceito} não existe no tesauro da biblioteca."
+    cura: "Liste os conceitos do tesauro para conferir o slug antes de repetir."
+    proximo: "acervo listar biblioteca conceito"
+  - codigo: indicacao-inexistente
+    situacao: nao-existe
+    atos: [ler, admitir, descartar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A indicação {indicacao} não existe na biblioteca do acervo."
+    cura: "Liste as indicações da biblioteca para conferir o identificador antes de repetir."
+    proximo: "acervo listar biblioteca indicacao"
+  - codigo: artefato-ausente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "configuracao:ingestao"
+    diagnostico: "O artefato compilado do pipeline {pipeline} não existe."
+    cura: "Confira os pipelines declarados na casa antes de repetir a leitura."
+    proximo: "acervo ler pipeline ingestao --json"
   - codigo: impressao-inexistente
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"

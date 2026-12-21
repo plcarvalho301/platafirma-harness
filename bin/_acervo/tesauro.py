@@ -27,6 +27,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+HARNESS_DIR = Path(__file__).resolve().parents[2]
+if str(HARNESS_DIR / "lib") not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR / "lib"))
+
+from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
+
 DEFAULT_BASE = "http://127.0.0.1:8102"
 LINGUAS = ("pt", "en", "zxx")
 NATUREZAS = ("processo", "disposicao", "modelo", "fenomeno")
@@ -42,6 +48,28 @@ _HTTP_BAD_REQUEST = 400
 _HTTP_NOT_FOUND = 404
 _HTTP_SERVER_ERROR = 500
 _PAR_ARGS = 2
+
+_ATO_ATUAL: str = ""
+
+_MAPA_CODIGOS_TESAURO: dict[str, str] = {
+    "argumento-faltando": "argumento-ausente",
+    "argumento-a-mais": "argumento-excedente",
+    "argumentos-a-mais": "argumento-excedente",
+    "formato-invalido": "forma-invalida",
+    "entrada-invalida": "forma-invalida",
+    "particao-invalida": "valor-fora-da-lista",
+    "classe-no-plural": "forma-invalida",
+    "classe-desconhecida": "valor-fora-da-lista",
+    "valor-fora-do-dominio": "valor-fora-da-lista",
+    "flag-nao-aplicavel": "combinacao-invalida",
+    "variante-de-flag": "combinacao-invalida",
+    "ato-recusado": "ato-nao-aceito",
+    "ato-nao-aplicavel": "ato-nao-aceito",
+    "acesso-recusado": "acesso-negado",
+    "servico-indisponivel": "dependencia-indisponivel",
+    "escrita-indeterminavel": "indeterminavel",
+    "versao-diferente": "versao-divergente",
+}
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -184,18 +212,52 @@ def _rec_curto(v: Any) -> str:
     return s if len(s) <= _MAX_RECEBIDO else s[: _MAX_RECEBIDO - 3] + "..."
 
 
+def _ato_efetivo_tesauro(onde: str) -> str:
+    if _ATO_ATUAL:
+        return _ATO_ATUAL
+    for p in onde.replace(".", " ").split():
+        if p in ("ler", "listar", "criar", "trocar", "renomear", "admitir", "descartar", "ensaiar"):
+            return p
+    return "ler"
+
+
 def emitir_erros(erros: list[dict[str, Any]], *, como_json: bool, exit_code: int) -> int:
-    if como_json:
-        sys.stdout.write(json.dumps({"erros": erros, "total": len(erros)}, ensure_ascii=False, indent=2) + "\n")
-    else:
-        for e in erros:
-            sys.stdout.write(
-                f"{e['codigo']} · {e['onde']} · recebido: {_rec_curto(e['recebido'])}"
-                f" · regra: {e['regra']} · cura: {e['cura']} · proximo: {e['proximo']}\n"
-            )
-    if exit_code in CODIGOS_STDERR_JSON and erros:
-        sys.stderr.write(json.dumps({"erro": erros[0]}, ensure_ascii=False) + "\n")
-    return exit_code
+    _ = como_json
+    if not erros:
+        return exit_code
+    ato_efetivo = _ato_efetivo_tesauro(str(erros[0].get("onde") or ""))
+    recusas: list[Recusa] = []
+    for e in erros:
+        cod_orig = str(e.get("codigo") or "forma-invalida")
+        cod = _MAPA_CODIGOS_TESAURO.get(cod_orig, cod_orig)
+        if cod not in (
+            "conceito-inexistente", "indicacao-inexistente", "flag-desconhecida",
+            "argumento-ausente", "argumento-excedente", "valor-fora-da-lista",
+            "combinacao-invalida", "forma-invalida", "ato-nao-aceito", "ato-desconhecido",
+            "acesso-negado", "dependencia-indisponivel", "indeterminavel", "versao-divergente",
+        ):
+            cod = "forma-invalida"
+        rec = _rec_curto(e.get("recebido", ""))
+        fatos: dict[str, Any] = {}
+        if cod == "flag-desconhecida" and rec:
+            fatos["flag"] = rec
+        elif cod == "conceito-inexistente" and rec:
+            fatos["conceito"] = rec
+        elif cod == "indicacao-inexistente" and rec:
+            fatos["indicacao"] = rec
+        elif cod == "argumento-ausente":
+            fatos["argumento"] = "<argumento>"
+        recusas.append(Recusa(
+            saida=exit_code,
+            codigo=cod,
+            onde=f"acervo {ato_efetivo}",
+            recebido=rec,
+            regra=str(e.get("regra") or f"verbo:acervo#{ato_efetivo}"),
+            cura=str(e.get("cura") or ""),
+            proximo=str(e.get("proximo") or f"acervo {ato_efetivo} --help"),
+            fatos=fatos,
+        ))
+    return escrever_lista(recusas, verbo="acervo", ato=ato_efetivo)
 
 
 class ErroHTTP(Exception):
@@ -446,10 +508,11 @@ def _rejeitar_erros_parse(
 ) -> int | None:
     if not erros_parse:
         return None
+    onde_limpo = f"acervo {_ATO_ATUAL or ato}"
     for _, flag in erros_parse:
         if flag in ("--dry-run", "--ensaio", "--no-apply"):
             return emitir_erros([erro_item(
-                "variante-de-flag", f"{ato}.{flag}", flag,
+                "combinacao-invalida", onde_limpo, flag,
                 (
                     "ato de escrita não aceita flag de ensaio; o ensaio é o ato padrão 'ensaiar'",
                     f"chame 'acervo ensaiar {ato} biblioteca {classe} ...'",
@@ -458,29 +521,29 @@ def _rejeitar_erros_parse(
             )], como_json=como_json, exit_code=2)
 
     dicas = dicas_nao_aplicaveis or {}
-    ajuda_cmd = f"acervo {ato} --help"
+    ajuda_cmd = f"acervo {_ATO_ATUAL or ato} --help"
     lista: list[dict[str, Any]] = []
     for tipo, flag in erros_parse:
         if tipo == "faltou-valor":
             lista.append(erro_item(
-                "argumento-faltando", f"{ato}.{flag}", flag,
+                "argumento-ausente", onde_limpo, flag,
                 (f"a opção {flag} exige um valor", f"passe o valor logo após {flag}"), ajuda_cmd,
             ))
         elif tipo == "valor-inesperado":
             lista.append(erro_item(
-                "formato-invalido", f"{ato}.{flag}", flag,
+                "forma-invalida", onde_limpo, flag,
                 (f"a opção booleana {flag} não recebe valor com '='", f"passe apenas {flag}"), ajuda_cmd,
             ))
         elif flag in dicas:
             regra, prox = dicas[flag]
             lista.append(erro_item(
-                "flag-nao-aplicavel", f"{ato}.{flag}", flag,
+                "combinacao-invalida", onde_limpo, flag,
                 (regra, "remova a opção ou use o ato indicado em proximo"), prox,
             ))
         else:
             lista.append(erro_item(
-                "flag-desconhecida", f"{ato}.{flag}", flag,
-                (f"a opção {flag} não faz parte do contrato deste ato", "consulte as opções aceitas com --help"),
+                "flag-desconhecida", onde_limpo, flag,
+                ("a opção enviada não faz parte do contrato deste ato", "consulte as opções aceitas com --help"),
                 ajuda_cmd,
             ))
     return emitir_erros(lista, como_json=como_json, exit_code=2)
@@ -1448,13 +1511,16 @@ def _despachar_classe(ato: str, classe_tok: str, cauda: list[str], resto: list[s
 
 
 def despachar(argv: list[str], *, ensaio: bool = False) -> int:
+    global _ATO_ATUAL
     como_json = "--json" in argv
     if not argv:
         return emitir_erros([erro_item(
-            "argumento-faltando", "acervo", [], ("informe o ato a executar", "consulte a ajuda com --help"), "acervo --ajuda",
+            "argumento-ausente", "acervo", [], ("informe o ato a executar", "consulte a ajuda com --help"), "acervo --help",
         )], como_json=como_json, exit_code=2)
 
     ato, resto = argv[0], argv[1:]
+    if not ensaio:
+        _ATO_ATUAL = ato
     if ato == "gravar":
         return cmd_gravar_recusado(resto)
     if ato == "ensaiar":
@@ -1462,8 +1528,14 @@ def despachar(argv: list[str], *, ensaio: bool = False) -> int:
             sys.stdout.write(AJUDA_POR_ATO["ensaiar"] + "\n")
             return 0
         if resto[0] not in ATOS_ESCRITA:
+            if resto[0].startswith("-"):
+                return emitir_erros([erro_item(
+                    "flag-desconhecida", "acervo ensaiar", resto[0],
+                    ("opção não declarada em acervo ensaiar", "consulte as opções aceitas com --help"),
+                    "acervo ensaiar --help",
+                )], como_json=como_json, exit_code=2)
             return emitir_erros([erro_item(
-                "ato-desconhecido", "acervo.ensaiar", resto[0],
+                "ato-desconhecido", "acervo ensaiar", resto[0],
                 ("ensaiar antecede um ato de escrita: criar, trocar, renomear, admitir ou descartar", "passe um ato de escrita válido"),
                 "acervo ensaiar --help",
             )], como_json=como_json, exit_code=2)
@@ -1475,16 +1547,22 @@ def despachar(argv: list[str], *, ensaio: bool = False) -> int:
     idx = 1 if resto and resto[0] == "biblioteca" else 0
     if resto and resto[0] in ("casa", "registro", "obra"):
         return emitir_erros([erro_item(
-            "particao-invalida", f"acervo.{ato}", resto[0],
+            "particao-invalida", f"acervo {_ATO_ATUAL or ato}", resto[0],
             ("conceito e indicacao pertencem à partição 'biblioteca'", "use 'biblioteca' ou omita a partição"),
-            f"acervo {ato} --help",
+            f"acervo {_ATO_ATUAL or ato} --help",
         )], como_json=como_json, exit_code=2)
-    if idx >= len(resto) or resto[idx].startswith("-"):
+    if idx < len(resto) and resto[idx].startswith("-"):
+        return emitir_erros([erro_item(
+            "flag-desconhecida", f"acervo {_ATO_ATUAL or ato}", resto[idx],
+            ("opção não declarada neste ato", "consulte as opções aceitas com --help"),
+            f"acervo {_ATO_ATUAL or ato} --help",
+        )], como_json=como_json, exit_code=2)
+    if idx >= len(resto):
         padrao_cl = "indicacao" if ato in ("admitir", "descartar") else "conceito"
         return emitir_erros([erro_item(
-            "argumento-faltando", f"acervo.{ato}.classe", resto[idx:],
+            "argumento-ausente", f"acervo {_ATO_ATUAL or ato}", "",
             (f"informe a classe alvo ('{padrao_cl}')", f"chame 'acervo {ato} biblioteca {padrao_cl} ...'"),
-            f"acervo {ato} --help",
+            f"acervo {_ATO_ATUAL or ato} --help",
         )], como_json=como_json, exit_code=2)
 
     return _despachar_classe(ato, resto[idx], resto[idx + 1 :], resto, ensaio=ensaio)

@@ -819,6 +819,7 @@ def _recusar_atomico(
     recebido: str,
     cura: str,
     proximo: str = "acervo ingerir --help",
+    fatos: dict | None = None,
 ) -> None:
     from cliente_io.recusa import Recusa, escrever_lista
 
@@ -830,7 +831,8 @@ def _recusar_atomico(
         regra=_REGRA_PIPELINE_INGESTAO,
         cura=cura,
         proximo=proximo,
-    )]))
+        fatos=fatos or {},
+    )], verbo="acervo", ato="ingerir"))
 
 
 def _eh_origem_drive(origem: str) -> bool:
@@ -1619,19 +1621,27 @@ def main():
     args, desconhecidos = parser.parse_known_args()
 
     if args.ajuda:
-        sys.stderr.write(USO + "\n")
-        sys.exit(2)
+        sys.stdout.write(USO + "\n")
+        sys.exit(0)
+
+    if desconhecidos:
+        flags = [d for d in desconhecidos if d.startswith("-")]
+        if flags:
+            _recusar_atomico(2, "flag-desconhecida", "acervo ingerir", flags[0], "", fatos={"flag": flags[0]})
+        _recusar_atomico(
+            2, "argumento-excedente", "acervo ingerir", " ".join(desconhecidos), "",
+            fatos={"excedente": " ".join(desconhecidos)},
+        )
 
     fontes = [k for k, v in [("--lote", args.lote), ("--origem", args.origem), ("--drive", args.drive)] if v is not None]
     if len(fontes) > 1:
-        sys.stderr.write(USO + "\n")
-        sys.stderr.write(f"ingerir: erro: {' e '.join(fontes)} são mutuamente exclusivos\n")
-        sys.exit(2)
+        _recusar_atomico(2, "combinacao-invalida", "acervo ingerir", " ".join(fontes), "", fatos={"opcoes": fontes})
 
     if not fontes:
-        sys.stderr.write(USO + "\n")
-        sys.stderr.write("ingerir: erro: informe --lote <pasta>, --origem <gdrive:pasta|url> ou --drive [<pasta>]\n")
-        sys.exit(2)
+        _recusar_atomico(
+            2, "argumento-ausente", "acervo ingerir", "(ausente)", "",
+            fatos={"argumento": "<pasta>", "formato": "--lote <pasta> | --origem <gdrive:pasta|url> | --drive [<pasta>]"},
+        )
 
     if args.drive is not None:
         args.lote = aterrissar_drive(args.drive)
@@ -1639,12 +1649,13 @@ def main():
         args.lote = aterrissar_origem(args.origem)
 
     if not (os.path.isdir(args.lote) or os.path.isfile(args.lote)):
-        sys.stderr.write(f"ingerir: erro: pasta ou arquivo de lote não encontrado: {args.lote}\n")
-        sys.exit(1)
+        _recusar_atomico(1, "origem-inexistente", "acervo ingerir", args.lote, "", fatos={"origem": args.lote})
 
     if args.ate not in ("catalogar", "chunk", "embed", "vetor"):
-        sys.stderr.write(f"ingerir: erro: degrau --ate inválido: {args.ate}\n")
-        sys.exit(2)
+        _recusar_atomico(
+            2, "valor-fora-da-lista", "acervo ingerir", args.ate, "",
+            fatos={"campo": "--ate", "valor": args.ate, "validos": ["catalogar", "chunk", "embed", "vetor"]},
+        )
 
     if args.ate != "catalogar":
         alvo = "Transcrever" if args.ate == "chunk" else "Transcrever, Indexar e pôr no ar"

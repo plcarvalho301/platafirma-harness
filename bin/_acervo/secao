@@ -24,6 +24,8 @@ HARNESS_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HARNESS_DIR))
 sys.path.insert(0, str(HARNESS_DIR / "lib"))
 
+from cliente_io.recusa import Recusa, escrever  # noqa: E402
+
 try:
     from recuperacao.adaptadores.motor_acervo_rest import BASE as DEFAULT_BASE
     from recuperacao.adaptadores.motor_acervo_rest import TOKEN as DEFAULT_TOKEN
@@ -45,18 +47,26 @@ USO = """uso:
       o texto inteiro da seção pelo endereço que a busca devolve
       (motor rag buscar <particao> "<pergunta>" --texto nenhum → secao_id).
       rota: POST /acervo/secoes/consulta {particao, secao_ids}.
-exit: 0 todas achadas · 1 alguma não achada · 2 uso · 3 rota fora · 5 indeterminável."""
+exit: 0 todas achadas · 1 alguma não achada (as achadas saem igual) · 2 uso · 3 rota fora · 5 indeterminável."""
 
 
 class Falha(Exception):
-    def __init__(self, codigo, msg):
+    def __init__(self, saida, codigo, msg):
         super().__init__(msg)
+        self.saida = saida
         self.codigo = codigo
 
 
-def morre(msg, code=2):
-    sys.stderr.write(msg.rstrip("\n") + "\n")
-    sys.exit(code)
+def _recusar(saida, codigo, onde, *, recebido="", fatos=None, regra="verbo:acervo#recusa-e-codigos-de-saida", proximo="acervo ler --help"):
+    return escrever(Recusa(
+        saida=saida,
+        codigo=codigo,
+        onde=onde,
+        recebido=recebido,
+        regra=regra,
+        proximo=proximo,
+        fatos=fatos or {},
+    ), verbo="acervo", ato="ler")
 
 
 def _post(corpo):
@@ -68,17 +78,19 @@ def _post(corpo):
     try:
         resp = requests.post(f"{BASE}{ROTA}", json=corpo, headers=headers, timeout=60)
     except requests.exceptions.ConnectionError as e:
-        raise Falha(3, f"rota fora: motor do acervo não respondeu em {BASE} ({e.__class__.__name__})") from e
+        raise Falha(3, "dependencia-indisponivel", f"motor do acervo não respondeu em {BASE} ({e.__class__.__name__})") from e
     except requests.exceptions.RequestException as e:
-        raise Falha(5, f"indeterminavel: {e}") from e
+        raise Falha(3, "dependencia-indisponivel", str(e)) from e
     if resp.status_code == 401:
-        raise Falha(3, "401 não autorizado pelo motor — falta RAG_API_TOKEN (pelo terminal use bin/pf do posto)")
+        raise Falha(4, "acesso-negado", "401 não autorizado pelo motor")
+    if resp.status_code >= 500:
+        raise Falha(3, "dependencia-indisponivel", f"HTTP {resp.status_code}")
     if resp.status_code >= 400:
         try:
             pj = resp.json()
         except ValueError:
             pj = {"title": f"HTTP {resp.status_code}", "detail": resp.text[:300]}
-        raise Falha(5 if resp.status_code >= 500 else 2, f"{pj.get('title')}: {pj.get('detail')}")
+        raise Falha(2, "forma-invalida", f"{pj.get('title')}: {pj.get('detail')}")
     return resp.json()
 
 
@@ -94,6 +106,24 @@ def ler(particao, ids, quero_json, post=None):
     dados = post(corpo)
     achadas = dados.get("secoes") or []
     faltam = dados.get("nao_achadas") or []
+    if faltam:
+        if achadas:
+            if quero_json:
+                print(json.dumps({"secoes": achadas, "nao_achadas": faltam}, ensure_ascii=False, indent=2))
+            else:
+                for n, s in enumerate(achadas):
+                    if n:
+                        print()
+                    print("== %s · %s · %s" % (s["secao_id"], s["arquivo"], s["ancora"]))
+                    print(s["texto"])
+        return _recusar(
+            1,
+            "secao-inexistente",
+            f"acervo ler {particao} secao",
+            recebido=", ".join(faltam),
+            fatos={"secao": ", ".join(faltam)},
+            proximo="busca buscar --help",
+        )
     if quero_json:
         print(json.dumps({"secoes": achadas, "nao_achadas": faltam}, ensure_ascii=False, indent=2))
     else:
@@ -102,31 +132,68 @@ def ler(particao, ids, quero_json, post=None):
                 print()
             print("== %s · %s · %s" % (s["secao_id"], s["arquivo"], s["ancora"]))
             print(s["texto"])
-    for i in faltam:
-        sys.stderr.write("acervo ler %s secao: %s nao serve texto (secao inexistente, de outra "
-                         "particao, impressao fora de servico ou fonte retirada).\n" % (particao, i))
-    return 1 if faltam else 0
+    return 0
 
 
 def main(argv):
     # Invocado pelo despachante como: _acervo/secao <particao> <secao_id>... [--json]
-    if not argv or argv[0] in ("-h", "--help", "ajuda"):
-        morre(USO, 0 if argv else 2)
+    if not argv:
+        return _recusar(2, "argumento-ausente", "acervo ler secao", fatos={"argumento": "<particao>"})
+    if argv[0] in ("-h", "--help", "ajuda"):
+        print(USO)
+        return 0
     particao, resto = argv[0], argv[1:]
     if particao not in PARTICOES:
-        morre("acervo ler secao: particao '%s' sem secao (casa, biblioteca).\n\n%s" % (particao, USO), 2)
-    quero_json = "--json" in resto
-    ids = [a for a in resto if a != "--json"]
+        return _recusar(
+            2,
+            "valor-fora-da-lista",
+            "acervo ler secao",
+            recebido=particao,
+            fatos={"campo": "particao", "valor": particao, "validos": list(PARTICOES)},
+        )
+    quero_json = False
+    ids = []
+    for a in resto:
+        if a == "--json":
+            quero_json = True
+        elif a in ("-h", "--help", "--ajuda"):
+            print(USO)
+            return 0
+        elif a.startswith("-"):
+            return _recusar(
+                2,
+                "flag-desconhecida",
+                f"acervo ler {particao} secao",
+                recebido=a,
+                fatos={"flag": a, "aceitas": ["--json"]},
+            )
+        else:
+            ids.append(a)
     if not ids:
-        morre("acervo ler %s secao: falta o secao_id.\n\n%s" % (particao, USO), 2)
+        return _recusar(
+            2,
+            "argumento-ausente",
+            f"acervo ler {particao} secao",
+            fatos={"argumento": "<secao_id>"},
+        )
     ruins = [i for i in ids if not UUID.match(i)]
     if ruins:
-        morre("acervo ler %s secao: secao_id nao e uuid: %s\n\n%s" % (particao, ", ".join(ruins), USO), 2)
+        return _recusar(
+            2,
+            "forma-invalida",
+            f"acervo ler {particao} secao",
+            recebido=", ".join(ruins),
+        )
     try:
         return ler(particao, ids, quero_json)
     except Falha as f:
-        sys.stderr.write("acervo ler %s secao: %s\n" % (particao, f))
-        return f.codigo
+        return _recusar(
+            f.saida,
+            f.codigo,
+            f"acervo ler {particao} secao",
+            recebido=", ".join(ids),
+            proximo="ops listar instancia" if f.saida == 3 else "acervo ler --help",
+        )
 
 
 if __name__ == "__main__":

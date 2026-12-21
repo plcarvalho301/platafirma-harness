@@ -34,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline_cliente as pc  # noqa: E402
 
 HARNESS_DIR = Path(__file__).resolve().parents[2]
+if str(HARNESS_DIR / "lib") not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR / "lib"))
+from cliente_io.recusa import Recusa, escrever  # noqa: E402
 # PF_INGERIR só existe para o teste trocar o cliente de lote por um que não sobe arquivo a lugar nenhum
 INGERIR = Path(os.environ.get("PF_INGERIR") or HARNESS_DIR / "bin" / "_acervo" / "ingestao_lote.py")
 # a incorporacao tem de caber na chamada da porta (600 s), com folga para criar o job e responder
@@ -52,9 +55,40 @@ uso:
 """
 
 
-def morre(msg: str, codigo: int = 2):
-    sys.stderr.write(msg.rstrip("\n") + "\n")
-    sys.exit(codigo)
+def _recusar(
+    saida: int,
+    codigo: str,
+    *,
+    recebido: str = "",
+    fatos: dict | None = None,
+    regra: str = "verbo:acervo#pipeline",
+    proximo: str = "acervo pipeline --help",
+):
+    sys.exit(escrever(Recusa(
+        saida=saida,
+        codigo=codigo,
+        onde="acervo pipeline",
+        recebido=recebido,
+        regra=regra,
+        proximo=proximo,
+        fatos=fatos or {},
+    ), verbo="acervo", ato="pipeline"))
+
+
+def _recusar_falha_pc(e: pc.Falha, *, alvo_lote: str = "", alvo_job: str = ""):
+    if e.codigo == 1:
+        if alvo_job:
+            _recusar(1, "job-inexistente", recebido=alvo_job, fatos={"job": alvo_job})
+        if alvo_lote:
+            _recusar(1, "lote-inexistente", recebido=alvo_lote, fatos={"lote": alvo_lote})
+        _recusar(1, "origem-inexistente", recebido=e.mensagem, fatos={"origem": e.mensagem}, regra="configuracao:ingestao")
+    if e.codigo == 3:
+        _recusar(3, "dependencia-indisponivel", recebido=e.mensagem, proximo="ops listar instancia")
+    if e.codigo == 4:
+        _recusar(4, "acesso-negado", recebido=e.mensagem)
+    if e.codigo == 5:
+        _recusar(5, "indeterminavel", recebido=e.mensagem)
+    _recusar(2, "forma-invalida", recebido=e.mensagem)
 
 
 def _ingerir(pasta: str, apply: bool, como_json: bool) -> subprocess.CompletedProcess:
@@ -93,7 +127,7 @@ def _mostrar_job(job: dict, opcoes: argparse.Namespace) -> None:
         else:
             print(pc.resumo_do_job(job, opcoes.parte))
     except ValueError as e:
-        morre(f"acervo pipeline: {e}", 2)
+        _recusar(2, "forma-invalida", recebido=str(e))
 
 
 def _acordar_conversor() -> None:
@@ -120,7 +154,7 @@ def _job_do_lote(pasta: str, lote_id: str, opcoes: argparse.Namespace) -> int:
         elif "etapas" not in job:
             job = pc.ver_job(job["id"])
     except pc.Falha as e:
-        morre(f"acervo pipeline: {e.mensagem}", e.codigo)
+        _recusar_falha_pc(e, alvo_lote=lote_id)
     _mostrar_job(job, opcoes)
     return 0
 
@@ -137,7 +171,7 @@ def _liberar(args) -> int:
     try:
         res = pc.liberar(corpo)
     except pc.Falha as e:
-        morre(f"acervo pipeline: {e.mensagem}", e.codigo)
+        _recusar_falha_pc(e, alvo_lote=args.lote or "", alvo_job=args.job or "")
     if args.como_json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -165,32 +199,36 @@ def main(argv: list[str]) -> int:
     args, desconhecidos = p.parse_known_args(argv)
 
     if args.ajuda:
-        sys.stderr.write(USO)
-        return 2
+        print(USO)
+        return 0
     if desconhecidos:
-        morre(f"acervo pipeline: argumento que o ato nao le: {' '.join(desconhecidos)}\n{USO}", 2)
+        flags = [d for d in desconhecidos if d.startswith("-")]
+        if flags:
+            _recusar(2, "flag-desconhecida", recebido=flags[0], fatos={"flag": flags[0]})
+        _recusar(2, "argumento-excedente", recebido=" ".join(desconhecidos), fatos={"excedente": " ".join(desconhecidos)})
     if args.parte < 1:
-        morre("acervo pipeline: --parte deve ser positiva", 2)
+        _recusar(2, "forma-invalida", recebido=str(args.parte))
     if args.tabela and args.parte != 1:
-        morre("acervo pipeline: --tabela nao combina com --parte", 2)
+        _recusar(2, "combinacao-invalida", fatos={"opcoes": ["--tabela", "--parte"]})
     if args.espera < 0 or args.espera > pc.TETO_ESPERA_S:
-        morre(f"acervo pipeline: --espera vai de 0 a {pc.TETO_ESPERA_S} s (o teto do servidor)", 2)
+        _recusar(2, "valor-fora-da-lista", recebido=str(args.espera), fatos={"campo": "--espera", "valor": str(args.espera), "validos": [f"0..{pc.TETO_ESPERA_S}"]})
     fontes = [k for k, v in (("<pasta>", args.pasta), ("--lote", args.lote), ("--job", args.job)) if v]
-    if len(fontes) != 1:
-        morre(f"acervo pipeline: informe uma so fonte entre <pasta>, --lote e --job (vieram: "
-              f"{', '.join(fontes) or 'nenhuma'})\n{USO}", 2)
+    if len(fontes) == 0:
+        _recusar(2, "argumento-ausente", fatos={"argumento": "<pasta>", "formato": "<pasta> | --lote <id> | --job <id>"})
+    if len(fontes) > 1:
+        _recusar(2, "combinacao-invalida", fatos={"opcoes": fontes})
     if args.apply and not args.pasta:
-        morre("acervo pipeline: --apply acompanha <pasta>; --lote e --job nao incorporam nada", 2)
+        _recusar(2, "combinacao-invalida", fatos={"opcoes": ["--apply", "--lote/--job"]})
     if args.liberar:
         if args.apply:
-            morre("acervo pipeline: --liberar nao incorpora nada; nao combina com --apply", 2)
+            _recusar(2, "combinacao-invalida", fatos={"opcoes": ["--liberar", "--apply"]})
         return _liberar(args)
 
     if args.job:
         try:
             job = pc.ver_job(args.job, args.espera)
         except pc.Falha as e:
-            morre(f"acervo pipeline: {e.mensagem}", e.codigo)
+            _recusar_falha_pc(e, alvo_job=args.job)
         _mostrar_job(job, args)
         return 0
 
@@ -199,7 +237,7 @@ def main(argv: list[str]) -> int:
 
     pasta = args.pasta
     if not (os.path.isdir(pasta) or os.path.isfile(pasta)):
-        morre(f"acervo pipeline: pasta nao encontrada: {pasta}", 1)
+        _recusar(1, "origem-inexistente", recebido=pasta, fatos={"origem": pasta}, regra="configuracao:ingestao")
 
     if not args.apply:
         # o plano e o do `ingerir --lote`, que guarda o plano e recusa o --apply se a pasta mudou

@@ -347,8 +347,9 @@ _ler_pipeline() {
   if [ ! -f "$arq" ]; then
     _recusar_json 1 "artefato-ausente" "acervo ler pipeline" "pipeline:$slug" \
       "configuracao:ingestao" \
-      "o artefato compilado projecoes/current/pipelines/$slug.yaml não existe" \
-      "acervo ler pipeline ingestao --json"
+      "" \
+      "acervo ler pipeline ingestao --json" \
+      "pipeline=$slug"
   fi
   if [ "$como_json" -eq 1 ]; then
     local py
@@ -519,6 +520,14 @@ conforme() {
     ler:biblioteca:obra)
         args=(); for a in "$@"; do [[ "$a" == --situacao ]] || args+=("$a"); done
         local _prim="${args[0]:-}"
+        if [ -z "$_prim" ]; then
+          _recusar_json 2 "argumento-ausente" "acervo ler biblioteca obra" "(ausente)" \
+            "verbo:acervo#ler" "" "acervo ler --help" \
+            "argumento=<obra>"
+        fi
+        if [[ "$_prim" == -* ]]; then
+          ajuda_recusar_flag acervo ler "$_prim"
+        fi
         if [[ "$_prim" == *"/"* ]] && [[ ! "$_prim" =~ ^[0-9a-fA-F-]{36}$ ]]; then
           _recusar_json 2 "forma-invalida" "acervo ler biblioteca obra" "$_prim" \
             "verbo:acervo#ler" "" "acervo ler --help"
@@ -580,9 +589,25 @@ conforme() {
           _exec_busca consultar --ligacao "sobre=${1:-}:${2:-}"
         fi
         _exec_busca listar "$entidade" "$@" ;;
-    *) _recusar_json 2 "combinacao-invalida" "acervo $ato $particao $entidade" "$ato $particao $entidade" \
-         "verbo:acervo#$ato" "combinação não servida" "acervo $ato --help" \
-         "opcoes=$ato,$particao,$entidade" ;;
+    *)
+        local _validos=""
+        case "$ato:$particao" in
+          ler:biblioteca)      _validos="obra,ficha,impressao,arquivo,conceito,indicacao,secao,citacao,posicao,lote" ;;
+          listar:biblioteca)   _validos="obra,conceito,indicacao,relacao,derivacao,metodos,bancada" ;;
+          escrever:biblioteca) _validos="obra" ;;
+          ler:casa)            _validos="pagina,stack,cargo,secao,citacao" ;;
+          listar:casa)         _validos="pagina,topologia" ;;
+          escrever:casa)       _validos="pagina,arquivo" ;;
+        esac
+        if [ -n "$_validos" ]; then
+          _recusar_json 2 "valor-fora-da-lista" "acervo $ato $particao" "$entidade" \
+            "verbo:acervo#$ato" "" "acervo $ato --help" \
+            "campo=entidade" "valor=$entidade" "validos=$_validos"
+        else
+          _recusar_json 2 "valor-fora-da-lista" "acervo $ato $particao" "$particao" \
+            "verbo:acervo#$ato" "" "acervo $ato --help" \
+            "campo=particao" "valor=$particao" "validos=biblioteca,casa,tesauro,banco,analise"
+        fi ;;
   esac
 }
 
@@ -756,12 +781,18 @@ retirada() {
     retirar:casa:revisao|restaurar:casa:revisao) ;;
     recolher:biblioteca:espelho|repor:biblioteca:espelho|apagar:biblioteca:espelho) ;;
     *)
+      if [[ "$particao" == -* ]]; then
+        ajuda_recusar_flag acervo "$ato" "$particao"
+      fi
+      if [[ "$entidade" == -* ]]; then
+        ajuda_recusar_flag acervo "$ato" "$entidade"
+      fi
       local forma="biblioteca obra <obra>"
       case "$ato" in
         reparar)   forma="biblioteca obra <obra> --motivo \"...\" [--dias 1-7] [--apply]" ;;
-        retirar)   forma="biblioteca conceito <slug>\` ou \`acervo retirar casa revisao <revid>" ;;
+        retirar)   forma="biblioteca conceito <slug> ou casa revisao <revid>" ;;
         restaurar) forma="casa revisao <revid>" ;;
-        apagar)            forma="biblioteca obra <obra> --motivo \"...\"\` ou \`acervo apagar biblioteca espelho [<hex>/<digest>]" ;;
+        apagar)            forma="biblioteca obra <obra> --motivo \"...\" ou biblioteca espelho [<hex>/<digest>]" ;;
         recolher|repor)    forma="biblioteca espelho [<obra>]" ;;
       esac
       if [ -z "$particao" ] || [ -z "$entidade" ]; then
@@ -957,7 +988,7 @@ case "$ATO" in
     for _arg in "$@"; do
       case "$_arg" in
         --apply|--liberar|--lote|--job|--tabela|--medida|--parte|--espera|--json) ;;
-        --*=*) ;;
+        --lote=*|--job=*|--parte=*|--espera=*) ;;
         -*) ajuda_recusar_flag acervo pipeline "$_arg" ;;
       esac
     done
@@ -968,6 +999,10 @@ case "$ATO" in
     case "${1:-}" in
       lote) exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" "$@" ;;
       biblioteca|obra|casa|registro) conforme ingerir "$@" ;;
+      -*) ajuda_recusar_flag acervo ingerir "$1" ;;
+      "") _recusar_json 2 "argumento-ausente" "acervo ingerir" "(ausente)" \
+            "verbo:acervo#ingerir" "" "acervo ingerir --help" \
+            "argumento=<particao>" "formato=biblioteca|lote|tesauro" ;;
       *) avisa "acervo ingerir <raiz>" "acervo ingerir <particao> <raiz>"
          exec "$ATOS/ingerir" "$@" ;;
     esac ;;
