@@ -5,6 +5,7 @@ interno fica no topo: a porta tira o pacote de `sys.modules` depois da carga, e 
 feito na hora da chamada não acharia mais os módulos.
 """
 
+# ensaio alcance fita 1 #5240
 import dataclasses as _dataclasses
 import math as _math
 import os as _os
