@@ -345,54 +345,63 @@ variantes:
 
 codigos:
   - codigo: bancada-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A bancada de {repositorio} para o item {card} não está aberta."
     cura: "Abra a bancada antes de operar sobre ela."
     proximo: "dev abrir bancada {repositorio} {card}"
   - codigo: repositorio-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O repositório {repositorio} não existe no registro ou no forge."
     cura: "Confira o nome do repositório na lista de repositórios da casa."
     proximo: "busca listar repositorio"
   - codigo: arquivo-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O arquivo {caminho} não existe na bancada ou revisão pedida."
     cura: "Liste os arquivos da bancada para conferir o caminho exato."
     proximo: "dev listar bancada {repositorio} {card}"
   - codigo: revisao-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A revisão {revisao} não existe no repositório {repositorio}."
     cura: "Informe um sha ou referência existente no repositório."
     proximo: "dev historico bancada {repositorio} {card}"
   - codigo: ramo-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O ramo {ramo} não existe no repositório {repositorio}."
     cura: "Confira o ramo da bancada antes de repetir."
     proximo: "dev estado bancada {repositorio} {card}"
   - codigo: webhook-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O webhook {webhook} não existe em {repositorio}."
     cura: "Liste os webhooks do repositório para obter o identificador correto."
     proximo: "dev listar repositorio:{repositorio} webhook"
   - codigo: origem-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O caminho de origem {caminho} não existe em {origem} na revisão {revisao}."
     cura: "Confira o repositório, a revisão e o caminho de origem."
     proximo: "dev trazer --help"
   - codigo: ficha-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A ficha {chave} não existe no fichário."
     cura: "Procure a ficha no fichário antes de repetir."
     proximo: "busca consultar {chave}"
   - codigo: trava-desatualizada
+    saida: 1
     situacao: estado-nao-permite
     atos: [travar]
     regra: "interface-de-verbo:dev#apoio-a-bancada-e-ao-repositorio"
@@ -400,24 +409,28 @@ codigos:
     cura: "Regere a trava de dependências do projeto na bancada."
     proximo: "dev travar bancada {repositorio} {card} {projeto}"
   - codigo: bancada-ambigua
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "Há mais de uma bancada aberta para o item {card}."
     cura: "Repita o comando informando a chave completa da bancada desejada."
     proximo: "dev listar"
   - codigo: card-ausente
+    saida: 2
     situacao: falta-algo
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
     diagnostico: "O repositório de código {repositorio} pede a chave do item de trabalho: o número do card ou a chave do item da lousa."
     cura: "Informe a chave ao lado do repositório. Item da lousa serve, sem story (ex.: turno:<id>)."
     proximo: "dev abrir bancada {repositorio} <item>"
   - codigo: repositorio-sem-ficha
+    saida: 2
     situacao: falta-algo
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
     diagnostico: "O repositório {repositorio} não possui ficha no fichário da casa."
     cura: "Confira o nome do repositório ou registre a ficha antes de abrir bancada."
     proximo: "busca listar repositorio"
   - codigo: operacao-fora-do-regime
+    saida: 2
     situacao: lugar-errado
     atos: [abrir, sincronizar, base, mesclar]
     regra: "interface-de-verbo:dev#obrigacoes"
@@ -425,12 +438,14 @@ codigos:
     cura: "Use a forma direta da casa (abrir, commitar e empurrar sem card)."
     proximo: "dev empurrar bancada platafirma-casa"
   - codigo: arvore-suja
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
     diagnostico: "A bancada de {repositorio} para o item {card} tem alterações sem commit."
     cura: "Commite ou descarte as alterações antes de repetir."
     proximo: "dev commitar bancada {repositorio} {card}"
   - codigo: main-andou
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [base, mesclar]
     regra: "interface-de-verbo:dev#codigos-de-saida"
@@ -438,6 +453,7 @@ codigos:
     cura: "Sincronize novamente a bancada sobre a main atual."
     proximo: "dev sincronizar bancada {repositorio} {card}"
   - codigo: conflito
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [sincronizar]
     regra: "interface-de-verbo:dev#codigos-de-saida"
@@ -445,6 +461,7 @@ codigos:
     cura: "Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar."
     proximo: "dev sincronizar bancada {repositorio} {card}"
   - codigo: guarda-recusou
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [sincronizar, base, mesclar]
     regra: "interface-de-verbo:dev#obrigacoes"
@@ -452,12 +469,14 @@ codigos:
     cura: "Corrija os apontamentos da guarda na bancada, commite e reenvie pela esteira."
     proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
   - codigo: caminho-fora-da-raiz
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
     diagnostico: "O caminho {caminho} escapa da raiz da bancada."
     cura: "Informe um caminho relativo dentro da raiz da bancada."
     proximo: "dev listar bancada {repositorio} {card}"
   - codigo: patch-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [gravar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -465,6 +484,7 @@ codigos:
     cura: "Releia o arquivo na bancada e envie um patch ou trecho compatível."
     proximo: "dev ler bancada {repositorio} {card} {caminho}"
   - codigo: trecho-nao-encontrado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [gravar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -472,6 +492,7 @@ codigos:
     cura: "Releia o arquivo e informe um trecho exato existente."
     proximo: "dev ler bancada {repositorio} {card} {caminho}"
   - codigo: trecho-ambiguo
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [gravar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -479,6 +500,7 @@ codigos:
     cura: "Inclua mais contexto para tornar o trecho único ou marque todos=true."
     proximo: "dev ler bancada {repositorio} {card} {caminho}"
   - codigo: mensagem-vazia
+    saida: 2
     situacao: falta-algo
     atos: [commitar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -486,6 +508,7 @@ codigos:
     cura: "Envie uma mensagem de commit não vazia pela entrada padrão."
     proximo: "dev commitar --help"
   - codigo: avanco-nao-linear
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [empurrar, atualizar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -493,12 +516,14 @@ codigos:
     cura: "Atualize ou sincronize a bancada antes de empurrar novamente."
     proximo: "dev sincronizar bancada {repositorio} {card}"
   - codigo: subcomando-proibido
+    saida: 2
     situacao: lugar-errado
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
     diagnostico: "O subcomando {subcomando} não é permitido no verbo dev."
     cura: "Use apenas os atos declarados do verbo dev."
     proximo: "dev ler --help"
   - codigo: confirmacao-ausente
+    saida: 2
     situacao: falta-algo
     atos: [apagar]
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
@@ -506,12 +531,14 @@ codigos:
     cura: "Repita a chamada com a confirmação exigida na ajuda do ato."
     proximo: "dev apagar --help"
   - codigo: regra-violada
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
     diagnostico: "O conteúdo enviado violou uma regra de validação da classe."
     cura: "Ajuste os campos apontados no diagnóstico e reenvie."
     proximo: "dev ler --help"
   - codigo: destino-proibido
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     regra: "politica:0009-uma-release-montada-da-main"
@@ -519,6 +546,7 @@ codigos:
     cura: "A main não aceita escrita direta em código; entregue pela esteira."
     proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
   - codigo: veredito-ausente
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [sincronizar, base, mesclar]
@@ -527,6 +555,7 @@ codigos:
     cura: "Acione a guarda pela esteira ou por ops verificar antes de prosseguir."
     proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
   - codigo: guarda-inconclusiva
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [sincronizar, base, mesclar]
@@ -535,6 +564,7 @@ codigos:
     cura: "Restabeleça a guarda ou registre o escape do dono com ops escapar."
     proximo: "ops escapar {guarda} {repositorio} {sha} --motivo \"<motivo>\""
   - codigo: forge-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:dev#codigos-de-saida"
@@ -542,6 +572,7 @@ codigos:
     cura: "Confira a conectividade com o forge antes de repetir."
     proximo: "ops verificar instancia stack:harness --regua declarado"
   - codigo: busca-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:dev#codigos-de-saida"
@@ -549,6 +580,7 @@ codigos:
     cura: "Confira a saúde da stack busca antes de repetir."
     proximo: "ops verificar instancia stack:busca --regua declarado"
   - codigo: resolvedor-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [travar]
@@ -557,6 +589,7 @@ codigos:
     cura: "Confira a disponibilidade do resolvedor de pacotes antes de repetir."
     proximo: "ops listar instancia"
   - codigo: dependencia-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:dev#codigos-de-saida"
@@ -564,48 +597,56 @@ codigos:
     cura: "Confira a saúde da dependência antes de repetir."
     proximo: "ops listar instancia"
   - codigo: teste-proibido-em-story
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "Alteração de teste ou portão bloqueada em ramo de código."
     cura: "Remova as alterações de teste ou portão do ramo de código."
     proximo: ""
   - codigo: testes-suspensos
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A criação de testes está suspensa por decisão do dono."
     cura: "Siga sem criar testes até liberação expressa do dono."
     proximo: ""
   - codigo: aprovacao-dono-ausente
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "Falta o selo individual de aprovação do dono no host para branch de teste."
     cura: "Aguarde o dono gravar o selo de aprovação no host."
     proximo: ""
   - codigo: aprovacao-dono-invalida
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O selo de aprovação do dono no host não atende aos requisitos de segurança."
     cura: "Aguarde a gravação de um selo válido pelo dono."
     proximo: ""
   - codigo: story-nao-pronta-para-teste
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A story de código vinculada ainda não está entregue."
     cura: "Entregue a story de código antes de operar branch de teste."
     proximo: ""
   - codigo: modo-bancada-divergente
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A bancada já está aberta em outro modo (código ou teste)."
     cura: "Feche ou descarte a bancada aberta antes de trocar de modo."
     proximo: ""
   - codigo: ramo-destino-divergente
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "Em repositório de código, dev empurrar só publica no ramo da bancada."
     cura: "Empurre apenas para o próprio ramo da bancada."
     proximo: ""
   - codigo: juncao-incompleta
+    saida: 5
     situacao: resultado-incerto
     atos: [mesclar]
     regra: "interface-de-verbo:dev#codigos-de-saida"

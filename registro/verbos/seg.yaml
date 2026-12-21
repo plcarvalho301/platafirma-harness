@@ -268,6 +268,7 @@ variantes_flag:
 
 codigos:
   - codigo: segredo-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -275,12 +276,14 @@ codigos:
     cura: "Liste os segredos disponíveis para conferir stack e nome."
     proximo: "seg segredo listar"
   - codigo: arquivo-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O arquivo {caminho} não foi encontrado."
     cura: "Confira o caminho do arquivo informado antes de repetir."
     proximo: "seg segredo --help"
   - codigo: stack-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -288,6 +291,7 @@ codigos:
     cura: "Confira os nomes das stacks declaradas antes de repetir."
     proximo: "ops listar instancia"
   - codigo: segredo-exigido-ausente
+    saida: 1
     situacao: nao-existe
     atos: [segredo]
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -295,6 +299,7 @@ codigos:
     cura: "Gere ou grave os segredos ausentes apontados na lista."
     proximo: "seg segredo exigidos"
   - codigo: cliente-keycloak-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [segredo, keycloak]
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -302,6 +307,7 @@ codigos:
     cura: "Confira o clientId cadastrado no Keycloak antes de rotacionar."
     proximo: "seg keycloak --help"
   - codigo: alvo-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [segredo, ler, listar, ensaiar]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -309,6 +315,7 @@ codigos:
     cura: "Informe um alvo válido conforme a sinopse do ato."
     proximo: "seg --help"
   - codigo: nome-ambiguo
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [segredo]
     regra: "interface-de-verbo:seg#erros"
@@ -316,6 +323,7 @@ codigos:
     cura: "Qualifique o segredo informando <stack>/<nome>."
     proximo: "seg segredo listar"
   - codigo: entrada-vazia
+    saida: 2
     situacao: falta-algo
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -323,6 +331,7 @@ codigos:
     cura: "Envie o valor do segredo pela entrada padrão."
     proximo: "seg segredo --help"
   - codigo: permissao-insegura
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -330,6 +339,7 @@ codigos:
     cura: "Ajuste as permissões do cofre para 0700 no diretório e 0600 no arquivo."
     proximo: "seg segredo listar"
   - codigo: isolamento-quebrado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [isolacao]
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -337,6 +347,7 @@ codigos:
     cura: "Inspecione a evidência de isolamento e corrija a permissão da conta."
     proximo: "seg isolacao medir"
   - codigo: perfil-ausente
+    saida: 2
     situacao: falta-algo
     atos: [oscap]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -344,18 +355,21 @@ codigos:
     cura: "Derive o datastream com seg ssg derivar e informe o perfil em seg oscap avaliar."
     proximo: "seg oscap --help"
   - codigo: flag-por-removida
+    saida: 2
     situacao: nome-errado
     atos: [conceder, revogar, importar, desligar]
     regra: "A opção `--por` foi retirada; o autor é sempre PF_SUJEITO do ambiente."
     cura: "Remova `--por` e execute com PF_SUJEITO injetado pela porta."
     proximo: "seg conceder --help"
   - codigo: forma-obsoleta-decidir
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [decidir]
     regra: "As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais."
     cura: "Passe `<acao>` e `<recurso>` como argumentos posicionais."
     proximo: "seg decidir --help"
   - codigo: sem-sujeito
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [conceder, revogar, desligar]
@@ -363,6 +377,7 @@ codigos:
     cura: "Execute pela porta ou com PF_SUJEITO autenticado no ambiente."
     proximo: "seg --help"
   - codigo: dependencia-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:seg#codigos-de-saida"
@@ -370,6 +385,7 @@ codigos:
     cura: "Confira a disponibilidade da dependência antes de repetir."
     proximo: "ops listar instancia"
   - codigo: leitura-em-tty-proibida
+    saida: 4
     situacao: politica-negou
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -377,6 +393,7 @@ codigos:
     cura: "Chame seg segredo ler apenas de dentro do processo consumidor fora de TTY."
     proximo: ""
   - codigo: leitura-pela-porta-proibida
+    saida: 4
     situacao: politica-negou
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
@@ -384,6 +401,7 @@ codigos:
     cura: "Credenciais não cruzam a borda da porta; use seg segredo listar ou resumo."
     proximo: "seg segredo listar"
   - codigo: medicao-incompleta
+    saida: 5
     situacao: resultado-incerto
     atos: [isolacao]
     regra: "interface-de-verbo:seg#codigos-de-saida"

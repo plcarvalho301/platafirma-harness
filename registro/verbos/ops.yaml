@@ -438,12 +438,14 @@ variantes:
 
 codigos:
   - codigo: ato-nao-servido
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A peça de execução do ato {ato} ainda não está instalada no ops."
     cura: "Consulte a lista de releases servidas ou aguarde a entrega da peça."
     proximo: "ops listar arvore-da-release release"
   - codigo: pipeline-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [despachar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -451,6 +453,7 @@ codigos:
     cura: "Liste os pipelines disponíveis e informe um slug existente."
     proximo: "ops listar fichario pipeline"
   - codigo: artefato-ausente
+    saida: 1
     situacao: nao-existe
     atos: [despachar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -458,18 +461,21 @@ codigos:
     cura: "Corrija a configuração do pipeline e promova a release para gerar o artefato."
     proximo: "ops listar fichario pipeline"
   - codigo: release-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A release {alvo} não existe no disco servido."
     cura: "Liste as releases servidas para conferir família e revisão."
     proximo: "ops listar arvore-da-release release"
   - codigo: stack-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A stack {stack} não existe nas declarações da casa."
     cura: "Liste as stacks declaradas e informe um slug existente."
     proximo: "ops listar instancia"
   - codigo: execucao-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -477,6 +483,7 @@ codigos:
     cura: "Confira a chave da execução devolvida no despacho."
     proximo: "ops ler --help"
   - codigo: arquivo-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler, migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -484,6 +491,7 @@ codigos:
     cura: "Liste os arquivos da árvore servida para conferir o caminho."
     proximo: "ops listar arvore-da-release release"
   - codigo: alvo-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [verificar, ler]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -491,6 +499,7 @@ codigos:
     cura: "Confira a chave do alvo antes de repetir."
     proximo: "ops listar instancia"
   - codigo: regua-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [verificar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -498,12 +507,14 @@ codigos:
     cura: "Informe uma chave de régua existente (gabarito, teste ou suite)."
     proximo: "busca listar gabarito"
   - codigo: guarda-alvo-ou-regua-inexistente
+    saida: 1
     situacao: nao-existe
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O alvo ou a régua pedidos na guarda não existem."
     cura: "Confira a chave do alvo e da régua antes de repetir."
     proximo: "ops verificar --help"
   - codigo: regua-incompativel
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "ato:verificar#contra-que-regua-e-como-ocorre-o-casamento"
@@ -511,6 +522,7 @@ codigos:
     cura: "Informe uma régua explícita compatível com a classe do alvo."
     proximo: "ops verificar --help"
   - codigo: chave-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
@@ -518,6 +530,7 @@ codigos:
     cura: "Informe uma chave canônica <classe>:<slug> e --card <chave>, nunca caminho de arquivo."
     proximo: "ops verificar --help"
   - codigo: flag-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
@@ -525,6 +538,7 @@ codigos:
     cura: "Confira as opções aceitas e o recorte visual obrigatório em ops verificar --help."
     proximo: "ops verificar --help"
   - codigo: alvo-fora-do-recorte
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
@@ -532,6 +546,7 @@ codigos:
     cura: "Informe uma das telas habilitadas (tela:hub, tela:lousa, tela:fichario, tela:figuras, tela:rastreador ou tela:casa) ou exemplos sob tela:hub."
     proximo: "ops verificar --help"
   - codigo: estado-nao-aplicavel
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
@@ -539,6 +554,7 @@ codigos:
     cura: "Informe um dos estados habilitados para a tela ou exemplo no recorte."
     proximo: "ops verificar --help"
   - codigo: sem-motor-deterministico
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [verificar]
     regra: "interface-de-verbo:ops#verificar"
@@ -546,24 +562,28 @@ codigos:
     cura: "Escolha um gabarito ou suíte com motor determinístico registrado."
     proximo: "ops verificar --help"
   - codigo: variante-desativada
+    saida: 2
     situacao: lugar-errado
     regra: "interface-de-verbo:ops#objeto"
     diagnostico: "A variante {variante} teve o ato {ato} desativado em favor de ops."
     cura: "Chame a forma canônica diretamente no verbo ops."
     proximo: "ops ler --help"
   - codigo: ato-sem-sucessor
+    saida: 2
     situacao: lugar-errado
     regra: "interface-de-verbo:ops#objeto"
     diagnostico: "O ato {ato} da variante {variante} foi encerrado sem sucessor direto em ops."
     cura: "Use o verbo canônico indicado na ajuda."
     proximo: "ops ler --help"
   - codigo: verbo-encerrado
+    saida: 2
     situacao: lugar-errado
     regra: "interface-de-verbo:ops#objeto"
     diagnostico: "O verbo {verbo_antigo} foi encerrado."
     cura: "Use o ato correspondente no verbo ops."
     proximo: "ops verificar --help"
   - codigo: parametro-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [despachar, promover]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -571,6 +591,7 @@ codigos:
     cura: "Informe os parâmetros no formato --param chave=valor conforme o pipeline."
     proximo: "ops despachar --help"
   - codigo: recurso-declarado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [limpar]
     regra: "interface-de-verbo:ops#obrigacoes"
@@ -578,6 +599,7 @@ codigos:
     cura: "Use ops limpar apenas sobre sobras não declaradas."
     proximo: "ops limpar --help"
   - codigo: caminho-fora-da-raiz
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler, listar]
     regra: "referencia:verbo#o-erro"
@@ -585,24 +607,28 @@ codigos:
     cura: "Informe um caminho relativo dentro da árvore servida."
     proximo: "ops listar arvore-da-release release"
   - codigo: guarda-chamada-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A chamada da guarda {guarda} viola a gramática de verificar."
     cura: "Ajuste a declaração da guarda na configuração do pipeline."
     proximo: "ops verificar --help"
   - codigo: guarda-servico-divergente
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O veredito veio de serviço diferente do declarado na guarda {guarda}."
     cura: "Alinhe o serviço configurado na guarda ao serviço que julgou."
     proximo: "ops despachar --help"
   - codigo: guarda-recusou
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A guarda {guarda} devolveu veredito não e parou o pipeline."
     cura: "Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline."
     proximo: "ops despachar --help"
   - codigo: guarda-inconclusiva
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -610,6 +636,7 @@ codigos:
     cura: "Restabeleça a medição da guarda ou registre o escape do dono com ops escapar."
     proximo: "ops escapar {guarda} {repositorio} {sha} --motivo \"<motivo>\""
   - codigo: guarda-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -617,6 +644,7 @@ codigos:
     cura: "Restabeleça o serviço da guarda e repita com o mesmo pedido."
     proximo: "ops listar instancia"
   - codigo: passo-dependencia-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [despachar, promover, subir]
@@ -625,6 +653,7 @@ codigos:
     cura: "Restabeleça a dependência e repita o pipeline com o mesmo pedido."
     proximo: "ops listar instancia"
   - codigo: dependencia-sem-resposta
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -632,6 +661,7 @@ codigos:
     cura: "Confira a saúde dos serviços e dependências antes de repetir."
     proximo: "ops listar instancia"
   - codigo: pre-autorizacao-negada
+    saida: 4
     situacao: politica-negou
     atos: [despachar, promover, subir]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -639,6 +669,7 @@ codigos:
     cura: "A política de acesso negou um passo do pipeline; devolva a decisão ao dono."
     proximo: ""
   - codigo: passo-acesso-negado
+    saida: 4
     situacao: politica-negou
     atos: [despachar, promover, subir]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -646,12 +677,14 @@ codigos:
     cura: "A política negou este passo para a conta atual; devolva a decisão ao dono."
     proximo: ""
   - codigo: guarda-acesso-negado
+    saida: 4
     situacao: politica-negou
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A política de acesso negou a execução da guarda {guarda}."
     cura: "A política negou esta guarda para a conta atual; devolva a decisão ao dono."
     proximo: ""
   - codigo: lotes-em-voo
+    saida: 4
     situacao: politica-negou
     frase: "Há lotes de transcrição em andamento, e a promoção não começou."
     atos: [promover]
@@ -660,18 +693,21 @@ codigos:
     cura: "Aguarde os lotes terminarem ou repita com --confirmar-lotes quando autorizado."
     proximo: "ops promover --help"
   - codigo: guarda-indeterminavel
+    saida: 5
     situacao: resultado-incerto
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A coleta ou exigência da guarda {guarda} foi interrompida antes do fim."
     cura: "Repita o pipeline com o mesmo pedido após verificar o ambiente."
     proximo: "ops despachar --help"
   - codigo: guarda-contrato-desconhecido
+    saida: 5
     situacao: resultado-incerto
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A guarda {guarda} devolveu retorno --json em versão desconhecida."
     cura: "Alinhe a versão do serviço da guarda ao contrato esperado."
     proximo: "ops verificar --help"
   - codigo: ocupado
+    saida: 5
     situacao: resultado-incerto
     dispara: null
     atos: [verificar]
@@ -680,6 +716,7 @@ codigos:
     cura: "Aguarde a conferência visual em andamento encerrar e repita o mesmo pedido."
     proximo: "ops verificar --help"
   - codigo: troca-parcial
+    saida: 5
     situacao: resultado-incerto
     atos: [promover]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -687,6 +724,7 @@ codigos:
     cura: "Abra incidente e reverta ou conclua a convergência pela main."
     proximo: "ops listar arvore-da-release release"
   - codigo: migracao-pasta-nao-declarada
+    saida: 4
     situacao: politica-negou
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -694,6 +732,7 @@ codigos:
     cura: "Informe um banco declarado em registro/migracoes.json e na projeção de bancos."
     proximo: "ops migrar bancos"
   - codigo: migracao-mapa-ilegivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [migrar]
@@ -702,6 +741,7 @@ codigos:
     cura: "Restaure registro/migracoes.json na release do harness antes de repetir."
     proximo: "ops listar arvore-da-release release"
   - codigo: migracao-corte-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -709,6 +749,7 @@ codigos:
     cura: "Consulte os arquivos da pasta com ops migrar estado e informe o nome canônico exato."
     proximo: "ops migrar estado {banco}"
   - codigo: migracao-resumo-divergente
+    saida: 1
     situacao: estado-nao-permite
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -716,6 +757,7 @@ codigos:
     cura: "Restaure o arquivo aplicado original e crie uma nova migração numerada para a mudança."
     proximo: "ops migrar estado {banco}"
   - codigo: migracao-prefixo-duplicado
+    saida: 1
     situacao: estado-nao-permite
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -723,6 +765,7 @@ codigos:
     cura: "Renomeie o arquivo pendente para um prefixo numérico novo e exclusivo."
     proximo: "ops migrar estado {banco}"
   - codigo: migracao-transacao-interna
+    saida: 1
     situacao: estado-nao-permite
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -730,6 +773,7 @@ codigos:
     cura: "Retire o controle explícito de transação ou declare -- migrar:fora-de-transacao no cabeçalho."
     proximo: "ops migrar estado {banco}"
   - codigo: migracao-indice-invalido
+    saida: 1
     situacao: estado-nao-permite
     atos: [migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -737,6 +781,7 @@ codigos:
     cura: "Remova os índices inválidos com DROP INDEX CONCURRENTLY, ajuste o SQL e reaplique."
     proximo: "ops migrar estado {banco}"
   - codigo: migracao-falhou
+    saida: 1
     situacao: estado-nao-permite
     frase: "O banco recusou a migração, e ela não foi aplicada."
     atos: [migrar]
@@ -745,6 +790,7 @@ codigos:
     cura: "Inspecione o erro devolvido pelo psql, ajuste o SQL na bancada e promova nova release."
     proximo: "ops migrar estado {banco}"
   - codigo: subir-major-falhou
+    saida: 1
     situacao: estado-nao-permite
     frase: "A troca de versão do banco parou antes do fim; o banco anterior segue preservado."
     atos: [migrar]
@@ -753,6 +799,7 @@ codigos:
     cura: "Corrija a causa apontada antes de repetir subir-major; o banco anterior segue preservado."
     proximo: "ops migrar banco:{banco} subir-major --help"
   - codigo: copia-divergente
+    saida: 1
     situacao: estado-nao-permite
     atos: [despachar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -760,6 +807,7 @@ codigos:
     cura: "Inspecione a chave divergente nos dois armazéns antes de repetir a cópia."
     proximo: "ops despachar pipeline copiar-lousas --param conferir=true"
   - codigo: projecao-invalida
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [despachar]
@@ -768,6 +816,7 @@ codigos:
     cura: "Ajuste o arquivo de fluxo ou verifique a existência de projeção anterior antes de repetir o despacho."
     proximo: "ops despachar pipeline compilar-projecoes --param ensaio=true"
   - codigo: delegacao-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:ops#codigos-de-saida"
@@ -775,6 +824,7 @@ codigos:
     cura: "Liste as delegações compiladas e informe um slug existente."
     proximo: "ops listar fichario delegacao"
   - codigo: regra-violada
+    saida: 1
     situacao: estado-nao-permite
     atos: [ensaiar]
     regra: "interface-de-verbo:ops#codigos-de-saida"

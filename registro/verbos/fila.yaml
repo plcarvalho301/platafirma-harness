@@ -264,6 +264,7 @@ variantes_flag:
 
 codigos:
   - codigo: carta-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler, tratar, enviar]
     regra: "verbo:fila#o-que-trava"
@@ -271,6 +272,7 @@ codigos:
     cura: "Consulte as cartas abertas para conferir o identificador."
     proximo: "fila ler --penduradas"
   - codigo: destinatario-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [enviar, contestar]
     regra: "verbo:fila#o-que-trava"
@@ -278,6 +280,7 @@ codigos:
     cura: "Informe uma cadeira válida da casa ou o dono."
     proximo: "busca listar persona"
   - codigo: remetente-divergente
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [enviar, contestar]
     regra: "verbo:fila#o-que-trava"
@@ -285,6 +288,7 @@ codigos:
     cura: "Envie usando a cadeira da sessão ou informe a citação exigida."
     proximo: "fila enviar --help"
   - codigo: corpo-vazio
+    saida: 2
     situacao: falta-algo
     atos: [enviar, contestar]
     regra: "verbo:fila#o-que-trava"
@@ -292,6 +296,7 @@ codigos:
     cura: "Envie o conteúdo da mensagem por --corpo ou pela entrada padrão."
     proximo: "fila enviar --help"
   - codigo: tipo-invalido
+    saida: 2
     situacao: nome-errado
     atos: [enviar, tratar]
     regra: "verbo:fila#o-que-expoe"
@@ -299,6 +304,7 @@ codigos:
     cura: "Escolha um dos oito tipos válidos listados em fila tipos."
     proximo: "fila tipos"
   - codigo: ref-ausente
+    saida: 2
     situacao: falta-algo
     atos: [enviar]
     regra: "verbo:fila#o-que-trava"
@@ -306,6 +312,7 @@ codigos:
     cura: "Informe a referência do alvo contestado em --ref."
     proximo: "fila enviar --help"
   - codigo: combinacao-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [tratar, enviar]
     regra: "verbo:fila#o-que-trava"
@@ -313,6 +320,7 @@ codigos:
     cura: "Separe seletores de lote de identificadores explícitos."
     proximo: "fila tratar --help"
   - codigo: selo-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "verbo:fila#o-que-trava"
@@ -320,6 +328,7 @@ codigos:
     cura: "Descarte a resposta inválida e aguarde resposta assinada dentro do prazo."
     proximo: "fila ler --penduradas"
   - codigo: pedido-ambiguo
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "verbo:fila#o-que-trava"
@@ -327,12 +336,14 @@ codigos:
     cura: "Solicite ao dono a indicação do código curto do pedido respondido."
     proximo: "fila ler --penduradas"
   - codigo: ato-retirado
+    saida: 2
     situacao: lugar-errado
     regra: "verbo:fila#o-que-trava"
     diagnostico: "A operação de lousa saiu do verbo fila."
     cura: "Use expediente ler, expediente anotar ou expediente riscar para operar a mesa de trabalho."
     proximo: ""
   - codigo: classe-ausente
+    saida: 2
     situacao: falta-algo
     atos: [listar, trocar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
@@ -340,6 +351,7 @@ codigos:
     cura: "Informe `balde` logo após o ato."
     proximo: "fila {ato} --help"
   - codigo: classe-invalida
+    saida: 2
     situacao: nome-errado
     atos: [listar, trocar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
@@ -347,6 +359,7 @@ codigos:
     cura: "Use `balde` como classe alvo."
     proximo: "fila {ato} --help"
   - codigo: item-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -354,6 +367,7 @@ codigos:
     cura: "Consulte os itens vivos do balde antes de repetir a operação."
     proximo: "fila listar balde"
   - codigo: balde-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -361,6 +375,7 @@ codigos:
     cura: "Liste os baldes declarados para conferir o slug."
     proximo: "fila listar balde"
   - codigo: slug-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -368,6 +383,7 @@ codigos:
     cura: "Informe um slug minúsculo com letras, dígitos ou hífen."
     proximo: "fila listar balde"
   - codigo: campo-fora-do-schema
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -375,6 +391,7 @@ codigos:
     cura: "Corrija ou remova o campo divergente conforme o schema do balde."
     proximo: "fila listar balde"
   - codigo: campo-obrigatorio-ausente
+    saida: 2
     situacao: falta-algo
     atos: [enviar]
     regra: "verbo:fila#o-que-trava"
@@ -382,6 +399,7 @@ codigos:
     cura: "Informe cada campo obrigatório via --dado chave=valor."
     proximo: "fila enviar balde --help"
   - codigo: schema-recusado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -389,6 +407,7 @@ codigos:
     cura: "Confira os campos exigidos e reenvie o evento."
     proximo: "fila enviar balde --help"
   - codigo: destino-invalido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -396,6 +415,7 @@ codigos:
     cura: "Declare rotas relativas iniciadas por / e endereco-http válido na ficha do serviço."
     proximo: "fila listar balde"
   - codigo: destino-fora-do-perimetro
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -403,6 +423,7 @@ codigos:
     cura: "Aponte o balde para substrato interno fichado operado pelo serviço declarado."
     proximo: "fila listar balde"
   - codigo: redirecionamento-recusado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -410,6 +431,7 @@ codigos:
     cura: "Corrija o endereço ou a rota do destino para responder sem redirecionamento."
     proximo: "ops listar instancia"
   - codigo: credencial-nao-declarada
+    saida: 2
     situacao: falta-algo
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -417,6 +439,7 @@ codigos:
     cura: "Atualize o campo token-em da ficha do serviço no fichário."
     proximo: "busca ler servico:eventos:eventos-api"
   - codigo: credencial-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -424,6 +447,7 @@ codigos:
     cura: "Vincule o serviço de destino à própria credencial sem reutilizar EVENTOS_NEGOCIO_TOKEN."
     proximo: "fila listar balde"
   - codigo: conflito-de-estado
+    saida: 1
     situacao: estado-nao-permite
     atos: [enviar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -431,6 +455,7 @@ codigos:
     cura: "Leia o item ou liste os baldes para conferir o estado vigente antes de repetir."
     proximo: "fila ler balde"
   - codigo: evento-divergente
+    saida: 1
     situacao: estado-nao-permite
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -438,6 +463,7 @@ codigos:
     cura: "Leia o item existente antes de tentar nova escrita."
     proximo: "fila ler balde"
   - codigo: leitor-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [listar, ler, enviar, trocar, tratar]
@@ -446,6 +472,7 @@ codigos:
     cura: "Confira a saúde do leitor único antes de repetir."
     proximo: "ops listar instancia"
   - codigo: credencial-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [enviar, trocar, tratar]
@@ -454,6 +481,7 @@ codigos:
     cura: "Confira a montagem e a permissão do segredo antes de repetir."
     proximo: "ops listar instancia"
   - codigo: servico-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [listar, ler, enviar, trocar, tratar]
@@ -462,6 +490,7 @@ codigos:
     cura: "Confira a saúde do serviço de eventos antes de repetir."
     proximo: "ops listar instancia"
   - codigo: nao-autorizado
+    saida: 4
     situacao: politica-negou
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
@@ -469,6 +498,7 @@ codigos:
     cura: "Confira o token configurado para o serviço de destino."
     proximo: "ops listar instancia"
   - codigo: lista-personas-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [enviar, contestar]
@@ -477,6 +507,7 @@ codigos:
     cura: "Confira a árvore servida de platafirma-casa antes de enviar cartas."
     proximo: "ops listar arvore-da-release release"
   - codigo: malha-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [status, ler, tratar, enviar, contestar]
@@ -485,6 +516,7 @@ codigos:
     cura: "Confira a saúde do Valkey e do serviço de eventos antes de repetir."
     proximo: "ops listar instancia"
   - codigo: caixa-restrita
+    saida: 4
     situacao: politica-negou
     atos: [ler, tratar, status]
     regra: "verbo:fila#o-que-trava"
@@ -492,6 +524,7 @@ codigos:
     cura: "Cada cadeira opera apenas a própria caixa; devolva ao dono se precisar de acesso."
     proximo: ""
   - codigo: teste-proibido-no-balde
+    saida: 4
     situacao: politica-negou
     atos: [enviar, trocar]
     regra: "verbo:fila#o-que-trava"

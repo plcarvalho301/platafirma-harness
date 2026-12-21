@@ -187,6 +187,7 @@ variantes:
 
 codigos:
   - codigo: termo-nao-casou
+    saida: 0
     situacao: feito-com-ressalva
     frase: "O termo não casou com nenhuma ficha."
     atos: [consultar]
@@ -195,6 +196,7 @@ codigos:
     cura: "Consulte os candidatos próximos ou busque nas referências da casa ou na biblioteca."
     proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
   - codigo: termo-nao-casou
+    saida: 1
     situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:busca#erros"
@@ -202,30 +204,35 @@ codigos:
     cura: "Confira os candidatos mais próximos ou procure nas referências da casa."
     proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
   - codigo: classe-desconhecida
+    saida: 2
     situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A classe {classe} não existe no catálogo da casa."
     cura: "Liste as classes gravadas e informe um slug válido."
     proximo: "busca listar shape"
   - codigo: propriedade-desconhecida
+    saida: 2
     situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A propriedade {propriedade} não existe na classe {classe}."
     cura: "Leia a shape da classe para conferir os nomes de propriedades válidos."
     proximo: "busca ler shape:{classe}"
   - codigo: ligacao-desconhecida
+    saida: 2
     situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "A ligação {ligacao} não está declarada no catálogo."
     cura: "Liste os tipos de ligação válidos antes de filtrar."
     proximo: "busca listar tipo-de-ligacao"
   - codigo: valor-fora-do-dicionario
+    saida: 2
     situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "O valor {valor} não pertence ao dicionário {dicionario}."
     cura: "Leia o dicionário para consultar os valores aceitos."
     proximo: "busca ler dicionario:{dicionario}"
   - codigo: condicao-mal-formada
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [consultar, listar]
     regra: "interface-de-verbo:busca#erros"
@@ -233,6 +240,7 @@ codigos:
     cura: "Ajuste os filtros conforme a sinopse do ato."
     proximo: "busca consultar --help"
   - codigo: caminho-solto-recusado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
@@ -240,6 +248,7 @@ codigos:
     cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
     proximo: "busca ler --help"
   - codigo: combinacao-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler, listar]
     regra: "interface-de-verbo:busca#listagem-de-chaves"
@@ -247,18 +256,21 @@ codigos:
     cura: "Use apenas um recorte compatível por chamada."
     proximo: "busca listar --help"
   - codigo: flag-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "O valor da opção {flag} é inválido."
     cura: "Informe um valor compatível com o formato da opção."
     proximo: "busca ler --help"
   - codigo: flag-sem-valor
+    saida: 2
     situacao: falta-algo
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "A opção {flag} exige um valor."
     cura: "Informe o valor imediatamente após a opção."
     proximo: "busca ler --help"
   - codigo: chave-ausente
+    saida: 2
     situacao: falta-algo
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
@@ -266,6 +278,7 @@ codigos:
     cura: "Informe a chave lógica do objeto a ler."
     proximo: "busca ler --help"
   - codigo: leitura-recusada
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [ler]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
@@ -273,6 +286,7 @@ codigos:
     cura: "Revise a chave e as opções de fatiamento antes de repetir."
     proximo: "busca ler --help"
   - codigo: dependencia-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     regra: "interface-de-verbo:busca#codigos-de-saida"
@@ -280,6 +294,7 @@ codigos:
     cura: "Aguarde a recuperação da dependência antes de repetir."
     proximo: "ops listar instancia"
   - codigo: projecao-nao-autorizada
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [ler]
@@ -288,6 +303,7 @@ codigos:
     cura: "Leia uma projeção cuja vista liste verbo:busca entre os leitores."
     proximo: "busca consultar --classe vista"
   - codigo: projecao-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     atos: [ler]
@@ -296,6 +312,7 @@ codigos:
     cura: "Registre o defeito e confira a última promoção do harness."
     proximo: "ops verificar instancia release:harness --regua declarado"
   - codigo: caminho-protegido
+    saida: 4
     situacao: politica-negou
     atos: [ler]
     regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
@@ -303,18 +320,21 @@ codigos:
     cura: "O leitor bloqueia caminhos vedados por política; devolva ao dono."
     proximo: ""
   - codigo: digest-ilegivel
+    saida: 5
     situacao: resultado-incerto
     regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
     diagnostico: "O digest do universo de busca está ausente ou ilegível."
     cura: "Repita a leitura após conferir a publicação do universo de busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"
   - codigo: falha-interna
+    saida: 5
     situacao: resultado-incerto
     regra: "interface-de-verbo:busca#codigos-de-saida"
     diagnostico: "A busca sofreu falha inesperada antes de concluir."
     cura: "Repita a chamada; se persistir, inspecione a saúde da stack busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"
   - codigo: card-terminal
+    saida: 2
     situacao: lugar-errado
     atos: [ler]
     regra: "interface-de-verbo:busca#portao-de-card-terminal"
@@ -322,6 +342,7 @@ codigos:
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
     proximo: "busca ler-analise card:{chave}"
   - codigo: card-ativo
+    saida: 2
     situacao: lugar-errado
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
@@ -329,6 +350,7 @@ codigos:
     cura: "Leia cards abertos pela leitura comum em tarefas ler."
     proximo: "tarefas ler {chave}"
   - codigo: classe-fora-do-ato-analitico
+    saida: 2
     situacao: lugar-errado
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
@@ -336,6 +358,7 @@ codigos:
     cura: "Use busca ler para fichário e biblioteca."
     proximo: "busca ler {chave}"
   - codigo: objeto-vencido
+    saida: 5
     situacao: resultado-incerto
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
@@ -343,6 +366,7 @@ codigos:
     cura: "Liste os objetos ativos em acervo listar analise."
     proximo: "acervo listar analise"
   - codigo: ato-reservado-ao-dono
+    saida: 2
     situacao: lugar-errado
     atos: [pesquisar]
     regra: "politica:0007-isolamento-por-conta"

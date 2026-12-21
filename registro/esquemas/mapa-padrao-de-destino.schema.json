@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/mapa-padrao-de-destino.schema.json",
+  "title": "Mapa padrão de destino por classe de saída",
+  "description": "Esquema estrito de registro/desfechos/mapa-padrao-de-destino.yaml (configuracao:mapa-padrao-de-destino).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "versao",
+    "destinos_por_classe"
+  ],
+  "properties": {
+    "versao": {
+      "type": "integer",
+      "const": 1
+    },
+    "destinos_por_classe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fez",
+        "engano",
+        "erro",
+        "quebra",
+        "bloqueio",
+        "indeterminavel"
+      ],
+      "properties": {
+        "fez": {
+          "$ref": "#/$defs/destino"
+        },
+        "engano": {
+          "$ref": "#/$defs/destino"
+        },
+        "erro": {
+          "$ref": "#/$defs/destino"
+        },
+        "quebra": {
+          "$ref": "#/$defs/destino"
+        },
+        "bloqueio": {
+          "$ref": "#/$defs/destino"
+        },
+        "indeterminavel": {
+          "$ref": "#/$defs/destino"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "destino": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
+    }
+  }
+}

@@ -215,6 +215,7 @@ variantes:
 
 codigos:
   - codigo: sem-sessao
+    saida: 2
     situacao: falta-algo
     atos: [ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
@@ -222,6 +223,7 @@ codigos:
     cura: "Informe um --sessao-id ativo ou abra a sessão antes com expediente abrir."
     proximo: "expediente abrir --help"
   - codigo: sessao-ja-aberta
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
@@ -229,6 +231,7 @@ codigos:
     cura: "Use expediente ler para remontar o contexto."
     proximo: "expediente ler --help"
   - codigo: cadeira-desconhecida
+    saida: 2
     situacao: nome-errado
     atos: [abrir]
     regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
@@ -236,6 +239,7 @@ codigos:
     cura: "Informe um slug de cadeira declarado na casa em --cadeira."
     proximo: "busca listar cadeira"
   - codigo: posto-dessincronizado
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-de-carimbo"
@@ -243,6 +247,7 @@ codigos:
     cura: "Atualize o posto (git pull && ./sincroniza.sh) e reabra a sessão; em incidente no próprio posto, informe escape_incidente."
     proximo: "expediente abrir --help"
   - codigo: observacoes-invalidas
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [descansar]
     regra: "interface-de-verbo:expediente#descansar"
@@ -250,6 +255,7 @@ codigos:
     cura: "Envie um objeto JSON válido em stdin ou deixe stdin vazio no descanso."
     proximo: "expediente descansar --help"
   - codigo: campo-proibido-na-lousa
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "shape:lousa"
@@ -257,6 +263,7 @@ codigos:
     cura: "O estado do trabalho é do card no rastreador e a próxima jogada é da persona. Grave na lousa apenas ponteiros (--ponteiro) e notas do dono (--nota ou --corpo)."
     proximo: "expediente anotar --help"
   - codigo: item-inexistente
+    saida: 1
     situacao: nao-existe
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
@@ -264,6 +271,7 @@ codigos:
     cura: "Confira a chave com `expediente ler lousa`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
     proximo: "expediente ler lousa"
   - codigo: giro-sem-registro
+    saida: 1
     situacao: nao-existe
     atos: [ler]
     regra: "padrao-de-interface:recepcao"
@@ -271,6 +279,7 @@ codigos:
     cura: "Confira o número do giro e se a sessão ainda está aberta; o registro dura até 48 horas e acaba no descanso."
     proximo: "expediente ler --help"
   - codigo: cadeira-ausente
+    saida: 2
     situacao: falta-algo
     atos: [ler]
     regra: "referencia:lousa"
@@ -278,6 +287,7 @@ codigos:
     cura: "Informe `--cadeira <slug>` ou uma sessão aberta."
     proximo: "expediente ler --help"
   - codigo: combinacao-invalida
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "referencia:lousa"
@@ -285,6 +295,7 @@ codigos:
     cura: "Use apenas uma forma de edição do corpo por chamada."
     proximo: "expediente anotar --help"
   - codigo: argumento-ausente
+    saida: 2
     situacao: falta-algo
     atos: [anotar, riscar]
     regra: "referencia:lousa"
@@ -292,6 +303,7 @@ codigos:
     cura: "Informe a chave do item e, em anotar, ao menos um ponteiro (--ponteiro) ou uma nota do dono (--nota, --corpo ou --stdin)."
     proximo: "expediente anotar --help"
   - codigo: conflito-de-versao
+    saida: 1
     situacao: estado-nao-permite
     atos: [anotar]
     regra: "referencia:lousa"
@@ -299,6 +311,7 @@ codigos:
     cura: "Releia o item com `expediente ler <chave>` para obter a versão vigente."
     proximo: "expediente ler"
   - codigo: corpo-excedido
+    saida: 2
     situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "referencia:lousa"
@@ -306,6 +319,7 @@ codigos:
     cura: "Reduza ou remova o que venceu antes de gravar."
     proximo: "expediente ler"
   - codigo: memoria-fora
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [ler, anotar, riscar]
@@ -314,6 +328,7 @@ codigos:
     cura: "Confira a saúde do Valkey da cadeira antes de repetir."
     proximo: "ops listar instancia"
   - codigo: orcamento-excedido
+    saida: 4
     situacao: limite-da-sessao
     frase: "A janela da sessão encheu, e esta chamada não rodou."
     dispara: parada:janela-cheia
@@ -323,6 +338,7 @@ codigos:
     cura: "Encerre o expediente com `expediente descansar` e retome o trabalho em nova sessão."
     proximo: "expediente descansar --help"
   - codigo: dependencia-indisponivel
+    saida: 3
     situacao: parte-da-casa-falhou
     dispara: parada:dependencia-externa
     atos: [abrir, ler, anotar, riscar, descansar]
@@ -331,6 +347,7 @@ codigos:
     cura: "Confira a saúde da dependência de sessão antes de repetir."
     proximo: "ops listar instancia"
   - codigo: tipo-incompativel-na-memoria
+    saida: 5
     situacao: resultado-incerto
     regra: "interface-de-verbo:expediente#preservacao-do-trabalho-no-descanso"
     diagnostico: "A chave {chave} na memória de trabalho está com tipo incompatível ({tipo})."
