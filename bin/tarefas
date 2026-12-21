@@ -353,6 +353,28 @@ try:
 except ValueError:
     ato_args = ()
 
+if not isinstance(fatos_raw, dict):
+    fatos_raw = {}
+api_corpo_raw = os.environ.get("PF_TAREFAS_API_CORPO") or ""
+if api_corpo_raw:
+    try:
+        api_obj = json.loads(api_corpo_raw)
+    except ValueError:
+        api_obj = None
+    if isinstance(api_obj, dict):
+        if isinstance(api_obj.get("fatos"), dict):
+            for k, v in api_obj["fatos"].items():
+                fatos_raw.setdefault(k, v)
+        det = api_obj.get("detail") or api_obj.get("erro")
+        if isinstance(det, str) and det.strip() and not fatos_raw.get("detalhe"):
+            fatos_raw["detalhe"] = det.strip()
+        for campo in ("comentarios", "validos", "destinos", "card", "insumo", "comentario", "linha"):
+            if campo in api_obj and campo not in fatos_raw:
+                fatos_raw[campo] = api_obj[campo]
+card_rota = os.environ.get("PF_TAREFAS_CARD_ROTA") or ""
+if card_rota and not fatos_raw.get("card"):
+    fatos_raw["card"] = card_rota
+
 fatos = _sanear_fatos(fatos_raw)
 veio_da_api = isinstance(falha_raw, dict) and falha_raw.get("parte") == "rastreador"
 if codigo == "argumento-invalido" and not veio_da_api:
@@ -607,15 +629,7 @@ _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
       [ -n "$api_cod" ] || api_cod="${api_type#urn:platafirma:rastreador:problema:}"
     fi
     if [ "$eh_migrada" -eq 1 ]; then
-      fatos_json=$(printf '%s' "$corpo" | jq -c --arg det "$api_detalhe" --arg card "$card_rota" '
-        (if (.fatos | type) == "object" then .fatos else {} end) as $base
-        | ($base
-           + (if $card != "" and (($base["card"] // "") == "") then {card: $card} else {} end)
-           + (if $det != "" and (($base["detalhe"] // "") == "") then {detalhe: $det} else {} end)
-           + (if (.comentarios | type) == "number" then {comentarios: .comentarios} else {} end)
-           + (if (.validos | type) == "array" then {validos: .validos} else {} end)
-           + (if (.destinos | type) == "array" then {destinos: .destinos} else {} end))
-      ' 2>/dev/null || printf '{}')
+      fatos_json=$(printf '%s' "$corpo" | jq -c 'if (.fatos | type) == "object" then .fatos else {} end' 2>/dev/null || printf '{}')
     fi
   fi
   local ato_atual="${cmd:-ler}" onde_ref="tarefas ${cmd:-ler}" efeito_base="desconhecido"
@@ -680,8 +694,9 @@ _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
       fatos_json=$(printf '%s' "$fatos_json" | jq -c 'if has("apos_s") then . else . + {apos_s: 1} end' 2>/dev/null || printf '%s' "$fatos_json")
       saida_mig=5
     fi
-    _tarefas_recusar "$saida_mig" "$cod_mig" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
-      "$(jq -cn --arg s "http-${http_code}" '{origem: "http", sinal: $s, parte: "rastreador"}')"
+    PF_TAREFAS_API_CORPO="$corpo" PF_TAREFAS_CARD_ROTA="$card_rota" \
+      _tarefas_recusar "$saida_mig" "$cod_mig" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
+        "$(jq -cn --arg s "http-${http_code}" '{origem: "http", sinal: $s, parte: "rastreador"}')"
     return $?
   fi
   # Recusa não migrada da API atual do rastreador: saída 5 (resultado-incerto) sem ler texto livre (2026.5192.r7).
