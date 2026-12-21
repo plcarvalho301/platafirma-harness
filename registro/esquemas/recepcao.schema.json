@@ -665,7 +665,8 @@
           "type": "string",
           "enum": [
             "porta-humana",
-            "porta-delegacao-loopback"
+            "porta-delegacao-loopback",
+            "cadeira-delegada-loopback"
           ]
         },
         "login": {
