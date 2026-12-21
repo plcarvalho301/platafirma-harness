@@ -13,6 +13,11 @@ _LIB = _RAIZ / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+from ajuda.servir import (
+    construir_recusa_argumento_ausente,
+    construir_recusa_argumento_excedente,
+    construir_recusa_valor_fora_da_lista,
+)
 from cliente_io.recusa import Recusa, escrever_lista
 
 REGRA_ACERVO_ANALISE = "verbo:acervo §Produção analítica"
@@ -76,12 +81,7 @@ def _traduzir_listar_banco(args: Sequence[str]) -> list[str]:
 
 def _traduzir_ler_banco(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise _recusar_forma(
-            "ler",
-            " ".join(args),
-            "informe o nome do banco em acervo ler banco <banco>",
-            "acervo listar banco",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "ler", "<banco>", onde="acervo ler banco")
     return ["bancos", *args]
 
 
@@ -93,119 +93,79 @@ def _traduzir_listar_analise(args: Sequence[str]) -> list[str]:
         return ["listar", "bases", *args]
     norm = _MAPA_TIPOS_LISTAR.get(prim.lower())
     if norm is None:
-        raise _recusar_forma(
+        raise construir_recusa_valor_fora_da_lista(
+            "acervo",
             "listar",
+            "tipo",
             prim,
-            "tipo inválido em acervo listar analise; use bases, resultados ou execucoes",
-            "acervo listar analise bases",
+            ("bases", "resultados", "execucoes"),
+            onde="acervo listar analise",
         )
     return ["listar", norm, *args[1:]]
 
 
 def _traduzir_ler_analise(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise _recusar_forma(
-            "ler",
-            " ".join(args),
-            "informe o identificador do objeto analítico em acervo ler analise <id>",
-            "acervo listar analise bases",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "ler", "<id>", onde="acervo ler analise")
     obj_id = _limpar_id_objeto(args[0])
     if not obj_id:
-        raise _recusar_forma(
-            "ler",
-            args[0],
-            "identificador de objeto analítico vazio",
-            "acervo listar analise bases",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "ler", "<id>", onde="acervo ler analise")
     return ["ler", obj_id, *args[1:]]
 
 
 def _traduzir_criar(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise _recusar_forma(
-            "criar",
-            " ".join(args),
-            "informe a tabela e --arquivo em acervo criar analise <tabela> --arquivo <caminho>",
-            "acervo criar analise <tabela> --arquivo <caminho>",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "criar", "<tabela>", onde="acervo criar analise")
     if not _tem_flag_com_valor(args[1:], "--arquivo"):
-        raise _recusar_forma(
-            "criar",
-            " ".join(args),
-            "--arquivo é obrigatório em acervo criar analise <tabela> --arquivo <caminho>",
-            f"acervo criar analise {args[0]} --arquivo <caminho>",
+        raise construir_recusa_argumento_ausente(
+            "acervo", "criar", "--arquivo", formato="<caminho>", onde="acervo criar analise"
         )
     return ["carregar", *args]
 
 
 def _traduzir_despachar(args: Sequence[str]) -> list[str]:
-    if len(args) < _MIN_ARGS_DESPACHAR or args[0] not in {"preparar", "montar"}:
-        raise _recusar_forma(
-            "despachar",
-            " ".join(args),
-            "use acervo despachar analise preparar <receita> ou acervo despachar analise montar <receita> --base <base_id>",
-            "acervo despachar analise preparar <receita>",
+    if not args:
+        raise construir_recusa_argumento_ausente(
+            "acervo", "despachar", "<preparar|montar>", onde="acervo despachar analise"
+        )
+    if args[0] not in {"preparar", "montar"}:
+        raise construir_recusa_valor_fora_da_lista(
+            "acervo", "despachar", "subcomando", args[0], ("preparar", "montar"), onde="acervo despachar analise"
+        )
+    if len(args) < _MIN_ARGS_DESPACHAR or args[1].startswith("-"):
+        raise construir_recusa_argumento_ausente(
+            "acervo", "despachar", "<receita>", onde=f"acervo despachar analise {args[0]}"
         )
     sub, receita, resto = args[0], args[1], args[2:]
-    if receita.startswith("-"):
-        raise _recusar_forma(
-            "despachar",
-            " ".join(args),
-            f"informe o slug da receita após {sub}",
-            f"acervo despachar analise {sub} <receita>",
-        )
     if sub == "montar" and not _tem_flag_com_valor(resto, "--base"):
-        raise _recusar_forma(
-            "despachar",
-            " ".join(args),
-            "montar exige --base <base_id>",
-            f"acervo despachar analise montar {receita} --base <base_id>",
+        raise construir_recusa_argumento_ausente(
+            "acervo", "despachar", "--base", formato="<base_id>", onde="acervo despachar analise montar"
         )
     return [sub, receita, *resto]
 
 
 def _traduzir_verificar(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise _recusar_forma(
-            "verificar",
-            " ".join(args),
-            "informe o execucao_id em acervo verificar analise <execucao_id> [--reler]",
-            "acervo listar analise execucoes",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "verificar", "<execucao_id>", onde="acervo verificar analise")
     ex_id = _limpar_id_objeto(args[0])
     if not ex_id:
-        raise _recusar_forma(
-            "verificar",
-            args[0],
-            "identificador de execução vazio em acervo verificar analise",
-            "acervo listar analise execucoes",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "verificar", "<execucao_id>", onde="acervo verificar analise")
     return ["refazer", ex_id, *args[1:]]
 
 
 def _traduzir_apagar(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise _recusar_forma(
-            "apagar",
-            " ".join(args),
-            "informe o identificador do objeto em acervo apagar analise <id>",
-            "acervo listar analise bases",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "apagar", "<id>", onde="acervo apagar analise")
     obj_id = _limpar_id_objeto(args[0])
     if not obj_id:
-        raise _recusar_forma(
-            "apagar",
-            args[0],
-            "identificador de objeto vazio em acervo apagar analise",
-            "acervo listar analise bases",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "apagar", "<id>", onde="acervo apagar analise")
     return ["descartar", obj_id, *args[1:]]
 
 
-def _extrair_posicional_sql(args: Sequence[str]) -> tuple[str | None, list[str]]:
+def _extrair_posicional_sql(args: Sequence[str]) -> tuple[str | None, list[str], list[str]]:
     sql_pos: str | None = None
     outros: list[str] = []
+    excedentes: list[str] = []
     idx = 0
     while idx < len(args):
         tok = args[idx]
@@ -225,9 +185,9 @@ def _extrair_posicional_sql(args: Sequence[str]) -> tuple[str | None, list[str]]
             sql_pos = tok
             idx += 1
             continue
-        outros.append(tok)
+        excedentes.append(tok)
         idx += 1
-    return sql_pos, outros
+    return sql_pos, outros, excedentes
 
 
 def _traduzir_consultar(
@@ -238,48 +198,44 @@ def _traduzir_consultar(
 ) -> list[str]:
     banco = _primeiro_posicional(args)
     if not banco or args[0].startswith("-"):
-        raise _recusar_forma(
-            "consultar",
-            " ".join(args),
-            'Informe o banco e a consulta SQL em acervo consultar <banco> --sql "SELECT ..." (ou passe o SQL após o nome do banco).',
-            "acervo listar banco",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "consultar", "<banco>", onde="acervo consultar")
     resto = args[1:]
+    sql_pos, outros, excedentes = _extrair_posicional_sql(resto)
     if _tem_flag_com_valor(resto, "--sql"):
+        sobras = [p for p in (sql_pos, *excedentes) if p is not None]
+        if sobras:
+            raise construir_recusa_argumento_excedente(
+                "acervo",
+                "consultar",
+                " ".join(sobras),
+                aceitos="<banco> --sql <sql> [--limite <n>]",
+                onde="acervo consultar",
+            )
         return ["consultar", *args]
-    sql_pos, outros = _extrair_posicional_sql(resto)
+    if excedentes:
+        raise construir_recusa_argumento_excedente(
+            "acervo",
+            "consultar",
+            " ".join(excedentes),
+            aceitos="<banco> [<sql>] [--sql <sql>] [--limite <n>]",
+            onde="acervo consultar",
+        )
     if sql_pos is not None and sql_pos.strip():
         return ["consultar", banco, "--sql", sql_pos, *outros]
     if not stdin_tty and stdin_texto.strip():
         return ["consultar", banco, "--sql", stdin_texto, *outros]
-    raise _recusar_forma(
-        "consultar",
-        " ".join(args),
-        (
-            f"Falta a consulta SQL em acervo consultar {banco}. "
-            f'Passe a consulta após o nome do banco ou com --sql: acervo consultar {banco} --sql "SELECT ...". '
-            f"Para inspecionar tabelas do banco, use acervo ler banco {banco}."
-        ),
-        f"acervo ler banco {banco}",
+    raise construir_recusa_argumento_ausente(
+        "acervo", "consultar", "--sql", formato='"SELECT ..."', onde=f"acervo consultar {banco}"
     )
 
 
 def _traduzir_entregar(args: Sequence[str]) -> list[str]:
     if len(args) < _MIN_ARGS_ENTREGAR or args[0].startswith("-") or args[1].startswith("-"):
-        raise _recusar_forma(
-            "entregar",
-            " ".join(args),
-            "informe objeto e destino em acervo entregar <objeto_id> <sujeito|todos>",
-            "acervo entregar <objeto_id> <sujeito>",
-        )
+        arg_falt = "<objeto_id>" if (not args or args[0].startswith("-")) else "<sujeito|todos>"
+        raise construir_recusa_argumento_ausente("acervo", "entregar", arg_falt, onde="acervo entregar")
     obj_id = _limpar_id_objeto(args[0])
     if not obj_id:
-        raise _recusar_forma(
-            "entregar",
-            args[0],
-            "identificador de objeto vazio em acervo entregar",
-            "acervo listar analise bases",
-        )
+        raise construir_recusa_argumento_ausente("acervo", "entregar", "<objeto_id>", onde="acervo entregar")
     return ["entregar", obj_id, *args[1:]]
 
 
@@ -355,7 +311,8 @@ def executar(
         return escrever_lista([rec], fluxo=fluxo_erro, verbo="acervo", ato=ato_nome)
 
     try:
-        proc = subprocess.run([str(exe), *cmd_args], env=dict(amb), timeout=PRAZO_ANALISE_S, check=False)
+        amb_filho = {**dict(amb), "PF_VERBO_ORIGEM": "acervo"}
+        proc = subprocess.run([str(exe), *cmd_args], env=amb_filho, timeout=PRAZO_ANALISE_S, check=False)
     except subprocess.TimeoutExpired:
         rec = Recusa(
             saida=SAIDA_INDETERMINAVEL,

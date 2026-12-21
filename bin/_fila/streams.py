@@ -71,8 +71,36 @@ except ImportError:
 # nunca a arvore de um clone.
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib"))
+from cliente_io.recusa import Recusa, escrever as _escrever_recusa  # noqa: E402
 from fila_tipos import TIPOS_INFORMATIVOS, TIPOS_VALIDOS  # noqa: E402
 from raizes import release  # noqa: E402
+
+
+def _sair_recusa(
+    saida: int,
+    codigo: str,
+    onde: str,
+    recebido: str = "",
+    *,
+    ato: str = "",
+    fatos: dict | None = None,
+    efeito: str = "nenhum",
+    falha_crua: dict | None = None,
+) -> None:
+    rc = _escrever_recusa(
+        Recusa(
+            saida=saida,
+            codigo=codigo,
+            onde=onde,
+            recebido=recebido,
+            fatos=fatos or {},
+            efeito=efeito,
+            falha_crua=falha_crua,
+        ),
+        verbo="fila",
+        ato=ato,
+    )
+    sys.exit(rc)
 
 ABERTURA = os.path.join(
     os.environ.get("PF_CASA_RAIZ") or str(release() / "casa"),
@@ -191,18 +219,10 @@ def valida_persona(p: str, json_mode: bool = False):
     # ledger nao era alcancado, e a validacao ficava DESLIGADA — destinatario com
     # erro de digitacao virava caixa nova, com o remetente vendo sucesso.
     if validas is None:
-        msg = (f"nao consegui ler as personas da casa nova ({ABERTURA}) — "
-               "sem elas nao ha destinatario valido. Aponte PF_CASA_RAIZ.")
-        if json_mode:
-            _falha_json(msg, 2)
-        sys.stderr.write(f"erro: {msg}\n")
-        sys.exit(2)
+        _sair_recusa(3, "lista-personas-indisponivel", "fila", ABERTURA)
     if canoniza_persona(p):
         return
-    if json_mode:
-        _falha_json(f"persona desconhecida: {p} (validas: {', '.join(sorted(validas))})", 1)
-    sys.stderr.write(f"erro: persona desconhecida: {p}\n  validas: {', '.join(sorted(validas))}\n")
-    sys.exit(1)
+    _sair_recusa(1, "destinatario-inexistente", "fila", p, fatos={"destinatario": p})
 
 
 def resolve_eu(args) -> str:
@@ -268,11 +288,7 @@ def so_leitura(eu: str, verbo: str, json_mode: bool = False):
     """LEITOR mede profundidade e nada mais. Ler consome (XACK) e enviar escreve —
     os dois movem estado, e leitura automatica nao move estado de ninguem."""
     if eu == LEITOR and verbo != "status":
-        msg = f"{LEITOR} so faz status — {verbo} move estado e nao e de leitura automatica."
-        if json_mode:
-            _falha_json(msg, 1)
-        sys.stderr.write(f"erro: {msg}\n")
-        sys.exit(1)
+        _sair_recusa(4, "nao-autorizado", f"fila {verbo}", eu, ato=verbo)
 
 
 RETENCAO_INDICE_SEG = 8 * 86400
@@ -1714,27 +1730,19 @@ def _valida_responde(rc, responde: str, eu: str = None):
             caixas.append(p)
     if _achar_na_malha(rc, responde, caixas):
         return
-    sys.stderr.write(
-        f'erro: --responde "{responde}" nao existe na malha (expirado >7d ou id errado).\n'
-    )
-    sys.exit(1)
+    _sair_recusa(1, "carta-inexistente", "fila enviar", responde, ato="enviar", fatos={"msgid": responde})
 
 
 def cmd_enviar(rc, eu: str, args):
     de = args.de or eu
     if de != eu:
-        sys.stderr.write(
-            f'erro: --de "{de}" nao bate com a identidade da sessao ({eu}) — remetente nao se forja.\n'
-        )
-        sys.exit(1)
+        _sair_recusa(2, "remetente-divergente", "fila enviar", de, ato="enviar", fatos={"remetente": de})
     tipo = args.tipo or "pedido"
     if tipo not in TIPOS_VALIDOS:
-        sys.stderr.write(f"erro: tipo invalido: {tipo}\n  validos: {', '.join(sorted(TIPOS_VALIDOS))}\n")
-        sys.exit(1)
+        _sair_recusa(2, "tipo-invalido", "fila enviar", tipo, ato="enviar", fatos={"tipo": tipo})
     contestacao = tipo == TIPO_CONTESTACAO
     if contestacao and not args.ref:
-        sys.stderr.write("erro: --tipo contestacao exige --ref <indicador contestado>\n")
-        sys.exit(2)
+        _sair_recusa(2, "ref-ausente", "fila enviar", "--tipo contestacao", ato="enviar")
     destinatarios = list(getattr(args, "destinatarios", None) or [args.destinatario])
     corpo_opt = getattr(args, "corpo_opt", None)
     destinatarios, corpo_pos = _separa_destinatarios_e_corpo_pos(destinatarios, corpo_opt)
@@ -2137,20 +2145,17 @@ def cmd_contestar(rc, args):
     elif os.environ.get("PF_SUJEITO", "").strip():
         de = REMETENTE_DA_FACE
     else:
-        sys.stderr.write("erro: contestar sem cadeira nem sujeito: quem contesta e uma cadeira ou o dono pela face\n")
-        sys.exit(2)
+        _sair_recusa(4, "nao-autorizado", "fila contestar", "(ausente)", ato="contestar")
     indicador = (args.indicador or "").strip()
     if not indicador:
-        sys.stderr.write("erro: contestar exige --indicador <nome do indicador contestado>\n")
-        sys.exit(2)
+        _sair_recusa(2, "argumento-ausente", "fila contestar", "(ausente)", ato="contestar", fatos={"argumento": "--indicador"})
     valida_persona(args.destinatario)
     para = canoniza_persona(args.destinatario)
     fundamento = (os.environ.get("PF_FUNDAMENTO") or "").strip()
     if not fundamento and not sys.stdin.isatty():
         fundamento = sys.stdin.read().strip()
     if not fundamento:
-        sys.stderr.write("erro: contestar pede o fundamento (pela face, o texto do dono; por cadeira, no stdin)\n")
-        sys.exit(2)
+        _sair_recusa(2, "corpo-vazio", "fila contestar", "(ausente)", ato="contestar")
     existentes = {m["msgid"] for m in frias(rc, para)}
     msgid = gerar_msgid(de, existentes, rc)
     tecnico = rc.xadd(stream_key(para), {
@@ -2378,7 +2383,15 @@ def main():
     try:
         args, _resto = ap.parse_known_args(argv)
     except _ErroParseFila as exc:
-        sys.exit(recusar_uso("fila", ato_cand, DetalheRecusaUso(recebido=" ".join(argv[1:]) or None, regra=str(exc))))
+        msg_exc = str(exc)
+        prefixo_req = "the following arguments are required: "
+        if msg_exc.startswith(prefixo_req):
+            falt = msg_exc[len(prefixo_req):].strip()
+            _sair_recusa(2, "argumento-ausente", f"fila {ato_cand}", " ".join(argv[1:]), ato=ato_cand, fatos={"argumento": falt})
+        if "expected one argument" in msg_exc:
+            m_opt = re.search(r"argument ([^:]+): expected one argument", msg_exc)
+            _sair_recusa(2, "argumento-ausente", f"fila {ato_cand}", " ".join(argv[1:]), ato=ato_cand, fatos={"argumento": m_opt.group(1).strip() if m_opt else "<valor>"})
+        sys.exit(recusar_uso("fila", ato_cand, DetalheRecusaUso(recebido=" ".join(argv[1:]) or None, regra=msg_exc)))
     if _resto:
         resto_limpo = []
         idx = 0
@@ -2454,27 +2467,36 @@ def main():
             cmd_enviar_eventos(args)
             return
         if tem_flag_micropub:
-            sys.stderr.write(
-                "erro: --etiqueta, --apoio, --cita, --relacao, --quem e --destinatario "
-                f"só valem com destinatário {DESTINO_EVENTOS}\n"
+            _sair_recusa(
+                2,
+                "combinacao-invalida",
+                "fila enviar",
+                destinatarios[0],
+                ato="enviar",
+                fatos={
+                    "opcoes": ["--etiqueta/--apoio/--cita/--relacao/--quem/--destinatario", destinatarios[0]],
+                    "motivo_conflito": f"só valem com destinatário {DESTINO_EVENTOS}",
+                },
             )
-            sys.exit(2)
         if args.tipo and args.tipo not in TIPOS_VALIDOS:
-            sys.stderr.write(f"erro: tipo invalido: {args.tipo}\n  validos: {', '.join(sorted(TIPOS_VALIDOS))}\n")
-            sys.exit(1)
+            _sair_recusa(2, "tipo-invalido", "fila enviar", args.tipo, ato="enviar", fatos={"tipo": args.tipo})
         for dest in destinatarios:
             if dest.startswith(PREFIXO_AUTOMACAO):
-                sys.stderr.write("erro: automacao nao tem caixa; responda a cadeira dona dela, que a carta "
-                                 "nomeia (`automacao listar` diz o dono)\n")
-                sys.exit(1)
+                _sair_recusa(1, "destinatario-inexistente", "fila enviar", dest, ato="enviar", fatos={"destinatario": dest})
         if (args.de or "").startswith(PREFIXO_AUTOMACAO):
             # a automacao chega sem cadeira: o remetente se resolve no ato, e nao por resolve_eu
             rc = r_conn()
             try:
                 rc.ping()
-            except redis.exceptions.RedisError as e:
-                sys.stderr.write(f"erro: nao alcancei a malha msg ({REDIS_HOST}:{REDIS_PORT}): {e}\n")
-                sys.exit(1)
+            except redis.exceptions.RedisError:
+                _sair_recusa(
+                    3,
+                    "malha-indisponivel",
+                    "fila enviar",
+                    f"{REDIS_HOST}:{REDIS_PORT}",
+                    ato="enviar",
+                    falha_crua={"origem": "rede", "parte": "valkey"},
+                )
             cmd_enviar_automacao(rc, args)
             return
     if args.verbo == "tratar":
@@ -2496,21 +2518,30 @@ def main():
         rc = r_conn()
         try:
             rc.ping()
-        except redis.exceptions.RedisError as e:
-            sys.stderr.write(f"erro: nao alcancei a malha msg ({REDIS_HOST}:{REDIS_PORT}): {e}\n")
-            sys.exit(1)
+        except redis.exceptions.RedisError:
+            _sair_recusa(
+                3,
+                "malha-indisponivel",
+                "fila contestar",
+                f"{REDIS_HOST}:{REDIS_PORT}",
+                ato="contestar",
+                falha_crua={"origem": "rede", "parte": "valkey"},
+            )
         cmd_contestar(rc, args)
         return
     eu = _resolver_identidade_status(args) if args.verbo == "status" else resolve_eu(args)
     rc = r_conn()
     try:
         rc.ping()
-    except redis.exceptions.RedisError as e:
-        msg = f"nao alcancei a malha msg ({REDIS_HOST}:{REDIS_PORT}): {e}"
-        if _json_mode(args):
-            _falha_json(msg, 1)
-        sys.stderr.write(f"erro: {msg}\n")
-        sys.exit(1)
+    except redis.exceptions.RedisError:
+        _sair_recusa(
+            3,
+            "malha-indisponivel",
+            f"fila {args.verbo}",
+            f"{REDIS_HOST}:{REDIS_PORT}",
+            ato=args.verbo,
+            falha_crua={"origem": "rede", "parte": "valkey"},
+        )
 
     so_leitura(eu, args.verbo, _json_mode(args))
 

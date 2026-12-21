@@ -28,7 +28,6 @@ from ajuda.servir import (
     construir_recusa_flag,
     construir_recusa_uso,
 )
-from cliente_io.desfecho import carregar_retrato
 from cliente_io.recusa import Recusa, escrever_lista
 
 from .bancada import (
@@ -176,9 +175,8 @@ class _ServicosDespacho:
 
 
 def _saidas_catalogo_comum() -> dict[str, int]:
-    """Saídas dos códigos comuns no retrato; sem retrato, vale a saída que a recusa já traz."""
-    escopos = (carregar_retrato() or {}).get("escopos") or {}
-    return {codigo: int(entrada["saida"]) for codigo, entrada in (escopos.get("comum") or {}).items()}
+    """Mantido por compatibilidade interna; a saída canônica vem do desfechante."""
+    return {}
 
 
 def _sanitizar_recebido(valor: str) -> str:
@@ -209,9 +207,14 @@ def _emitir_recusa(recusa: Recusa, *, stderr: TextIO, saidas_comuns: Mapping[str
         regra=recusa.regra,
         cura=recusa.cura,
         proximo=recusa.proximo,
+        fatos=recusa.fatos,
+        efeito=recusa.efeito,
+        falha_crua=recusa.falha_crua,
+        args=recusa.args,
+        tem_stdin=recusa.tem_stdin,
+        pedido=recusa.pedido,
     )
-    escrever_lista([limpa], fluxo=stderr)
-    return limpa.saida
+    return escrever_lista([limpa], fluxo=stderr, verbo="dev")
 
 
 @dataclass(frozen=True, slots=True)
@@ -861,7 +864,7 @@ def executar_chamada(
         if resp_ajuda.stdout:
             out.write(resp_ajuda.stdout)
         if resp_ajuda.recusa is not None:
-            escrever_lista([resp_ajuda.recusa], fluxo=err)
+            return escrever_lista([resp_ajuda.recusa], fluxo=err, verbo="dev", ato=resp_ajuda.ato)
         return resp_ajuda.saida
 
     stdin_texto = _ler_stdin_se_necessario(argv, c.stdin)

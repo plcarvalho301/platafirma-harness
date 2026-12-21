@@ -356,13 +356,30 @@ class _ErroFlagParser(Exception):
         self.flag = flag
 
 
+class _ErroArgumentoExcedente(Exception):
+    def __init__(self, excedente: str) -> None:
+        super().__init__(excedente)
+        self.excedente = excedente
+
+
+class _ErroSintaxeParser(Exception):
+    def __init__(self, codigo: str, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.codigo = codigo
+        self.mensagem = mensagem
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         if "unrecognized arguments:" in message:
             resto = message.split("unrecognized arguments:", 1)[1].strip().split()
             if resto and resto[0].startswith("-"):
                 raise _ErroFlagParser(resto[0])
-        raise Falha(2, "uso-invalido", "analise --help")
+            if resto:
+                raise _ErroArgumentoExcedente(" ".join(resto))
+        if "expected one argument" in message or "are required:" in message:
+            raise _ErroSintaxeParser("argumento-ausente", message)
+        raise _ErroSintaxeParser("forma-invalida", message)
 
 
 def parser() -> Parser:
@@ -417,8 +434,17 @@ def runtime() -> MotorAnalise:
 def main(argv: list[str] | None = None) -> int:
     import sys
 
-    from ajuda.servir import atender_ajuda_se_pedida, recusar_ato, recusar_flag
+    from ajuda.servir import (
+        DetalheRecusaUso,
+        atender_ajuda_se_pedida,
+        construir_recusa_argumento_excedente,
+        recusar_ato,
+        recusar_flag,
+        recusar_uso,
+    )
+    from cliente_io.recusa import escrever
 
+    verbo_desf = (os.environ.get("PF_VERBO_ORIGEM") or "").strip() or "analise"
     bruto = list(sys.argv[1:] if argv is None else argv)
     rc_ajuda = atender_ajuda_se_pedida("analise", bruto)
     if rc_ajuda is not None:
@@ -429,11 +455,29 @@ def main(argv: list[str] | None = None) -> int:
         a = parser().parse_args(bruto)
         ato = a.ato
         if not a.guia and (not ato or ato not in _ATOS_ANALISE):
-            return recusar_ato("analise", ato or "")
+            return recusar_ato(verbo_desf, ato or "")
     except _ErroFlagParser as exc_flag:
         if not ato or ato not in _ATOS_ANALISE:
-            return recusar_ato("analise", ato or "")
-        return recusar_flag("analise", ato, exc_flag.flag)
+            return recusar_ato(verbo_desf, ato or "")
+        return recusar_flag(verbo_desf, ato, exc_flag.flag)
+    except _ErroArgumentoExcedente as exc_exc:
+        ato_ref = ato if (ato and ato in _ATOS_ANALISE) else "consultar"
+        return escrever(
+            construir_recusa_argumento_excedente(verbo_desf, ato_ref, exc_exc.excedente),
+            verbo=verbo_desf,
+            ato=ato_ref,
+        )
+    except _ErroSintaxeParser as exc_sint:
+        ato_ref = ato if (ato and ato in _ATOS_ANALISE) else "consultar"
+        return recusar_uso(
+            verbo_desf,
+            ato_ref,
+            DetalheRecusaUso(
+                codigo=exc_sint.codigo,
+                recebido=" ".join(bruto),
+                fatos={"argumento": "<valor>"} if exc_sint.codigo == "argumento-ausente" else {},
+            ),
+        )
     try:
         if a.guia:
             exigir(a.guia == "preparacao", "guia-desconhecido")

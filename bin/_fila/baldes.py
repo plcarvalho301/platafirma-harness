@@ -64,11 +64,14 @@ class _ErroBalde(Exception):
         codigo: str,
         onde: str,
         recebido: str,
-        regra: str,
-        cura: str,
-        proximo: str,
+        regra: str = "",
+        cura: str = "",
+        proximo: str = "",
+        fatos: Mapping[str, Any] | None = None,
+        efeito: str = "nenhum",
+        falha_crua: Mapping[str, Any] | None = None,
     ) -> None:
-        super().__init__(cura)
+        super().__init__(cura or codigo)
         self.saida = saida
         self.codigo = codigo
         self.onde = onde
@@ -76,6 +79,9 @@ class _ErroBalde(Exception):
         self.regra = regra
         self.cura = cura
         self.proximo = proximo
+        self.fatos = dict(fatos) if fatos else {}
+        self.efeito = efeito
+        self.falha_crua = dict(falha_crua) if falha_crua else None
 
 
 class _RedirecionamentoBloqueado(urllib.error.URLError):
@@ -106,7 +112,7 @@ def _escrever_json(dado: object) -> None:
     sys.stdout.write(json.dumps(dado, ensure_ascii=False) + "\n")
 
 
-def _recusar(erro: _ErroBalde) -> int:
+def _recusar(erro: _ErroBalde, *, ato: str = "") -> int:
     return escrever_lista(
         [
             Recusa(
@@ -117,8 +123,13 @@ def _recusar(erro: _ErroBalde) -> int:
                 regra=erro.regra,
                 cura=erro.cura,
                 proximo=erro.proximo,
+                fatos=erro.fatos,
+                efeito=erro.efeito,
+                falha_crua=erro.falha_crua,
             )
-        ]
+        ],
+        verbo="fila",
+        ato=ato,
     )
 
 
@@ -157,49 +168,44 @@ def _erro_parse_para_balde(forma: str, argv: list[str], msg: str) -> _ErroBalde:
     if msg.startswith(prefixo_req):
         faltam = [p.strip() for p in msg[len(prefixo_req) :].split(",") if p.strip()]
         lista = ", ".join(faltam)
-        if forma == "enviar":
-            slug = _primeiro_posicional_balde(argv) or "<slug>"
-            return _ErroBalde(
-                saida=2,
-                codigo="argumento-ausente",
-                onde=onde,
-                recebido=" ".join(argv) or "(ausente)",
-                regra=f"Faltam argumentos obrigatórios em `{onde}`: {lista}.",
-                cura=(
-                    f"Faltam opções obrigatórias em fila enviar balde {slug}: {lista}. "
-                    f"Forma mínima: fila enviar balde {slug} \"<texto>\" "
-                    "--medido-em AAAA-MM-DD --onde \"<evidência>\" --esperado \"<esperado>\" "
-                    "(campos próprios do balde entram em --dado chave=valor)."
-                ),
-                proximo=prox,
-            )
         return _ErroBalde(
             saida=2,
             codigo="argumento-ausente",
             onde=onde,
             recebido=" ".join(argv) or "(ausente)",
-            regra=f"Faltam argumentos obrigatórios em `{onde}`: {lista}.",
-            cura=f"Informe os argumentos obrigatórios ausentes em `{onde}`: {lista}.",
+            fatos={"argumento": lista or "<argumento>"},
             proximo=prox,
         )
     if "expected one argument" in msg:
+        casou_opt = re.search(r"argument ([^:]+): expected one argument", msg)
+        arg_opt = casou_opt.group(1).strip() if casou_opt else "<valor>"
         return _ErroBalde(
             saida=2,
             codigo="argumento-ausente",
             onde=onde,
             recebido=" ".join(argv) or "(ausente)",
-            regra=f"Uma opção em `{onde}` exige valor após o nome.",
-            cura=f"Informe o valor da opção conforme a sinopse em `{onde} --help`.",
+            fatos={"argumento": arg_opt},
             proximo=prox,
         )
     if "invalid choice:" in msg:
+        casou_ch = re.search(r"argument ([^:]+): invalid choice: '([^']*)' \(choose from ([^)]+)\)", msg)
+        if casou_ch:
+            campo = casou_ch.group(1).strip()
+            valor = casou_ch.group(2)
+            validos = [v.strip().strip("'\"") for v in casou_ch.group(3).split(",") if v.strip()]
+            return _ErroBalde(
+                saida=2,
+                codigo="valor-fora-da-lista",
+                onde=onde,
+                recebido=valor,
+                fatos={"campo": campo, "valor": valor, "validos": validos},
+                proximo=prox,
+            )
         return _ErroBalde(
             saida=2,
             codigo="forma-invalida",
             onde=onde,
             recebido=" ".join(argv) or "(ausente)",
-            regra=f"Valor fora das opções aceitas em `{onde}`.",
-            cura=f"Escolha um valor válido conforme a sinopse em `{onde} --help`.",
             proximo=prox,
         )
     return _ErroBalde(
@@ -207,8 +213,6 @@ def _erro_parse_para_balde(forma: str, argv: list[str], msg: str) -> _ErroBalde:
         codigo="forma-invalida",
         onde=onde,
         recebido=" ".join(argv) or "(ausente)",
-        regra=f"Os argumentos enviados não seguem a sinopse de `{onde}`.",
-        cura=f"Confira os argumentos exigidos por `{onde}` em `{onde} --help`.",
         proximo=prox,
     )
 
@@ -227,6 +231,7 @@ def _parsear(parser: argparse.ArgumentParser, forma: str, argv: list[str]) -> ar
             regra=rec.regra,
             cura=rec.cura,
             proximo=rec.proximo,
+            fatos=rec.fatos,
         )
     try:
         args, sobra = parser.parse_known_args(argv)
@@ -243,14 +248,14 @@ def _parsear(parser: argparse.ArgumentParser, forma: str, argv: list[str]) -> ar
                 regra=rec.regra,
                 cura=rec.cura,
                 proximo=rec.proximo,
+                fatos=rec.fatos,
             )
         raise _ErroBalde(
             saida=2,
-            codigo="forma-invalida",
+            codigo="argumento-excedente",
             onde=onde,
             recebido=sobra[0],
-            regra=f"Argumento inesperado em `{onde}`.",
-            cura=f"Remova o argumento inesperado {sobra[0]!r}.",
+            fatos={"excedente": sobra[0]},
             proximo=prox,
         )
     return args
@@ -287,47 +292,47 @@ class _HandlerSemRedirectExterno(urllib.request.HTTPRedirectHandler):
 def _validar_rota_relativa(rota: Any, campo: str, onde: str) -> str:
     if not isinstance(rota, str) or not rota.strip():
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=str(rota or "(ausente)"),
             regra=f"2026.4898.r2 · {campo} deve ser caminho relativo iniciado por /",
             cura=f"Declare {campo} como caminho relativo começando por / sem esquema, host ou '..'.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
     texto = rota.strip()
     if any(ch in texto for ch in ("\r", "\n", "\t", " ")):
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=texto,
             regra=f"2026.4898.r2 · {campo} não pode conter espaços nem quebras de linha",
             cura=f"Corrija {campo} no schema do balde.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
     parsed = urllib.parse.urlsplit(texto)
     if not texto.startswith("/") or texto.startswith("//") or parsed.scheme or parsed.netloc or "://" in texto:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=texto,
             regra=f"2026.4898.r2 · {campo} aceita apenas caminho relativo iniciado por /, sem esquema ou host",
             cura=f"Remova esquema/host de {campo} no schema do balde.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
     decod = urllib.parse.unquote(parsed.path)
     segmentos = [seg for seg in decod.split("/") if seg]
     if ".." in segmentos or "\\" in decod:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=texto,
             regra=f"2026.4898.r2 · {campo} não aceita travessia '..'",
             cura=f"Remova '..' de {campo} no schema do balde.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
     return texto.rstrip("/") or "/"
 
@@ -364,13 +369,13 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
     destino = schema.get("destino")
     if not isinstance(destino, Mapping):
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido="(ausente)",
             regra="2026.4898.r2 · schema do balde exige bloco destino com substrato, servico e rotas",
             cura="Declare o bloco destino no schema do balde.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
     substrato = str(destino.get("substrato") or "").strip()
     servico = str(destino.get("servico") or "").strip()
@@ -379,13 +384,13 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
 
     if not substrato or not servico:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=f"substrato={substrato!r} servico={servico!r}",
             regra="2026.4898.r2 · destino exige substrato e servico fichados",
             cura="Declare destino.substrato e destino.servico no schema do balde.",
-            proximo=f"{onde} --help",
+            proximo="fila listar balde",
         )
 
     try:
@@ -404,7 +409,7 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
 
     if ficha_sub is None:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-fora-do-perimetro",
             onde=onde,
             recebido=substrato,
@@ -415,7 +420,7 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
     perimetros = [p.lower() for p in _campo_dados(ficha_sub, "perimetro")]
     if perimetros != ["interno"]:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-fora-do-perimetro",
             onde=onde,
             recebido=f"{substrato} (perimetro={perimetros or 'ausente'})",
@@ -426,7 +431,7 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
 
     if ficha_srv is None:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-fora-do-perimetro",
             onde=onde,
             recebido=servico,
@@ -437,7 +442,7 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
     operados = _ligacoes_saida(ficha_srv, "opera")
     if substrato not in operados:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-fora-do-perimetro",
             onde=onde,
             recebido=f"{servico} -/-> {substrato}",
@@ -451,7 +456,7 @@ def resolver_destino(schema: Mapping[str, Any], *, onde: str, leitor: Any = None
     parsed_end = urllib.parse.urlsplit(endereco)
     if parsed_end.scheme not in ("http", "https") or not parsed_end.hostname:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="destino-invalido",
             onde=onde,
             recebido=endereco or "(ausente)",
@@ -513,7 +518,7 @@ def resolver_token_escrita(destino: DestinoResolvido, *, onde: str) -> str | Non
 
     if declara_negocio:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="credencial-invalida",
             onde=onde,
             recebido=destino.servico,
@@ -635,6 +640,16 @@ def _erro_http_para_balde(
             cura=msg,
             proximo=f"{onde} --help",
         )
+    if exc.code == 401:
+        return _ErroBalde(
+            saida=3,
+            codigo="credencial-recusada",
+            onde=onde,
+            recebido=alvo,
+            regra=f"eventos-api · {tipo}",
+            cura=msg,
+            proximo="ops listar instancia",
+        )
     if exc.code == 403 and tipo == "TesteProibidoNoBalde":
         return _ErroBalde(
             saida=4,
@@ -645,7 +660,7 @@ def _erro_http_para_balde(
             cura=msg,
             proximo="fila listar balde",
         )
-    if exc.code in (401, 403):
+    if exc.code == 403:
         return _ErroBalde(
             saida=4,
             codigo="nao-autorizado",
@@ -653,7 +668,7 @@ def _erro_http_para_balde(
             recebido=alvo,
             regra=f"eventos-api · {tipo}",
             cura=msg,
-            proximo="ops listar instancia",
+            proximo="",
         )
     return _ErroBalde(
         saida=3,
@@ -663,6 +678,7 @@ def _erro_http_para_balde(
         regra=f"eventos-api respondeu {exc.code} ({tipo})",
         cura=msg,
         proximo="ops listar instancia",
+        falha_crua={"origem": "http", "sinal": f"http-{exc.code}", "parte": "eventos-api"},
     )
 
 
@@ -708,7 +724,7 @@ def _requisicao_json(
             bruto = resp.read().decode("utf-8")
     except _RedirecionamentoBloqueado as exc:
         raise _ErroBalde(
-            saida=2,
+            saida=3,
             codigo="redirecionamento-recusado",
             onde=onde,
             recebido=exc.destino,
@@ -718,7 +734,19 @@ def _requisicao_json(
         ) from None
     except urllib.error.HTTPError as exc:
         raise _erro_http_para_balde(exc, onde=onde, alvo=alvo) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except TimeoutError as exc:
+        raise _ErroBalde(
+            saida=3,
+            codigo="servico-indisponivel",
+            onde=onde,
+            recebido=url,
+            regra="verbo:fila · serviço de eventos ou destino de balde excedeu o prazo",
+            cura=f"Prazo esgotado ao chamar {url}: {exc}",
+            proximo="ops listar instancia",
+            efeito="nenhum" if metodo.upper() == "GET" else "desconhecido",
+            falha_crua={"origem": "prazo", "parte": "eventos-api"},
+        ) from None
+    except (urllib.error.URLError, OSError) as exc:
         raise _ErroBalde(
             saida=3,
             codigo="servico-indisponivel",
@@ -727,6 +755,8 @@ def _requisicao_json(
             regra="verbo:fila · serviço de eventos ou destino de balde não respondeu",
             cura=f"Falha de rede ao chamar {url}: {exc}",
             proximo="ops listar instancia",
+            efeito="nenhum" if metodo.upper() == "GET" else "desconhecido",
+            falha_crua={"origem": "http", "parte": "eventos-api"},
         ) from None
     try:
         dado = json.loads(bruto)
@@ -1590,15 +1620,15 @@ def executar_forma_balde(forma: str, argv: list[str]) -> int:
         return _recusar(
             _ErroBalde(
                 saida=2,
-                codigo="ato-invalido",
+                codigo="valor-fora-da-lista",
                 onde=f"fila {forma} balde",
                 recebido=forma,
-                regra=f"balde aceita apenas os atos: {', '.join(FORMAS_BALDE)}",
-                cura=f"Use um dos atos suportados para balde: {', '.join(FORMAS_BALDE)}.",
+                fatos={"campo": "ato", "valor": forma, "validos": list(FORMAS_BALDE)},
                 proximo="fila listar balde --help",
-            )
+            ),
+            ato=forma,
         )
     try:
         return tratador(argv)
     except _ErroBalde as exc:
-        return _recusar(exc)
+        return _recusar(exc, ato=forma)

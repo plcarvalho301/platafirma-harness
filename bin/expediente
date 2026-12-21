@@ -110,6 +110,10 @@ def _emitir_recusa_saida(
     regra: str,
     cura: str,
     proximo: str = "",
+    fatos: Mapping[str, Any] | None = None,
+    efeito: str = "nenhum",
+    falha_crua: Mapping[str, Any] | None = None,
+    ato: str = "",
 ) -> int:
     rec = Recusa(
         saida=saida,
@@ -119,8 +123,11 @@ def _emitir_recusa_saida(
         regra=regra,
         cura=cura,
         proximo=proximo,
+        fatos=fatos or {},
+        efeito=efeito,
+        falha_crua=falha_crua,
     )
-    return escrever_lista([rec])
+    return escrever_lista([rec], verbo="expediente", ato=ato)
 
 
 def _recusar_morada_fora(ato: str, erro: Exception) -> int:
@@ -435,12 +442,10 @@ def ato_abrir(
             "expediente",
             "abrir",
             DetalheRecusaUso(
-                codigo="forma-invalida",
+                codigo="argumento-ausente",
                 onde="expediente abrir --cadeira",
                 recebido="(ausente)",
-                regra="O ato abrir exige --cadeira e --pergunta.",
-                cura="Informe --cadeira <slug> e --pergunta \"<texto>\" para abrir a sessão.",
-                proximo="expediente abrir --help",
+                fatos={"argumento": "--cadeira", "formato": "<slug>"},
             ),
         )
     if not pergunta_limpa:
@@ -448,12 +453,10 @@ def ato_abrir(
             "expediente",
             "abrir",
             DetalheRecusaUso(
-                codigo="forma-invalida",
+                codigo="argumento-ausente",
                 onde="expediente abrir --pergunta",
                 recebido="(ausente)",
-                regra="O ato abrir exige --cadeira e --pergunta.",
-                cura="Informe --pergunta \"<texto literal do primeiro turno>\" para abrir a sessão.",
-                proximo="expediente abrir --help",
+                fatos={"argumento": "--pergunta", "formato": "<texto>"},
             ),
         )
 
@@ -918,15 +921,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         ns, sobra = parser.parse_known_args(resto)
     except _ErroParseExpediente as exc:
+        msg_exc = str(exc)
+        if "expected one argument" in msg_exc:
+            return recusar_uso(
+                "expediente",
+                primeiro,
+                DetalheRecusaUso(
+                    codigo="argumento-ausente",
+                    recebido=" ".join(resto) or "(ausente)",
+                    fatos={"argumento": "<valor>"},
+                ),
+            )
         return recusar_uso(
             "expediente",
             primeiro,
-            DetalheRecusaUso(recebido=" ".join(resto) or "(ausente)", regra=str(exc)),
+            DetalheRecusaUso(recebido=" ".join(resto) or "(ausente)", regra=msg_exc),
         )
     if sobra:
         if sobra[0].startswith("-"):
             return recusar_flag("expediente", primeiro, sobra[0])
-        return recusar_uso("expediente", primeiro, DetalheRecusaUso(recebido=sobra[0]))
+        return recusar_uso(
+            "expediente",
+            primeiro,
+            DetalheRecusaUso(
+                codigo="argumento-excedente",
+                recebido=sobra[0],
+                fatos={"excedente": sobra[0]},
+            ),
+        )
 
     if primeiro in ("abrir", "chegar"):
         return ato_abrir(

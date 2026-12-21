@@ -269,15 +269,25 @@ BIN_BUSCA="${PF_BUSCA_BIN:-$RAIZ_HARNESS/bin/busca}"
 
 _recusar_json() {
   local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
+  shift 7 || true
   local py
   py="$(_pf_ajuda_python)" || exit $?
   PYTHONPATH="$RAIZ_HARNESS/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
-    "$saida" "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" <<'PY'
+    "$saida" "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" "$@" <<'PY'
 import sys
 from cliente_io.recusa import Recusa, escrever_lista
 
 saida = int(sys.argv[1])
 codigo, onde, recebido, regra, cura, proximo = sys.argv[2:8]
+fatos = {}
+for par in sys.argv[8:]:
+    ch, sep, val = par.partition("=")
+    if not sep or not ch:
+        continue
+    if ch in ("validos", "opcoes", "aceitas"):
+        fatos[ch] = [item for item in val.split(",") if item]
+    else:
+        fatos[ch] = val
 sys.exit(escrever_lista([Recusa(
     saida=saida,
     codigo=codigo,
@@ -286,7 +296,8 @@ sys.exit(escrever_lista([Recusa(
     regra=regra,
     cura=cura,
     proximo=proximo,
-)]))
+    fatos=fatos,
+)], verbo="acervo"))
 PY
 }
 
@@ -315,8 +326,15 @@ _ler_pipeline() {
   elif [ "${#pos[@]}" -eq 1 ] && [[ "${pos[0]}" == pipeline:* ]]; then
     slug="${pos[0]#pipeline:}"
   fi
-  if [ -z "$slug" ] || [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
-    _recusar_json 2 "argumento-invalido" "acervo ler pipeline" "$slug" \
+  if [ -z "$slug" ]; then
+    _recusar_json 2 "argumento-ausente" "acervo ler pipeline" "(ausente)" \
+      "verbo:acervo#ler" \
+      "informe um slug de pipeline válido em kebab-case" \
+      "acervo ler pipeline ingestao --json" \
+      "argumento=<slug>" "formato=kebab-case"
+  fi
+  if [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
+    _recusar_json 2 "forma-invalida" "acervo ler pipeline" "$slug" \
       "verbo:acervo#ler" \
       "informe um slug de pipeline válido em kebab-case" \
       "acervo ler pipeline ingestao --json"
@@ -359,24 +377,18 @@ conforme() {
   # enquanto a nova nao subia.
   # Recusa com a chamada certa. A tabela acervo.obra e a entidade `obra` nao mudam.
   if [ "$particao" = "obra" ]; then
-    shift
-    case "$ato:${1:-}" in
-      ler:obra|ler:conceito|ler:metodos|ler:bancada|ler:relacao|ler:derivacao|ler:arquivo|ler:objeto|ler:impressao|ler:ficha|ler:posicao|ler:secao|ler:citacao|ler:lote|ler:espelho|\
-      listar:obra|listar:conceito|listar:metodos|listar:bancada|listar:relacao|listar:derivacao|listar:arquivo|listar:objeto|listar:impressao|listar:ficha|listar:posicao|listar:secao|listar:citacao|listar:lote|listar:espelho)
-        echo "acervo $ato obra: a particao 'obra' saiu; chame \`acervo $ato biblioteca $*\`." >&2 ;;
-      ler:*|listar:*)
-        echo "acervo $ato obra: a particao 'obra' saiu; chame \`acervo $ato biblioteca obra${*:+ $*}\`." >&2 ;;
-      *)
-        echo "acervo $ato obra: a particao 'obra' saiu; chame \`acervo $ato biblioteca $*\`." >&2 ;;
-    esac
-    echo "  $SPEC" >&2
-    exit 2
+    _recusar_json 2 "valor-fora-da-lista" "acervo $ato" "obra" \
+      "verbo:acervo#$ato" \
+      "a partição obra saiu; use biblioteca" \
+      "acervo $ato --help" \
+      "campo=particao" "valor=obra" "validos=biblioteca,casa,registro,tesauro,banco,analise" "equivalente=biblioteca"
   fi
   if [ -z "$particao" ]; then
-    _recusar_json 2 "forma-invalida" "acervo $ato" "(ausente)" \
+    _recusar_json 2 "argumento-ausente" "acervo $ato" "(ausente)" \
       "verbo:acervo#$ato" \
-      "Falta a partição em acervo $ato. Partições aceitas: biblioteca, casa, tesauro, banco, analise (ex.: acervo $ato biblioteca obra, acervo $ato banco, acervo $ato analise)." \
-      "acervo $ato --help"
+      "Falta a partição em acervo $ato." \
+      "acervo $ato --help" \
+      "argumento=<particao>" "formato=biblioteca|casa|registro|tesauro|banco|analise"
   fi
   if [[ "$particao" == -* ]]; then
     ajuda_recusar_flag acervo "$ato" "$particao"
@@ -384,10 +396,11 @@ conforme() {
   case "$particao" in
     biblioteca|casa|registro) ;;
     *)
-      _recusar_json 2 "forma-invalida" "acervo $ato" "$particao" \
+      _recusar_json 2 "valor-fora-da-lista" "acervo $ato" "$particao" \
         "verbo:acervo#$ato" \
-        "Partição '$particao' desconhecida em acervo $ato. Partições aceitas: biblioteca, casa, tesauro, banco, analise." \
-        "acervo $ato --help" ;;
+        "Partição desconhecida em acervo $ato." \
+        "acervo $ato --help" \
+        "campo=particao" "valor=$particao" "validos=biblioteca,casa,registro,tesauro,banco,analise" ;;
   esac
   if [ $# -lt 2 ]; then
     # `listar casa` sem classe delega ao leitor único (`busca listar shape`)
@@ -403,8 +416,9 @@ conforme() {
     esac
     _recusar_json 2 "argumento-ausente" "acervo $ato $particao" "$particao" \
       "verbo:acervo#$ato" \
-      "Falta a entidade em acervo $ato $particao. Entidades aceitas em $particao: $_ents." \
-      "acervo $ato $particao --help"
+      "Falta a entidade em acervo $ato $particao." \
+      "acervo $ato $particao --help" \
+      "argumento=<entidade>" "formato=$_ents"
   fi
   if [[ "$entidade" == -* ]]; then
     ajuda_recusar_flag acervo "$ato $particao" "$entidade"
@@ -552,8 +566,9 @@ conforme() {
     # --- casa generico: delega exclusivamente ao leitor único (busca), sem acesso direto ---
     ler:casa:*)
         if [ $# -lt 1 ]; then
-          _recusar_json 2 "argumento-faltando" "acervo ler casa $entidade" "ler casa $entidade" \
-            "verbo:acervo §ler" "falta a chave do objeto a ler" "busca ler $entidade:<chave>"
+          _recusar_json 2 "argumento-ausente" "acervo ler casa $entidade" "ler casa $entidade" \
+            "verbo:acervo#ler" "falta a chave do objeto a ler" "busca ler $entidade:<chave>" \
+            "argumento=<chave>"
         fi
         _chave="$1"; shift
         if [[ "$_chave" != "${entidade}:"* ]]; then
@@ -565,8 +580,9 @@ conforme() {
           _exec_busca consultar --ligacao "sobre=${1:-}:${2:-}"
         fi
         _exec_busca listar "$entidade" "$@" ;;
-    *) echo "acervo $ato $particao $entidade: combinacao nao servida." >&2
-       echo "  entidades de $particao e formas validas: $SPEC" >&2; exit 2 ;;
+    *) _recusar_json 2 "combinacao-invalida" "acervo $ato $particao $entidade" "$ato $particao $entidade" \
+         "verbo:acervo#$ato" "combinação não servida" "acervo $ato --help" \
+         "opcoes=$ato,$particao,$entidade" ;;
   esac
 }
 

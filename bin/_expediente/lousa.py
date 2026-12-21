@@ -130,7 +130,8 @@ def _recusar(dados: _DadosRecusa) -> int:
                 cura=dados.cura,
                 proximo=dados.proximo,
             )
-        ]
+        ],
+        verbo="expediente",
     )
 
 

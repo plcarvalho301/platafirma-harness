@@ -93,15 +93,41 @@ def _pede_ajuda(argv: list[str]) -> bool:
     return any(tok in _MARCAS_AJUDA_FLAG for tok in antes_sep)
 
 
-def _recusa_ajuda_json(rec: object) -> str:
+def _recusa_ajuda_json(rec: object, *, ato: str = "") -> str:
     import io
 
     _garantir_lib_no_path()
     from cliente_io.recusa import escrever_lista
 
     buf = io.StringIO()
-    escrever_lista([rec], fluxo=buf)  # type: ignore[list-item]
+    escrever_lista([rec], fluxo=buf, verbo="casa", ato=ato)  # type: ignore[list-item]
     return buf.getvalue()
+
+
+def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
+    import io
+
+    _garantir_lib_no_path()
+    from cliente_io.recusa import Recusa, escrever_lista
+
+    erros = getattr(exc, "erros", ())
+    recusas = [
+        Recusa(
+            saida=int(getattr(err, "saida", _SAIDA_USO)),
+            codigo=str(getattr(err, "codigo", "nao-declarado")),
+            onde=str(getattr(err, "onde", f"casa {ato}")),
+            recebido=str(getattr(err, "recebido", "")),
+            regra=str(getattr(err, "regra", "")),
+            cura=str(getattr(err, "cura", "")),
+            proximo=str(getattr(err, "proximo", "")),
+        )
+        for err in erros
+    ]
+    if not recusas:
+        return Saida(int(getattr(exc, "saida", _SAIDA_USO)), "", "")
+    buf = io.StringIO()
+    rc = escrever_lista(recusas, fluxo=buf, verbo="casa", ato=ato)
+    return Saida(rc, "", buf.getvalue())
 
 
 def _despachar_ajuda(argv: list[str]) -> Saida:
@@ -615,7 +641,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     try:
         argv_escritor, stdin_bytes = _preparar_entrada_escritor(ato, resto)
     except RecusaEscrita as exc:
-        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
+        return _saida_recusa_escrita(ato, exc)
     except OSError as exc:
         rec = RecusaEscrita(
             ErroEscrita(
@@ -629,7 +655,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
                 validar_catalogo=False,
             )
         )
-        return Saida(_SAIDA_USO, "", rec.como_linha_json() + "\n")
+        return _saida_recusa_escrita(ato, rec)
 
     try:
         token = ler_token_descritor()
@@ -647,7 +673,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         opcoes = OpcoesRepasse(socket_path=Path(sock_env) if sock_env else None)
         res = repassar_escrita("casa", argv_escritor, stdin_bytes, contexto=ctx, opcoes=opcoes)
     except RecusaEscrita as exc:
-        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
+        return _saida_recusa_escrita(ato, exc)
 
     if "--json" in argv_escritor:
         import json

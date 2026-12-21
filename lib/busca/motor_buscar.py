@@ -545,22 +545,26 @@ def _normalizar_args_rapido(args: list[str]) -> tuple[list[str] | None, Any]:
                 i += 2 if i + 1 < len(args) else 1
             if not val:
                 return None, Recusa(
-                    2, "flag-sem-valor", onde="--particao", recebido=arg, regra=_REGRA_ATOS,
+                    2,
+                    "argumento-ausente",
+                    onde="busca buscar --particao",
+                    recebido=arg,
+                    regra=_REGRA_ATOS,
+                    fatos={"argumento": "--particao", "formato": "biblioteca"},
                     cura="--particao exige valor (apenas 'biblioteca' segue no motor)",
                     proximo='busca buscar biblioteca --necessidade "termo"',
                 )
             if val in {"biblioteca", "obra"}:
                 particao_pedida = "biblioteca"
                 continue
-            if val == "casa":
-                return None, Recusa(
-                    2, "flag-invalida", onde="--particao", recebido=val, regra=_REGRA_ATOS,
-                    cura="a partição 'casa' saiu do motor (#4425); consulte fichas e referências com busca consultar ou busca ler",
-                    proximo="busca consultar --classe shape",
-                )
             return None, Recusa(
-                2, "flag-invalida", onde="--particao", recebido=val, regra=_REGRA_ATOS,
-                cura="busca buscar opera na partição biblioteca; passe 'biblioteca' como primeiro argumento",
+                2,
+                "valor-fora-da-lista",
+                onde="busca buscar --particao",
+                recebido=val,
+                regra=_REGRA_ATOS,
+                fatos={"campo": "--particao", "valor": val, "validos": ["biblioteca"]},
+                cura="busca buscar opera apenas na partição biblioteca",
                 proximo='busca buscar biblioteca --necessidade "termo"',
             )
         if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:

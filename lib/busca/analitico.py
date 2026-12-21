@@ -584,10 +584,11 @@ def _consumir_flag(
         if sep:
             raise Recusa(
                 SAIDA_ERRO,
-                "flag-invalida",
-                onde=flag,
+                "combinacao-invalida",
+                onde=f"busca ler-analise {flag}",
                 recebido=tok,
                 regra=REGRA_ANALITICO,
+                fatos={"opcoes": [flag, val_inline], "motivo_conflito": f"{flag} não recebe valor"},
                 cura=f"{flag} não recebe valor",
                 proximo=USO_LER_ANALISE,
             )

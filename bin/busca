@@ -181,33 +181,25 @@ def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa |
             if not val:
                 return None, Recusa(
                     2,
-                    "flag-sem-valor",
-                    onde="--particao",
+                    "argumento-ausente",
+                    onde="busca buscar --particao",
                     recebido=arg,
                     regra=REGRA_ATOS,
+                    fatos={"argumento": "--particao", "formato": "biblioteca"},
                     cura="--particao exige valor (apenas 'biblioteca' segue no motor)",
                     proximo='busca buscar biblioteca --necessidade "termo"',
                 )
             if val in {"biblioteca", "obra"}:
                 particao_pedida = "biblioteca"
                 continue
-            if val == "casa":
-                return None, Recusa(
-                    2,
-                    "flag-invalida",
-                    onde="--particao",
-                    recebido=val,
-                    regra=REGRA_ATOS,
-                    cura="a partição 'casa' saiu do motor (#4425); consulte fichas e referências com busca consultar ou busca ler",
-                    proximo="busca consultar --classe shape",
-                )
             return None, Recusa(
                 2,
-                "flag-invalida",
-                onde="--particao",
+                "valor-fora-da-lista",
+                onde="busca buscar --particao",
                 recebido=val,
                 regra=REGRA_ATOS,
-                cura="busca buscar opera na partição biblioteca; passe 'biblioteca' como primeiro argumento",
+                fatos={"campo": "--particao", "valor": val, "validos": ["biblioteca"]},
+                cura="busca buscar opera apenas na partição biblioteca",
                 proximo='busca buscar biblioteca --necessidade "termo"',
             )
         if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
@@ -336,12 +328,29 @@ def pedido(args: list[str]) -> dict[str, Any]:
             ped["json"] = True
         elif a in _FLAGS_VALOR:
             if i + 1 >= len(args):
-                raise Recusa(2, "flag-sem-valor", onde=a, regra=REGRA_CHAVE, cura=f"{a} pede um valor", proximo=USO_LER)
+                raise Recusa(
+                    2,
+                    "argumento-ausente",
+                    onde=f"busca ler {a}",
+                    recebido=a,
+                    regra=REGRA_CHAVE,
+                    fatos={"argumento": a},
+                    cura=f"{a} pede um valor",
+                    proximo=USO_LER,
+                )
             ped[_FLAGS_VALOR[a]] = args[i + 1]
             i += 1
         elif a.startswith("--"):
-            raise Recusa(2, "flag-desconhecida", onde=a, recebido=a, regra=REGRA_CHAVE,
-                         cura="flags do ler: --offset, --max-bytes, --versao e --json", proximo=USO_LER)
+            raise Recusa(
+                2,
+                "flag-desconhecida",
+                onde=f"busca ler {a}",
+                recebido=a,
+                regra=REGRA_CHAVE,
+                fatos={"flag": a, "aceitas": ["--offset", "--max-bytes", "--versao", "--json"]},
+                cura="flags do ler: --offset, --max-bytes, --versao e --json",
+                proximo=USO_LER,
+            )
         else:
             palavras.append(a)
         i += 1
