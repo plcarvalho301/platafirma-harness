@@ -68,6 +68,7 @@ _PARTES_SERVICO_CANONICO = 3
 _PARTES_SERVICO_LEGADO = 2
 _RE_SUFIXO_HEX = re.compile(r"-([0-9a-fA-F]{12,64})$")
 _RE_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{12,64})")
+_RE_HEX_DIGEST = re.compile(r"^[0-9a-fA-F]{12,64}$")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _TIMEOUT_PORTA_VALIDADOR_S = 15
 _CONTA_COLETA = "conta-de-sistema-operacional:casa:pf-coleta"
@@ -389,7 +390,7 @@ def _normalizar_hex_digest(valor: str) -> str:
         return m.group(1)
     if limpo.startswith("sha256:"):
         return limpo.removeprefix("sha256:")
-    if _RE_SHA.fullmatch(limpo):
+    if _RE_HEX_DIGEST.fullmatch(limpo) or _RE_SHA.fullmatch(limpo):
         return limpo
     return ""
 

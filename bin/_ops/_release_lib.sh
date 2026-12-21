@@ -2060,11 +2060,11 @@ d = json.loads(sys.argv[1])
 bibs = ",".join(str(b) for b in (d.get("bibliotecas_alteradas") or []))
 sts = ",".join(str(s) for s in (d.get("stacks_consumidoras") or []))
 ind = "1" if d.get("diff_indisponivel") else "0"
-print(f"{bibs}\t{sts}\t{ind}")
+print(f"{bibs}|{sts}|{ind}")
 PY
 )"
   [ -n "$resumo_bib" ] || return 0
-  IFS=$'\t' read -r bibs_csv stacks_csv diff_ind <<<"$resumo_bib"
+  IFS='|' read -r bibs_csv stacks_csv diff_ind <<<"$resumo_bib"
   if [ -z "$stacks_csv" ]; then
     if [ "$repo" = "$FAMILIA_BIN" ]; then
       printf 'bibliotecas: nenhuma biblioteca importada por outras stacks mudou — porta mantida\n'
@@ -3039,7 +3039,7 @@ d = json.loads(sys.argv[1])
 stacks = [str(s) for s in (d.get("stacks") or []) if str(s).strip()]
 reconc = [str(s) for s in (d.get("reconciliadas") or []) if str(s).strip()]
 mot = str(d.get("motivo") or "").replace("\t", " ").replace("\n", " ").strip()
-print(f"{d.get('estado') or 'linha-pendente'}\t{'1' if d.get('criada') else '0'}\t{','.join(stacks)}\t{','.join(reconc)}\t{json.dumps(stacks, ensure_ascii=False)}\t{mot}")
+print(f"{d.get('estado') or 'linha-pendente'}|{'1' if d.get('criada') else '0'}|{','.join(stacks)}|{','.join(reconc)}|{json.dumps(stacks, ensure_ascii=False)}|{mot}")
 PY
 )"
   if [ -z "$resumo_linha" ]; then
@@ -3048,7 +3048,7 @@ PY
     printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi
-  IFS=$'\t' read -r estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf <<<"$resumo_linha"
+  IFS='|' read -r estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf <<<"$resumo_linha"
   RELEASE_FICHA_DESFECHO="${estado_rf:-linha-pendente}"
   RELEASE_FICHA_MOTIVO="$motivo_rf"
   RELEASE_FICHA_STACKS_JSON="${stacks_js:-[]}"
