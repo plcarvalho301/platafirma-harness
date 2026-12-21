@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,22 +38,24 @@ def _coletar_ofertas(raiz: Path) -> list[str]:
     return sorted(achados)
 
 
-def _pasta_esquemas(raiz: Path) -> Path | None:
-    for cand in (
-        raiz / "registro" / "esquemas",
+def _pastas_esquemas(raiz: Path) -> list[Path]:
+    """Pasta do harness e a da mudança, nesta ordem: o esquema da mudança vence o de mesmo nome.
+
+    Repositório que guarda só esquemas próprios não esconde os tipos de oferta, que são do harness.
+    """
+    candidatas = (
         Path(__file__).resolve().parents[2] / "registro" / "esquemas",
-    ):
-        if cand.is_dir():
-            return cand
-    return None
+        raiz / "registro" / "esquemas",
+    )
+    return [pasta for pasta in candidatas if pasta.is_dir()]
 
 
 def _carregar_esquemas(
-    pasta: Path,
+    pastas: Sequence[Path],
 ) -> tuple[dict[str, dict[str, Any]], referencing.Registry]:
     esquemas: dict[str, dict[str, Any]] = {}
     registry: referencing.Registry = referencing.Registry()
-    for arq in sorted(pasta.glob("*.schema.json")):
+    for arq in (a for pasta in pastas for a in sorted(pasta.glob("*.schema.json"))):
         try:
             doc = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -166,10 +168,10 @@ def oferta_fora_do_esquema(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Ret
     ofertas = _coletar_ofertas(ctx.raiz)
     if not ofertas:
         return []
-    pasta = _pasta_esquemas(ctx.raiz)
-    if pasta is None:
+    pastas = _pastas_esquemas(ctx.raiz)
+    if not pastas:
         return Indeterminado("diretório registro/esquemas indisponível")
-    esquemas, registry = _carregar_esquemas(pasta)
+    esquemas, registry = _carregar_esquemas(pastas)
 
     alterados: set[str] | None = None
     base_ramo = ""
