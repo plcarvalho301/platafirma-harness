@@ -291,7 +291,8 @@ _hdr_sujeito() { [ -n "$AUTOR_HDR" ] && printf '%s' "x-auth-request-preferred-us
 # carrega o texto da máquina — inclusive a lista de destinos que este card mandou escrever.
 _tarefas_recusar() { # _tarefas_recusar <saida> <codigo> <onde> <recebido> [fatos_json] [efeito] [falha_crua_json]
   local saida="${1:-3}" codigo="${2:-}" onde="${3:-tarefas}" recebido="${4:-}"
-  local fatos_json="${5:-{}}" efeito="${6:-nenhum}" falha_crua_json="${7:-}"
+  local fatos_json="${5:-}" efeito="${6:-nenhum}" falha_crua_json="${7:-}"
+  [ -n "$fatos_json" ] || fatos_json='{}'
   local aqui py rc
   aqui="$(dirname "$(readlink -f "$0")")"
   py="$(_pf_ajuda_python 2>/dev/null || command -v python3 2>/dev/null || true)"
@@ -412,7 +413,8 @@ PY
 
 _emitir_erro() { # _emitir_erro <saida> <codigo> <onde> <recebido> <regra> <cura> <proximo> [fatos_json] [dispara_override]
   local saida="$1" codigo="$2" onde="$3" recebido="$4"
-  local fatos="${8:-{}}"
+  local fatos="${8:-}"
+  [ -n "$fatos" ] || fatos='{}'
   _tarefas_recusar "$saida" "$codigo" "$onde" "$recebido" "$fatos" "nenhum" ""
 }
 
