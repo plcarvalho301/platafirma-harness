@@ -1,0 +1,387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/biblioteca/v1.schema.json",
+  "title": "Oferta de biblioteca da casa",
+  "description": "Esquema canônico da classe biblioteca: o contrato de uma biblioteca que uma stack publica na própria árvore de release e que o processo de quem chama carrega em memória (padrao-de-interface:biblioteca). Valida a oferta em ofertas/biblioteca/<slug>.yaml no repositório da stack provedora. Cada função pública estende o molde comum da operação (operacao/v1.schema.json) por allOf e fecha com unevaluatedProperties: false.",
+  "type": "object",
+  "required": [
+    "versao",
+    "nome",
+    "resumo",
+    "provedora",
+    "ponto_de_entrada",
+    "somente_biblioteca_padrao",
+    "simbolos",
+    "operacoes",
+    "esquemas",
+    "carga",
+    "concorrencia",
+    "falha",
+    "invariantes_quebra",
+    "teste_consumidor"
+  ],
+  "properties": {
+    "versao": {
+      "description": "Versão semântica do contrato, igual ao valor de VERSAO_CONTRATO no ponto de entrada.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "nome": {
+      "description": "Slug da biblioteca, igual ao slug da ficha biblioteca:<slug> na Olaria e ao nome do pacote.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "resumo": {
+      "description": "O que a biblioteca resolve para quem a chama e onde termina, numa frase.",
+      "type": "string",
+      "minLength": 1
+    },
+    "provedora": {
+      "description": "Quem publica a biblioteca: a stack em cuja árvore de release ela mora e o componente dono do código.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stack",
+        "componente"
+      ],
+      "properties": {
+        "stack": {
+          "type": "string",
+          "pattern": "^stack:[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "componente": {
+          "type": "string",
+          "pattern": "^componente:[a-z0-9]+(-[a-z0-9]+)*$"
+        }
+      }
+    },
+    "ponto_de_entrada": {
+      "description": "Arquivo único que expõe a superfície pública, na forma repositório@caminho (como platafirma-harness@lib/desfechante/__init__.py).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*@[^\\s]+/__init__\\.py$"
+    },
+    "somente_biblioteca_padrao": {
+      "description": "Confirma que o caminho em memória usa só a biblioteca padrão da linguagem, sem pacote de terceiro.",
+      "const": true
+    },
+    "simbolos": {
+      "description": "A lista exata de __all__, na mesma ordem, cada nome com o seu tipo. Nome fora desta lista não é contrato.",
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "$ref": "#/$defs/simbolo"
+      },
+      "contains": {
+        "type": "object",
+        "properties": {
+          "nome": {
+            "const": "VERSAO_CONTRATO"
+          },
+          "tipo": {
+            "const": "constante"
+          }
+        },
+        "required": [
+          "nome",
+          "tipo"
+        ]
+      }
+    },
+    "operacoes": {
+      "description": "Cada função pública de simbolos, no molde comum da operação: a assinatura em forma, a chamada que funciona em exemplo, os argumentos em obrigacao.manda e o tipo que volta em contrapartida.volta.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operacao_biblioteca"
+      }
+    },
+    "esquemas": {
+      "description": "Esquemas JSON Schema 2020-12 dos tipos que cruzam a fronteira: o que entra fechado e o que sai aberto, na forma repositório@caminho.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entrada",
+        "saida"
+      ],
+      "properties": {
+        "entrada": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*@[^\\s]+\\.schema\\.json$"
+          }
+        },
+        "saida": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*@[^\\s]+\\.schema\\.json$"
+          }
+        }
+      }
+    },
+    "carga": {
+      "description": "Como a stack consumidora acha e carrega o pacote sem importação estática entre repositórios.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variaveis",
+        "caminho_padrao",
+        "limpa_modulos",
+        "recarga_de_codigo"
+      ],
+      "properties": {
+        "variaveis": {
+          "description": "Variáveis de ambiente lidas, em ordem de precedência, para achar a raiz da release da provedora.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        },
+        "caminho_padrao": {
+          "description": "Caminho absoluto do ponto de entrada na release servida, usado quando nenhuma variável está definida.",
+          "type": "string",
+          "pattern": "^/[^\\s]+/__init__\\.py$"
+        },
+        "limpa_modulos": {
+          "description": "Confirma que o carregador tira o pacote e todos os submódulos de sys.modules no finally, sem mexer em sys.path.",
+          "const": true
+        },
+        "recarga_de_codigo": {
+          "description": "O que muda sem reinício no processo consumidor: só dado imutável troca em quente; código novo entra no arranque.",
+          "const": "so-no-arranque"
+        },
+        "servicos_a_reiniciar": {
+          "description": "Unidades da stack consumidora que reiniciam juntas quando o código da biblioteca muda, para que nenhum processo sirva revisão diferente.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9@._-]+\\.service$"
+          }
+        }
+      }
+    },
+    "concorrencia": {
+      "description": "O que vale com várias chamadas ao mesmo tempo no processo de quem chama (sem estado global mutável; troca atômica de dado recarregado).",
+      "type": "string",
+      "minLength": 1
+    },
+    "falha": {
+      "description": "O que a chamada devolve quando dá errado.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recuo",
+        "excecoes"
+      ],
+      "properties": {
+        "recuo": {
+          "description": "O retorno estruturado devolvido em falha de domínio, dado ausente, código desconhecido ou arquivo auxiliar corrompido, sem exceção solta.",
+          "type": "string",
+          "minLength": 1
+        },
+        "excecoes": {
+          "description": "As únicas exceções que saem, cada uma com a causa (erro de programação na chamada ou falha de carga no arranque).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "invariantes_quebra": {
+      "description": "Mudanças próprias desta biblioteca que quebram quem a carrega e exigem duas etapas ou versão maior.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "depreciacoes": {
+      "description": "Elementos anunciados como depreciados em ciclo de duas etapas.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/depreciacao"
+      }
+    },
+    "teste_consumidor": {
+      "description": "As camadas que conferem o contrato. A camada 3 é obrigatória, porque provedora e consumidora sobem em stacks distintas.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "camadas",
+        "consumidores"
+      ],
+      "properties": {
+        "camadas": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "contains": {
+            "const": 3
+          }
+        },
+        "consumidores": {
+          "description": "Stacks que importam a biblioteca, como na ligação importa das fichas delas.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^stack:[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false,
+  "$defs": {
+    "simbolo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nome",
+        "tipo",
+        "resumo"
+      ],
+      "properties": {
+        "nome": {
+          "description": "O nome exato em __all__, sem sublinhado inicial.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+        },
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "constante",
+            "tipo",
+            "funcao"
+          ]
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "esquema": {
+          "description": "Esquema JSON Schema 2020-12 em que o tipo se ancora, na forma repositório@caminho.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+\\.schema\\.json$"
+        },
+        "imutavel": {
+          "description": "Confirma, no tipo, que as instâncias são imutáveis (dataclass frozen ou mapa somente leitura).",
+          "const": true
+        },
+        "metodos": {
+          "description": "Métodos públicos do tipo, que fazem parte do contrato sem entrar em __all__.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nome",
+              "assinatura",
+              "resumo"
+            ],
+            "properties": {
+              "nome": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "assinatura": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resumo": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "tipo": {
+                "const": "tipo"
+              }
+            },
+            "required": [
+              "tipo"
+            ]
+          },
+          "then": {
+            "required": [
+              "esquema",
+              "imutavel"
+            ]
+          }
+        }
+      ]
+    },
+    "operacao_biblioteca": {
+      "description": "Função pública da biblioteca no molde comum da operação. Parâmetro opcional é sempre nomeado, depois de *.",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+        }
+      ],
+      "properties": {
+        "pura": {
+          "description": "Confirma que a função não grava arquivo, não abre rede nem banco e não muda estado fora do retorno.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pura"
+      ],
+      "unevaluatedProperties": false
+    },
+    "depreciacao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elemento",
+        "sucessora",
+        "anunciado_em",
+        "janela"
+      ],
+      "properties": {
+        "elemento": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sucessora": {
+          "type": "string",
+          "minLength": 1
+        },
+        "anunciado_em": {
+          "type": "string",
+          "format": "date"
+        },
+        "janela": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

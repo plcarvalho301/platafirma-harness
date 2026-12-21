@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/vista/v1.schema.json",
   "title": "Molde da operação de vista",
-  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, modelo aberto). A definição #/$defs/base serve de extensão para índice, tela e diagrama; a raiz fechada valida vistas de dados somente leitura (view SQL, função SQL tabular, família de views SQL e projeção compilada).",
+  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, modelo aberto). A definição #/$defs/base serve de extensão para índice, tela e diagrama; a raiz fechada valida vistas de dados somente leitura (view SQL, função SQL tabular, família de views SQL, projeção compilada, registro chave-valor e arquivo JSONL). As naturezas registro-chave-valor e arquivo-jsonl exigem o bloco de retenção, porque o dado delas expira ou roda sem vigência em banco.",
   "allOf": [
     {
       "$ref": "#/$defs/base"
@@ -100,6 +100,26 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "enum": [
+              "registro-chave-valor",
+              "arquivo-jsonl"
+            ]
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "required": [
+          "retencao"
+        ]
+      }
     }
   ],
   "required": [
@@ -115,7 +135,9 @@
         "view-sql",
         "funcao-sql",
         "familia-views-sql",
-        "projecao-compilada"
+        "projecao-compilada",
+        "registro-chave-valor",
+        "arquivo-jsonl"
       ]
     },
     "contrapartida": {
@@ -216,6 +238,9 @@
         },
         "gerador": {
           "$ref": "#/$defs/gerador"
+        },
+        "retencao": {
+          "$ref": "#/$defs/retencao"
         }
       }
     },
@@ -354,6 +379,37 @@
         },
         "regra_colunas_dinamicas": {
           "description": "Como cada coluna dinâmica é derivada dos metadados além das colunas fixas de contrapartida.volta.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "retencao": {
+      "description": "Por quanto tempo o dado da vista fica legível e como sai, exigido nas naturezas registro-chave-valor e arquivo-jsonl, que não têm filtro de vigência em banco.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prazo",
+        "descarte"
+      ],
+      "properties": {
+        "prazo": {
+          "description": "Prazo máximo de guarda em duração ISO 8601 (como PT48H no registro da sessão e P30D no arquivo diário).",
+          "type": "string",
+          "pattern": "^P(?!$)(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+S)?)?$"
+        },
+        "descarte": {
+          "description": "Como o dado sai ao fim do prazo: expiração da chave, rotação do arquivo ou varredura agendada.",
+          "type": "string",
+          "minLength": 1
+        },
+        "fim_antecipado": {
+          "description": "Evento que apaga o dado antes do prazo, quando há (como o descanso da sessão).",
+          "type": "string",
+          "minLength": 1
+        },
+        "copia_analitica": {
+          "description": "Destino e prazo da cópia que sobrevive ao descarte, quando há (como a carga em acervo.log_giro por um ano).",
           "type": "string",
           "minLength": 1
         }
