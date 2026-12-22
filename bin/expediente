@@ -270,16 +270,6 @@ def _pedir_pauta_a_porta(
             "empate": estado.get("empate"),
         },
     }
-    card = str(foco.get("card") or "").strip().lstrip("#")
-    if card:
-        try:
-            item = lousa_do_ambiente().ler_trabalho(cadeira, f"card:{card}")
-        except LousaFora as exc:
-            entrada["lousa_erro"] = str(exc)
-            avisos.append(f"pauta indisponível na lousa: {exc}")
-        else:
-            if item is not None:
-                entrada["itens_lousa"] = [item.como_dict()]
     saida, rc = chamar_abertura_json("pauta", entrada)
     pauta = saida.get("pauta")
     if rc != 0 or not saida.get("ok") or not isinstance(pauta, Mapping) or not pauta.get("conteudo"):
