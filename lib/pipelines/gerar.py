@@ -78,6 +78,8 @@ SAIDA_DEPENDENCIA = 3
 SAIDA_RECUSA = 4
 VERSAO_ESQUEMA = 2
 VERBOS_SUBSTRATO_EXTERNO = frozenset({"pesquisar"})
+DESFECHO_CONCLUIU = "concluiu"
+_FLAGS_DESPACHAR_COM_VALOR = frozenset({"--param", "--fan-out", "--pedido"})
 _GRAFIA_ANTIGA_VEREDITO: dict[str, str] = {
     "nao_sei": "nao-sei",
     "nao_sei_na_catraca": "nao-sei-na-catraca",
@@ -574,6 +576,69 @@ def _validar_paciencia_e_grafia_guardas(slug: str, inst: Mapping[str, Any]) -> l
     return erros
 
 
+def _eh_passo_de_cadeirinha(inst: Mapping[str, Any]) -> bool:
+    """Diz se o passo despacha uma delegação, em `delegacao <slug>` ou em `delegacao:<slug>`."""
+    args = inst.get("args")
+    if inst.get("ato") != "despachar" or not isinstance(args, list):
+        return False
+    posicionais: list[str] = []
+    tokens = iter([str(a) for a in args])
+    for tok in tokens:
+        if tok == "--":
+            posicionais.extend(tokens)
+        elif not tok.startswith("-"):
+            posicionais.append(tok)
+        elif tok in _FLAGS_DESPACHAR_COM_VALOR:
+            next(tokens, None)
+    if len(posicionais) > 1:
+        return posicionais[0].strip() == "delegacao"
+    return bool(posicionais) and posicionais[0].strip().startswith("delegacao:")
+
+
+def _validar_desfechos_semantica(slug: str, instrucoes: list[Mapping[str, Any]]) -> list[ErroCompilacaoItem]:
+    """Confere `em_desfecho` no passo de cadeirinha e o vazio no passo que recebe o duto dela."""
+    erros: list[ErroCompilacaoItem] = []
+    seguem_sem_concluir: set[str] = set()
+    for inst in instrucoes:
+        id_inst = str(inst.get("id") or "?")
+        onde_inst = f"instrucao:{id_inst}"
+        em_desfecho = inst.get("em_desfecho")
+        if _eh_passo_de_cadeirinha(inst):
+            if em_desfecho is None:
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        f"{onde_inst}/em_desfecho",
+                        "desfecho-com-reacao",
+                        f"o passo de cadeirinha '{id_inst}' não declara a reação a cada desfecho em em_desfecho",
+                    )
+                )
+            elif isinstance(em_desfecho, Mapping) and any(
+                reacao == "segue" for desfecho, reacao in em_desfecho.items() if desfecho != DESFECHO_CONCLUIU
+            ):
+                seguem_sem_concluir.add(id_inst)
+        elif em_desfecho is not None:
+            erros.append(
+                ErroCompilacaoItem(
+                    slug,
+                    f"{onde_inst}/em_desfecho",
+                    "desfecho-so-em-passo-de-cadeirinha",
+                    f"a instrução '{id_inst}' declara em_desfecho e não despacha delegação",
+                )
+            )
+        duto = inst.get("duto")
+        if isinstance(duto, str) and duto in seguem_sem_concluir and inst.get("aceita_vazio") is not True:
+            erros.append(
+                ErroCompilacaoItem(
+                    slug,
+                    f"{onde_inst}/aceita_vazio",
+                    "duto-de-cadeirinha-aceita-vazio",
+                    f"'{duto}' pode seguir sem concluir; declare aceita_vazio: true em '{id_inst}'",
+                )
+            )
+    return erros
+
+
 def _validar_semantica_pipeline(slug: str, dados: Mapping[str, Any]) -> list[ErroCompilacaoItem]:
     erros: list[ErroCompilacaoItem] = []
     parametros_validos = frozenset(
@@ -591,6 +656,9 @@ def _validar_semantica_pipeline(slug: str, dados: Mapping[str, Any]) -> list[Err
         erros.extend(erros_inst)
         erros.extend(_validar_paciencia_e_grafia_guardas(slug, inst))
         saidas_anteriores[id_inst] = saidas_inst
+    erros.extend(
+        _validar_desfechos_semantica(slug, [i for i in dados.get("instrucoes") or () if isinstance(i, Mapping)])
+    )
     return erros
 
 

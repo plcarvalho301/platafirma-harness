@@ -171,6 +171,30 @@
         }
       }
     },
+    "em_desfecho": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "concluiu",
+        "parou-no-teto",
+        "faltou-informacao",
+        "sem-desfecho-declarado"
+      ],
+      "properties": {
+        "concluiu": {
+          "$ref": "#/$defs/reacao"
+        },
+        "parou-no-teto": {
+          "$ref": "#/$defs/reacao"
+        },
+        "faltou-informacao": {
+          "$ref": "#/$defs/reacao"
+        },
+        "sem-desfecho-declarado": {
+          "$ref": "#/$defs/reacao"
+        }
+      }
+    },
     "em_veredito": {
       "type": "object",
       "additionalProperties": false,
@@ -390,6 +414,9 @@
         },
         "em_saida": {
           "$ref": "#/$defs/em_saida"
+        },
+        "em_desfecho": {
+          "$ref": "#/$defs/em_desfecho"
         },
         "volta": {
           "oneOf": [
