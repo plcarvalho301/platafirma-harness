@@ -49,6 +49,7 @@ from verificador.tipos import Apontamento as ApontamentoLint
 from verificador.tipos import MarcaCatraca, NaoJulgado
 
 from . import codigo as _codigo
+from . import contrato_interface as _contrato_interface
 from . import recorte_codigo as _recorte_codigo
 from . import front as _front
 from . import regua_front as _regua_front
@@ -1932,15 +1933,15 @@ def _resolver_diff_codigo(
     alvo: AlvoLint,
     raiz: Path,
     ctx: _ContextoRodada,
-) -> tuple[_recorte_codigo.DiffCodigo | None, str]:
+) -> tuple[_recorte_codigo.DiffCodigo | None, str, Any, str]:
     if alvo.caminho or not (alvo.sha and alvo.sha_main) or alvo.sha == alvo.sha_main:
-        return None, "sem base para comparar: conferido o alvo inteiro"
+        return None, "sem base para comparar: conferido o alvo inteiro", ctx.git, ""
     git = ctx.git if ctx.git is not None else _LeitorGitReal(raiz, fim=ctx.fim)
     try:
         base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
         if callable(getattr(git, "diff_u0", None)):
             texto_diff = git.diff_u0(base, alvo.sha)
-            return _recorte_codigo.parsear_diff_u0(texto_diff, raiz), ""
+            return _recorte_codigo.parsear_diff_u0(texto_diff, raiz), "", git, base
         raiz_res = raiz.resolve()
         arqs = tuple(
             raiz_res / rel
@@ -1956,10 +1957,12 @@ def _resolver_diff_codigo(
                 tem_base=False,
             ),
             "leitor git sem faixas de linha: conferido o arquivo inteiro",
+            git,
+            base,
         )
     except FonteIndisponivel as exc:
         if isinstance(git, _LeitorGitReal) and git.git_dir is None and not (raiz / ".git").exists():
-            return None, "sem base git para comparar: conferido o alvo inteiro"
+            return None, "sem base git para comparar: conferido o alvo inteiro", None, ""
         raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
 
 
@@ -1972,25 +1975,64 @@ def _executar_detectores_lote_codigo(
     nao_medidos: list[dict[str, str]] = []
     if not arquivos_escopo:
         return [], nao_medidos
+    predicados_cod = {
+        k: v
+        for k, v in regua_comb.predicados.items()
+        if k not in _contrato_interface.PREDICADOS_INTERFACE
+    }
+    regua_cod = _codigo.Regua(
+        rev=regua_comb.rev,
+        ruff=regua_comb.ruff,
+        ruff_padrao=regua_comb.ruff_padrao,
+        shellcheck=regua_comb.shellcheck,
+        predicados=predicados_cod,
+        leituras=regua_comb.leituras,
+        itens_leitura=regua_comb.itens_leitura,
+    )
     tem_mecanico = bool(
-        regua_comb.ruff or regua_comb.ruff_padrao or regua_comb.shellcheck or regua_comb.predicados
+        regua_cod.ruff or regua_cod.ruff_padrao or regua_cod.shellcheck or regua_cod.predicados
     )
     if not tem_mecanico:
         return [], nao_medidos
     escopo = _codigo._por_lingua(arquivos_escopo)
     if not (escopo["python"] or escopo["shell"] or escopo["unit"]):
         return [], nao_medidos
-    cruza = bool(escopo["python"] and (set(regua_comb.predicados) & _codigo.LEEM_O_REPOSITORIO))
+    cruza = bool(escopo["python"] and (set(regua_cod.predicados) & _codigo.LEEM_O_REPOSITORIO))
     py_repo = _codigo._por_lingua(_codigo._listar(raiz_res, None))["python"] if cruza else list(escopo["python"])
     ctx_cod = _codigo.Contexto(raiz_res, escopo["python"], escopo["shell"], escopo["unit"], py_repo, {})
     avisos: list[str] = []
     try:
-        achados = _codigo._ruff(raiz_res, escopo["python"], regua_comb, avisos, nao_medidos)
-        achados += _codigo._shellcheck(raiz_res, escopo["shell"], regua_comb, avisos, nao_medidos)
-        achados += _codigo._predicados(ctx_cod, regua_comb, avisos, nao_medidos)
+        achados = _codigo._ruff(raiz_res, escopo["python"], regua_cod, avisos, nao_medidos)
+        achados += _codigo._shellcheck(raiz_res, escopo["shell"], regua_cod, avisos, nao_medidos)
+        achados += _codigo._predicados(ctx_cod, regua_cod, avisos, nao_medidos)
     except ValueError as exc:
         raise _traduzir_erro_detector(exc, slug_ref) from exc
     return achados, nao_medidos
+
+
+def _executar_detectores_interface(
+    raiz_res: Path,
+    regua_comb: _codigo.Regua,
+    diff: _recorte_codigo.DiffCodigo | None,
+    git: Any,
+    sha_base: str,
+    caminho_alvo: str | None,
+) -> _contrato_interface.ResultadoInterface:
+    ativos = {
+        k: v
+        for k, v in regua_comb.predicados.items()
+        if k in _contrato_interface.PREDICADOS_INTERFACE
+    }
+    if not ativos:
+        return _contrato_interface.ResultadoInterface(apontamentos=(), nao_conferidos=())
+    return _contrato_interface.verificar_contrato_interface(
+        raiz_res,
+        predicados_ativos=ativos,
+        diff=diff,
+        git=git,
+        sha_base=sha_base,
+        caminho_alvo=caminho_alvo,
+    )
 
 
 def _adicionar_nao_conferido(
@@ -2037,7 +2079,7 @@ def _julgar_lote_codigo(
         pares_validos.append((regua.slug, regua.lista))
         catraca_por_slug[regua.slug] = regua.catraca
 
-    diff, aviso_recorte = _resolver_diff_codigo(alvo, raiz_res, ctx)
+    diff, aviso_recorte, git_diff, sha_base = _resolver_diff_codigo(alvo, raiz_res, ctx)
     regua_comb, slug_por_item = _codigo.ler_reguas_combinadas(pares_validos)
     arquivos_escopo = (
         list(diff.arquivos)
@@ -2050,6 +2092,14 @@ def _julgar_lote_codigo(
         regua_comb,
         ctx.resolvidas[0].slug,
     )
+    res_iface = _executar_detectores_interface(
+        raiz_res,
+        regua_comb,
+        diff,
+        git_diff,
+        sha_base,
+        alvo.caminho,
+    )
     for nm in nao_medidos:
         _adicionar_nao_conferido(
             nao_conferidos,
@@ -2059,6 +2109,8 @@ def _julgar_lote_codigo(
         )
         if str(nm.get("severidade") or "").strip().lower() == "bloqueante":
             inconclusivo = True
+    for item_nc, motivo_nc in res_iface.nao_conferidos:
+        _adicionar_nao_conferido(nao_conferidos, vistos_nc, item_nc, motivo_nc)
 
     recorte = _recorte_codigo.classificar_e_recortar_apontamentos(
         achados_mec, slug_por_item, raiz_res, diff
@@ -2076,7 +2128,7 @@ def _julgar_lote_codigo(
         if cid_nc in bloq_leitura_ids:
             inconclusivo = True
 
-    for ap in (*recorte.apontamentos, *apontamentos_leia):
+    for ap in (*recorte.apontamentos, *res_iface.apontamentos, *apontamentos_leia):
         slug_ap = slug_por_item.get((ap.id or "").strip(), "")
         _acumular_apontamentos([ap], catraca_por_slug.get(slug_ap), acum)
 
