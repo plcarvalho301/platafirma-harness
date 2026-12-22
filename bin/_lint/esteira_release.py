@@ -10,6 +10,7 @@ Implementa os seis detectores mecânicos nomeados em `gabarito:release`:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -296,11 +297,61 @@ def stack_sem_volta_ou_confinamento(ctx: ContextoGuarda, _item: Mapping[str, Any
 # ------------------------------------------------------------------ RL5
 
 
-def _eh_arquivo_migracao(rel: str) -> bool:
-    norm = _norm(rel)
+_CAMINHO_REGISTRO_MIGRACOES = Path(__file__).resolve().parents[2] / "registro" / "migracoes.json"
+
+
+def _caminho_registro_migracoes(ctx: ContextoGuarda) -> Path:
+    if ctx.familia == "platafirma-harness" and ctx.raiz is not None:
+        candidato = ctx.raiz / "registro" / "migracoes.json"
+        if candidato.is_file():
+            return candidato
+    return _CAMINHO_REGISTRO_MIGRACOES
+
+
+def _carregar_pastas_migracao(
+    familia: str = "",
+    *,
+    caminho_registro: Path | None = None,
+) -> tuple[str, ...]:
+    caminho = caminho_registro or _CAMINHO_REGISTRO_MIGRACOES
+    dados = json.loads(caminho.read_text(encoding="utf-8"))
+    bancos = dados.get("bancos") if isinstance(dados, Mapping) else None
+    if not isinstance(bancos, Mapping):
+        raise ValueError("registro/migracoes.json sem objeto 'bancos'")
+    alvo_familia = familia.strip()
+    pastas: set[str] = set()
+    for entrada in bancos.values():
+        if not isinstance(entrada, Mapping):
+            continue
+        fam_banco = str(entrada.get("familia") or "").strip()
+        if alvo_familia and fam_banco != alvo_familia:
+            continue
+        pasta = _norm(str(entrada.get("pasta") or "")).strip("/")
+        if pasta:
+            pastas.add(pasta)
+    return tuple(sorted(pastas))
+
+
+def _pastas_migracao_padrao(familia: str = "") -> tuple[str, ...]:
+    try:
+        return _carregar_pastas_migracao(familia)
+    except (OSError, ValueError):
+        return ()
+
+
+def _eh_arquivo_migracao(
+    rel: str,
+    pastas_declaradas: Sequence[str] | None = None,
+    *,
+    familia: str = "",
+) -> bool:
+    norm = _norm(rel).lstrip("./")
     if not norm.endswith((".sql", ".py")):
         return False
-    return any(tok in norm for tok in ("migra", "alembic/versions", "schema/"))
+    if any(tok in norm for tok in ("migra", "alembic/versions", "schema/")):
+        return True
+    pastas = _pastas_migracao_padrao(familia) if pastas_declaradas is None else pastas_declaradas
+    return any(prefixo and norm.startswith(f"{prefixo}/") for prefixo in (_norm(p).strip("/") for p in pastas))
 
 
 def _tem_sim_do_dono_migracao(decisoes: Sequence[Mapping[str, Any]]) -> bool:
@@ -323,8 +374,12 @@ def _codigo_anterior_cita(ctx: ContextoGuarda, ident: str, arquivos_codigo: Sequ
     return None
 
 
-def _listar_arquivos_codigo(raiz: Path | None, alterados: Sequence[str]) -> list[str]:
-    candidatos: set[str] = {p for p in alterados if not _eh_arquivo_migracao(p)}
+def _listar_arquivos_codigo(
+    raiz: Path | None,
+    alterados: Sequence[str],
+    pastas_declaradas: Sequence[str] | None = None,
+) -> list[str]:
+    candidatos: set[str] = {p for p in alterados if not _eh_arquivo_migracao(p, pastas_declaradas)}
     if raiz is not None:
         for dirpath, dirs, nomes in os.walk(raiz):
             dirs[:] = [d for d in dirs if d not in _PASTAS_FORA]
@@ -332,7 +387,7 @@ def _listar_arquivos_codigo(raiz: Path | None, alterados: Sequence[str]) -> list
             for nome in nomes:
                 arq = pasta / nome
                 rel = arq.relative_to(raiz).as_posix()
-                if arq.suffix.lower() in _EXTS_CODIGO and not _eh_arquivo_migracao(rel):
+                if arq.suffix.lower() in _EXTS_CODIGO and not _eh_arquivo_migracao(rel, pastas_declaradas):
                     candidatos.add(rel)
     return sorted(candidatos)
 
@@ -403,14 +458,22 @@ def migracao_sem_sim_do_dono(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> R
     if not ctx.sha_anterior:
         return []
 
+    try:
+        pastas_declaradas = _carregar_pastas_migracao(
+            ctx.familia,
+            caminho_registro=_caminho_registro_migracoes(ctx),
+        )
+    except (OSError, ValueError) as exc:
+        return Indeterminado(f"registro/migracoes.json indisponível: {exc}")
+
     alterados = [Path(p).as_posix() for p in ctx.git.arquivos_alterados(ctx.sha_anterior, ctx.sha)]
-    migracoes = [p for p in alterados if _eh_arquivo_migracao(p)]
+    migracoes = [p for p in alterados if _eh_arquivo_migracao(p, pastas_declaradas)]
     if not migracoes:
         return []
 
     decisoes = ctx.fichario.decisoes_do_dono(ctx.familia, ctx.sha)
     tem_sim = _tem_sim_do_dono_migracao(decisoes)
-    arquivos_codigo = _listar_arquivos_codigo(ctx.raiz, alterados)
+    arquivos_codigo = _listar_arquivos_codigo(ctx.raiz, alterados, pastas_declaradas)
 
     achados: list[AchadoEsteira | Indeterminado] = []
     for mig in migracoes:
