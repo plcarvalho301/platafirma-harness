@@ -317,6 +317,7 @@ operacoes:
     uso:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--verboso] [--json]"
       - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|<processo>...|catalogo> --laudo [--regua gabarito:processos] [--juiz] [--pedido <id>] [--verboso] [--json]"
+      - "casa verificar <referencia:<classe>|<chave da ficha>> --regua gabarito:marcas-pt-br [--regua <gabarito de prosa>]... [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
@@ -465,6 +466,26 @@ codigos:
     diagnostico: "A versão informada ({versao}) não tem o formato esperado pelo ato."
     cura: "Use o UUIDv7 de ficha em trocar/ensaiar ou o hash git hexadecimal da primeira linha de busca ler em gravar."
     proximo: "busca ler {chave}"
+  - codigo: envelope-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, recompor, ensaiar]
+    regra: "verbo:casa#a-chamada"
+    diagnostico: "O YAML enviado foge do envelope que a Olaria lê."
+    cura: "No topo do YAML entram só classe, classes, tipos_de_ligacao, dicionarios, axiomas, tipos_de_evento e fichas. Cada item de fichas traz chave, classe, dados e ligacoes, e a ligação se escreve `ligacoes: {<ligacao>: [<classe>:<slug>]}`."
+    proximo: "casa {ato} --help"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "O que a Olaria não aceitou no YAML, com as chaves que ela aceita ali."
+    moldes:
+      - id: envelope-com-motivo
+        exige_fatos: [motivo]
+        cura: "A Olaria apontou: {motivo}. No topo do YAML entram só classe, classes, tipos_de_ligacao, dicionarios, axiomas, tipos_de_evento e fichas. Cada item de fichas traz chave, classe, dados e ligacoes, e a ligação se escreve `ligacoes: {<ligacao>: [<classe>:<slug>]}`."
+        proximo:
+          tipo: chama
+          verbo: "casa"
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: chave-invalida
     situacao: nao-cumpre-a-regra
     regra: "verbo:casa#a-chamada"
@@ -549,7 +570,7 @@ codigos:
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-ficha"
     diagnostico: "A ligação {ligacao} não é declarada pela shape da ficha."
-    cura: "Use só as ligações que a classe da ficha declara."
+    cura: "Use só as ligações que a classe declara, com o nome dela logo abaixo de ligacoes: `ligacoes: {<ligacao>: [<classe>:<slug>]}`. As chaves saida e chegada aparecem na leitura e não entram na escrita."
     proximo: "busca ler shape:{classe}"
   - codigo: ficha-dado-repetido
     situacao: nao-cumpre-a-regra
@@ -573,8 +594,24 @@ codigos:
     situacao: falta-algo
     regra: "servico:olaria:olaria#erros-de-ficha"
     diagnostico: "O campo ou ligação {propriedade} está abaixo do mínimo exigido pela classe."
-    cura: "Preencha o campo ou a ligação até o mínimo que a classe declara."
+    cura: "Preencha até o mínimo que a classe declara: o campo em `dados: {<campo>: <valor>}`, a ligação em `ligacoes: {<ligacao>: [<classe>:<slug>]}`."
     proximo: "busca ler shape:{classe}"
+    fatos:
+      propriedade:
+        obrigatorio: false
+        significado: "Campo ou ligação que ficou abaixo do mínimo."
+      classe:
+        obrigatorio: false
+        significado: "Classe da ficha recusada."
+    moldes:
+      - id: minimo-com-propriedade
+        exige_fatos: [propriedade, classe]
+        cura: "Preencha {propriedade} até o mínimo que a classe {classe} declara: se for campo, `dados: {{propriedade}: <valor>}`; se for ligação, `ligacoes: {{propriedade}: [<classe>:<slug>]}`."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["shape:{classe}"]
   - codigo: ficha-acima-do-maximo
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-ficha"
@@ -952,6 +989,20 @@ codigos:
     diagnostico: "O alvo informado em casa verificar não existe no fichário."
     cura: "Confira a chave do alvo antes de repetir a verificação."
     proximo: "busca consultar --classe shape"
+  - codigo: alvo-inexistente
+    situacao: nao-existe
+    atos: [criar, trocar, recompor, ensaiar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A ficha ou a classe apontada na chamada não existe no fichário."
+    cura: "Confira a chave da ficha a trocar ou do destino da ligação. Para ficha nova, use a forma criar."
+    proximo: "busca listar {classe}"
+  - codigo: versao-divergente
+    situacao: nao-cumpre-a-regra
+    atos: [trocar, recompor, ensaiar, gravar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A versão informada não é mais a vigente."
+    cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
+    proximo: "busca ler {chave}"
   - codigo: regua-inexistente
     situacao: nao-existe
     atos: [verificar]

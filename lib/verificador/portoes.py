@@ -9,7 +9,14 @@ import yaml
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
-from .tipos import CHAVE_FIGURA_INLINE, CLASSE_PROSA_INLINE, PedidoVerificacao, VistaVerificar
+from .casamento import eh_chave_regua_prosa
+from .tipos import (
+    CHAVE_FIGURA_INLINE,
+    CLASSE_PROSA_INLINE,
+    CLASSES_SEM_DOCUMENTO_DA_CASA,
+    PedidoVerificacao,
+    VistaVerificar,
+)
 
 _REGRA_PORTOES = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
 
@@ -171,6 +178,17 @@ def _localizar_verbo_dono(
     return None
 
 
+def _confere_documento_da_casa(pedido: PedidoVerificacao, alvo: str, classe: str) -> bool:
+    """Régua de prosa sobre documento fichado é de `casa`, mesmo na classe que outro verbo confere no servido."""
+    return (
+        pedido.verbo == "casa"
+        and bool(pedido.reguas)
+        and all(eh_chave_regua_prosa(r) for r in pedido.reguas)
+        and classe not in CLASSES_SEM_DOCUMENTO_DA_CASA
+        and not alvo.endswith(":*")
+    )
+
+
 def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
     """Confere `aceita` e `alcanca` do verbo para os alvos do pedido e devolve a classe única."""
     if pedido.verbo not in vista.verbos_aceitam:
@@ -197,6 +215,7 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
                 and (classe == CLASSE_PROSA_INLINE or alvo == CHAVE_FIGURA_INLINE)
             )
             and not (pedido.substrato and alvo == f"{pedido.substrato}:*")
+            and not _confere_documento_da_casa(pedido, alvo, classe)
         ):
             dono = _localizar_verbo_dono(classe, pedido.verbo, vista)
             if dono:

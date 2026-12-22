@@ -406,7 +406,12 @@ class FicharioBanco:
         decl = dados.get("declaracao") if isinstance(dados.get("declaracao"), Mapping) else {}
         molde = str(decl.get("molde") or "") if decl else ""
         documento: str | None = None
-        if molde:
+        slug = f_obj.chave.split(":", 1)[1] if ":" in f_obj.chave else f_obj.chave
+        # O molde da classe aponta as instâncias dela; o documento da própria classe tem lugar fixo.
+        ref_da_classe = f"referencias/classes/{slug}.md"
+        if f_obj.classe == "shape" and (_pasta_release_casa() / ref_da_classe).is_file():
+            documento = ref_da_classe
+        elif molde:
             documento, _ = caminho_do_molde(molde, f_obj)
         else:
             shape_dados = self._ler_completa(f"shape:{f_obj.classe}")
@@ -414,7 +419,6 @@ class FicharioBanco:
             if isinstance(shape_decl, Mapping) and shape_decl.get("molde"):
                 documento, _ = caminho_do_molde(str(shape_decl["molde"]), f_obj)
 
-        slug = f_obj.chave.split(":", 1)[1] if ":" in f_obj.chave else f_obj.chave
         if not documento:
             resolvido = resolver_alvo_casa(self._retrato, f_obj, _raiz_release_platafirma())
             if resolvido.documento and resolvido.caminho is not None and resolvido.caminho.is_file():
@@ -1431,7 +1435,9 @@ def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibi
             )
             continue
         alvo: AlvoVerificado | None = None
-        if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
+        # Em `casa`, a prosa do componente é a do documento da ficha, e não a árvore de código.
+        le_documento = pedido.verbo == "casa" and eh_prosa and classe_alvo == "componente"
+        if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None and not le_documento:
             alvo = leitor_arvore(chave, substrato_arvore)
         if alvo is None:
             alvo = fichario.ler_alvo(chave)

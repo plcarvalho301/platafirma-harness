@@ -236,6 +236,11 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
         classe = limpo[:-1]
         if _RE_CLASSE.fullmatch(classe):
             return f"shape:{classe}"
+    if onde == "alvo" and verbo == "casa" and limpo.startswith("referencia:"):
+        # referencia:<classe> é o endereço, na busca, do documento que a ficha da classe carrega.
+        classe_ref = limpo.removeprefix("referencia:")
+        if _RE_CLASSE.fullmatch(classe_ref):
+            return f"shape:{classe_ref}"
     if _RE_CHAVE.fullmatch(limpo):
         return limpo
     if onde == "alvo" and _RE_CLASSE.fullmatch(limpo):

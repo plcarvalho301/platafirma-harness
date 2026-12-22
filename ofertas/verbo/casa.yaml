@@ -43,7 +43,10 @@ operacoes:
       repeticao: so-le
     recusas:
       - forma-invalida
+      - envelope-invalido
       - ficha-abaixo-do-minimo
+      - alvo-inexistente
+      - versao-divergente
   - nome: criar
     ato_catalogo: escrever
     modo: escrita
@@ -193,6 +196,7 @@ operacoes:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--verboso] [--json]"
       - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--verboso] [--json]"
       - "casa verificar <estrato:processo|shape:<classe>|<processo>...> --laudo --regua gabarito:processos [--pedido <id>] [--json]"
+      - "casa verificar <referencia:<classe>|<chave da ficha>> --regua gabarito:marcas-pt-br [--regua <gabarito de prosa>]... [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
@@ -248,13 +252,40 @@ codigos:
     saida: 2
     regra: "verbo:casa"
     diagnostico: "A alteração deixa uma ficha abaixo da cardinalidade mínima declarada na shape."
-    cura: "Mantenha o mínimo exigido ou ajuste a restrição da classe antes."
+    cura: "Preencha até o mínimo que a classe declara: o campo em `dados: {<campo>: <valor>}`, a ligação em `ligacoes: {<ligacao>: [<classe>:<slug>]}`."
+    proximo: "busca ler shape:<classe>"
+  - codigo: envelope-invalido
+    classe_saida: erro
+    saida: 2
+    atos:
+      - criar
+      - trocar
+      - recompor
+      - ensaiar
+    regra: "verbo:casa#a-chamada"
+    diagnostico: "O YAML enviado foge do envelope que a Olaria lê."
+    cura: "No topo do YAML entram só classe, classes, tipos_de_ligacao, dicionarios, axiomas, tipos_de_evento e fichas. Cada item de fichas traz chave, classe, dados e ligacoes, e a ligação se escreve `ligacoes: {<ligacao>: [<classe>:<slug>]}`."
+    proximo: "casa ensaiar --help"
+  - codigo: alvo-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - criar
+      - trocar
+      - recompor
+      - ensaiar
+      - verificar
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A ficha ou a classe apontada na chamada não existe no fichário."
+    cura: "Confira a chave da ficha ou do destino da ligação. Para ficha nova, use a forma criar."
+    proximo: "busca listar <classe>"
   - codigo: versao-divergente
     classe_saida: erro
     saida: 2
     regra: "verbo:casa"
     diagnostico: "A versão enviada diverge da versão gravada na Olaria."
-    cura: "Releia a ficha com busca ler para obter a versão atual."
+    cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
+    proximo: "busca ler <chave>"
   - codigo: raciocinador-fora
     classe_saida: quebra
     saida: 3

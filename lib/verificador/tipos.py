@@ -215,6 +215,10 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
     }
 )
 CLASSES_PROSA_ALVO = frozenset({CLASSE_PROSA_INLINE, "repositorio", "produto"}) | CLASSES_ONTOLOGIA_CASA
+# Classes cujo conteúdo não é documento da casa: a prosa delas não se confere pela chave em `casa`.
+CLASSES_SEM_DOCUMENTO_DA_CASA = frozenset(
+    {"card", "repositorio", "release", "acervo", "copia", "obra"}
+)
 SLUGS_LINT_DETECTORES_EXTRA = frozenset(
     {
         "fossil",

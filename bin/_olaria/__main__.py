@@ -8,6 +8,7 @@ de verificação e ajuda sob demanda em `ajuda.servir`.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,6 +36,13 @@ _ATOS_ESCRITOR = frozenset(
     }
 )
 _ATOS_SEM_ENTRADA = frozenset({"retirar", "renomear", "apagar", "transitar", "gerar"})
+_ATOS_ENVELOPE = frozenset({"criar", "trocar", "recompor", "ensaiar"})
+_ATOS_COM_ALVO = _ATOS_ENVELOPE | {"gravar"}
+_ONDE_GENERICO = "olaria"
+_CODIGOS_DE_QUANTIDADE = frozenset({"ficha-abaixo-do-minimo", "ficha-acima-do-maximo"})
+# A Olaria conta a falta como {"<propriedade>": n, "minimo": m}; a propriedade vem primeiro.
+_RE_PROPRIEDADE_CONTADA = re.compile(r"""["']([a-z0-9_-]+)["']\s*:\s*\d+""")
+_RE_CHAVE_HUMANA = re.compile(r"[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._:/@-]*")
 _FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})
 _FORMAS_NOMES = frozenset({"abrir", "encerrar"})
 _FLAGS_COM_VALOR = frozenset({"--pedido", "--documento", "--formato", "--classe"})
@@ -138,7 +146,7 @@ def _codigo_da_recusa(ato: str, err: object) -> str:
     return original if declarado == original else codigo
 
 
-def _fatos_da_recusa(codigo: str, recebido: str) -> dict[str, str]:
+def _fatos_do_codigo(codigo: str, recebido: str) -> dict[str, str]:
     limpo = recebido.strip()
     if not limpo:
         return {}
@@ -152,33 +160,134 @@ def _fatos_da_recusa(codigo: str, recebido: str) -> dict[str, str]:
     return {}
 
 
-def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
+def _recusou_o_envelope(ato: str, err: object) -> bool:
+    """A Olaria não leu o YAML: o escritor traduz esse 400 sem código para `chave-invalida` em `olaria`."""
+    return (
+        ato in _ATOS_ENVELOPE
+        and getattr(err, "codigo", "") == "chave-invalida"
+        and getattr(err, "onde", "") == _ONDE_GENERICO
+    )
+
+
+def _ler_envelope(conteudo: bytes | None) -> dict[str, object]:
+    if not conteudo:
+        return {}
+    import yaml
+
+    try:
+        dado = yaml.safe_load(conteudo.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    return dado if isinstance(dado, dict) else {}
+
+
+def _partes_do_ponteiro(onde: str) -> list[str]:
+    if not onde.startswith("/"):
+        return []
+    return [p.replace("~1", "/").replace("~0", "~") for p in onde[1:].split("/")]
+
+
+def _onde_na_chamada(ato: str, codigo: str, onde: str) -> str:
+    """Troca o lugar interno da Olaria pelo lugar que quem chamou reconhece no que enviou."""
+    if ato not in _ATOS_ENVELOPE:
+        return onde
+    if onde in ("", _ONDE_GENERICO):
+        return f"YAML enviado a casa {ato}"
+    if onde == "/fornada":
+        return "versão informada na chamada" if codigo.startswith("versao-") else f"casa {ato}"
+    partes = _partes_do_ponteiro(onde)
+    if len(partes) < _POS_DUPLA or not partes[1].isdigit():
+        return onde
+    lugar = f"YAML enviado, {partes[0]}, item {int(partes[1]) + 1}"
+    return f"{lugar}, {'.'.join(partes[2:])}" if partes[2:] else lugar
+
+
+def _alvo_do_argv(argv: list[str]) -> tuple[str, str]:
+    """Classe e chave dos argumentos já adaptados ao escritor; a chave de lote não nomeia ficha."""
+    pos = [t for t in argv[1:] if not t.startswith("-") and not _parece_uuid(t)]
+    if pos and pos[0] in _FORMAS_ENSAIAR:
+        pos = pos[1:]
+    chave = next((t for t in pos if ":" in t), "")
+    if chave.endswith(":lote"):
+        return "", ""
+    classe = next((t for t in pos if ":" not in t), "") or chave.split(":", 1)[0]
+    return classe, chave
+
+
+def _alvo_do_item(envelope: dict[str, object], partes: list[str]) -> tuple[str, str]:
+    if len(partes) < _POS_DUPLA or not partes[1].isdigit():
+        return "", ""
+    itens = envelope.get(partes[0])
+    indice = int(partes[1])
+    if not isinstance(itens, list) or indice >= len(itens) or not isinstance(itens[indice], dict):
+        return "", ""
+    item = itens[indice]
+    if partes[0] == "classes":
+        slug = str(item.get("slug") or "")
+        return slug, f"shape:{slug}" if slug else ""
+    if partes[0] != "fichas":
+        return "", ""
+    chave = str(item.get("chave") or "")
+    classe = str(item.get("classe") or envelope.get("classe") or "")
+    return classe or (chave.split(":", 1)[0] if ":" in chave else ""), chave
+
+
+def _fatos_da_recusa(
+    err: object, codigo: str, argv: list[str], envelope: dict[str, object]
+) -> dict[str, str]:
+    recebido = str(getattr(err, "recebido", ""))
+    classe, chave = _alvo_do_item(envelope, _partes_do_ponteiro(str(getattr(err, "onde", ""))))
+    if not classe and not chave:
+        classe, chave = _alvo_do_argv(argv)
+    if codigo == "alvo-inexistente" and _RE_CHAVE_HUMANA.fullmatch(recebido):
+        classe, chave = recebido.split(":", 1)[0], recebido
+    fatos = {"classe": classe, "chave": chave}
+    if codigo == "envelope-invalido":
+        fatos["motivo"] = recebido
+    achado = _RE_PROPRIEDADE_CONTADA.search(recebido) if codigo in _CODIGOS_DE_QUANTIDADE else None
+    if achado is not None:
+        fatos["propriedade"] = achado[1]
+    return {nome: valor for nome, valor in fatos.items() if valor}
+
+
+def _recusa_traduzida(
+    ato: str, err: object, argv: list[str], envelope: dict[str, object]
+) -> object:
+    from cliente_io.recusa import Recusa
+
+    codigo = "envelope-invalido" if _recusou_o_envelope(ato, err) else _codigo_da_recusa(ato, err)
+    onde = str(getattr(err, "onde", f"casa {ato}"))
+    fatos = _fatos_do_codigo(codigo, str(getattr(err, "recebido", "")))
+    if ato in _ATOS_COM_ALVO:
+        fatos = {**_fatos_da_recusa(err, codigo, argv, envelope), **fatos}
+    return Recusa(
+        saida=int(getattr(err, "saida", _SAIDA_USO)),
+        codigo=codigo,
+        onde=_onde_na_chamada(ato, codigo, onde),
+        recebido=str(getattr(err, "recebido", "")),
+        regra=str(getattr(err, "regra", "")),
+        cura=str(getattr(err, "cura", "")),
+        proximo=str(getattr(err, "proximo", "")),
+        fatos=fatos,
+    )
+
+
+def _saida_recusa_escrita(
+    ato: str, exc: object, argv: list[str] | None = None, conteudo: bytes | None = None
+) -> Saida:
     import io
 
     _garantir_lib_no_path()
-    from cliente_io.recusa import Recusa, escrever_lista
+    from cliente_io.recusa import escrever_lista
 
-    erros = getattr(exc, "erros", ())
-    recusas = []
-    for err in erros:
-        codigo = _codigo_da_recusa(ato, err)
-        recebido = str(getattr(err, "recebido", ""))
-        recusas.append(
-            Recusa(
-                saida=int(getattr(err, "saida", _SAIDA_USO)),
-                codigo=codigo,
-                onde=str(getattr(err, "onde", f"casa {ato}")),
-                recebido=recebido,
-                regra=str(getattr(err, "regra", "")),
-                cura=str(getattr(err, "cura", "")),
-                proximo=str(getattr(err, "proximo", "")),
-                fatos=_fatos_da_recusa(codigo, recebido),
-            )
-        )
+    envelope = _ler_envelope(conteudo) if ato in _ATOS_ENVELOPE else {}
+    recusas = [
+        _recusa_traduzida(ato, err, argv or [], envelope) for err in getattr(exc, "erros", ())
+    ]
     if not recusas:
         return Saida(int(getattr(exc, "saida", _SAIDA_USO)), "", "")
     buf = io.StringIO()
-    rc = escrever_lista(recusas, fluxo=buf, verbo="casa", ato=ato)
+    rc = escrever_lista(recusas, fluxo=buf, verbo="casa", ato=ato)  # type: ignore[arg-type]
     return Saida(rc, "", buf.getvalue())
 
 
@@ -806,7 +915,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         opcoes = OpcoesRepasse(socket_path=Path(sock_env) if sock_env else None)
         res = repassar_escrita("casa", argv_escritor, stdin_bytes, contexto=ctx, opcoes=opcoes)
     except RecusaEscrita as exc:
-        return _saida_recusa_escrita(ato, exc)
+        return _saida_recusa_escrita(ato, exc, argv_escritor, stdin_bytes)
 
     if "--json" in argv_escritor:
         import json
