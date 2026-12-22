@@ -95,6 +95,10 @@ def _traduzir_itens(
             reutilizavel=getattr(vl, "reutilizavel", None),
             motivo_sem_reuso=getattr(vl, "motivo_sem_reuso", ""),
             servido=getattr(vl, "servido", None),
+            gabaritos_executados=tuple(getattr(vl, "gabaritos_executados", ()) or ()),
+            avisos_antigos_fora=int(getattr(vl, "avisos_antigos_fora", 0) or 0),
+            aviso_recorte=str(getattr(vl, "aviso_recorte", "") or ""),
+            formato_blocos=bool(getattr(vl, "formato_blocos", False)),
         )
         for vl in lista_vl
     )
@@ -231,6 +235,10 @@ def _juntar_avisos_desfechos(
                 ),
                 servido=item.servido,
                 retrato_colhido=item.retrato_colhido,
+                gabaritos_executados=item.gabaritos_executados,
+                avisos_antigos_fora=item.avisos_antigos_fora,
+                aviso_recorte=item.aviso_recorte,
+                formato_blocos=item.formato_blocos,
             )
         )
     return tuple(saida)
@@ -278,8 +286,12 @@ class JulgadorGabarito:
                 causa="serviço de lint não devolveu veredito para o alvo",
             )
         primeiro = itens[0]
+        nao_julgados_obj = tuple(
+            nj if isinstance(nj, NaoJulgado) else NaoJulgado(item=str(nj))
+            for nj in primeiro.nao_julgados
+        )
         abstencoes = (
-            tuple(primeiro.nao_julgados) or ("inconclusivo",)
+            tuple(nj.item for nj in nao_julgados_obj) or ("inconclusivo",)
             if primeiro.resultado == "nao-sei"
             else ()
         )
@@ -287,7 +299,7 @@ class JulgadorGabarito:
             servico=primeiro.motor or SERVICO_LINT,
             versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
             apontamentos=primeiro.apontamentos,
-            nao_julgados=tuple(NaoJulgado(item=nj) for nj in primeiro.nao_julgados),
+            nao_julgados=nao_julgados_obj,
             abstencoes_bloqueantes=abstencoes,
             marca_catraca=primeiro.marca_catraca,
             modo="ponderou" if primeiro.modo == "ponderou" else "enquadrou",

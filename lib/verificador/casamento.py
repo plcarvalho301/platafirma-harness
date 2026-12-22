@@ -56,6 +56,7 @@ from .tipos import (
     QuesitoResolvido,
     ReguaCasada,
     ReguaFicha,
+    eh_chave_regua_codigo,
 )
 
 _REGRA_CASAMENTO = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
@@ -64,7 +65,7 @@ _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
 _CLASSES_PRODUCAO = CLASSES_PRODUCAO_OPS | CLASSES_PRODUCAO_HOST
 _CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
-_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela"})
+_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela", "verbo"})
 
 SERVICOS_JULGADORES_CONHECIDOS = frozenset(
     {
@@ -951,4 +952,31 @@ def casar_reguas(
             contra_o_que=plano,
         )
         for regua in reguas
+    )
+
+
+def agrupar_reguas_codigo(
+    reguas_casadas: Sequence[ReguaCasada],
+) -> tuple[ReguaCasada, ...]:
+    """Une réguas da família de código, interface e desenho num único lote do lint (#5282)."""
+    if len(reguas_casadas) <= 1:
+        return tuple(reguas_casadas)
+    todas_familia = all(
+        rc.forma == "gabarito"
+        and rc.contra_o_que == "construcao"
+        and rc.servico == SERVICO_LINT
+        and bool(rc.reguas)
+        and all(eh_chave_regua_codigo(r.chave) for r in rc.reguas)
+        for rc in reguas_casadas
+    )
+    if not todas_familia:
+        return tuple(reguas_casadas)
+    fichas = tuple(r for rc in reguas_casadas for r in rc.reguas)
+    return (
+        ReguaCasada(
+            forma="gabarito",
+            servico=SERVICO_LINT,
+            reguas=fichas,
+            contra_o_que="construcao",
+        ),
     )

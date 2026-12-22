@@ -17,6 +17,7 @@ def traduzir_apontamentos(itens: Iterable[Any]) -> tuple[Apontamento, ...]:
             exigencia=a.exigencia,
             severidade=a.severidade,
             cura=a.cura,
+            bloco=getattr(a, "bloco", "") or "",
         )
         for a in itens
     )

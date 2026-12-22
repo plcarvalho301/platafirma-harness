@@ -29,7 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +58,7 @@ _RE_RUFF_PADRAO = re.compile(r"\bruff\s+padr[aã]o\b")
 _RE_SHELLCHECK = re.compile(r"\bshellcheck\s+(SC[0-9]{4})\b")
 _RE_PREDICADO = re.compile(r"\bpredicado\s+([A-Z][A-Z_]+)\b")
 _RE_LEITURA = re.compile(r"\bleitura\s+([A-Z][A-Z_]+)\b")
+_RE_DETECTOR_LEITURA = re.compile(r"^`?\s*leitura\b", re.IGNORECASE)
 _RE_SHEBANG_PY = re.compile(r"^#!.*\bpython[0-9.]*\b")
 _RE_SHEBANG_SH = re.compile(r"^#!.*\b(ba|da|k)?sh\b")
 
@@ -79,27 +80,54 @@ class Regua:
     shellcheck: dict[str, dict] = field(default_factory=dict)
     predicados: dict[str, dict] = field(default_factory=dict)
     leituras: dict[str, dict] = field(default_factory=dict)
+    itens_leitura: list[dict] = field(default_factory=list)
 
 
-def ler_regua(lista: dict) -> Regua:
-    """Le os detectores mecanicos dos criterios da lista. O primeiro criterio que nomeia
-    um codigo ou predicado fica com ele."""
+def _registrar_item_na_regua(regua: Regua, item: dict) -> None:
+    detector = str(item.get("detector", ""))
+    for cod in _RE_RUFF.findall(detector):
+        regua.ruff.setdefault(cod, item)
+    if _RE_RUFF_PADRAO.search(detector) and regua.ruff_padrao is None:
+        regua.ruff_padrao = item
+    for cod in _RE_SHELLCHECK.findall(detector):
+        regua.shellcheck.setdefault(cod, item)
+    for nome in _RE_PREDICADO.findall(detector):
+        regua.predicados.setdefault(nome, item)
+    for nome in _RE_LEITURA.findall(detector):
+        regua.leituras.setdefault(nome, item)
+    if "contagem de linhas" in detector:  # forma da rev 1 e 2 da lista
+        regua.predicados.setdefault("LINHAS_SHELL", item)
+    if _RE_DETECTOR_LEITURA.match(detector.strip()):
+        regua.itens_leitura.append(item)
+
+
+def ler_regua(lista: Mapping) -> Regua:
+    """Lê os detectores mecânicos e itens de leitura da lista.
+
+    O primeiro critério que nomeia um código ou predicado fica com ele.
+    """
     regua = Regua(rev=lista.get("rev") or 1)
     for item in lista.get("itens", []):
-        detector = item.get("detector", "")
-        for cod in _RE_RUFF.findall(detector):
-            regua.ruff.setdefault(cod, item)
-        if _RE_RUFF_PADRAO.search(detector) and regua.ruff_padrao is None:
-            regua.ruff_padrao = item
-        for cod in _RE_SHELLCHECK.findall(detector):
-            regua.shellcheck.setdefault(cod, item)
-        for nome in _RE_PREDICADO.findall(detector):
-            regua.predicados.setdefault(nome, item)
-        for nome in _RE_LEITURA.findall(detector):
-            regua.leituras.setdefault(nome, item)
-        if "contagem de linhas" in detector:  # forma da rev 1 e 2 da lista
-            regua.predicados.setdefault("LINHAS_SHELL", item)
+        _registrar_item_na_regua(regua, dict(item))
     return regua
+
+
+def ler_reguas_combinadas(
+    pares: Sequence[tuple[str, Mapping]],
+) -> tuple[Regua, dict[str, str]]:
+    """Combina várias listas de código numa única `Regua` e devolve `(regua, slug_por_item)`."""
+    revs = [int(lista.get("rev") or 1) for _, lista in pares]
+    regua = Regua(rev=max(revs) if revs else 1)
+    slug_por_item: dict[str, str] = {}
+    for slug, lista in pares:
+        for bruto in lista.get("itens", []):
+            item = dict(bruto)
+            item["_regua_slug"] = slug
+            cid = str(item.get("id") or "").strip()
+            if cid and cid not in slug_por_item:
+                slug_por_item[cid] = slug
+            _registrar_item_na_regua(regua, item)
+    return regua, slug_por_item
 
 
 # ------------------------------------------------------------------ arquivos
@@ -120,7 +148,7 @@ def linguagem(p: Path) -> str | None:
         return "python"
     if suf in (".sh", ".bash"):
         return "shell"
-    if suf == ".service":
+    if suf in (".service", ".timer", ".socket"):
         return "unit"
     if suf:
         return None

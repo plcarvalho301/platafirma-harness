@@ -38,6 +38,8 @@ COLUNAS = {
     "deriva de": "fonte",
     "fonte": "fonte",
     "detector": "detector",
+    "sinal": "sinal",
+    "sinais": "sinal",
     "classe": "severidade",
     "severidade": "severidade",
     "cura": "cura",

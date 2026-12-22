@@ -36,6 +36,7 @@ from .agregador import (
 from .borda import converter_chamada
 from .casamento import (
     RegistroJulgadores,
+    agrupar_reguas_codigo,
     casar_regua,
     casar_regua_construcao_offline,
     casar_regua_producao_offline,
@@ -852,6 +853,7 @@ def verificar_pedido_reguas(
             reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
                 pedido, classe_alvo, amb, pilha_retrato
             )
+            reguas_casadas = agrupar_reguas_codigo(reguas_casadas)
             todas_chaves = tuple(ch for rc in reguas_casadas for ch in rc.chaves)
             if len(reguas_casadas) == 1:
                 return (

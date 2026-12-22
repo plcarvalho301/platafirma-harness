@@ -112,6 +112,22 @@ SLUGS_GABARITO_PROSA_NOMINAIS = frozenset(
         "card",
     }
 )
+PREFIXO_GABARITO_CODIGO = "codigo-"
+SLUGS_GABARITO_FAMILIA_CODIGO = frozenset(
+    {
+        "antipadroes-de-codigo",
+        "contrato-de-interface",
+        "desenho-do-componente",
+    }
+)
+
+
+def eh_chave_regua_codigo(chave: str) -> bool:
+    """Reconhece réguas da família de código, contrato de interface ou desenho do componente."""
+    if not chave.startswith("gabarito:"):
+        return False
+    slug = chave.removeprefix("gabarito:").strip()
+    return slug in SLUGS_GABARITO_FAMILIA_CODIGO or slug.startswith(PREFIXO_GABARITO_CODIGO)
 
 FormaQuesito = Literal["gabarito", "teste", "bateria", "regra-direta"]
 PlanoVerificacao = Literal["construcao", "producao", "externo"]
@@ -588,6 +604,7 @@ class Apontamento:
     severidade: SeveridadeApontamento
     cura: str
     alvo: str = ""
+    bloco: str = ""
 
     def __post_init__(self) -> None:
         if self.severidade not in SEVERIDADES_APONTAMENTO:
@@ -603,6 +620,8 @@ class Apontamento:
         }
         if self.alvo:
             dados["alvo"] = self.alvo
+        if self.bloco:
+            dados["bloco"] = self.bloco
         return dados
 
 
@@ -677,7 +696,7 @@ class VereditoItem:
     motor: str = ""
     versao_servico: str = ""
     versao_regua: str = ""
-    nao_julgados: tuple[str, ...] = ()
+    nao_julgados: tuple[str | NaoJulgado, ...] = ()
     marca_catraca: MarcaCatraca | None = None
     contexto: str = ""
     metodo: str = "deterministico"
@@ -685,6 +704,10 @@ class VereditoItem:
     motivo_sem_reuso: str = ""
     servido: Mapping[str, Any] | None = None
     retrato_colhido: str = ""
+    gabaritos_executados: tuple[str, ...] = ()
+    avisos_antigos_fora: int = 0
+    aviso_recorte: str = ""
+    formato_blocos: bool = False
 
     def __post_init__(self) -> None:
         if self.resultado not in RESULTADOS_VEREDITO:
@@ -746,6 +769,10 @@ class VereditoEmitido:
     motivo_nao_publicacao: str | None = None
     pedido_id: str = ""
     sessao_id: str | None = None
+    gabaritos_executados: tuple[str, ...] = ()
+    avisos_antigos_fora: int = 0
+    aviso_recorte: str = ""
+    formato_blocos: bool = False
 
     def __post_init__(self) -> None:
         if self.resultado not in RESULTADOS_VEREDITO:
@@ -789,6 +816,11 @@ class VereditoEmitido:
             veredito_obj["marca_catraca"] = self.marca_catraca.como_dict()
         if self.medida is not None:
             veredito_obj["medida"] = dict(self.medida)
+        if self.formato_blocos:
+            veredito_obj["gabaritos_executados"] = list(self.gabaritos_executados)
+            veredito_obj["avisos_antigos_fora"] = self.avisos_antigos_fora
+            if self.aviso_recorte:
+                veredito_obj["aviso_recorte"] = self.aviso_recorte
         nao_julgados_list = [
             nj.como_dict() if isinstance(nj, NaoJulgado) else {"item": str(nj), "motivo": "nao-julgado"}
             for nj in self.nao_julgados

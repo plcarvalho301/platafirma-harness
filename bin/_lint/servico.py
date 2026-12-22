@@ -46,9 +46,10 @@ from verificador.contexto import (
 )
 from verificador.emissao import resolver_versao_servico_real
 from verificador.tipos import Apontamento as ApontamentoLint
-from verificador.tipos import MarcaCatraca
+from verificador.tipos import MarcaCatraca, NaoJulgado
 
 from . import codigo as _codigo
+from . import recorte_codigo as _recorte_codigo
 from . import front as _front
 from . import regua_front as _regua_front
 from .acervo import ErroAcervo, medir_acervo
@@ -144,6 +145,10 @@ _SLUGS_PROSA_NOMINAIS = frozenset(
     }
 )
 _PREFIXO_SLUG_PROSA = "prosa-"
+_PREFIXO_SLUG_CODIGO = "codigo-"
+_SLUGS_CODIGO_NOMINAIS = frozenset(
+    {"antipadroes-de-codigo", "contrato-de-interface", "desenho-do-componente"}
+)
 _MARGEM_PRAZO_PROSA_S = 2.0
 
 # Classes do lint sem nenhum detector mecânico: a régua delas se julga por leitura.
@@ -200,7 +205,7 @@ class VereditoLint:
     constatacao: str
     modo: str
     apontamentos: tuple[ApontamentoLint, ...]
-    nao_julgados: tuple[str, ...]
+    nao_julgados: tuple[str | NaoJulgado, ...]
     motor: str
     versao_servico: str
     versao_regua: str = ""
@@ -209,6 +214,10 @@ class VereditoLint:
     contexto: str = ""
     reutilizavel: bool | None = None
     motivo_sem_reuso: str = ""
+    gabaritos_executados: tuple[str, ...] = ()
+    avisos_antigos_fora: int = 0
+    aviso_recorte: str = ""
+    formato_blocos: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +227,7 @@ class _ReguaResolvida:
     classe: str
     lista: Mapping[str, Any] | None
     catraca: Mapping[str, Any] | None = None
+    motivo_ilegivel: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +286,8 @@ def _classe_da_regua(slug: str) -> str | None:
         return classe
     if slug in _SLUGS_PROSA_NOMINAIS or slug.startswith(_PREFIXO_SLUG_PROSA):
         return "prosa"
+    if slug in _SLUGS_CODIGO_NOMINAIS or slug.startswith(_PREFIXO_SLUG_CODIGO):
+        return "codigo"
     return None
 
 
@@ -641,6 +653,14 @@ class _LeitorGitReal:
         if proc.returncode != 0:
             raise FonteIndisponivel(proc.stderr.strip() or "git diff falhou")
         return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def diff_u0(self, base: str, alvo: str) -> str:
+        proc = self._rodar(
+            "-c", "core.quotepath=false", "diff", "-U0", "--no-color", f"{base}..{alvo}"
+        )
+        if proc.returncode != 0:
+            raise FonteIndisponivel(proc.stderr.strip() or "git diff -U0 falhou")
+        return proc.stdout
 
     def mensagens(self, base: str, alvo: str) -> Sequence[tuple[str, str]]:
         proc = self._rodar("log", "--format=%H%x1f%B%x1e", f"{base}..{alvo}")
@@ -1769,11 +1789,18 @@ def _resolver_reguas(
                 )
             classe = slug
         lista = _obter_lista_injetada(listas_reguas, regua, slug)
+        motivo_ilegivel = ""
         if lista is None and carregar_listas:
             try:
                 lista = _carregar_lista_regua(slug, classe)
             except ErroLeituraLista as exc:
-                raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
+                msg_exc = str(exc)
+                if classe == "codigo" and "transporte do fichário indisponível" not in msg_exc:
+                    motivo_ilegivel = msg_exc
+                else:
+                    raise ErroServicoLint(3, "dependencia-sem-resposta", msg_exc) from exc
+            if lista is None and classe == "codigo" and not motivo_ilegivel:
+                motivo_ilegivel = f"ficha '{regua}' sem texto legível no fichário"
         catraca = lista.get("catraca") if isinstance(lista, Mapping) else None
         resolvidas.append(
             _ReguaResolvida(
@@ -1782,6 +1809,7 @@ def _resolver_reguas(
                 classe=classe,
                 lista=lista,
                 catraca=catraca if isinstance(catraca, Mapping) else None,
+                motivo_ilegivel=motivo_ilegivel,
             )
         )
     return tuple(resolvidas)
@@ -1849,6 +1877,9 @@ def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _Contex
 
 def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> VereditoLint:
     chave_ctx = chave_contexto_veredito(veredito.chave)
+    nao_julgados_str = tuple(
+        nj.item if isinstance(nj, NaoJulgado) else str(nj) for nj in veredito.nao_julgados
+    )
     registro = montar_registro_veredito(
         chave=veredito.chave,
         alvo=veredito.alvo,
@@ -1856,7 +1887,7 @@ def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> V
         constatacao=veredito.constatacao,
         modo=veredito.modo,
         apontamentos=veredito.apontamentos,
-        nao_julgados=veredito.nao_julgados,
+        nao_julgados=nao_julgados_str,
         marca_catraca=veredito.marca_catraca,
         sessao=ctx.sessao,
         sujeito=ctx.sujeito,
@@ -1890,7 +1921,196 @@ def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> V
         contexto=estado_ctx,
         reutilizavel=veredito.reutilizavel,
         motivo_sem_reuso=veredito.motivo_sem_reuso,
+        gabaritos_executados=veredito.gabaritos_executados,
+        avisos_antigos_fora=veredito.avisos_antigos_fora,
+        aviso_recorte=veredito.aviso_recorte,
+        formato_blocos=veredito.formato_blocos,
     )
+
+
+def _resolver_diff_codigo(
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx: _ContextoRodada,
+) -> tuple[_recorte_codigo.DiffCodigo | None, str]:
+    if alvo.caminho or not (alvo.sha and alvo.sha_main) or alvo.sha == alvo.sha_main:
+        return None, "sem base para comparar: conferido o alvo inteiro"
+    git = ctx.git if ctx.git is not None else _LeitorGitReal(raiz, fim=ctx.fim)
+    try:
+        base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
+        if callable(getattr(git, "diff_u0", None)):
+            texto_diff = git.diff_u0(base, alvo.sha)
+            return _recorte_codigo.parsear_diff_u0(texto_diff, raiz), ""
+        raiz_res = raiz.resolve()
+        arqs = tuple(
+            raiz_res / rel
+            for rel in git.arquivos_alterados(base, alvo.sha)
+            if (raiz_res / rel).is_file()
+        )
+        return (
+            _recorte_codigo.DiffCodigo(
+                arquivos=arqs,
+                arquivos_novos=frozenset(),
+                linhas_por_arquivo={},
+                trechos_por_arquivo={},
+                tem_base=False,
+            ),
+            "leitor git sem faixas de linha: conferido o arquivo inteiro",
+        )
+    except FonteIndisponivel as exc:
+        if isinstance(git, _LeitorGitReal) and git.git_dir is None and not (raiz / ".git").exists():
+            return None, "sem base git para comparar: conferido o alvo inteiro"
+        raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
+
+
+def _executar_detectores_lote_codigo(
+    raiz_res: Path,
+    arquivos_escopo: Sequence[Path],
+    regua_comb: _codigo.Regua,
+    slug_ref: str,
+) -> tuple[list[Apontamento], list[dict[str, str]]]:
+    nao_medidos: list[dict[str, str]] = []
+    if not arquivos_escopo:
+        return [], nao_medidos
+    tem_mecanico = bool(
+        regua_comb.ruff or regua_comb.ruff_padrao or regua_comb.shellcheck or regua_comb.predicados
+    )
+    if not tem_mecanico:
+        return [], nao_medidos
+    escopo = _codigo._por_lingua(arquivos_escopo)
+    if not (escopo["python"] or escopo["shell"] or escopo["unit"]):
+        return [], nao_medidos
+    cruza = bool(escopo["python"] and (set(regua_comb.predicados) & _codigo.LEEM_O_REPOSITORIO))
+    py_repo = _codigo._por_lingua(_codigo._listar(raiz_res, None))["python"] if cruza else list(escopo["python"])
+    ctx_cod = _codigo.Contexto(raiz_res, escopo["python"], escopo["shell"], escopo["unit"], py_repo, {})
+    avisos: list[str] = []
+    try:
+        achados = _codigo._ruff(raiz_res, escopo["python"], regua_comb, avisos, nao_medidos)
+        achados += _codigo._shellcheck(raiz_res, escopo["shell"], regua_comb, avisos, nao_medidos)
+        achados += _codigo._predicados(ctx_cod, regua_comb, avisos, nao_medidos)
+    except ValueError as exc:
+        raise _traduzir_erro_detector(exc, slug_ref) from exc
+    return achados, nao_medidos
+
+
+def _adicionar_nao_conferido(
+    destino: list[NaoJulgado],
+    vistos: set[str],
+    item: str,
+    motivo: str,
+) -> None:
+    chave = item.strip()
+    if chave and chave not in vistos:
+        vistos.add(chave)
+        destino.append(NaoJulgado(item=chave, motivo=motivo.strip() or "não conferido"))
+
+
+def _julgar_lote_codigo(
+    alvo: AlvoLint,
+    ctx: _ContextoRodada,
+) -> VereditoLint:
+    raiz_res = (alvo.raiz or Path(".")).resolve()
+    acum = _AcumuladorAlvo(chave_alvo=alvo.chave, destino=[], vistos=set(), catracas_bloqueantes=[])
+    nao_conferidos: list[NaoJulgado] = []
+    vistos_nc: set[str] = set()
+    inconclusivo = False
+    versoes_regua: list[str] = []
+    reguas_chave: list[str] = []
+    pares_validos: list[tuple[str, Mapping[str, Any]]] = []
+    catraca_por_slug: dict[str, Mapping[str, Any] | None] = {}
+
+    for regua in ctx.resolvidas:
+        _anotar_catraca_invalida(regua, alvo.chave, acum, usa_detector_real=True)
+        if regua.lista is None:
+            inconclusivo = True
+            _adicionar_nao_conferido(
+                nao_conferidos,
+                vistos_nc,
+                regua.chave_canonica,
+                regua.motivo_ilegivel or "ficha sem texto legível",
+            )
+            reguas_chave.append(regua.chave_canonica)
+            continue
+        rev = int(regua.lista.get("rev") or 1)
+        versoes_regua.append(f"{regua.slug}@rev{rev}")
+        reguas_chave.append(f"{regua.chave_canonica}@rev{rev}")
+        pares_validos.append((regua.slug, regua.lista))
+        catraca_por_slug[regua.slug] = regua.catraca
+
+    diff, aviso_recorte = _resolver_diff_codigo(alvo, raiz_res, ctx)
+    regua_comb, slug_por_item = _codigo.ler_reguas_combinadas(pares_validos)
+    arquivos_escopo = (
+        list(diff.arquivos)
+        if diff is not None and (diff.tem_base or diff.arquivos)
+        else _codigo._listar(raiz_res, alvo.caminho)
+    )
+    achados_mec, nao_medidos = _executar_detectores_lote_codigo(
+        raiz_res,
+        arquivos_escopo,
+        regua_comb,
+        ctx.resolvidas[0].slug,
+    )
+    for nm in nao_medidos:
+        _adicionar_nao_conferido(
+            nao_conferidos,
+            vistos_nc,
+            str(nm.get("id") or ""),
+            str(nm.get("motivo") or "detector não mediu o critério"),
+        )
+        if str(nm.get("severidade") or "").strip().lower() == "bloqueante":
+            inconclusivo = True
+
+    recorte = _recorte_codigo.classificar_e_recortar_apontamentos(
+        achados_mec, slug_por_item, raiz_res, diff
+    )
+    apontamentos_leia, nc_leitura = _recorte_codigo.avaliar_sinais_leitura(
+        regua_comb.itens_leitura, raiz_res, diff, arquivos_escopo
+    )
+    bloq_leitura_ids = {
+        str(it.get("id") or "").strip()
+        for it in regua_comb.itens_leitura
+        if str(it.get("severidade") or "").strip().lower() == "bloqueante"
+    }
+    for cid_nc, motivo_nc in nc_leitura:
+        _adicionar_nao_conferido(nao_conferidos, vistos_nc, cid_nc, motivo_nc)
+        if cid_nc in bloq_leitura_ids:
+            inconclusivo = True
+
+    for ap in (*recorte.apontamentos, *apontamentos_leia):
+        slug_ap = slug_por_item.get((ap.id or "").strip(), "")
+        _acumular_apontamentos([ap], catraca_por_slug.get(slug_ap), acum)
+
+    resultado, constatacao, marca = _fechar_constatacao(
+        acum.destino,
+        inconclusivo=inconclusivo,
+        hoje=ctx.relogio(),
+        catracas_bloqueantes=acum.catracas_bloqueantes,
+        bloqueante_fora_catraca=acum.bloqueante_fora_catraca,
+    )
+    chave_julgamento = montar_chave_julgamento(
+        (alvo.chave, alvo.versao),
+        (SERVICO_CHAVE, ctx.sha_servico),
+        reguas_chave,
+        ctx.ambiente,
+    )
+    veredito = VereditoLint(
+        alvo=alvo.chave,
+        resultado=resultado,
+        constatacao=constatacao,
+        modo="enquadrou",
+        apontamentos=tuple(acum.destino),
+        nao_julgados=tuple(nao_conferidos),
+        motor=SERVICO_CHAVE,
+        versao_servico=ctx.sha_servico,
+        versao_regua="+".join(versoes_regua),
+        chave=chave_julgamento,
+        marca_catraca=marca,
+        gabaritos_executados=tuple(r.chave_canonica for r in ctx.resolvidas),
+        avisos_antigos_fora=recorte.avisos_antigos_fora,
+        aviso_recorte=aviso_recorte,
+        formato_blocos=True,
+    )
+    return _gravar_veredito_contexto(veredito, ctx)
 
 
 def _julgar_alvo(
@@ -1898,6 +2118,8 @@ def _julgar_alvo(
     ctx: _ContextoRodada,
     vereditos_anteriores: Sequence[VereditoLint],
 ) -> VereditoLint:
+    if ctx.usa_detector_real and ctx.resolvidas and all(r.classe == "codigo" for r in ctx.resolvidas):
+        return _julgar_lote_codigo(alvo, ctx)
     acum = _AcumuladorAlvo(chave_alvo=alvo.chave, destino=[], vistos=set(), catracas_bloqueantes=[])
     versoes_regua: list[str] = []
     reguas_chave: list[str] = []
@@ -2005,7 +2227,7 @@ def _coletar_itens_leitura(resolvidas: Sequence[_ReguaResolvida]) -> tuple[tuple
     nao_julgados_acum: list[str] = []
     tem_bloqueante = False
     for r in resolvidas:
-        if r.classe == "prosa":
+        if r.classe in ("prosa", "codigo"):
             continue
         itens_leitura, tem_bloq = _analisar_leitura_da_lista(r.lista)
         for item in itens_leitura:

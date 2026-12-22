@@ -13,7 +13,7 @@ _SEVERIDADES_CANONICAS = frozenset({"bloqueante", "aviso"})
 class Apontamento:
     """Achado emitido por um detector de `bin/_lint/` antes da projeção ao tipo canônico."""
 
-    __slots__ = ("arquivo", "cura", "id", "linha", "na_catraca", "o_que_fere", "severidade")
+    __slots__ = ("arquivo", "bloco", "cura", "id", "linha", "na_catraca", "o_que_fere", "severidade")
 
     def __init__(  # noqa: PLR0913 -- construtor compatível dos detectores de lint
         self,
@@ -25,6 +25,7 @@ class Apontamento:
         id: Optional[str] = None,
         *,
         na_catraca: bool = False,
+        bloco: str = "",
     ) -> None:
         self.arquivo = str(arquivo)
         self.linha = int(linha) if linha else 1
@@ -33,6 +34,7 @@ class Apontamento:
         self.severidade = str(severidade)  # 'bloqueante', 'inconclusivo' ou 'aviso'
         self.id = id
         self.na_catraca = bool(na_catraca)
+        self.bloco = str(bloco or "")
 
     def para_canonico(self, chave_alvo: str) -> ApontamentoVerificador:
         """Projeta o apontamento para o registro imutável canônico; `inconclusivo` e o desconhecido viram `aviso`."""
@@ -47,6 +49,7 @@ class Apontamento:
             exigencia=self.o_que_fere,
             severidade=severidade,
             cura=self.cura,
+            bloco=self.bloco,
         )
 
     def dict(self) -> dict[str, Any]:
@@ -61,6 +64,8 @@ class Apontamento:
             d["id"] = self.id
         if self.na_catraca:
             d["na_catraca"] = True
+        if self.bloco:
+            d["bloco"] = self.bloco
         return d
 
     def __repr__(self) -> str:
