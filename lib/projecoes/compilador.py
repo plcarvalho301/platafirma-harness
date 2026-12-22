@@ -958,6 +958,16 @@ def _extrair_atos_registro_verbo(slug: str, verbos_dir: Path) -> list[str] | Non
     return sorted(atos)
 
 
+def _extrair_alvos_registro_verbo(slug: str, verbos_dir: Path) -> dict[str, dict[str, Any]]:
+    """Formas de alvo por ato, para a portinha conferir a escrita da cadeirinha."""
+    from .formas_de_alvo import ErroFormaDeAlvo, formas_por_ato
+
+    try:
+        return formas_por_ato(slug, _ler_yaml_verbo(verbos_dir / f"{slug}.yaml"))
+    except ErroFormaDeAlvo as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+
 def compilar_manifesto_porta(
     porta: Path | str | Mapping[str, Any],
     gatilhos: Mapping[str, Any],
@@ -989,6 +999,8 @@ def compilar_manifesto_porta(
             atos = _extrair_atos_registro_verbo(slug, pasta_verbos)
             if atos is not None:
                 verbos_out[slug]["atos"] = atos
+                if alvos := _extrair_alvos_registro_verbo(slug, pasta_verbos):
+                    verbos_out[slug]["alvos"] = alvos
 
     retirados_bruto = doc_porta.get("retirados")
     retirados_out = (

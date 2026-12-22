@@ -5,7 +5,7 @@
   "description": "Forma das operações, exemplos, variantes, limites e códigos de desfecho lidos pelo atendente e pelos compiladores de ajuda e desfechos em registro/verbos/<verbo>.yaml.",
   "examples": [{"verbo": "busca", "operacoes": [{"nome": "consultar", "resumo": "consulta fichas da casa", "operacao": "a consulta ao fichário", "uso": ["busca consultar <termo>"], "exemplo": "busca consultar lousa"}], "exemplos": ["busca consultar lousa"], "codigos": [{"codigo": "classe-desconhecida", "situacao": "nome-errado", "regra": "verbo:busca", "cura": "Liste as classes gravadas."}]}],
   "x-pf-declaracao": {
-    "versao": "1.1.0",
+    "versao": "1.2.0",
     "sentido": "entrada",
     "dono_da_forma": "quem-le",
     "leitura_do_que_entra": "recusa-o-desconhecido",
@@ -217,6 +217,47 @@
         }
       }
     },
+    "valores_de_alvo": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["<classe>", "<chave>", "<livre>"]}},
+    "lista_da_entrada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["em", "chave"],
+      "properties": {
+        "em": {"type": "string", "minLength": 1},
+        "chave": {"type": "string", "minLength": 1},
+        "classe": {"type": "string", "minLength": 1},
+        "campo_classe": {"type": "string", "minLength": 1}
+      },
+      "oneOf": [{"required": ["classe"]}, {"required": ["campo_classe"]}]
+    },
+    "forma_de_alvo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argumentos"],
+      "properties": {
+        "argumentos": {"type": "array", "items": {"type": "string", "pattern": "^(<(classe|chave|livre)>|[^<>]+)$"}},
+        "classe": {"type": "string", "minLength": 1},
+        "opcoes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["opcao", "valores"],
+            "properties": {"opcao": {"type": "string", "pattern": "^--"}, "valores": {"$ref": "#/$defs/valores_de_alvo"}}
+          }
+        },
+        "entrada": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["formato", "listas"],
+          "properties": {
+            "formato": {"type": "string", "enum": ["yaml", "json"]},
+            "listas": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/lista_da_entrada"}}
+          }
+        }
+      }
+    },
     "operacao": {
       "type": "object",
       "additionalProperties": false,
@@ -280,6 +321,7 @@
           "minimum": 1
         },
         "operacao": {"type": "string", "minLength": 1},
+        "alvo": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/forma_de_alvo"}},
         "escrita": {
           "type": "boolean"
         },

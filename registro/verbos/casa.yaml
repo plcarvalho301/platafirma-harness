@@ -42,6 +42,21 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
+    alvo:
+      - argumentos: []
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: ["<classe>"]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
     exemplo: "casa criar capacidade novo.yaml"
 
   - nome: trocar
@@ -57,6 +72,21 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
+    alvo:
+      - argumentos: []
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: ["<classe>", "<chave>", "<livre>"]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
     exemplo: "casa trocar capacidade arquitetura <versao_uuid7> arquitetura.yaml"
 
   - nome: gravar
@@ -121,6 +151,42 @@ operacoes:
     flags:
       - flag: "--json"
         resumo: devolve o diagnóstico do ensaio em JSON
+    alvo:
+      - argumentos: []
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: [criar]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: [trocar]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: [trocar, "<classe>", "<chave>", "<livre>"]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
+      - argumentos: ["<classe>", "<chave>", "<livre>"]
+        entrada:
+          formato: yaml
+          listas:
+            - {em: fichas, chave: chave, campo_classe: classe}
+            - {em: classes, chave: slug, classe: shape}
+            - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
     exemplo: "casa ensaiar trocar capacidade arquitetura <versao_uuid7> arquitetura.yaml"
 
   - nome: apagar
@@ -191,6 +257,9 @@ operacoes:
     subcomandos:
       - abrir
       - encerrar
+    alvo:
+      - argumentos: [abrir, "<livre>", "<chave>", "<livre>"]
+      - argumentos: [encerrar, "<livre>", "<chave>"]
     exemplo: "casa nomes abrir lousa-mesa lousa uso"
 
   - nome: gerar

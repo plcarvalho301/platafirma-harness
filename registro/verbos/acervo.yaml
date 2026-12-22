@@ -495,6 +495,59 @@ operacoes:
       - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
       - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
       - "acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<args>...] [--json]"
+    flags:
+      - {flag: "--rotulo <texto>", resumo: "nome preferido do conceito ou o rótulo a acrescentar"}
+      - {flag: "--preferido <texto>", resumo: "nome preferido do conceito no tesauro"}
+      - {flag: "--definicao <texto>", resumo: "definição do conceito"}
+      - {flag: "--natureza <n>", resumo: "natureza do conceito"}
+      - {flag: "--estatuto <e>", resumo: "estatuto do conceito"}
+      - {flag: "--lingua <iso>", resumo: "língua do rótulo, em duas letras"}
+      - {flag: "--rotulo-alt <lingua|rotulo>", resumo: "rótulo alternativo; repetível"}
+      - {flag: "--pai <slug>", resumo: "conceito mais amplo"}
+      - {flag: "--tipo <t>", resumo: "tipo da ligação, do rótulo ou do lastro"}
+      - {flag: "--garantia <g>", resumo: "garantia que sustenta o registro"}
+      - {flag: "--motivo <texto>", resumo: "motivo da mudança"}
+      - {flag: "--lastro <obra>", resumo: "obra que sustenta a ligação"}
+      - {flag: "--endereco <texto>", resumo: "endereço da evidência ou do conceito"}
+      - {flag: "--trata-de <texto>", resumo: "assunto de que o conceito trata"}
+      - {flag: "--filhos-exclusivos", resumo: "declara que os filhos se excluem"}
+      - {flag: "--sem-hermit", resumo: "dispensa o raciocinador na conferência"}
+      - {flag: "--pedido <uuid7>", resumo: "chave de idempotência da gravação"}
+      - {flag: "--autor <slug>", resumo: "autor do registro"}
+      - {flag: "--sujeito <slug>", resumo: "sujeito que assina a escrita no tesauro"}
+      - {flag: "--cadeira <slug>", resumo: "cadeira que assina a escrita no tesauro"}
+      - {flag: "--codigo <codigo>", resumo: "código do conceito novo no tesauro"}
+      - {flag: "--comunidade <slug>", resumo: "comunidade que usa o conceito"}
+      - {flag: "--pergunta <texto>", resumo: "pergunta de competência que o conceito responde"}
+      - {flag: "--pergunta-competencia <texto>", resumo: "o mesmo que --pergunta"}
+      - {flag: "--garantia-nome <g>", resumo: "garantia do nome preferido"}
+      - {flag: "--variante <texto>", resumo: "nome variante; repetível"}
+      - {flag: "--familia <slug>", resumo: "família do conceito"}
+      - {flag: "--nota-historica <texto>", resumo: "nota sobre a história do conceito"}
+      - {flag: "--forma <texto>", resumo: "forma escrita do rótulo"}
+      - {flag: "--papel <p>", resumo: "papel que o conceito recebe"}
+      - {flag: "--camada <c>", resumo: "camada do papel"}
+      - {flag: "--obra <obra>", resumo: "obra do lastro ou da evidência"}
+      - {flag: "--frase <texto>", resumo: "frase da obra que sustenta o lastro"}
+      - {flag: "--secao <id>", resumo: "seção da obra"}
+      - {flag: "--rotulo-na-obra <texto>", resumo: "nome que a obra dá ao conceito"}
+      - {flag: "--definicao-na-obra <texto>", resumo: "definição que a obra dá"}
+      - {flag: "--eh-origem", resumo: "marca a obra como origem do conceito"}
+      - {flag: "--id <id>", resumo: "identificador da evidência"}
+      - {flag: "--texto <texto>", resumo: "texto da evidência"}
+      - {flag: "--evento <id>", resumo: "evento de que a evidência veio"}
+      - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
+    alvo:
+      - {argumentos: [conceito, "<chave>"], classe: conceito}
+      - {argumentos: [biblioteca, conceito, "<chave>"], classe: conceito}
+      - argumentos: [tesauro, conceito]
+        classe: conceito
+        opcoes:
+          - {opcao: "--codigo", valores: ["<chave>"]}
+      - {argumentos: [tesauro, rotulo, "<chave>"], classe: conceito}
+      - {argumentos: [tesauro, papel, "<chave>"], classe: conceito}
+      - {argumentos: [tesauro, lastro, "<chave>"], classe: conceito}
+      - {argumentos: [tesauro, evidencia, "<chave>"], classe: conceito}
     exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
 
   - nome: trocar
@@ -505,6 +558,37 @@ operacoes:
     uso:
       - "acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--json]"
       - "acervo trocar tesauro conceito <codigo> [<args>...] [--json]"
+    flags:
+      - {flag: "--motivo <texto>", resumo: "motivo da mudança"}
+      - {flag: "--rotulo <texto>", resumo: "novo rótulo preferido"}
+      - {flag: "--lingua <iso>", resumo: "língua do rótulo, em duas letras"}
+      - {flag: "--definicao <texto>", resumo: "nova definição"}
+      - {flag: "--natureza <n>", resumo: "nova natureza"}
+      - {flag: "--estatuto <e>", resumo: "novo estatuto"}
+      - {flag: "--endereco <texto>", resumo: "novo endereço do conceito"}
+      - {flag: "--pai <slug>", resumo: "novo conceito mais amplo"}
+      - {flag: "--tipo <t>", resumo: "tipo da ligação com o pai"}
+      - {flag: "--garantia <g>", resumo: "garantia da ligação"}
+      - {flag: "--lastro <obra>", resumo: "obra que sustenta a ligação"}
+      - {flag: "--rotulo-alt <lingua|rotulo>", resumo: "acrescenta rótulo alternativo; repetível"}
+      - {flag: "--sem-rotulo-alt <rotulo>", resumo: "tira rótulo alternativo; repetível"}
+      - {flag: "--filhos-exclusivos", resumo: "declara que os filhos se excluem"}
+      - {flag: "--sem-filhos-exclusivos", resumo: "desfaz a exclusão entre os filhos"}
+      - {flag: "--sem-pai", resumo: "tira o conceito mais amplo"}
+      - {flag: "--pedido <uuid7>", resumo: "chave de idempotência da gravação"}
+      - {flag: "--autor <slug>", resumo: "autor do registro"}
+      - {flag: "--sujeito <slug>", resumo: "sujeito que assina a escrita no tesauro"}
+      - {flag: "--cadeira <slug>", resumo: "cadeira que assina a escrita no tesauro"}
+      - {flag: "--comunidade <slug>", resumo: "comunidade que usa o conceito"}
+      - {flag: "--pergunta <texto>", resumo: "pergunta de competência que o conceito responde"}
+      - {flag: "--pergunta-competencia <texto>", resumo: "o mesmo que --pergunta"}
+      - {flag: "--familia <slug>", resumo: "família do conceito"}
+      - {flag: "--nota-historica <texto>", resumo: "nota sobre a história do conceito"}
+      - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
+    alvo:
+      - {argumentos: [conceito, "<chave>", "<livre>"], classe: conceito}
+      - {argumentos: [biblioteca, conceito, "<chave>", "<livre>"], classe: conceito}
+      - {argumentos: [tesauro, conceito, "<chave>"], classe: conceito}
     exemplo: "acervo trocar biblioteca conceito exemplo <versao> --motivo \"ajuste\""
 
   - nome: renomear

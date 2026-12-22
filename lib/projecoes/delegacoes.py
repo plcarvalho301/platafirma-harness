@@ -25,6 +25,7 @@ import jsonschema
 import yaml
 
 from .desfechos import _CarregadorYamlEstrito
+from .formas_de_alvo import ErroFormaDeAlvo, formas_por_ato
 
 VERSAO_FORMATO_DELEGACOES: int = 1
 _CAMINHO_ESQUEMA = Path("registro/esquemas/delegacao.schema.json")
@@ -61,6 +62,8 @@ FORMA_CADEIRINHA = "cadeirinha"
 FONTE_FORMAS = "formas"
 EXECUTOR_LOCAL = "ollama"
 ATOS_QUE_GRAVAM: frozenset[str] = frozenset({"escrever", "apagar"})
+_RE_PARAMETRO_NO_ALVO = re.compile(r"\{([^{}]+)\}")
+_RE_CLASSE_OU_CHAVE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?::[A-Za-z0-9][A-Za-z0-9._/:-]*)?")
 # Chave da fonte que já mora na ficha da cadeirinha: a recusa aponta a ficha.
 _CHAVES_DA_FICHA: frozenset[str] = frozenset(
     {
@@ -142,6 +145,7 @@ class _Insumos:
     verbos_vigentes: frozenset[str]
     verbos_retirados: frozenset[str]
     ops_por_verbo: Mapping[str, Mapping[str, str]]
+    atos_com_alvo: Mapping[str, frozenset[str]]
     perfis: Mapping[str, Mapping[str, Any]]
     modelos: Mapping[str, Mapping[str, Any]]
     verbos_fichario: Mapping[str, Mapping[str, Any]]
@@ -342,7 +346,7 @@ def _carregar_fontes(
 
 def _carregar_porta_e_verbos(
     arvore: Path,
-) -> tuple[frozenset[str], frozenset[str], dict[str, dict[str, str]]]:
+) -> tuple[frozenset[str], frozenset[str], dict[str, dict[str, str]], dict[str, frozenset[str]]]:
     porta_arq = arvore / _CAMINHO_PORTA
     doc = _carregar_yaml_estrito(porta_arq) if porta_arq.is_file() else None
     if not isinstance(doc, Mapping) or not isinstance(doc.get("verbos"), Mapping):
@@ -357,7 +361,11 @@ def _carregar_porta_e_verbos(
     retirados_raw = doc.get("retirados")
     retirados = frozenset(str(k) for k in retirados_raw) if isinstance(retirados_raw, Mapping) else frozenset()
     dir_verbos = arvore / _CAMINHO_VERBOS
-    return vigentes, retirados, {v: _carregar_operacoes_verbo(dir_verbos / f"{v}.yaml") for v in sorted(vigentes)}
+    ops_por_verbo: dict[str, dict[str, str]] = {}
+    atos_com_alvo: dict[str, frozenset[str]] = {}
+    for verbo in sorted(vigentes):
+        ops_por_verbo[verbo], atos_com_alvo[verbo] = _carregar_operacoes_verbo(dir_verbos / f"{verbo}.yaml")
+    return vigentes, retirados, ops_por_verbo, atos_com_alvo
 
 
 def _inferir_ato_catalogo(nome_op: str, *, escrita: bool) -> str:
@@ -372,7 +380,8 @@ def _inferir_ato_catalogo(nome_op: str, *, escrita: bool) -> str:
     return "escrever" if escrita else "ler"
 
 
-def _carregar_operacoes_verbo(arq: Path) -> dict[str, str]:
+def _carregar_operacoes_verbo(arq: Path) -> tuple[dict[str, str], frozenset[str]]:
+    """Ato do catálogo de cada operação do verbo e as operações que declaram forma de alvo."""
     doc = _carregar_yaml_estrito(arq) if arq.is_file() else None
     operacoes = doc.get("operacoes") if isinstance(doc, Mapping) else None
     mapa: dict[str, str] = {}
@@ -382,7 +391,12 @@ def _carregar_operacoes_verbo(arq: Path) -> dict[str, str]:
             mapa[nome] = str(op.get("ato_catalogo") or "").strip() or _inferir_ato_catalogo(
                 nome, escrita=bool(op.get("escrita", False))
             )
-    return mapa
+    try:
+        return mapa, frozenset(formas_por_ato(arq.stem, doc))
+    except ErroFormaDeAlvo as exc:
+        raise ErroCompilacaoDelegacao(
+            [ErroDelegacaoItem("*", arq.name, "declaracao:registro-de-verbos", str(exc))]
+        ) from exc
 
 
 def _eh_peca_regime_especial(alvo: str) -> bool:
@@ -411,12 +425,31 @@ def _validar_verbo(slug: str, verbo: str, ins: _Insumos) -> list[ErroDelegacaoIt
     return erros
 
 
-def _superficie_do_recorte(
+def _conferir_alvo(verbo: str, ato: str, alvo: str, parametros: Sequence[str], ins: _Insumos, *, grava: bool) -> str:
+    """O que impede a portinha de conferir este alvo; vazio quando nada impede."""
+    if grava and not alvo:
+        return "ato de escrita sem alvo no recorte da ficha"
+    if grava and ato not in ins.atos_com_alvo.get(verbo, ()):
+        return f"{verbo} {ato} grava e não tem forma de `alvo` em registro/verbos/{verbo}.yaml"
+    if not alvo:
+        return ""
+    if marcador := _RE_PARAMETRO_NO_ALVO.fullmatch(alvo):
+        return "" if marcador.group(1) in parametros else f"alvo {alvo!r} não é parâmetro obrigatório da ficha"
+    if _RE_CLASSE_OU_CHAVE.fullmatch(alvo):
+        return ""
+    return f"alvo {alvo!r} não é classe, chave nem parâmetro obrigatório"
+
+
+def superficie_do_recorte(
     slug: str,
     recorte: Sequence[Mapping[str, Any]],
+    parametros: Sequence[str],
     ins: _Insumos,
 ) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
-    """Verbos, atos, alvos e frases de fronteira que a ficha declara, já conferidos."""
+    """Verbos, atos, alvos e frases de fronteira de um recorte, já conferidos.
+
+    Recebe o recorte avulso, e não a ficha: a cadeirinha feita na hora passa pela mesma conferência.
+    """
     erros: list[ErroDelegacaoItem] = []
     atos_por_verbo: dict[str, list[str]] = {}
     alvos: dict[str, dict[str, list[str]]] = {}
@@ -446,8 +479,9 @@ def _superficie_do_recorte(
             )
             continue
         alvo = str(linha.get("alvo") or "").strip()
-        if ato_catalogo in ATOS_QUE_GRAVAM and not alvo:
-            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, "ato de escrita sem alvo no recorte da ficha"))
+        motivo = _conferir_alvo(verbo, ato, alvo, parametros, ins, grava=ato_catalogo in ATOS_QUE_GRAVAM)
+        if motivo:
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, motivo))
             continue
         atos_por_verbo.setdefault(verbo, []).append(ato)
         catalogo.add(ato_catalogo)
@@ -680,10 +714,10 @@ def _compilar_cadeirinha(
         so_ficha, so_fonte = sorted(set(aceitos) - set(na_fonte)), sorted(set(na_fonte) - set(aceitos))
         erros.append(ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}"))
     modelos, err_mod = _compilar_modelos(slug, fonte["modelos"], ins)
-    superficie, err_sup = _superficie_do_recorte(slug, recorte, ins)
     linhas_teto = _linhas(ficha, "teto")
     teto, err_teto = _ler_teto(slug, "teto", linhas_teto)
     chave_inst, texto_inst, parametros, err_inst = _ler_encargo(slug, ficha, ins)
+    superficie, err_sup = superficie_do_recorte(slug, recorte, parametros, ins)
     erros.extend([*err_mod, *err_sup, *err_teto, *err_inst])
 
     papeis = _alvos_da_classe(ficha, "veste", "perfil")
@@ -873,7 +907,7 @@ def _conferir_paridade(
 def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilacaoDelegacoes:
     """Valida, cruza e materializa a projeção compilada em `pedido.saida_dir`."""
     esquema = _carregar_esquema(pedido.arvore_harness)
-    vigentes, retirados, ops_por_verbo = _carregar_porta_e_verbos(pedido.arvore_harness)
+    vigentes, retirados, ops_por_verbo, atos_com_alvo = _carregar_porta_e_verbos(pedido.arvore_harness)
     prontas = cadeirinhas_prontas(pedido.por_classe.get("cadeirinha", ()))
     fontes, erros = _carregar_fontes(pedido.arvore_harness, esquema)
     erros.extend(_conferir_paridade(prontas, fontes, frozenset(e.delegacao for e in erros)))
@@ -885,6 +919,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         verbos_vigentes=vigentes,
         verbos_retirados=retirados,
         ops_por_verbo=ops_por_verbo,
+        atos_com_alvo=atos_com_alvo,
         perfis={slug: ficha for slug, ficha in perfis.items() if _linhas(ficha, "maximos")},
         modelos=_indexar("modelo", pedido.por_classe.get("modelo", ())),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
