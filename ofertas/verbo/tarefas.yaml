@@ -61,7 +61,7 @@ operacoes:
     modo: leitura
     resumo: Lista cards abertos no funil em seis colunas textuais ou JSON, com filtros por eixo e quadro.
     forma:
-      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--filtro-novo <x>] [--json]"
     opcoes:
       - opcao: "--cadeira <slug>"
         resumo: Filtra cards pela cadeira responsável.
@@ -86,8 +86,8 @@ operacoes:
         resumo: Exibe a projeção pronta do quadro discovery ou delivery.
       - opcao: "--campos <lista>"
         resumo: Projeta apenas os campos listados em JSON (envia campos= na query HTTP quando aceito pela API).
-      - opcao: "--ultimos <n>"
-        resumo: Limita a saída aos N itens mais recentes ordenados por movimento.
+      - opcao: "--filtro-novo <x>"
+        resumo: Opção opcional nova para prova de compatibilidade.
       - opcao: "--json"
         resumo: Emite a resposta estruturada em JSON com chaves públicas.
         se_nao_mandar: Emite seis colunas separadas por tabulação (chave, nível, estado, cadeira, executor e título).
