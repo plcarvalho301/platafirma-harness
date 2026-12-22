@@ -367,7 +367,15 @@ class Rodada:
                 self.falhou += 1
                 print(f"infra limpeza fossil: não guardei inspeção de {nome_do_conteiner(cont)} ({e})", file=sys.stderr)
                 return
-        ops_dev_implantacao.derrubar_compose_dev(stack, pontos_dir=self.pontos_deploy)
+        try:
+            ops_dev_implantacao.derrubar_compose_dev(stack, pontos_dir=self.pontos_deploy)
+        except ops_dev_implantacao.ErroImplantacaoDev as e:
+            self.falhou += 1
+            print(
+                f"infra limpeza fossil: não derrubei {projeto} ({e}) — implantação ignorada, a rodada segue",
+                file=sys.stderr,
+            )
+            return
         self.saiu += 1
         print(f"saiu: {projeto} (implantação de desenvolvimento órfã sem promoção viva na fila)")
         self.anotar(f"saiu projeto {projeto} (desenvolvimento órfão)")
@@ -386,7 +394,15 @@ class Rodada:
                 self.saiu += 1
                 print(f"sairia: {alvo_nome} (porta de desenvolvimento órfã sem promoção viva na fila)")
                 continue
-            ops_dev_implantacao.derrubar_host_dev(slug, pontos_dir=self.pontos_deploy)
+            try:
+                ops_dev_implantacao.derrubar_host_dev(slug, pontos_dir=self.pontos_deploy)
+            except ops_dev_implantacao.ErroImplantacaoDev as e:
+                self.falhou += 1
+                print(
+                    f"infra limpeza fossil: não derrubei {alvo_nome} ({e}) — implantação ignorada, a rodada segue",
+                    file=sys.stderr,
+                )
+                continue
             self.saiu += 1
             print(f"saiu: {alvo_nome} (porta de desenvolvimento órfã sem promoção viva na fila)")
             self.anotar(f"saiu {alvo_nome} (desenvolvimento órfão)")

@@ -102,6 +102,7 @@ SLUGS_HOST_PARA_FAMILIA: dict[str, str] = {
     "platafirma-porta": "platafirma-porta",
     "leitor-escritor": "platafirma-leitor-escritor",
     "platafirma-leitor-escritor": "platafirma-leitor-escritor",
+    "core": "platafirma-core",
     "platafirma-core": "platafirma-core",
 }
 
