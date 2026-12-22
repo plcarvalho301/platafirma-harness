@@ -689,7 +689,7 @@ codigos:
     situacao: politica-negou
     frase: "Há lotes de transcrição em andamento, e a promoção não começou."
     atos: [promover]
-    regra: "procedimento:subir-uma-mudanca-para-a-release#promover-a-release"
+    regra: "pipeline:promocao#recusa-troca-parcial-e-volta"
     diagnostico: "Há lotes de transcrição em voo bloqueando a promoção de {alvo}."
     cura: "Aguarde os lotes terminarem ou repita com --confirmar-lotes quando autorizado."
     proximo: "ops promover --help"
