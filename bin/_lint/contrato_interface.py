@@ -288,9 +288,9 @@ def _carregar_manifesto_porta(raiz_harness: Path) -> tuple[set[str], set[str], s
                 publicos.add(nome)
     retirados_raw = doc.get("retirados")
     retirados: set[str] = set()
-    if isinstance(retirados_raw, Mapping):
-        retirados.update(str(k).strip() for k in retirados_raw if str(k).strip())
-    elif isinstance(retirados_raw, Sequence) and not isinstance(retirados_raw, (str, bytes)):
+    if isinstance(retirados_raw, Mapping) or (
+        isinstance(retirados_raw, Sequence) and not isinstance(retirados_raw, (str, bytes))
+    ):
         retirados.update(str(k).strip() for k in retirados_raw if str(k).strip())
     return publicos, ocultos, retirados
 
