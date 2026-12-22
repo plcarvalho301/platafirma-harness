@@ -1774,12 +1774,42 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   echo "removida: $u parada e desabilitada · arquivo em $leva (volta: mv para $dir e daemon-reload)"
 }
 
+# Unit que segue rodando depois que o arquivo dela saiu da release: o link ficou sem destino,
+# `systemctl cat` não a acha, e ela só para por nome.
+_unit_sem_arquivo() {  # $1=unit (.service)
+  ! e_unit "$1" && [ "$(systemctl --user show -p ActiveState --value -- "$1" 2>/dev/null)" = active ]
+}
+
+_remover_unit_sem_arquivo() {  # $1=unit (.service) $2=ver
+  local u="$1" ver="$2" decl l
+  printf 'unit:        %s\nestado:      active\narquivo:     nenhum (saiu da release)\n' "$u"
+  if decl=$(_declarado_em "${u%.service}"); then
+    echo "ops: $u é declarada ($decl); tire da declaração e suba de novo" >&2
+    exit 2
+  fi
+  if [ "$ver" = 1 ]; then
+    echo "removível: sim — sem --ver, a unit para e os links sem destino dela saem"
+    return 0
+  fi
+  systemctl --user stop -- "$u" 2>/dev/null || { echo "infra: erro: systemctl --user stop falhou em $u — nada removido" >&2; exit 1; }
+  for l in "$HOME/.local/share/systemd/user/$u" "$HOME"/.local/share/systemd/user/*.wants/"$u" \
+    "$INFRA_UNITS_DIR/$u" "$INFRA_UNITS_DIR"/*.wants/"$u"; do
+    if [ -L "$l" ] && [ ! -e "$l" ]; then
+      rm -f -- "$l" 2>/dev/null || echo "infra: AVISO — o link $l ficou: sem escrita desta conta" >&2
+    fi
+  done
+  systemctl --user daemon-reload 2>/dev/null || true
+  systemctl --user reset-failed -- "$u" >/dev/null 2>&1 || true
+  echo "removida: $u parada; o registro segue no journal"
+}
+
 _remover_um_alvo() {
   local alvo="$1" ver="$2"
   if e_conteiner "$alvo"; then _remover_conteiner "$alvo" "$ver"; return; fi
   if e_rede "$alvo"; then _remover_rede "$alvo" "$ver"; return; fi
   if e_volume "$alvo"; then _remover_volume "$alvo" "$ver"; return; fi
   if e_unit "${alvo%.service}.service"; then _remover_unit "${alvo%.service}.service" "$ver"; return; fi
+  if _unit_sem_arquivo "${alvo%.service}.service"; then _remover_unit_sem_arquivo "${alvo%.service}.service" "$ver"; return; fi
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR) — '$alvo' não foi achado nem removido" >&2
     exit 3
