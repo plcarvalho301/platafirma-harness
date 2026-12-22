@@ -3435,8 +3435,8 @@ cmd_promover() {
 
   # regime: família com stack no registro promove por rev explícita
   local rc=0
-  if ! ler_stacks_da_familia "$repo"; then
-    rc=$?
+  ler_stacks_da_familia "$repo" || rc=$?
+  if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 3 ] && [ "$ensaio" -eq 0 ] && [ ! -r "${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}/current/stacks.json" ]; then
       compilar_projecoes_release "$FAMILIA_BIN" "${rev:-HEAD}" 0 && ativar_projecao_release || exit "$rc"
       rc=0
@@ -3449,7 +3449,12 @@ cmd_promover() {
   if [ "$tem_stack" -gt 0 ] && [ -z "$rev" ]; then
     printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: ops promover %s <sha|tag>\n' \
       "$repo" "${STACKS_PROMOVER[*]} ${STACKS_FORA[*]}" "$repo" >&2
-    exit 2
+    ops_recusar 2 "argumento-ausente" "ops promover" "$repo" \
+      "família de código promove por revisão explícita" \
+      "informe a revisão: ops promover $repo <sha|tag>" \
+      "ops promover $repo <sha|tag>" \
+      "argumento=<sha|tag>" \
+      "formato=ops promover $repo <sha|tag>"
   fi
 
   garantir_espelho "$repo" "$ensaio" || { rc=$?; exit "$rc"; }
