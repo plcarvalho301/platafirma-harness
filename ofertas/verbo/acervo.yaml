@@ -1,7 +1,7 @@
 verbo: acervo
 versao: "1.0.0"
 resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
-atendente: rag:rag-extractor-pg
+atendente: servico:harness:acervo
 capacidades:
   - capacidade:acervo
   - capacidade:dados
