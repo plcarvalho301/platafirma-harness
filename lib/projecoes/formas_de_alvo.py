@@ -21,14 +21,16 @@ def _nomes(op: Mapping[str, Any]) -> list[str]:
     return [str(n).strip() for n in (op.get("nome"), *(op.get("aliases") or ())) if str(n or "").strip()]
 
 
-def _valores_por_opcao(op: Mapping[str, Any]) -> dict[str, int]:
-    """Quantos valores cada opção de `flags` consome depois do nome."""
+def _valores_por_opcao(onde: str, op: Mapping[str, Any]) -> dict[str, int]:
+    """Quantos valores cada opção consome depois do nome, no ato e nos subcomandos dele."""
     aridade: dict[str, int] = {}
-    for decl in op.get("flags") or ():
-        nome, _, resto = str(decl["flag"]).strip().partition(" ")
-        valores = len(_RE_VALOR_DE_OPCAO.findall(resto))
-        for opcao in (nome, *(str(a).split(" ", 1)[0] for a in decl.get("aliases") or ())):
-            aridade[opcao] = valores
+    for bloco in (op, *(op.get("subcomandos_detalhe") or ())):
+        for decl in bloco.get("flags") or ():
+            nome, _, resto = str(decl["flag"]).strip().partition(" ")
+            valores = len(_RE_VALOR_DE_OPCAO.findall(resto))
+            for opcao in (nome, *(str(a).split(" ", 1)[0] for a in decl.get("aliases") or ())):
+                if aridade.setdefault(opcao, valores) != valores:
+                    raise ErroFormaDeAlvo(f"{onde}: {opcao} aparece com números diferentes de valores")
     return aridade
 
 
@@ -75,7 +77,7 @@ def formas_por_ato(verbo: str, doc: Any) -> dict[str, dict[str, Any]]:
         formas = op["alvo"]
         if not isinstance(formas, list) or not formas:
             raise ErroFormaDeAlvo(f"{onde}: `alvo` não é uma lista de formas")
-        aridade = _valores_por_opcao(op)
+        aridade = _valores_por_opcao(onde, op)
         for forma in formas:
             _conferir_forma(onde, forma, aridade)
         for nome in nomes:
