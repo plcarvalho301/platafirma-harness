@@ -1,15 +1,17 @@
-versao_esquema: 1
-delegacao: leitor
-executor: claude-cli
-modelo_execucao: haiku
-conta_pagadora:
-  id: agente-consultado
-  regime: federacao
-teto:
-  turnos: 25
-  chamadas: 40
-  tempo_maximo: 300
-pre_voo:
-  skills: []
-  pecas: []
-  parametros_obrigatorios: []
+versao_esquema: 2
+cadeirinha: leitor
+modelos:
+  - modelo: claude-haiku
+    executor: claude-cli
+    modelo_execucao: haiku
+    conta_pagadora: {id: agente-consultado, regime: federacao}
+    padrao: true
+  - modelo: claude-sonnet
+    executor: claude-cli
+    modelo_execucao: sonnet
+    conta_pagadora: {id: agente-consultado, regime: federacao}
+  - modelo: qwen
+    executor: ollama
+    modelo_execucao: "qwen3.5:9b"
+    conta_pagadora: {id: local-ollama, regime: local}
+    vram_max_mib: 12288

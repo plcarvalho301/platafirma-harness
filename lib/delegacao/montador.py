@@ -1,12 +1,14 @@
 """Montador enxuto de contexto no pré-voo de delegações (2026.4777.p2, r3, r9).
 
 Compõe o prompt de sistema da delegação diretamente a partir da projeção compilada
-(`projecoes/current/delegacoes/<slug>.yaml`) e das fichas vigentes lidas pelo leitor
-único da casa, sem passar por `expediente abrir` nem alterar `shape:roteiro`:
-- ramo `cadeirinha`: rótulo, domínios/chapéus e postura preferida sem voz nem cadeira;
-- ramo `especialista`: ofício da cadeira, persona, chapéu opcional e instrumento/força;
-- perfil, fronteira, o que não faz, superfície de ferramentas, peças, skills e fecho
-  obrigatório de três saídas (`concluiu`, `parou-no-teto`, `parou-por-decisao-de-negocio`).
+(`projecoes/current/delegacoes/<slug>.yaml`), sem passar por `expediente abrir` nem
+alterar `shape:roteiro`:
+- cadeirinha: só a instrução padrão, os parâmetros e o fecho, por `montar_instrucao`, que o
+  compilador da projeção também chama;
+- cadeira: ofício, persona, chapéu opcional e instrumento/força, lidos pelo leitor único,
+  mais superfície, peças, skills e fecho.
+
+O fecho tem três saídas: `concluiu`, `parou-no-teto` e `parou-por-decisao-de-negocio`.
 """
 from __future__ import annotations
 
@@ -275,29 +277,6 @@ def extrair_desfecho(texto: str) -> str:
     return DESFECHO_CONCLUIU
 
 
-def _dado_texto(ficha: Mapping[str, Any] | None, campo: str) -> str:
-    if not isinstance(ficha, Mapping):
-        return ""
-    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else ficha
-    bruto = dados.get(campo)
-    if isinstance(bruto, list):
-        return "\n".join(str(x).strip() for x in bruto if str(x).strip())
-    return str(bruto or "").strip()
-
-
-def _ligacoes_saida(ficha: Mapping[str, Any] | None, nome: str) -> list[str]:
-    if not isinstance(ficha, Mapping):
-        return []
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
-        return []
-    saida = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else ligs
-    bruto = saida.get(nome)
-    if not isinstance(bruto, list):
-        return [str(bruto).strip()] if isinstance(bruto, str) and bruto.strip() else []
-    return [str(x).strip() for x in bruto if isinstance(x, str) and x.strip()]
-
-
 def _validar_parametros_obrigatorios(
     projecao: Mapping[str, Any],
     parametros: Mapping[str, Any],
@@ -315,45 +294,6 @@ def _validar_parametros_obrigatorios(
             "parametro-obrigatorio-ausente",
             f"parâmetro(s) obrigatório(s) ausente(s) para delegacao:{projecao.get('delegacao')}: {', '.join(faltando)}",
         )
-
-
-def _bloco_ator_cadeirinha(
-    ator: Mapping[str, Any],
-    leitor_ficha: LeitorFichaFn,
-    pecas_lidas: list[str],
-) -> tuple[str, dict[str, Any]]:
-    slug = str(ator.get("slug") or "").strip()
-    chave = str(ator.get("chave") or f"cadeirinha:{slug}")
-    rotulo = str(ator.get("rotulo") or slug)
-    ficha = leitor_ficha(chave)
-    linhas = [
-        f"# Ator: cadeirinha {rotulo} ({chave})",
-        "",
-        (
-            "Você atua como cadeirinha auxiliar sob delegação da PlataFirma: sem cadeira própria, "
-            "sem voz humana, sem rotina de expediente e sem autoridade para decidir o negócio."
-        ),
-    ]
-    if isinstance(ficha, Mapping):
-        pecas_lidas.append(chave)
-        dominios = _ligacoes_saida(ficha, "domina")
-        if dominios:
-            linhas.append(f"- Domínios/chapéus declarados: {', '.join(dominios)}")
-        posturas = _ligacoes_saida(ficha, "prefere")
-        if posturas:
-            postura_chave = posturas[0]
-            linhas.append(f"- Postura preferida: {postura_chave}")
-            texto_postura = leitor_ficha(postura_chave)
-            if isinstance(texto_postura, str) and texto_postura.strip():
-                pecas_lidas.append(postura_chave)
-                linhas.extend(["", texto_postura.strip()])
-    ator_res = {
-        "tipo": "cadeirinha",
-        "chave": chave,
-        "slug": slug,
-        "rotulo": rotulo,
-    }
-    return "\n".join(linhas), ator_res
 
 
 def _bloco_ator_especialista(
@@ -426,46 +366,13 @@ def _bloco_ator_especialista(
     return "\n".join(linhas), ator_res
 
 
-def _bloco_perfil_e_superficie(
-    projecao: Mapping[str, Any],
-    leitor_ficha: LeitorFichaFn,
-    pecas_lidas: list[str],
-) -> str:
-    perfil = projecao.get("perfil") if isinstance(projecao.get("perfil"), Mapping) else {}
-    perfil_chave = str(perfil.get("chave") or f"perfil:{perfil.get('slug', '')}")
-    ficha_perfil = leitor_ficha(perfil_chave)
-    if isinstance(ficha_perfil, Mapping):
-        pecas_lidas.append(perfil_chave)
-
-    resumo = _dado_texto(ficha_perfil if isinstance(ficha_perfil, Mapping) else None, "resumo") or str(
-        perfil.get("resumo") or ""
-    )
-    fronteira = _dado_texto(ficha_perfil if isinstance(ficha_perfil, Mapping) else None, "fronteira") or str(
-        perfil.get("fronteira") or ""
-    )
-    nao_faz = _dado_texto(ficha_perfil if isinstance(ficha_perfil, Mapping) else None, "nao-faz") or str(
-        projecao.get("nao_faz") or ""
-    )
-    fecho_ficha = _dado_texto(ficha_perfil if isinstance(ficha_perfil, Mapping) else None, "fecho")
-
+def _bloco_superficie_e_teto(projecao: Mapping[str, Any]) -> str:
     superficie = projecao.get("superficie") if isinstance(projecao.get("superficie"), Mapping) else {}
     verbos = list(superficie.get("verbos") or ())
     atos_por_verbo = superficie.get("atos_por_verbo") if isinstance(superficie.get("atos_por_verbo"), Mapping) else {}
     teto = projecao.get("teto") if isinstance(projecao.get("teto"), Mapping) else {}
 
-    linhas = [
-        f"## Perfil: {perfil.get('rotulo') or perfil.get('slug')} ({perfil_chave})",
-    ]
-    if resumo:
-        linhas.extend(["", resumo])
-    if fronteira:
-        linhas.extend(["", "### Fronteira", "", fronteira])
-    if nao_faz and nao_faz != fronteira:
-        linhas.extend(["", "### O que não faz", "", nao_faz])
-    if fecho_ficha:
-        linhas.extend(["", "### Fecho do perfil", "", fecho_ficha])
-
-    linhas.extend(["", "### Superfície e teto", ""])
+    linhas = ["## Superfície e teto", ""]
     if not verbos:
         linhas.append("- Modo sem ferramentas: avalie apenas a entrada entregue, sem acionar ferramentas externas.")
     else:
@@ -531,37 +438,62 @@ def _bloco_fecho_tres_saidas() -> str:
         "Esta execução corre em disparo único, sem ida e volta com quem chamou. "
         "Ao concluir, encerre a resposta com exatamente uma linha final no formato `DESFECHO: <valor>`, "
         "escolhendo uma das três saídas canônicas:\n"
-        f"- `DESFECHO: {DESFECHO_CONCLUIU}` — encargo entregue dentro da fronteira declarada.\n"
+        f"- `DESFECHO: {DESFECHO_CONCLUIU}` — encargo entregue.\n"
         f"- `DESFECHO: {DESFECHO_PAROU_NO_TETO}` — teto de turnos, chamadas ou tempo atingido antes de concluir; "
         "devolva o que já foi apurado e o que faltou.\n"
-        f"- `DESFECHO: {DESFECHO_PAROU_NEGOCIO}` — esbarrou em decisão de negócio, escolha de escopo ou desvio sem regra "
-        "fora da fronteira; devolva explicitamente o ponto em aberto a quem chamou, sem alterar o catálogo."
+        f"- `DESFECHO: {DESFECHO_PAROU_NEGOCIO}` — faltou informação para seguir, ou o caso pede decisão de quem "
+        "chamou; diga o que falta e devolva o ponto em aberto."
     )
 
 
 _RE_LINHA_ENTIDADE = re.compile(r"(?m)^Entidade:[^\n]*\n?")
 
 
-def _contexto_so_instrucao(
+def montar_instrucao(
     projecao: Mapping[str, Any],
-    chave_instrucao: str,
-    ler_ficha: LeitorFichaFn,
-) -> ContextoMontado:
-    """Monta o texto de sistema só com o corpo da instrução injetada declarada no pré-voo.
+    *,
+    corpo_instrucao: str = "",
+    valores: Mapping[str, Any] | None = None,
+) -> str:
+    """O texto literal que a cadeirinha recebe como instrução.
 
-    Modelo pequeno segue instrução pura e não segura contexto genérico: quando a delegação
-    aponta uma instrução, ela é todo o texto de sistema, sem os blocos de ator, perfil e fecho.
-    O fecho de três saídas passa a ser responsabilidade do texto da instrução.
+    Na compilação, `corpo_instrucao` é o texto da instrução padrão, e cada parâmetro obrigatório
+    fica como marcador `{nome}`. No despacho, o molde é o `instrucao_montada` da projeção, e os
+    marcadores recebem os `valores`. A troca corre numa passada só, para um valor que contenha
+    `{outro}` não ser preenchido de novo.
     """
-    texto = ler_ficha(chave_instrucao)
-    if not isinstance(texto, str) or not texto.strip():
+    parametros = [str(p) for p in projecao.get("parametros_obrigatorios") or ()]
+    molde = str(projecao.get("instrucao_montada") or "")
+    if not molde:
+        corpo = _RE_LINHA_ENTIDADE.sub("", corpo_instrucao.strip(), count=1)
+        corpo = re.sub(r"\n{3,}", "\n\n", corpo).strip()
+        if not corpo:
+            perfil = projecao.get("perfil") if isinstance(projecao.get("perfil"), Mapping) else {}
+            corpo = (
+                "Você faz a tarefa recebida, uma vez só, sem ferramenta e sem ter a quem perguntar. "
+                f"{perfil.get('resumo') or ''}"
+            ).strip()
+        blocos = [corpo]
+        if parametros:
+            entradas = "\n\n".join(f"<{p}>\n{{{p}}}\n</{p}>" for p in parametros)
+            blocos.append(f"## Parâmetros recebidos\n\n{entradas}")
+        blocos.append(_bloco_fecho_tres_saidas())
+        molde = "\n\n".join(blocos) + "\n"
+    if valores is None or not parametros:
+        return molde
+    marcador = re.compile(r"\{(" + "|".join(re.escape(p) for p in parametros) + r")\}")
+    return marcador.sub(lambda m: str(valores.get(m.group(1)) or "").strip(), molde)
+
+
+def _contexto_cadeirinha(projecao: Mapping[str, Any], parametros: Mapping[str, Any]) -> ContextoMontado:
+    """A cadeirinha recebe só a instrução montada da projeção, com os valores do despacho."""
+    if not str(projecao.get("instrucao_montada") or "").strip():
         raise ErroDelegacao(
-            SAIDA_USO,
-            "instrucao-inexistente",
-            f"instrução {chave_instrucao!r} sem texto no fichário",
+            SAIDA_DEPENDENCIA,
+            "projecao-delegacoes-invalida",
+            f"projeção de {projecao.get('delegacao')!r} sem instrucao_montada",
         )
-    corpo = _RE_LINHA_ENTIDADE.sub("", texto.strip(), count=1)
-    corpo = re.sub(r"\n{3,}", "\n\n", corpo).strip()
+    chave_instrucao = str((projecao.get("pre_voo") or {}).get("instrucao") or "")
     ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
     ator_res = {
         "tipo": str(ator.get("tipo") or ""),
@@ -571,10 +503,10 @@ def _contexto_so_instrucao(
     }
     return ContextoMontado(
         delegacao=str(projecao["delegacao"]),
-        sistema=corpo + "\n",
+        sistema=montar_instrucao(projecao, valores=parametros),
         projecao=dict(projecao),
         ator_resolvido=ator_res,
-        pecas_lidas=(chave_instrucao,),
+        pecas_lidas=(chave_instrucao,) if chave_instrucao else (),
         skills_lidas=(),
     )
 
@@ -591,32 +523,23 @@ def montar_contexto(
     projecao = carregar_projecao_delegacao(slug, projecoes_dir=opts.projecoes_dir)
     _validar_parametros_obrigatorios(projecao, params)
 
-    ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
-    pre_voo_proj = projecao.get("pre_voo") if isinstance(projecao.get("pre_voo"), Mapping) else {}
-    chave_instrucao = str(pre_voo_proj.get("instrucao") or "").strip()
-    if chave_instrucao:
-        return _contexto_so_instrucao(projecao, chave_instrucao, ler_ficha)
-
-    ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
-    pecas_lidas: list[str] = []
-
     ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
     tipo_ator = str(ator.get("tipo") or "")
     if tipo_ator == "cadeirinha":
-        bloco_ator, ator_res = _bloco_ator_cadeirinha(ator, ler_ficha, pecas_lidas)
-    elif tipo_ator == "especialista":
-        bloco_ator, ator_res = _bloco_ator_especialista(projecao, params, ler_ficha, pecas_lidas)
-    else:
+        return _contexto_cadeirinha(projecao, params)
+    if tipo_ator != "especialista":
         raise ErroDelegacao(
             SAIDA_USO,
             "ator-nao-suportado",
             f"tipo de ator não suportado no montador: {tipo_ator!r}",
         )
 
-    blocos = [
-        bloco_ator,
-        _bloco_perfil_e_superficie(projecao, ler_ficha, pecas_lidas),
-    ]
+    ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
+    ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
+    pecas_lidas: list[str] = []
+
+    bloco_ator, ator_res = _bloco_ator_especialista(projecao, params, ler_ficha, pecas_lidas)
+    blocos = [bloco_ator, _bloco_superficie_e_teto(projecao)]
     bloco_extra, pecas_extra, skills_lidas = _bloco_pecas_e_skills(
         projecao,
         params,

@@ -1,18 +1,13 @@
-versao_esquema: 1
-delegacao: auditor
-executor: ollama
-modelo_execucao: "qwen3.5:9b"
-conta_pagadora:
-  id: local-ollama
-  regime: local
-teto:
-  turnos: 1
-  chamadas: 0
-  tempo_maximo: 300
-  num_ctx: 12288
-  vram_max_mib: 12288
-pre_voo:
-  instrucao: instrucao:auditar-contra-gabarito
-  skills: []
-  pecas: []
-  parametros_obrigatorios: []
+versao_esquema: 2
+cadeirinha: auditor
+modelos:
+  - modelo: qwen
+    executor: ollama
+    modelo_execucao: "qwen3.5:9b"
+    conta_pagadora: {id: local-ollama, regime: local}
+    vram_max_mib: 12288
+    padrao: true
+  - modelo: claude-haiku
+    executor: claude-cli
+    modelo_execucao: haiku
+    conta_pagadora: {id: agente-consultado, regime: federacao}

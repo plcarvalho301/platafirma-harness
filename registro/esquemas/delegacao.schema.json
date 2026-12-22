@@ -1,237 +1,135 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.local/esquemas/delegacao.schema.json",
-  "title": "ConfiguracaoOperacionalDelegacao",
-  "description": "Esquema estrito (versão 1) da configuração operacional em registro/delegacoes/fontes/<slug>.yaml, sem duplicação de campos da Olaria (2026.4777.r2). O ator, o perfil e o modelo saem da ficha da delegação; a fonte guarda só o que a execução precisa. O executor motor serve à delegação cujo ator é um motor: ela roda sem modelo, não tem conta pagadora nem turnos, e o teto dela conta tentativas, chamadas e tempo. Os gatilhos de um motor disparado de sessão moram na fonte da declaração do motor, e não aqui.",
-  "type": "object",
-  "required": [
-    "versao_esquema",
-    "delegacao",
-    "executor",
-    "teto"
+  "title": "FonteDeDelegacao",
+  "description": "Esquema estrito (versão 2) das fontes em registro/delegacoes/fontes/. A fonte <slug>.yaml completa a ficha cadeirinha:<slug> com o que a execução precisa e não repete o que a ficha declara; formas.yaml traz o teto padrão das duas formas e os modelos da cadeira delegada.",
+  "oneOf": [
+    {"$ref": "#/$defs/fonte_cadeirinha"},
+    {"$ref": "#/$defs/fonte_formas"}
   ],
-  "properties": {
-    "versao_esquema": {
-      "description": "Versão maior do esquema que o arquivo segue.",
-      "type": "integer",
-      "const": 1
-    },
-    "delegacao": {
-      "description": "Slug da delegação, igual ao da ficha delegacao:<slug>.",
+  "$defs": {
+    "slug": {
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
-    "forma": {
-      "description": "Por qual entrada o delegado trabalha. A cadeira usa a entrada local da porta normal, com todos os verbos servidos e sem atos_permitidos; a cadeirinha usa a porta de delegação, com a superfície do perfil. Sem o campo, vale cadeirinha.",
-      "type": "string",
-      "enum": [
-        "cadeira",
-        "cadeirinha"
-      ]
+    "positivo": {
+      "type": "integer",
+      "minimum": 1
     },
-    "ator_dinamico": {
-      "description": "Marca a delegação cujo ator é a persona escolhida no despacho.",
-      "type": "string",
-      "const": "persona"
+    "versao_esquema": {
+      "description": "Versão maior do esquema que o arquivo segue.",
+      "type": "integer",
+      "const": 2
     },
-    "executor": {
-      "description": "Quem roda o encargo. claude-cli, ollama e agy rodam um modelo; motor roda a regra declarada do motor que a ficha aponta em conta-com, sem modelo.",
-      "type": "string",
-      "enum": [
-        "claude-cli",
-        "ollama",
-        "agy",
-        "motor"
-      ]
-    },
-    "modelo_execucao": {
-      "description": "Nome do modelo no executor. Obrigatório quando o executor roda modelo, e proibido com o executor motor.",
-      "type": "string",
-      "minLength": 1
-    },
-    "conta_pagadora": {
-      "$ref": "#/$defs/conta_pagadora"
-    },
-    "teto": {
-      "$ref": "#/$defs/teto"
-    },
-    "pre_voo": {
-      "$ref": "#/$defs/pre_voo"
-    },
-    "atos_permitidos": {
-      "$ref": "#/$defs/atos_permitidos"
-    }
-  },
-  "if": {
-    "properties": {
-      "executor": {
-        "const": "motor"
-      }
-    },
-    "required": [
-      "executor"
-    ]
-  },
-  "then": {
-    "description": "Delegação a motor: sem modelo, sem conta pagadora e sem ator dinâmico; o teto conta tentativas.",
-    "properties": {
-      "modelo_execucao": false,
-      "conta_pagadora": false,
-      "ator_dinamico": false,
-      "teto": {
-        "required": [
-          "tentativas"
-        ],
-        "properties": {
-          "turnos": false,
-          "num_ctx": false,
-          "vram_max_mib": false,
-          "silencio_segundos": false,
-          "tokens_execucao": false,
-          "tokens_janela": false,
-          "prompt_eval_count_max": false
-        }
-      }
-    }
-  },
-  "else": {
-    "description": "Delegação a executor com modelo: como na forma publicada, com modelo, conta pagadora e turnos.",
-    "required": [
-      "modelo_execucao",
-      "conta_pagadora"
-    ],
-    "properties": {
-      "teto": {
-        "required": [
-          "turnos"
-        ],
-        "properties": {
-          "tentativas": false
-        }
-      }
-    }
-  },
-  "unevaluatedProperties": false,
-  "$defs": {
-    "conta_pagadora": {
-      "description": "De onde sai o pagamento da inferência.",
+    "fonte_cadeirinha": {
+      "description": "Uma por cadeirinha pronta, com o mesmo slug da ficha. Papel, senioridade, frase, recorte, teto, instrução e parâmetros moram na ficha.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "regime"
-      ],
+      "required": ["versao_esquema", "cadeirinha", "modelos"],
       "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
-        },
-        "regime": {
-          "type": "string",
-          "enum": [
-            "federacao",
-            "plano",
-            "local"
-          ]
-        }
+        "versao_esquema": {"$ref": "#/$defs/versao_esquema"},
+        "cadeirinha": {"$ref": "#/$defs/slug"},
+        "modelos": {"$ref": "#/$defs/modelos"}
       }
     },
-    "teto": {
-      "description": "O orçamento da execução. Bater qualquer limite encerra a execução, e quem chamou fica sabendo.",
+    "fonte_formas": {
+      "description": "O arquivo formas.yaml.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "chamadas",
-        "tempo_maximo"
-      ],
+      "required": ["versao_esquema", "cadeirinha", "cadeira"],
       "properties": {
-        "turnos": {
-          "description": "Turnos do modelo. Só no executor com modelo.",
-          "type": "integer",
-          "minimum": 1
-        },
-        "tentativas": {
-          "description": "Paciência do motor: quantas vezes ele roda a regra antes de fechar o laudo por cansou. Só no executor motor.",
-          "type": "integer",
-          "minimum": 1
-        },
-        "chamadas": {
-          "description": "Chamadas a verbo ou a substrato que a execução pode fazer. A gravação em lote conta como uma.",
-          "type": "integer",
-          "minimum": 0
-        },
-        "tempo_maximo": {
-          "description": "Segundos de relógio para a execução inteira. Estourar corta a execução sem resultado.",
-          "type": "integer",
-          "minimum": 1
-        },
-        "num_ctx": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "vram_max_mib": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "silencio_segundos": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "tokens_execucao": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "tokens_janela": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "prompt_eval_count_max": {
-          "type": "integer",
-          "minimum": 1
-        }
-      }
-    },
-    "pre_voo": {
-      "description": "O que a execução recebe antes de começar.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "instrucao": {
-          "type": "string",
-          "pattern": "^instrucao:[a-z0-9]+(-[a-z0-9]+)*$"
-        },
-        "skills": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        "versao_esquema": {"$ref": "#/$defs/versao_esquema"},
+        "cadeirinha": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["teto"],
+          "properties": {
+            "teto": {"$ref": "#/$defs/teto"}
           }
         },
-        "pecas": {
-          "type": "array",
-          "items": {
+        "cadeira": {
+          "description": "A cadeira delegada. Não aceita recorte: ela alcança o mesmo que quem a chamou.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["instrumento_de_delegacao", "forca_do_parecer", "modelos", "teto", "pre_voo"],
+          "properties": {
+            "instrumento_de_delegacao": {"const": "pedido-de-parecer"},
+            "forca_do_parecer": {"enum": ["facultativa", "obrigatoria", "vinculante"]},
+            "modelos": {"$ref": "#/$defs/modelos"},
+            "teto": {"$ref": "#/$defs/teto"},
+            "pre_voo": {"$ref": "#/$defs/pre_voo"}
+          }
+        }
+      }
+    },
+    "modelos": {
+      "description": "Os modelos aceitos, com um só marcado como padrão.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["modelo", "executor", "modelo_execucao", "conta_pagadora"],
+        "properties": {
+          "modelo": {
+            "description": "Slug da ficha de modelo.",
+            "$ref": "#/$defs/slug"
+          },
+          "executor": {"enum": ["claude-cli", "ollama", "agy"]},
+          "modelo_execucao": {
+            "description": "Nome do modelo no executor.",
             "type": "string",
             "minLength": 1
-          }
-        },
-        "parametros_obrigatorios": {
-          "description": "Os parâmetros do encargo sem os quais a execução não começa.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "conta_pagadora": {
+            "description": "De onde sai o pagamento da inferência.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "regime"],
+            "properties": {
+              "id": {"$ref": "#/$defs/slug"},
+              "regime": {"enum": ["federacao", "plano", "local"]}
+            }
+          },
+          "padrao": {
+            "description": "Marca o modelo do despacho que não escolhe. Os outros ficam sem a chave.",
+            "const": true
+          },
+          "vram_max_mib": {
+            "description": "Limite de memória de vídeo da máquina, só no executor ollama.",
+            "$ref": "#/$defs/positivo"
           }
         }
       }
     },
-    "atos_permitidos": {
-      "description": "Por verbo, os atos que a execução pode chamar, dentro do recorte do perfil.",
+    "teto": {
+      "description": "O teto padrão da forma. Bater qualquer limite encerra a execução.",
       "type": "object",
-      "additionalProperties": {
-        "type": "array",
-        "items": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_-]*$"
+      "additionalProperties": false,
+      "required": ["turnos", "chamadas", "tempo_maximo"],
+      "properties": {
+        "turnos": {"$ref": "#/$defs/positivo"},
+        "chamadas": {"type": "integer", "minimum": 0},
+        "tempo_maximo": {"$ref": "#/$defs/positivo"},
+        "num_ctx": {
+          "description": "Janela do modelo local quando a ficha não diz outra.",
+          "$ref": "#/$defs/positivo"
+        },
+        "silencio_segundos": {"$ref": "#/$defs/positivo"}
+      }
+    },
+    "pre_voo": {
+      "description": "O que a cadeira delegada recebe antes de começar.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parametros_obrigatorios"],
+      "properties": {
+        "skills": {"type": "array", "items": {"$ref": "#/$defs/slug"}},
+        "pecas": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "parametros_obrigatorios": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
         }
       }
     }

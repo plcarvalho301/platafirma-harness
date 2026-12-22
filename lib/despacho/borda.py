@@ -631,24 +631,27 @@ def _escrever_recusa_borda(
 
 
 def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
-    """Recusa de política dada pelo core antes de qualquer passo, ou `None` nos demais retornos.
+    """Recusa dada pelo core antes de qualquer passo, ou `None` nos demais retornos.
 
-    Sem desfecho gravado, a porta lê a saída 4 como resultado incerto e manda repetir a chamada.
+    Vale para a política (saída 4) e para o parâmetro recusado (saída 2). Sem desfecho gravado, a
+    porta lê as duas como resultado incerto e esconde a cura, que traz os valores aceitos.
     """
     erro = resp.dados.get("erro")
-    if resp.exit_code != SAIDA_NEGADA or not isinstance(erro, Mapping):
+    if resp.exit_code not in (SAIDA_USO, SAIDA_NEGADA) or not isinstance(erro, Mapping):
         return None
     parada = erro.get("parada")
     if not isinstance(parada, Mapping) or parada.get("fase") != "pre-voo":
         return None
+    onde = str(erro.get("onde") or "")
+    padrao = "acesso-negado" if resp.exit_code == SAIDA_NEGADA else "parametro-invalido"
     return Recusa(
-        SAIDA_NEGADA,
-        str(erro.get("codigo") or "acesso-negado"),
-        onde=str(erro.get("onde") or ""),
+        resp.exit_code,
+        str(erro.get("codigo") or padrao),
+        onde=onde,
         recebido=str(erro.get("recebido") or ""),
         regra=str(erro.get("regra") or ""),
         cura=str(erro.get("cura") or ""),
-        fatos={"pipeline": str(parada.get("pipeline") or "")},
+        fatos={"pipeline": str(parada.get("pipeline") or ""), "parametro": onde.rsplit("/", 1)[-1]},
     )
 
 

@@ -18,113 +18,49 @@ _ops_listar_delegacoes() {
   py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops listar fichario" "python" \
     "listagem de delegações exige interpretador Python" "verifique o venv do harness" "ops listar --help"
   "$py" - "$pasta" "$como_json" <<'PY'
-import json, sys, yaml
+import json, sys
 from pathlib import Path
 
 pasta = Path(sys.argv[1])
 como_json = sys.argv[2] == "1"
 indice_arq = pasta / "indice.json"
 
-if indice_arq.is_file():
-    dados = json.loads(indice_arq.read_text(encoding="utf-8"))
-else:
-    delegacoes = []
-    for arq in sorted(pasta.glob("*.yaml")):
-        doc = yaml.safe_load(arq.read_text(encoding="utf-8")) or {}
-        delegacoes.append(
-            {
-                "slug": doc.get("delegacao", arq.stem),
-                "chave": doc.get("chave", f"delegacao:{arq.stem}"),
-                "rotulo": doc.get("rotulo", arq.stem),
-                "estado": doc.get("estado", "declarada"),
-                "ator": doc.get("ator") or {},
-                "instrumento_de_delegacao": doc.get("instrumento_de_delegacao"),
-                "forca_do_parecer": doc.get("forca_do_parecer"),
-                "perfil": (doc.get("perfil") or {}).get("slug", ""),
-                "executor": doc.get("executor"),
-                "modelo": doc.get("modelo"),
-                "conta_pagadora": doc.get("conta_pagadora"),
-                "verbos": (doc.get("superficie") or {}).get("verbos") or [],
-                "atos_catalogo": (doc.get("superficie") or {}).get("atos_catalogo") or [],
-                "teto": doc.get("teto") or {},
-                "arquivo": arq.name,
-            }
-        )
-    dados = {
-        "delegacoes": delegacoes,
-        "perfis": [],
-        "cadeirinhas": [],
-        "totais": {"delegacoes": len(delegacoes), "perfis": 0, "cadeirinhas": 0},
-    }
+dados = json.loads(indice_arq.read_text(encoding="utf-8"))
 
 if como_json:
     print(json.dumps(dados, ensure_ascii=False))
     sys.exit(0)
 
-def _fmt_ator(item):
-    ator = item.get("ator") or {}
-    if ator.get("tipo") == "cadeirinha":
-        return f"cadeirinha:{ator.get('slug', '?')}"
-    if ator.get("dinamico"):
-        inst = item.get("instrumento_de_delegacao") or ""
-        forca = item.get("forca_do_parecer") or ""
-        suf = f" ({inst}/{forca})" if inst else ""
-        return f"especialista:{ator.get('parametro', 'cadeira')}{suf}"
-    return str(ator.get("chave") or ator.get("tipo") or "-")
+SENIORIDADES = {"junior": "júnior", "pleno": "pleno"}
 
-def _fmt_modelo(item):
-    mod = item.get("modelo")
-    if not mod:
-        return f"({item.get('executor') or 'motor'})"
-    return f"{mod.get('slug', '?')}/{mod.get('modelo_execucao', '?')} ({mod.get('executor', '?')})"
 
-def _fmt_conta(item):
-    conta = item.get("conta_pagadora")
-    if not conta:
-        return "-"
-    return f"{conta.get('id', '?')} ({conta.get('regime', '?')})"
+def _fmt_modelos(item):
+    return ", ".join(m["slug"] + (" (padrão)" if m.get("padrao") else "") for m in item["modelos"])
 
-def _fmt_teto(item):
-    t = item.get("teto") or {}
-    if "tentativas" in t and "turnos" not in t:
-        return f"{t.get('tentativas', '?')}x/{t.get('chamadas', '?')}c/{t.get('tempo_maximo', '?')}s"
-    return f"{t.get('turnos', '?')}t/{t.get('chamadas', '?')}c/{t.get('tempo_maximo', '?')}s"
 
-delegacoes = dados.get("delegacoes") or []
-perfis = dados.get("perfis") or []
-cadeirinhas = dados.get("cadeirinhas") or []
+def _fmt_parametros(item):
+    return ", ".join(item.get("parametros_obrigatorios") or ["tarefa"])
 
-print(f"delegacoes ({len(delegacoes)}):")
-print("DELEGACAO\tATOR\tPERFIL\tMODELO\tCONTA_PAGADORA\tVERBOS\tTETO")
-for item in delegacoes:
-    verbos = ",".join(item.get("verbos") or []) or "(sem ferramentas)"
+
+delegacoes = dados["delegacoes"]
+prontas = [d for d in delegacoes if d["forma"] == "cadeirinha"]
+
+print(f"cadeirinhas ({len(prontas)}):")
+print("CADEIRINHA\tPAPEL\tSENIORIDADE\tPARAMETROS\tMODELOS\tFRASE")
+for item in prontas:
+    senioridade = SENIORIDADES.get(item["senioridade"], item["senioridade"])
     print(
         "\t".join(
-            [
-                str(item.get("slug", "")),
-                _fmt_ator(item),
-                str(item.get("perfil", "")),
-                _fmt_modelo(item),
-                _fmt_conta(item),
-                verbos,
-                _fmt_teto(item),
-            ]
+            [item["slug"], item["papel"], senioridade, _fmt_parametros(item), _fmt_modelos(item), item["frase"]]
         )
     )
 
-if cadeirinhas:
-    print(f"\ncadeirinhas ({len(cadeirinhas)}):")
-    for cad in cadeirinhas:
-        mod = (cad.get("modelo") or {}).get("chave") or "-"
-        pfs = ",".join(cad.get("perfis") or []) or "-"
-        print(f"  {cad.get('chave', '')}\tmodelo={mod}\tperfis={pfs}")
-
-if perfis:
-    print(f"\nperfis ({len(perfis)}):")
-    for pf in perfis:
-        estado_pf = "ativo" if pf.get("ativo", True) else "backlog"
-        verbos_pf = ",".join(pf.get("verbos") or []) or "(sem ferramentas)"
-        print(f"  {pf.get('chave', '')}\t{estado_pf}\tverbos={verbos_pf}")
+for item in delegacoes:
+    if item["forma"] == "cadeira":
+        print("\ncadeira delegada:")
+        print("CADEIRA\tPARAMETROS\tMODELOS\tFRASE")
+        frase = "A cadeira inteira, com ofício e persona, no alcance de quem chamou; chame para parecer."
+        print("\t".join([item["slug"], _fmt_parametros(item), _fmt_modelos(item), frase]))
 PY
   return 0
 }

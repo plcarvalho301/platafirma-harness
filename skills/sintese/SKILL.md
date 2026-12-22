@@ -18,7 +18,7 @@ Resumo de uma peça só, fichamento único e pergunta pontual se respondem diret
 | Quando | Passo | O que fazer |
 |---|---|---|
 | O pedido chegou | Delimitar | Escreva a pergunta numa frase, a decisão ou uso que ela apoia e a lista completa das peças, com endereço e tamanho. Diga se são vozes independentes, peças que se respondem entre si ou um texto contínuo em sequência. |
-| São vozes independentes ou em resposta | Extrair em separado | Faça uma ficha por peça, sem olhar a ficha das outras. Para peças do acervo ou do fichário, despache `delegacao:leitor`; fora desse alcance, use um subagente por peça quando a superfície oferecer, ou leia e fiche uma por giro. Quando as peças se respondem entre si, anote a ordem e quem responde a quem. |
+| São vozes independentes ou em resposta | Extrair em separado | Faça uma ficha por peça, sem olhar a ficha das outras. Para peças do acervo ou do fichário, despache a `cadeirinha:leitor` com `ops despachar delegacao leitor --param alvo=<chaves> --param pergunta=<o que a ficha precisa responder>`; fora desse alcance, use um subagente por peça quando a superfície oferecer, ou leia e fiche uma por giro. Quando as peças se respondem entre si, anote a ordem e quem responde a quem. |
 | É um texto contínuo | Extrair em cadeia | Leia em ordem, bloco a bloco, levando a ficha do bloco anterior para o seguinte. |
 | O volume passa de uma janela | Guardar | Nos CLIs, grave cada ficha em `rascunhos/<slug>/` no posto (e, se houver card, deixe na lousa só o ponteiro). Sem disco local, mantenha o bruto fora da fita por delegação ou recorte por tema. |
 | Uma peça não abriu ou veio cortada | Marcar falha | Registre a peça como «não lida» ou «parcial»; nunca trate falha de leitura como «não fala». |

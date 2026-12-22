@@ -16,7 +16,8 @@ operacoes:
     resumo: Despacha pipeline (como a esteira de entrega) ou delegação declarada.
     forma:
       - "ops despachar pipeline <slug> [--param <k=v>]... [--json]"
-      - "ops despachar delegacao <slug> [--param <k=v>]... [--json]"
+      - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--json]"
+      - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--json]"
     exemplo: "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4876"
     obrigacao:
       manda:

@@ -1,11 +1,13 @@
-"""Compilação da projeção imutável de delegações e fronteiras duras (story #4830).
+"""Compilação da projeção de delegações a partir da ficha da cadeirinha (story #5257).
 
-Cruza em passada única as fichas da Olaria (`delegacao`, `perfil`, `cadeirinha`,
-`persona`, `modelo`, `verbo`, `substrato`, `instrucao`) com as configurações operacionais em
-`registro/delegacoes/fontes/*.yaml` validadas por esquema JSON estrito, aplica
-exclusivamente as fronteiras duras de `2026.4777.r8` e materializa em
-`projecoes/<digest>/delegacoes/` um `<slug>.yaml` por delegação ativa e um
-`indice.json` com delegações, perfis e cadeirinhas.
+Cruza a ficha da cadeirinha, a ficha do perfil que ela veste e a fonte operacional em
+`registro/delegacoes/fontes/<slug>.yaml`, e materializa em `projecoes/<digest>/delegacoes/`
+um `<slug>.yaml` por cadeirinha, um `cadeira.yaml` vindo do bloco `cadeira` de `formas.yaml`
+e um `indice.json` com a lista, os máximos por papel e senioridade e os tetos padrão.
+
+Só entra a cadeirinha que declara `senioridade` e só o perfil que declara `maximos`. As fichas
+da classe `delegacao` não são lidas. Todos os desvios voltam de uma vez; um só já barra a
+compilação, e a projeção anterior continua servindo.
 """
 from __future__ import annotations
 
@@ -30,8 +32,9 @@ _CAMINHO_FONTES = Path("registro/delegacoes/fontes")
 _CAMINHO_PORTA = Path("registro/porta.yaml")
 _CAMINHO_VERBOS = Path("registro/verbos")
 
+REGRA_FONTE = "declaracao:fontes-de-delegacao"
+REGRA_FRONTEIRA = "2026.4777.r8"
 VERBOS_VEDADOS_R8: frozenset[str] = frozenset({"expediente", "malote"})
-ATOS_CATALOGO_VEDADOS_R8: frozenset[str] = frozenset({"despachar"})
 ATOS_SEG_EXCLUSIVOS_PESSOA: frozenset[str] = frozenset(
     {"conceder", "revogar", "desligar", "importar", "segredo", "keycloak"}
 )
@@ -46,20 +49,35 @@ PECAS_REGIME_ESPECIAL: frozenset[str] = frozenset(
         "cofre-externo",
     }
 )
-PERFIS_BACKLOG: frozenset[str] = frozenset({"pesquisador", "executor"})
-INSTRUMENTOS_ADMITIDOS: frozenset[str] = frozenset({"pedido-de-parecer"})
-FORCAS_PARECER_VALIDAS: frozenset[str] = frozenset({"facultativa", "obrigatoria", "vinculante"})
-EXECUTOR_POR_MODELO: Mapping[str, str] = {
-    "claude": "claude-cli",
-    "qwen": "ollama",
-    "gemini": "agy",
-}
+# O código do diagrama monta a tarefa destas duas: compilam sem recorte, instrução nem parâmetros.
+CADEIRINHAS_SEM_INSTRUCAO: frozenset[str] = frozenset({"auditor-de-plano", "critico-de-figura"})
 SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
     "concluiu",
     "parou-no-teto",
     "parou-por-decisao-de-negocio",
 )
 FORMA_CADEIRA = "cadeira"
+FORMA_CADEIRINHA = "cadeirinha"
+FONTE_FORMAS = "formas"
+EXECUTOR_LOCAL = "ollama"
+ATOS_QUE_GRAVAM: frozenset[str] = frozenset({"escrever", "apagar"})
+# Chave da fonte que já mora na ficha da cadeirinha: a recusa aponta a ficha.
+_CHAVES_DA_FICHA: frozenset[str] = frozenset(
+    {
+        "atos_permitidos",
+        "contexto_local",
+        "frase",
+        "instrucao",
+        "num_ctx",
+        "papel",
+        "parametros_obrigatorios",
+        "perfil",
+        "pre_voo",
+        "recorte",
+        "senioridade",
+        "teto",
+    }
+)
 _OPS_LEITURA: frozenset[str] = frozenset(
     {"ler", "listar", "buscar", "consultar", "estado", "diff", "historico", "comentarios", "modelos", "estados", "carteira", "status", "tipos"}
 )
@@ -70,7 +88,7 @@ _OPS_DESPACHAR: frozenset[str] = frozenset({"despachar", "promover", "subir"})
 
 @dataclass(frozen=True, slots=True)
 class ErroDelegacaoItem:
-    """Um desvio encontrado na validação de uma delegação."""
+    """Um desvio encontrado na validação de uma cadeirinha ou fonte."""
 
     delegacao: str
     onde: str
@@ -78,7 +96,7 @@ class ErroDelegacaoItem:
     detalhe: str
 
     def formatar(self) -> str:
-        return f"delegacao:{self.delegacao} · {self.onde} · regra={self.regra} · {self.detalhe}"
+        return f"cadeirinha:{self.delegacao} · {self.onde} · regra={self.regra} · {self.detalhe}"
 
 
 class ErroCompilacaoDelegacao(RuntimeError):
@@ -120,43 +138,28 @@ class ResultadoCompilacaoDelegacoes:
 
 
 @dataclass(frozen=True, slots=True)
-class _InsumosDelegacao:
-    arvore: Path
-    esquema: Mapping[str, Any]
+class _Insumos:
     verbos_vigentes: frozenset[str]
     verbos_retirados: frozenset[str]
     ops_por_verbo: Mapping[str, Mapping[str, str]]
-    delegacoes_ativas: Mapping[str, Mapping[str, Any]]
     perfis: Mapping[str, Mapping[str, Any]]
-    cadeirinhas: Mapping[str, Mapping[str, Any]]
-    personas: Mapping[str, Mapping[str, Any]]
-    motores: Mapping[str, Mapping[str, Any]]
     modelos: Mapping[str, Mapping[str, Any]]
-    modelo_por_cadeirinha: Mapping[str, tuple[str, ...]]
     verbos_fichario: Mapping[str, Mapping[str, Any]]
     substratos: Mapping[str, Mapping[str, Any]]
     instrucoes: Mapping[str, Mapping[str, Any]]
+    formas: Mapping[str, Any]
     fornada: str
     revisao: str
     compilado_em: str
 
 
 @dataclass(frozen=True, slots=True)
-class _CtxDelegacao:
-    slug: str
-    perfil_slug: str
-    ficha_del: Mapping[str, Any]
-    fonte: Mapping[str, Any]
-    insumos: _InsumosDelegacao
+class _Maximos:
+    """O que um perfil permite a uma senioridade."""
 
-
-@dataclass(frozen=True, slots=True)
-class _AtorResolvido:
-    ator: dict[str, Any]
-    modelo_slug: str | None
-    instrumento: str | None
-    forca: str | None
-    fichas_ator: tuple[str, ...]
+    teto: Mapping[str, int]
+    modelos: tuple[str, ...]
+    recorte: tuple[tuple[str, str], ...]
 
 
 def _carregar_yaml_estrito(caminho: Path) -> Any:
@@ -168,33 +171,36 @@ def _digest_canonico(dados: Any) -> str:
     return hashlib.sha256(serializado.encode("utf-8")).hexdigest()
 
 
+# --- leitura das fichas -----------------------------------------------------------------------
+
+
 def _slug_ficha(ficha: Mapping[str, Any], prefixo: str) -> str:
-    slug = str(ficha.get("slug") or "").strip()
-    if slug:
-        return slug.removeprefix(f"{prefixo}:")
-    chave = str(ficha.get("chave") or "").strip()
-    if chave:
-        return chave.removeprefix(f"{prefixo}:")
+    for campo in ("slug", "chave"):
+        valor = str(ficha.get(campo) or "").strip()
+        if valor:
+            return valor.removeprefix(f"{prefixo}:")
     return ""
 
 
 def _indexar(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    mapa: dict[str, dict[str, Any]] = {}
-    for item in fichas:
-        slug = _slug_ficha(item, classe)
-        if slug:
-            mapa[slug] = dict(item)
-    return mapa
+    return {slug: dict(item) for item in fichas if (slug := _slug_ficha(item, classe))}
 
 
-def _dado_escalar(ficha: Mapping[str, Any], campo: str, padrao: str = "") -> str:
+def _valores(ficha: Mapping[str, Any], campo: str) -> list[Any]:
     dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
     valor = dados.get(campo, ficha.get(campo))
-    if isinstance(valor, list):
-        valor = valor[0] if valor else None
     if valor is None:
-        return padrao
-    return str(valor).strip()
+        return []
+    return list(valor) if isinstance(valor, list) else [valor]
+
+
+def _escalar(ficha: Mapping[str, Any], campo: str, padrao: str = "") -> str:
+    valores = _valores(ficha, campo)
+    return str(valores[0]).strip() if valores else padrao
+
+
+def _linhas(ficha: Mapping[str, Any], campo: str) -> list[Mapping[str, Any]]:
+    return [linha for linha in _valores(ficha, campo) if isinstance(linha, Mapping)]
 
 
 def _alvos_ligacao(ficha: Mapping[str, Any], nome: str) -> list[str]:
@@ -206,9 +212,8 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome: str) -> list[str]:
         bruto = ligs["saida"].get(nome)
     if bruto is None:
         return []
-    itens = bruto if isinstance(bruto, list) else [bruto]
     saida: list[str] = []
-    for elem in itens:
+    for elem in bruto if isinstance(bruto, list) else [bruto]:
         if isinstance(elem, str) and elem.strip():
             saida.append(elem.strip())
         elif isinstance(elem, Mapping):
@@ -218,95 +223,131 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome: str) -> list[str]:
     return saida
 
 
+def _alvos_da_classe(ficha: Mapping[str, Any], ligacao: str, classe: str) -> list[str]:
+    prefixo = f"{classe}:"
+    achados = [a.removeprefix(prefixo) for a in _alvos_ligacao(ficha, ligacao) if a.startswith(prefixo)]
+    return list(dict.fromkeys(achados))
+
+
+def _inteiro(valor: Any) -> int | None:
+    try:
+        return int(str(valor).strip())
+    except ValueError:
+        return None
+
+
+def cadeirinhas_prontas(fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """As cadeirinhas que se despacham: declaram senioridade e não estão desligadas."""
+    return {
+        slug: ficha
+        for slug, ficha in _indexar("cadeirinha", fichas).items()
+        if _escalar(ficha, "senioridade") and str(ficha.get("estado") or "") != "desligada"
+    }
+
+
+def instrucoes_em_uso(fichas_cadeirinha: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """Slugs das instruções que as cadeirinhas prontas levam por padrão."""
+    usadas = {
+        inst
+        for ficha in cadeirinhas_prontas(fichas_cadeirinha).values()
+        for inst in _alvos_da_classe(ficha, "usa", "instrucao")
+    }
+    return tuple(sorted(usadas))
+
+
+# --- esquema e fontes -------------------------------------------------------------------------
+
 _RE_CAMPO_REQUIRED = re.compile(r"^'([^']+)' is a required property")
 _RE_CHAVES_EXTRAS = re.compile(r"'([^']+)'")
-_VALIDADORES_VALOR = frozenset({"minLength", "pattern", "minimum", "maximum", "minItems", "uniqueItems"})
 
 
 def _formatar_trilha(trilha: Sequence[Any]) -> str:
     return "/".join(str(p) for p in trilha) if trilha else "raiz"
 
 
-def _traduzir_erro_valor(
-    slug: str,
-    onde: str,
-    erro: jsonschema.ValidationError,
-) -> ErroDelegacaoItem:
-    validador = erro.validator
-    if validador == "type":
-        tipos = [erro.validator_value] if isinstance(erro.validator_value, str) else list(erro.validator_value)
-        detalhe = f"esperado {'|'.join(tipos)}, recebido {type(erro.instance).__name__}"
-        return ErroDelegacaoItem(slug, onde, f"type:{'|'.join(tipos)}", detalhe)
-    if validador == "const":
-        regra = f"const:{erro.validator_value}"
-    elif validador == "enum":
-        regra = "enum"
-    elif validador in _VALIDADORES_VALOR:
-        regra = f"{validador}:{erro.validator_value}"
-    else:
-        regra = str(validador or "schema")
-    return ErroDelegacaoItem(slug, onde, regra, erro.message)
-
-
-def _traduzir_erro_schema(
-    slug: str,
-    erro: jsonschema.ValidationError,
-) -> list[ErroDelegacaoItem]:
+def _traduzir_erro_schema(slug: str, erro: jsonschema.ValidationError) -> list[ErroDelegacaoItem]:
     trilha = tuple(erro.absolute_path)
     onde = _formatar_trilha(trilha)
-    validador = erro.validator
-    if validador == "required":
+    if erro.validator == "required":
         m = _RE_CAMPO_REQUIRED.match(erro.message)
         campo = m.group(1) if m else ""
         onde_req = _formatar_trilha((*trilha, campo)) if campo else onde
-        detalhe = f"campo obrigatório '{campo}' ausente" if campo else erro.message
-        return [ErroDelegacaoItem(slug, onde_req, "2026.4777.r2", detalhe)]
-    if validador in ("additionalProperties", "unevaluatedProperties"):
-        chaves = _RE_CHAVES_EXTRAS.findall(erro.message)
-        itens = [
-            ErroDelegacaoItem(
-                slug,
-                _formatar_trilha((*trilha, chave)),
-                "2026.4777.r2:additionalProperties",
-                f"chave não permitida ou duplicada da Olaria: '{chave}'",
-            )
-            for chave in sorted(chaves)
-        ]
-        return itens or [ErroDelegacaoItem(slug, onde, "2026.4777.r2:additionalProperties", erro.message)]
-    if erro.schema is False:
-        detalhe = f"chave não permitida neste executor: '{onde}'"
-        return [ErroDelegacaoItem(slug, onde, "2026.4777.r2:additionalProperties", detalhe)]
-    return [_traduzir_erro_valor(slug, onde, erro)]
+        return [ErroDelegacaoItem(slug, onde_req, REGRA_FONTE, f"campo obrigatório '{campo}' ausente")]
+    if erro.validator == "additionalProperties":
+        itens = []
+        for chave in sorted(_RE_CHAVES_EXTRAS.findall(erro.message)):
+            detalhe = f"chave desconhecida: '{chave}'"
+            if slug != FONTE_FORMAS and chave in _CHAVES_DA_FICHA:
+                detalhe = f"'{chave}' mora na ficha cadeirinha:{slug}; tire da fonte e declare na ficha"
+            itens.append(ErroDelegacaoItem(slug, _formatar_trilha((*trilha, chave)), REGRA_FONTE, detalhe))
+        return itens
+    return [ErroDelegacaoItem(slug, onde, f"{REGRA_FONTE}:{erro.validator}", erro.message)]
 
 
-def _validar_fonte_contra_schema(
-    slug: str,
-    instancia: Mapping[str, Any],
-    esquema: Mapping[str, Any],
-) -> list[ErroDelegacaoItem]:
-    validador = jsonschema.Draft202012Validator(dict(esquema))
+def _validar_fonte(slug: str, instancia: Any, esquema: Mapping[str, Any]) -> list[ErroDelegacaoItem]:
+    definicao = "fonte_formas" if slug == FONTE_FORMAS else "fonte_cadeirinha"
+    validador = jsonschema.Draft202012Validator(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$ref": f"#/$defs/{definicao}",
+            "$defs": esquema["$defs"],
+        }
+    )
     ordenados = sorted(
         validador.iter_errors(instancia),
         key=lambda e: ([str(p) for p in e.absolute_path], str(e.validator or ""), e.message),
     )
+    return [item for erro in ordenados for item in _traduzir_erro_schema(slug, erro)]
+
+
+def _carregar_esquema(arvore: Path) -> Mapping[str, Any]:
+    arq = arvore / _CAMINHO_ESQUEMA
+    try:
+        esquema = json.loads(arq.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErroCompilacaoDelegacao([ErroDelegacaoItem("*", "esquema", REGRA_FONTE, str(exc))]) from exc
+    if not isinstance(esquema, Mapping) or not isinstance(esquema.get("$defs"), Mapping):
+        raise ErroCompilacaoDelegacao([ErroDelegacaoItem("*", "esquema", REGRA_FONTE, "esquema sem $defs")])
+    return esquema
+
+
+def _carregar_fontes(
+    arvore: Path,
+    esquema: Mapping[str, Any],
+) -> tuple[dict[str, dict[str, Any]], list[ErroDelegacaoItem]]:
+    fontes: dict[str, dict[str, Any]] = {}
     erros: list[ErroDelegacaoItem] = []
-    for erro in ordenados:
-        erros.extend(_traduzir_erro_schema(slug, erro))
-    return erros
+    for arq in sorted((arvore / _CAMINHO_FONTES).glob("*.yaml")):
+        slug = arq.stem
+        try:
+            bruto = _carregar_yaml_estrito(arq)
+        except (OSError, yaml.YAMLError) as exc:
+            erros.append(ErroDelegacaoItem(slug, arq.name, f"{REGRA_FONTE}:yaml", str(exc)))
+            continue
+        erros_arq = _validar_fonte(slug, bruto, esquema)
+        if not erros_arq and slug != FONTE_FORMAS and bruto["cadeirinha"] != slug:
+            erros_arq.append(
+                ErroDelegacaoItem(
+                    slug, "cadeirinha", REGRA_FONTE, f"{bruto['cadeirinha']!r} diverge do arquivo '{arq.name}'"
+                )
+            )
+        erros.extend(erros_arq)
+        if not erros_arq:
+            fontes[slug] = bruto
+    return fontes, erros
+
+
+# --- verbos e fronteiras duras ----------------------------------------------------------------
 
 
 def _carregar_porta_e_verbos(
     arvore: Path,
 ) -> tuple[frozenset[str], frozenset[str], dict[str, dict[str, str]]]:
     porta_arq = arvore / _CAMINHO_PORTA
-    if not porta_arq.is_file():
-        raise ErroCompilacaoDelegacao(
-            [ErroDelegacaoItem("*", "porta.yaml", "porta-existente", f"arquivo ausente: {porta_arq}")]
-        )
-    doc = _carregar_yaml_estrito(porta_arq)
+    doc = _carregar_yaml_estrito(porta_arq) if porta_arq.is_file() else None
     if not isinstance(doc, Mapping) or not isinstance(doc.get("verbos"), Mapping):
         raise ErroCompilacaoDelegacao(
-            [ErroDelegacaoItem("*", "porta.yaml", "porta-valida", "registro/porta.yaml sem mapa `verbos`")]
+            [ErroDelegacaoItem("*", "porta.yaml", "porta-valida", "registro/porta.yaml ausente ou sem mapa `verbos`")]
         )
     vigentes = frozenset(
         str(nome)
@@ -314,17 +355,9 @@ def _carregar_porta_e_verbos(
         if not isinstance(cfg, Mapping) or cfg.get("modelo", True)
     )
     retirados_raw = doc.get("retirados")
-    retirados = (
-        frozenset(str(k) for k in retirados_raw)
-        if isinstance(retirados_raw, Mapping)
-        else frozenset()
-    )
+    retirados = frozenset(str(k) for k in retirados_raw) if isinstance(retirados_raw, Mapping) else frozenset()
     dir_verbos = arvore / _CAMINHO_VERBOS
-    ops_por_verbo = {
-        verbo: _carregar_operacoes_verbo(dir_verbos / f"{verbo}.yaml")
-        for verbo in sorted(vigentes)
-    }
-    return vigentes, retirados, ops_por_verbo
+    return vigentes, retirados, {v: _carregar_operacoes_verbo(dir_verbos / f"{v}.yaml") for v in sorted(vigentes)}
 
 
 def _inferir_ato_catalogo(nome_op: str, *, escrita: bool) -> str:
@@ -340,808 +373,412 @@ def _inferir_ato_catalogo(nome_op: str, *, escrita: bool) -> str:
 
 
 def _carregar_operacoes_verbo(arq: Path) -> dict[str, str]:
-    if not arq.is_file():
-        return {}
-    doc = _carregar_yaml_estrito(arq)
+    doc = _carregar_yaml_estrito(arq) if arq.is_file() else None
     operacoes = doc.get("operacoes") if isinstance(doc, Mapping) else None
-    if not isinstance(operacoes, list):
-        return {}
     mapa: dict[str, str] = {}
-    for op in operacoes:
-        if not isinstance(op, Mapping):
-            continue
-        nome = str(op.get("nome") or "").strip()
-        if not nome:
-            continue
-        ato_cat = str(op.get("ato_catalogo") or "").strip()
-        if not ato_cat:
-            ato_cat = _inferir_ato_catalogo(nome, escrita=bool(op.get("escrita", False)))
-        mapa[nome] = ato_cat
+    for op in operacoes if isinstance(operacoes, list) else ():
+        nome = str(op.get("nome") or "").strip() if isinstance(op, Mapping) else ""
+        if nome:
+            mapa[nome] = str(op.get("ato_catalogo") or "").strip() or _inferir_ato_catalogo(
+                nome, escrita=bool(op.get("escrita", False))
+            )
     return mapa
-
-
-def _indexar_modelos_por_cadeirinha(
-    modelos: Mapping[str, Mapping[str, Any]],
-) -> dict[str, tuple[str, ...]]:
-    por_cad: dict[str, list[str]] = {}
-    for mod_slug, ficha_mod in sorted(modelos.items()):
-        for alvo in _alvos_ligacao(ficha_mod, "representa"):
-            if alvo.startswith("cadeirinha:"):
-                cad_slug = alvo.removeprefix("cadeirinha:")
-                por_cad.setdefault(cad_slug, []).append(mod_slug)
-    return {cad: tuple(sorted(set(mods))) for cad, mods in por_cad.items()}
-
-
-def _separar_delegacoes_ativas(
-    fichas_delegacao: Sequence[Mapping[str, Any]],
-) -> tuple[dict[str, dict[str, Any]], list[ErroDelegacaoItem]]:
-    ativas: dict[str, dict[str, Any]] = {}
-    erros: list[ErroDelegacaoItem] = []
-    for ficha in fichas_delegacao:
-        slug = _slug_ficha(ficha, "delegacao")
-        if not slug:
-            continue
-        estado = str(ficha.get("estado") or "").strip()
-        if estado == "desligada":
-            continue
-        if estado and estado != "declarada":
-            erros.append(
-                ErroDelegacaoItem(slug, "estado", "shape:delegacao", f"estado desconhecido: {estado!r}")
-            )
-            continue
-        ativas[slug] = dict(ficha)
-    return ativas, erros
-
-
-def _carregar_fontes_operacionais(
-    arvore: Path,
-    esquema: Mapping[str, Any],
-) -> tuple[dict[str, dict[str, Any]], list[ErroDelegacaoItem]]:
-    pasta = arvore / _CAMINHO_FONTES
-    fontes: dict[str, dict[str, Any]] = {}
-    erros: list[ErroDelegacaoItem] = []
-    if not pasta.is_dir():
-        return fontes, erros
-    for arq in sorted(pasta.glob("*.yaml")):
-        slug = arq.stem
-        try:
-            bruto = _carregar_yaml_estrito(arq)
-        except (OSError, yaml.YAMLError) as exc:
-            erros.append(ErroDelegacaoItem(slug, arq.name, "yaml-estrito", str(exc)))
-            continue
-        if not isinstance(bruto, dict):
-            erros.append(
-                ErroDelegacaoItem(slug, "raiz", "type:object", "configuração operacional deve ser mapeamento YAML")
-            )
-            continue
-        erros_arq = _validar_fonte_contra_schema(slug, bruto, esquema)
-        if bruto.get("delegacao") != slug:
-            erros_arq.append(
-                ErroDelegacaoItem(
-                    slug,
-                    "delegacao",
-                    "slug-igual-arquivo",
-                    f"campo delegacao ({bruto.get('delegacao')!r}) diverge do arquivo '{arq.name}'",
-                )
-            )
-        if erros_arq:
-            erros.extend(erros_arq)
-            continue
-        fontes[slug] = bruto
-    return fontes, erros
 
 
 def _eh_peca_regime_especial(alvo: str) -> bool:
-    limpo = alvo.strip().lower()
-    if limpo in PECAS_REGIME_ESPECIAL:
-        return True
-    parte = limpo.rsplit(":", 1)[-1]
+    parte = alvo.strip().lower().rsplit(":", 1)[-1]
     return parte in PECAS_REGIME_ESPECIAL or parte.startswith("tunel-")
 
 
-def _validar_substrato_interno(
-    slug: str,
-    onde: str,
-    substrato_chave: str,
-    substratos: Mapping[str, Mapping[str, Any]],
-) -> list[ErroDelegacaoItem]:
-    sub_slug = substrato_chave.removeprefix("substrato:")
-    ficha_sub = substratos.get(sub_slug)
-    if ficha_sub is None:
-        return [
-            ErroDelegacaoItem(
-                slug, onde, "2026.4777.r8:politica-0007", f"substrato '{substrato_chave}' sem ficha no fichário"
-            )
-        ]
-    perimetro = _dado_escalar(ficha_sub, "perimetro")
-    if not perimetro:
-        return [
-            ErroDelegacaoItem(
-                slug,
-                onde,
-                "2026.4777.r8:politica-0007",
-                f"substrato '{substrato_chave}' sem lado de perímetro declarado",
-            )
-        ]
-    if perimetro != "interno":
-        return [
-            ErroDelegacaoItem(
-                slug,
-                onde,
-                "2026.4777.r8:politica-0007",
-                f"saída para substrato '{substrato_chave}' (perimetro={perimetro!r}) vedada sem concessão formal",
-            )
-        ]
-    return []
-
-
-def _validar_ator_cadeirinha(
-    ctx: _CtxDelegacao,
-    cad_slug: str,
-) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
+def _validar_verbo(slug: str, verbo: str, ins: _Insumos) -> list[ErroDelegacaoItem]:
+    onde = f"recorte/{verbo}"
+    if verbo in VERBOS_VEDADOS_R8:
+        return [ErroDelegacaoItem(slug, onde, REGRA_FRONTEIRA, f"verbo {verbo!r} vedado em delegação")]
+    if verbo in ins.verbos_retirados or verbo not in ins.verbos_vigentes:
+        return [ErroDelegacaoItem(slug, onde, REGRA_FRONTEIRA, f"verbo fora dos vigentes: {verbo!r}")]
     erros: list[ErroDelegacaoItem] = []
-    if ctx.fonte.get("ator_dinamico"):
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug, "ator_dinamico", "2026.4777.r2", "delegação com cadeirinha fixa não pode declarar ator_dinamico"
-            )
-        )
-    ficha_cad = ctx.insumos.cadeirinhas.get(cad_slug)
-    if ficha_cad is None:
-        erros.append(
-            ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"cadeirinha:{cad_slug} ausente na Olaria")
-        )
-        return None, erros
-    mods_cad = ctx.insumos.modelo_por_cadeirinha.get(cad_slug, ())
-    if len(mods_cad) != 1:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "conta-com",
-                "2026.4777.r2",
-                f"cadeirinha:{cad_slug} exige exatamente 1 modelo via representa (encontrados: {list(mods_cad)})",
-            )
-        )
-        return None, erros
-    modelo_slug = mods_cad[0]
-    modelo_alvos = _modelos_da_delegacao(ctx.ficha_del)
-    if modelo_alvos and modelo_alvos != [modelo_slug]:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "usa",
-                "2026.4777.r2",
-                f"modelo em usa/roda ({modelo_alvos}) diverge do modelo da cadeirinha:{cad_slug} ({modelo_slug})",
-            )
-        )
-    veste = {a.removeprefix("perfil:") for a in _alvos_ligacao(ficha_cad, "veste") if a.startswith("perfil:")}
-    if veste and ctx.perfil_slug not in veste:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "usa",
-                "2026.4777.r2",
-                f"cadeirinha:{cad_slug} não declara vestir perfil:{ctx.perfil_slug}",
-            )
-        )
-    if erros:
-        return None, erros
-    ator = {
-        "tipo": "cadeirinha",
-        "chave": f"cadeirinha:{cad_slug}",
-        "slug": cad_slug,
-        "rotulo": _dado_escalar(ficha_cad, "rotulo", cad_slug),
-        "dinamico": False,
-        "parametro": None,
-    }
-    return _AtorResolvido(ator, modelo_slug, None, None, (f"cadeirinha:{cad_slug}",)), []
-
-
-def _validar_instrumento_e_forca(
-    slug: str,
-    ficha_del: Mapping[str, Any],
-) -> tuple[str, str, list[ErroDelegacaoItem]]:
-    erros: list[ErroDelegacaoItem] = []
-    instrumento = _dado_escalar(ficha_del, "instrumento-de-delegacao")
-    if not instrumento:
-        erros.append(
-            ErroDelegacaoItem(
-                slug, "instrumento-de-delegacao", "2026.4777.r9", "especialista exige instrumento-de-delegacao declarado"
-            )
-        )
-    elif instrumento not in INSTRUMENTOS_ADMITIDOS:
-        erros.append(
-            ErroDelegacaoItem(
-                slug,
-                "instrumento-de-delegacao",
-                "2026.4777.r9",
-                f"instrumento {instrumento!r} fora dos admitidos ({sorted(INSTRUMENTOS_ADMITIDOS)})",
-            )
-        )
-    forca = _dado_escalar(ficha_del, "forca-do-parecer")
-    if not forca:
-        erros.append(
-            ErroDelegacaoItem(
-                slug, "forca-do-parecer", "2026.4777.r9", "pedido-de-parecer exige forca-do-parecer declarada"
-            )
-        )
-    elif forca not in FORCAS_PARECER_VALIDAS:
-        erros.append(
-            ErroDelegacaoItem(slug, "forca-do-parecer", "2026.4777.r9", f"forca-do-parecer inválida: {forca!r}")
-        )
-    return instrumento, forca, erros
-
-
-def _modelos_da_delegacao(ficha_del: Mapping[str, Any]) -> list[str]:
-    """Lê o modelo em `usa` (mapa novo) com convivência em `roda` (mapa antigo)."""
-    em_usa = [a.removeprefix("modelo:") for a in _alvos_ligacao(ficha_del, "usa") if a.startswith("modelo:")]
-    if em_usa:
-        return list(dict.fromkeys(em_usa))
-    em_roda = [a.removeprefix("modelo:") for a in _alvos_ligacao(ficha_del, "roda") if a.startswith("modelo:")]
-    return list(dict.fromkeys(em_roda))
-
-
-def _validar_ator_especialista(
-    ctx: _CtxDelegacao,
-    persona_slug: str | None,
-) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
-    erros: list[ErroDelegacaoItem] = []
-    if persona_slug is not None:
-        if ctx.fonte.get("ator_dinamico"):
-            erros.append(
-                ErroDelegacaoItem(
-                    ctx.slug, "ator_dinamico", "2026.4777.r2", "delegação com persona fixa não pode declarar ator_dinamico"
+    regra = f"{REGRA_FRONTEIRA}:politica-0007"
+    for alvo in _alvos_ligacao(ins.verbos_fichario.get(verbo, {}), "controla"):
+        if _eh_peca_regime_especial(alvo):
+            erros.append(ErroDelegacaoItem(slug, onde, regra, f"controla peça do regime especial: {alvo!r}"))
+        elif alvo.startswith("substrato:"):
+            ficha = ins.substratos.get(alvo.removeprefix("substrato:"), {})
+            perimetro = _escalar(ficha, "perimetro")
+            if perimetro != "interno":
+                erros.append(
+                    ErroDelegacaoItem(slug, onde, regra, f"{alvo} fora do perímetro interno ({perimetro or 'sem lado'})")
                 )
-            )
-        if persona_slug not in ctx.insumos.personas:
-            erros.append(
-                ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"persona:{persona_slug} ausente na Olaria")
-            )
-    instrumento, forca, err_inst = _validar_instrumento_e_forca(ctx.slug, ctx.ficha_del)
-    erros.extend(err_inst)
-    modelo_alvos = _modelos_da_delegacao(ctx.ficha_del)
-    if len(modelo_alvos) != 1 or modelo_alvos[0] not in ctx.insumos.modelos:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "usa",
-                "2026.4777.r2",
-                f"especialista exige exatamente 1 modelo válido em usa/roda (recebido: {modelo_alvos})",
-            )
-        )
-        return None, erros
-    if erros:
-        return None, erros
-    modelo_slug = modelo_alvos[0]
-    if persona_slug is not None:
-        ficha_p = ctx.insumos.personas[persona_slug]
-        ator = {
-            "tipo": "especialista",
-            "chave": f"persona:{persona_slug}",
-            "slug": persona_slug,
-            "rotulo": _dado_escalar(ficha_p, "rotulo", persona_slug),
-            "dinamico": False,
-            "parametro": None,
-        }
-        return _AtorResolvido(ator, modelo_slug, instrumento, forca, (f"persona:{persona_slug}",)), []
-    ator = {
-        "tipo": "especialista",
-        "chave": None,
-        "slug": None,
-        "rotulo": "especialista em cadeira",
-        "dinamico": True,
-        "parametro": "cadeira",
-    }
-    return _AtorResolvido(ator, modelo_slug, instrumento, forca, ()), []
-
-
-def _indexar_motores(fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    mapa: dict[str, dict[str, Any]] = {}
-    for item in fichas:
-        chave = str(item.get("chave") or "").strip()
-        if chave.startswith("motor:"):
-            mapa[chave.removeprefix("motor:")] = dict(item)
-        slug = _slug_ficha(item, "motor")
-        if slug and slug not in mapa:
-            mapa[slug] = dict(item)
-    return mapa
-
-
-def _validar_ator_motor(
-    ctx: _CtxDelegacao,
-    motor_slug: str,
-) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
-    ficha_m = ctx.insumos.motores.get(motor_slug)
-    if ficha_m is None:
-        return None, [
-            ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"motor:{motor_slug} ausente na Olaria")
-        ]
-    executor = str(ctx.fonte.get("executor") or "")
-    if executor != "motor":
-        return None, [
-            ErroDelegacaoItem(
-                ctx.slug,
-                "executor",
-                "2026.4777.r2",
-                f"executor {executor!r} diverge do ator motor:{motor_slug} (esperado 'motor')",
-            )
-        ]
-    ator = {
-        "tipo": "motor",
-        "chave": f"motor:{motor_slug}",
-        "slug": motor_slug,
-        "rotulo": _dado_escalar(ficha_m, "rotulo", motor_slug),
-        "dinamico": False,
-        "parametro": None,
-    }
-    return _AtorResolvido(ator, None, None, None, (f"motor:{motor_slug}",)), []
-
-
-def _resolver_ator_e_modelo(
-    ctx: _CtxDelegacao,
-) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
-    conta_com = _alvos_ligacao(ctx.ficha_del, "conta-com")
-    if len(conta_com) > 1:
-        return None, [
-            ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"mais de um ator em conta-com: {conta_com}")
-        ]
-    if conta_com:
-        alvo = conta_com[0]
-        if alvo.startswith("cadeirinha:"):
-            res, erros = _validar_ator_cadeirinha(ctx, alvo.removeprefix("cadeirinha:"))
-        elif alvo.startswith("persona:"):
-            res, erros = _validar_ator_especialista(ctx, alvo.removeprefix("persona:"))
-        elif alvo.startswith("motor:"):
-            res, erros = _validar_ator_motor(ctx, alvo.removeprefix("motor:"))
-        else:
-            return None, [
-                ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"ator não suportado nesta entrega: {alvo!r}")
-            ]
-    elif ctx.fonte.get("ator_dinamico") == "persona":
-        res, erros = _validar_ator_especialista(ctx, None)
-    else:
-        return None, [
-            ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", "delegação sem ator declarado (conta-com ou ator_dinamico)")
-        ]
-    if res is not None and res.modelo_slug is not None:
-        executor_esperado = EXECUTOR_POR_MODELO.get(res.modelo_slug)
-        executor = str(ctx.fonte.get("executor") or "")
-        if executor_esperado and executor != executor_esperado:
-            erros.append(
-                ErroDelegacaoItem(
-                    ctx.slug,
-                    "executor",
-                    "2026.4777.r2",
-                    f"executor {executor!r} diverge do modelo:{res.modelo_slug} (esperado {executor_esperado!r})",
-                )
-            )
-            return None, erros
-    return res, erros
-
-
-def _validar_verbo_alcanca(
-    slug: str,
-    onde: str,
-    v_slug: str,
-    insumos: _InsumosDelegacao,
-) -> list[ErroDelegacaoItem]:
-    if v_slug in VERBOS_VEDADOS_R8:
-        return [ErroDelegacaoItem(slug, onde, "2026.4777.r8", f"verbo {v_slug!r} vedado em delegação")]
-    if v_slug in insumos.verbos_retirados or v_slug not in insumos.verbos_vigentes:
-        return [
-            ErroDelegacaoItem(slug, onde, "2026.4777.r8", f"verbo aposentado ou fora dos nove vigentes: {v_slug!r}")
-        ]
-    erros: list[ErroDelegacaoItem] = []
-    ficha_verbo = insumos.verbos_fichario.get(v_slug)
-    if ficha_verbo is None:
-        return erros
-    for ctrl in _alvos_ligacao(ficha_verbo, "controla"):
-        if _eh_peca_regime_especial(ctrl):
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    f"{onde}/{v_slug}",
-                    "2026.4777.r8:politica-0007",
-                    f"verbo '{v_slug}' controla peça do regime especial: {ctrl!r}",
-                )
-            )
-        elif ctrl.startswith("substrato:"):
-            erros.extend(_validar_substrato_interno(slug, f"{onde}/{v_slug}", ctrl, insumos.substratos))
     return erros
 
 
-def _validar_alvos_alcanca(
+def _superficie_do_recorte(
     slug: str,
-    onde: str,
-    alvos: Sequence[str],
-    insumos: _InsumosDelegacao,
-) -> tuple[set[str], list[ErroDelegacaoItem]]:
-    verbos: set[str] = set()
+    recorte: Sequence[Mapping[str, Any]],
+    ins: _Insumos,
+) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
+    """Verbos, atos, alvos e frases de fronteira que a ficha declara, já conferidos."""
     erros: list[ErroDelegacaoItem] = []
-    for alvo in alvos:
-        if _eh_peca_regime_especial(alvo):
-            erros.append(
-                ErroDelegacaoItem(
-                    slug, onde, "2026.4777.r8:politica-0007", f"peça do regime especial vedada em delegação: {alvo!r}"
-                )
-            )
-        elif alvo.startswith("substrato:"):
-            erros.extend(_validar_substrato_interno(slug, onde, alvo, insumos.substratos))
-        elif alvo.startswith("verbo:"):
-            v_slug = alvo.removeprefix("verbo:")
-            err_v = _validar_verbo_alcanca(slug, onde, v_slug, insumos)
+    atos_por_verbo: dict[str, list[str]] = {}
+    alvos: dict[str, dict[str, list[str]]] = {}
+    fronteiras: dict[str, dict[str, str]] = {}
+    catalogo: set[str] = set()
+    for linha in recorte:
+        verbo = str(linha.get("verbo") or "").removeprefix("verbo:").strip()
+        ato = str(linha.get("ato") or "").strip()
+        onde = f"recorte/{verbo}/{ato}"
+        if verbo not in atos_por_verbo:
+            err_v = _validar_verbo(slug, verbo, ins)
+            erros.extend(err_v)
             if err_v:
-                erros.extend(err_v)
-            else:
-                verbos.add(v_slug)
-    return verbos, erros
-
-
-def _validar_atos_catalogo(
-    slug: str,
-    onde: str,
-    alvos: Sequence[str],
-) -> tuple[set[str], list[ErroDelegacaoItem]]:
-    atos: set[str] = set()
-    erros: list[ErroDelegacaoItem] = []
-    for alvo in alvos:
-        if not alvo.startswith("ato:"):
+                continue
+        ato_catalogo = ins.ops_por_verbo.get(verbo, {}).get(ato)
+        if ato == "despachar" or ato_catalogo == "despachar":
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FRONTEIRA, "quem foi delegado não delega"))
             continue
-        a_slug = alvo.removeprefix("ato:")
-        if a_slug in ATOS_CATALOGO_VEDADOS_R8:
+        if verbo == "seg" and ato in ATOS_SEG_EXCLUSIVOS_PESSOA:
             erros.append(
-                ErroDelegacaoItem(
-                    slug, onde, "2026.4777.r8", f"ato {a_slug!r} vedado (despacho recursivo em subsessão)"
-                )
+                ErroDelegacaoItem(slug, onde, f"{REGRA_FRONTEIRA}:politica-0004", "ato exclusivo de pessoa")
             )
             continue
-        atos.add(a_slug)
-    return atos, erros
-
-
-def _validar_atos_permitidos_fonte(
-    slug: str,
-    verbos_efetivos: Sequence[str],
-    atos_permitidos: Mapping[str, Any] | None,
-    ops_por_verbo: Mapping[str, Mapping[str, str]],
-) -> tuple[dict[str, list[str]], list[ErroDelegacaoItem]]:
-    if not isinstance(atos_permitidos, Mapping):
-        return {}, []
-    erros: list[ErroDelegacaoItem] = []
-    restricoes: dict[str, list[str]] = {}
-    for v_key, lista in sorted(atos_permitidos.items()):
-        v_slug = str(v_key)
-        if v_slug in VERBOS_VEDADOS_R8:
+        if ato_catalogo is None:
             erros.append(
-                ErroDelegacaoItem(slug, f"atos_permitidos/{v_slug}", "2026.4777.r8", f"verbo {v_slug!r} vedado")
+                ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"ato {ato!r} não declarado em registro/verbos/{verbo}.yaml")
             )
             continue
-        if v_slug not in verbos_efetivos:
-            erros.append(
-                ErroDelegacaoItem(
-                    slug, f"atos_permitidos/{v_slug}", "2026.4777.r2", f"verbo {v_slug!r} fora da superfície do perfil"
-                )
-            )
+        alvo = str(linha.get("alvo") or "").strip()
+        if ato_catalogo in ATOS_QUE_GRAVAM and not alvo:
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, "ato de escrita sem alvo no recorte da ficha"))
             continue
-        validados, err_ops = _validar_lista_atos_verbo(slug, v_slug, lista, ops_por_verbo.get(v_slug, {}))
-        erros.extend(err_ops)
-        restricoes[v_slug] = validados
-    return restricoes, erros
+        atos_por_verbo.setdefault(verbo, []).append(ato)
+        catalogo.add(ato_catalogo)
+        if alvo:
+            alvos.setdefault(verbo, {}).setdefault(ato, []).append(alvo)
+        if fronteira := str(linha.get("fronteira") or "").strip():
+            fronteiras.setdefault(verbo, {})[ato] = fronteira
+    return {
+        "verbos": sorted(atos_por_verbo),
+        "atos_catalogo": sorted(catalogo),
+        "atos_por_verbo": {v: sorted(set(atos)) for v, atos in sorted(atos_por_verbo.items())},
+        "alvos_por_verbo": {v: dict(sorted(m.items())) for v, m in sorted(alvos.items())},
+        "fronteiras_por_verbo": {v: dict(sorted(m.items())) for v, m in sorted(fronteiras.items())},
+    }, erros
 
 
-def _validar_lista_atos_verbo(
-    slug: str,
-    v_slug: str,
-    lista: Sequence[Any],
-    ops_verbo: Mapping[str, str],
-) -> tuple[list[str], list[ErroDelegacaoItem]]:
-    erros: list[ErroDelegacaoItem] = []
-    validados: list[str] = []
-    for ato_raw in lista:
-        ato_op = str(ato_raw)
-        if ato_op == "despachar":
-            erros.append(
-                ErroDelegacaoItem(slug, f"atos_permitidos/{v_slug}", "2026.4777.r8", "despachar vedado em subsessão")
-            )
-        elif v_slug == "seg" and ato_op in ATOS_SEG_EXCLUSIVOS_PESSOA:
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    f"atos_permitidos/seg/{ato_op}",
-                    "2026.4777.r8:politica-0004",
-                    f"ato exclusivo de pessoa vedado em delegação: seg {ato_op}",
-                )
-            )
-        elif ops_verbo and ato_op not in ops_verbo:
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    f"atos_permitidos/{v_slug}/{ato_op}",
-                    "2026.4777.r2",
-                    f"ato {ato_op!r} não declarado em registro/verbos/{v_slug}.yaml",
-                )
-            )
-        else:
-            validados.append(ato_op)
-    return sorted(set(validados)), erros
-
-
-def _resolver_atos_por_verbo(
-    slug: str,
-    verbos_efetivos: Sequence[str],
-    atos_efetivos: frozenset[str],
-    atos_permitidos: Mapping[str, Any] | None,
-    insumos: _InsumosDelegacao,
-) -> tuple[dict[str, list[str]], list[ErroDelegacaoItem]]:
-    restricoes, erros = _validar_atos_permitidos_fonte(
-        slug, verbos_efetivos, atos_permitidos, insumos.ops_por_verbo
-    )
-    mapa: dict[str, list[str]] = {}
-    for v_slug in verbos_efetivos:
-        if v_slug == "seg" and v_slug not in restricoes and ({"escrever", "apagar"} & atos_efetivos):
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    "superficie/seg",
-                    "2026.4777.r8:politica-0004",
-                    "seg com ato escrever/apagar sem restrição alcança atos exclusivos de pessoa",
-                )
-            )
-            continue
-        if v_slug in restricoes:
-            mapa[v_slug] = restricoes[v_slug]
-            continue
-        ops_verbo = insumos.ops_por_verbo.get(v_slug, {})
-        mapa[v_slug] = [
-            nome_op
-            for nome_op, ato_cat in sorted(ops_verbo.items())
-            if ato_cat in atos_efetivos
-            and nome_op != "despachar"
-            and not (v_slug == "seg" and nome_op in ATOS_SEG_EXCLUSIVOS_PESSOA)
-        ]
-    return mapa, erros
-
-
-def _superficie_da_cadeira(ctx: _CtxDelegacao) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
+def _superficie_da_cadeira(ins: _Insumos) -> dict[str, Any]:
     """Todos os verbos servidos: a cadeira delegada alcança o mesmo que quem a chamou.
 
     A recusa de delegar de novo é da porta, no pré-voo do despacho, e não um recorte daqui.
     """
-    erros: list[ErroDelegacaoItem] = []
-    if ctx.fonte.get("atos_permitidos"):
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug, "atos_permitidos", "2026.5153.r1", "delegação de forma cadeira não leva recorte de atos"
-            )
-        )
-    ops_por_verbo = ctx.insumos.ops_por_verbo
+    ops = ins.ops_por_verbo
     return {
-        "verbos": sorted(ops_por_verbo),
-        "atos_catalogo": sorted({ato for ops in ops_por_verbo.values() for ato in ops.values()}),
-        "atos_por_verbo": {verbo: sorted(ops) for verbo, ops in sorted(ops_por_verbo.items())},
-    }, erros
+        "verbos": sorted(ops),
+        "atos_catalogo": sorted({ato for atos in ops.values() for ato in atos.values()}),
+        "atos_por_verbo": {verbo: sorted(atos) for verbo, atos in sorted(ops.items())},
+    }
 
 
-def _validar_superficie_e_fronteiras(
-    ctx: _CtxDelegacao,
-    ficha_perfil: Mapping[str, Any],
-) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
-    if ctx.fonte.get("forma") == FORMA_CADEIRA:
-        return _superficie_da_cadeira(ctx)
+# --- modelos, teto e máximos ------------------------------------------------------------------
+
+
+def _compilar_modelos(
+    slug: str,
+    declarados: Sequence[Mapping[str, Any]],
+    ins: _Insumos,
+) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
     erros: list[ErroDelegacaoItem] = []
-    verbos_perf, err_vp = _validar_alvos_alcanca(
-        ctx.slug, "perfil/alcanca", _alvos_ligacao(ficha_perfil, "alcanca"), ctx.insumos
-    )
-    erros.extend(err_vp)
-    atos_perf, err_ap = _validar_atos_catalogo(ctx.slug, "perfil/aceita", _alvos_ligacao(ficha_perfil, "aceita"))
-    erros.extend(err_ap)
-
-    verbos_del, err_vd = _validar_alvos_alcanca(
-        ctx.slug, "delegacao/alcanca", _alvos_ligacao(ctx.ficha_del, "alcanca"), ctx.insumos
-    )
-    erros.extend(err_vd)
-    atos_del, err_ad = _validar_atos_catalogo(ctx.slug, "delegacao/aceita", _alvos_ligacao(ctx.ficha_del, "aceita"))
-    erros.extend(err_ad)
-
-    pre_voo = ctx.fonte.get("pre_voo") if isinstance(ctx.fonte.get("pre_voo"), Mapping) else {}
-    for peca in pre_voo.get("pecas") or ():
-        peca_str = str(peca)
-        if _eh_peca_regime_especial(peca_str):
-            erros.append(
-                ErroDelegacaoItem(
-                    ctx.slug, "pre_voo/pecas", "2026.4777.r8:politica-0007", f"peça do regime especial vedada: {peca_str!r}"
-                )
-            )
-        elif peca_str.startswith("substrato:"):
-            erros.extend(_validar_substrato_interno(ctx.slug, "pre_voo/pecas", peca_str, ctx.insumos.substratos))
-
-    extras_v = verbos_del - verbos_perf
-    if extras_v:
+    linhas: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+    for item in declarados:
+        mod = str(item["modelo"])
+        onde = f"modelos/{mod}"
+        ficha = ins.modelos.get(mod)
+        if mod in vistos:
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, "modelo repetido na fonte"))
+            continue
+        vistos.add(mod)
+        if ficha is None:
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"modelo:{mod} ausente na Olaria"))
+            continue
+        digest = _escalar(ficha, "digest") or None
+        local = item["executor"] == EXECUTOR_LOCAL
+        if local and digest is None:
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"modelo:{mod} local sem digest na ficha"))
+            continue
+        linha: dict[str, Any] = {
+            "chave": f"modelo:{mod}",
+            "slug": mod,
+            "rotulo": _escalar(ficha, "rotulo", mod),
+            "digest": digest,
+            "executor": str(item["executor"]),
+            "modelo_execucao": str(item["modelo_execucao"]),
+            "conta_pagadora": dict(item["conta_pagadora"]),
+            "ferramentas": not local,
+        }
+        if item.get("padrao"):
+            linha["padrao"] = True
+        linhas.append(linha)
+    padroes = [str(m["modelo"]) for m in declarados if m.get("padrao")]
+    if len(padroes) != 1:
         erros.append(
-            ErroDelegacaoItem(
-                ctx.slug, "delegacao/alcanca", "2026.4777.r2", f"verbo(s) fora do perfil: {sorted(extras_v)}"
-            )
+            ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"exatamente um modelo padrão, e a fonte marca {padroes}")
         )
-    extras_a = atos_del - atos_perf
-    if extras_a:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug, "delegacao/aceita", "2026.4777.r2", f"ato(s) fora do perfil: {sorted(extras_a)}"
-            )
-        )
-
-    verbos_efetivos = sorted(verbos_perf & verbos_del) if verbos_del else sorted(verbos_perf)
-    atos_efetivos = frozenset((atos_perf & atos_del) if atos_del else atos_perf)
-    atos_por_verbo, err_ops = _resolver_atos_por_verbo(
-        ctx.slug, verbos_efetivos, atos_efetivos, ctx.fonte.get("atos_permitidos"), ctx.insumos
-    )
-    erros.extend(err_ops)
-
-    return {
-        "verbos": verbos_efetivos,
-        "atos_catalogo": sorted(atos_efetivos),
-        "atos_por_verbo": atos_por_verbo,
-    }, erros
+    return linhas, erros
 
 
-def _validar_pre_voo_instrucao(ctx: _CtxDelegacao) -> list[ErroDelegacaoItem]:
-    pre_voo = ctx.fonte.get("pre_voo") if isinstance(ctx.fonte.get("pre_voo"), Mapping) else {}
-    instrucao = str(pre_voo.get("instrucao") or "").strip()
-    if not instrucao:
-        return []
+def _modelo_padrao(linhas: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """O par `modelo` e `conta_pagadora` que a porta usa quando a chamada não escolhe."""
+    padrao = next(linha for linha in linhas if linha.get("padrao"))
+    fora = {"conta_pagadora", "padrao", "ferramentas"}
+    return {k: v for k, v in padrao.items() if k not in fora}, dict(padrao["conta_pagadora"])
 
+
+def _limites_locais(declarados: Sequence[Mapping[str, Any]], num_ctx: int | None) -> dict[str, int]:
+    locais = [m for m in declarados if m["executor"] == EXECUTOR_LOCAL]
+    if not locais:
+        return {}
+    limites = {"num_ctx": num_ctx} if num_ctx else {}
+    vram = [int(m["vram_max_mib"]) for m in locais if m.get("vram_max_mib")]
+    if vram:
+        limites["vram_max_mib"] = min(vram)
+    return limites
+
+
+def _ler_teto(
+    slug: str,
+    onde: str,
+    linhas: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, int], list[ErroDelegacaoItem]]:
+    if len(linhas) != 1:
+        return {}, [ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"exatamente um teto, e a ficha traz {len(linhas)}")]
+    teto: dict[str, int] = {}
     erros: list[ErroDelegacaoItem] = []
-    inst_slug = instrucao.removeprefix("instrucao:") if instrucao.startswith("instrucao:") else ""
-    ficha_inst = ctx.insumos.instrucoes.get(inst_slug) if inst_slug else None
-    if ficha_inst is None:
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "pre_voo/instrucao",
-                "2026.4777.r2",
-                f"{instrucao} ausente na Olaria",
-            )
-        )
-    else:
-        forma = _dado_escalar(ficha_inst, "forma")
-        if forma != "injetada":
+    for campo, nome in (("turnos", "turnos"), ("chamadas", "chamadas"), ("segundos", "tempo_maximo")):
+        valor = _inteiro(linhas[0].get(campo))
+        if valor is None:
             erros.append(
-                ErroDelegacaoItem(
-                    ctx.slug,
-                    "pre_voo/instrucao",
-                    "2026.4777.r2",
-                    f"{instrucao} exige forma 'injetada' (encontrada: {forma or 'ausente'!r})",
-                )
+                ErroDelegacaoItem(slug, f"{onde}/{campo}", REGRA_FONTE, f"não é inteiro: {linhas[0].get(campo)!r}")
             )
+        else:
+            teto[nome] = valor
+    return teto, erros
 
-    skills = [str(s).strip() for s in (pre_voo.get("skills") or ()) if str(s).strip()]
-    pecas = [str(p).strip() for p in (pre_voo.get("pecas") or ()) if str(p).strip()]
-    if skills or pecas:
-        conflitos: list[str] = []
-        if skills:
-            conflitos.append(f"skills={skills}")
-        if pecas:
-            conflitos.append(f"pecas={pecas}")
-        erros.append(
-            ErroDelegacaoItem(
-                ctx.slug,
-                "pre_voo/instrucao",
-                "2026.4777.r2",
-                f"pre_voo.instrucao não pode ser combinada com {', '.join(conflitos)}",
+
+def _ler_maximos(papel: str, ficha: Mapping[str, Any], senioridade: str) -> _Maximos | None:
+    def da_senioridade(campo: str) -> list[Mapping[str, Any]]:
+        return [linha for linha in _linhas(ficha, campo) if linha.get("senioridade") == senioridade]
+
+    teto, erros = _ler_teto(f"perfil:{papel}", "maximos", da_senioridade("maximos"))
+    if erros:
+        return None
+    modelos = sorted(da_senioridade("modelos-maximos"), key=lambda m: _inteiro(m.get("ordem")) or 0)
+    recorte = {
+        (str(r.get("verbo") or "").removeprefix("verbo:"), str(r.get("ato") or ""))
+        for r in da_senioridade("recorte-maximo")
+    }
+    return _Maximos(teto, tuple(str(m["modelo"]).removeprefix("modelo:") for m in modelos), tuple(sorted(recorte)))
+
+
+def _conferir_maximos(
+    slug: str,
+    maximos: _Maximos,
+    teto: Mapping[str, int],
+    modelos: Sequence[str],
+    recorte: Sequence[Mapping[str, Any]],
+) -> list[ErroDelegacaoItem]:
+    erros = [
+        ErroDelegacaoItem(slug, f"teto/{campo}", REGRA_FONTE, f"{valor} acima do máximo do perfil ({maximos.teto[campo]})")
+        for campo, valor in teto.items()
+        if valor > maximos.teto[campo]
+    ]
+    for mod in modelos:
+        if mod not in maximos.modelos:
+            erros.append(
+                ErroDelegacaoItem(slug, f"modelos/{mod}", REGRA_FONTE, f"fora do máximo do perfil: {list(maximos.modelos)}")
             )
-        )
+    for linha in recorte:
+        par = (str(linha.get("verbo") or "").removeprefix("verbo:"), str(linha.get("ato") or ""))
+        if par not in maximos.recorte:
+            maximo = [f"{v} {a}" for v, a in maximos.recorte]
+            erros.append(
+                ErroDelegacaoItem(slug, f"recorte/{par[0]}/{par[1]}", REGRA_FONTE, f"fora do máximo do perfil: {maximo}")
+            )
     return erros
 
 
-def _compilar_uma_delegacao(
+# --- instrução --------------------------------------------------------------------------------
+
+
+def _ler_encargo(
     slug: str,
-    ficha_del: Mapping[str, Any],
-    fonte: Mapping[str, Any],
-    insumos: _InsumosDelegacao,
-) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
-    usa = [a.removeprefix("perfil:") for a in _alvos_ligacao(ficha_del, "usa") if a.startswith("perfil:")]
-    if len(usa) != 1:
-        return None, [ErroDelegacaoItem(slug, "usa", "2026.4777.r2", "delegação exige exatamente 1 perfil em `usa`")]
-    perfil_slug = usa[0]
-    if perfil_slug in PERFIS_BACKLOG:
-        return None, [
-            ErroDelegacaoItem(
-                slug,
-                "usa",
-                "2026.4777.r2",
-                f"perfil:{perfil_slug} permanece no backlog sem delegação operacional ativa",
-            )
-        ]
-    ficha_perfil = insumos.perfis.get(perfil_slug)
-    if ficha_perfil is None:
-        return None, [ErroDelegacaoItem(slug, "usa", "2026.4777.r2", f"perfil:{perfil_slug} ausente na Olaria")]
+    ficha: Mapping[str, Any],
+    ins: _Insumos,
+) -> tuple[str, str, list[str], list[ErroDelegacaoItem]]:
+    """Chave e texto da instrução padrão, e os parâmetros obrigatórios da ficha."""
+    parametros = [str(p).strip() for p in _valores(ficha, "parametros-obrigatorios") if str(p).strip()]
+    instrucoes = _alvos_da_classe(ficha, "usa", "instrucao")
+    if slug in CADEIRINHAS_SEM_INSTRUCAO and not instrucoes:
+        return "", "", parametros, []
+    erros: list[ErroDelegacaoItem] = []
+    if not parametros:
+        erros.append(ErroDelegacaoItem(slug, "parametros-obrigatorios", REGRA_FONTE, "ficha sem parâmetro obrigatório"))
+    if len(instrucoes) != 1:
+        erros.append(
+            ErroDelegacaoItem(slug, "usa", REGRA_FONTE, f"exatamente uma instrução padrão, e a ficha liga {instrucoes}")
+        )
+        return "", "", parametros, erros
+    chave = f"instrucao:{instrucoes[0]}"
+    ficha_inst = ins.instrucoes.get(instrucoes[0])
+    texto = str((ficha_inst or {}).get("texto") or "").strip()
+    if ficha_inst is None or not texto:
+        erros.append(ErroDelegacaoItem(slug, "usa", REGRA_FONTE, f"{chave} sem ficha ou sem texto no fichário"))
+    elif (forma := _escalar(ficha_inst, "forma")) != "injetada":
+        erros.append(ErroDelegacaoItem(slug, "usa", REGRA_FONTE, f"{chave} tem forma {forma!r}, e não 'injetada'"))
+    return chave, texto, parametros, erros
 
-    ctx = _CtxDelegacao(slug, perfil_slug, ficha_del, fonte, insumos)
-    ator_res, err_ator = _resolver_ator_e_modelo(ctx)
-    superficie, err_sup = _validar_superficie_e_fronteiras(ctx, ficha_perfil)
-    err_inst = _validar_pre_voo_instrucao(ctx)
-    erros = [*err_ator, *err_sup, *err_inst]
-    if erros or ator_res is None:
-        return None, erros
 
-    pre_voo_raw = fonte.get("pre_voo") if isinstance(fonte.get("pre_voo"), Mapping) else {}
-    corpo: dict[str, Any] = {
-        "versao_formato": VERSAO_FORMATO_DELEGACOES,
-        "versao_esquema": int(fonte["versao_esquema"]),
-        "delegacao": slug,
-        "chave": f"delegacao:{slug}",
-        "rotulo": _dado_escalar(ficha_del, "rotulo", slug),
-        "estado": "declarada",
-        "ator": ator_res.ator,
-        "instrumento_de_delegacao": ator_res.instrumento,
-        "forca_do_parecer": ator_res.forca,
-        "perfil": {
-            "chave": f"perfil:{perfil_slug}",
-            "slug": perfil_slug,
-            "rotulo": _dado_escalar(ficha_perfil, "rotulo", perfil_slug),
-            "resumo": _dado_escalar(ficha_perfil, "resumo"),
-            "fronteira": _dado_escalar(ficha_perfil, "fronteira"),
-        },
-    }
-    # A forma só entra na projeção de quem a declara, para não mudar o digest das outras.
-    if fonte.get("forma"):
-        corpo["forma"] = str(fonte["forma"])
-    if ator_res.modelo_slug is not None:
-        ficha_modelo = insumos.modelos[ator_res.modelo_slug]
-        digest_modelo = _dado_escalar(ficha_modelo, "digest") or None
-        corpo["modelo"] = {
-            "chave": f"modelo:{ator_res.modelo_slug}",
-            "slug": ator_res.modelo_slug,
-            "rotulo": _dado_escalar(ficha_modelo, "rotulo", ator_res.modelo_slug),
-            "digest": digest_modelo,
-            "executor": str(fonte["executor"]),
-            "modelo_execucao": str(fonte["modelo_execucao"]),
-        }
-        corpo["conta_pagadora"] = dict(fonte["conta_pagadora"])
-        saidas_fecho = list(SAIDAS_OBRIGATORIAS_FECHO)
-    else:
-        corpo["executor"] = str(fonte["executor"])
-        saidas_fecho = ["concluiu", "parou-no-teto"]
-    corpo["superficie"] = superficie
-    corpo["teto"] = dict(fonte["teto"])
-    corpo["nao_faz"] = _dado_escalar(ficha_perfil, "fronteira")
-    corpo["fecho"] = {"saidas_obrigatorias": saidas_fecho}
-    corpo["pre_voo"] = {
-        "skills": list(pre_voo_raw.get("skills") or ()),
-        "pecas": list(pre_voo_raw.get("pecas") or ()),
-        "parametros_obrigatorios": list(pre_voo_raw.get("parametros_obrigatorios") or ()),
-    }
-    # A instrução injetada, quando declarada, é todo o texto de sistema que o modelo recebe
-    # (o montador deixa de fora ator, perfil e fecho). Só entra na projeção de quem a declara,
-    # para não mudar o digest das outras delegações.
-    instrucao = str(pre_voo_raw.get("instrucao") or "").strip()
-    if instrucao:
-        corpo["pre_voo"]["instrucao"] = instrucao
-    digest = "sha256:" + _digest_canonico(corpo)
-    fichas_proc = [
-        f"delegacao:{slug}",
-        f"perfil:{perfil_slug}",
-        *ator_res.fichas_ator,
-    ]
-    if ator_res.modelo_slug is not None:
-        fichas_proc.append(f"modelo:{ator_res.modelo_slug}")
-    if instrucao:
-        fichas_proc.append(instrucao)
-    artefato = {
-        "versao_formato": VERSAO_FORMATO_DELEGACOES,
-        "versao_esquema": int(fonte["versao_esquema"]),
+# --- artefatos --------------------------------------------------------------------------------
+
+
+def _fechar_artefato(corpo: Mapping[str, Any], fichas: Sequence[str], fonte: str, ins: _Insumos) -> dict[str, Any]:
+    cabeca = {"versao_formato": VERSAO_FORMATO_DELEGACOES, "versao_esquema": 2}
+    return {
+        **cabeca,
         "procedencia": {
             "versao_formato": VERSAO_FORMATO_DELEGACOES,
-            "ficha": fichas_proc,
-            "fonte_operacional": f"registro/delegacoes/fontes/{slug}.yaml",
-            "fornada": insumos.fornada,
-            "revisao": insumos.revisao,
-            "compilado_em": insumos.compilado_em,
-            "digest": digest,
+            "ficha": list(fichas),
+            "fonte_operacional": f"registro/delegacoes/fontes/{fonte}.yaml",
+            "fornada": ins.fornada,
+            "revisao": ins.revisao,
+            "compilado_em": ins.compilado_em,
+            "digest": "sha256:" + _digest_canonico({**cabeca, **corpo}),
         },
-        **{k: v for k, v in corpo.items() if k not in ("versao_formato", "versao_esquema")},
+        **corpo,
     }
-    return artefato, []
+
+
+def _compilar_cadeirinha(
+    slug: str,
+    ficha: Mapping[str, Any],
+    fonte: Mapping[str, Any],
+    ins: _Insumos,
+) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
+    from delegacao.montador import montar_instrucao
+    from tokenizador import medir_tokens
+
+    senioridade = _escalar(ficha, "senioridade")
+    frase = _escalar(ficha, "frase")
+    recorte = _linhas(ficha, "recorte")
+    erros: list[ErroDelegacaoItem] = []
+    if not frase:
+        erros.append(ErroDelegacaoItem(slug, "frase", REGRA_FONTE, "ficha sem frase"))
+    if not recorte and slug not in CADEIRINHAS_SEM_INSTRUCAO:
+        erros.append(ErroDelegacaoItem(slug, "recorte", REGRA_FONTE, "ficha sem recorte"))
+
+    aceitos = _alvos_da_classe(ficha, "usa", "modelo")
+    na_fonte = [str(m["modelo"]) for m in fonte["modelos"]]
+    if set(aceitos) != set(na_fonte):
+        so_ficha, so_fonte = sorted(set(aceitos) - set(na_fonte)), sorted(set(na_fonte) - set(aceitos))
+        erros.append(ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}"))
+    modelos, err_mod = _compilar_modelos(slug, fonte["modelos"], ins)
+    superficie, err_sup = _superficie_do_recorte(slug, recorte, ins)
+    linhas_teto = _linhas(ficha, "teto")
+    teto, err_teto = _ler_teto(slug, "teto", linhas_teto)
+    chave_inst, texto_inst, parametros, err_inst = _ler_encargo(slug, ficha, ins)
+    erros.extend([*err_mod, *err_sup, *err_teto, *err_inst])
+
+    papeis = _alvos_da_classe(ficha, "veste", "perfil")
+    ficha_perfil = ins.perfis.get(papeis[0]) if len(papeis) == 1 else None
+    maximos = _ler_maximos(papeis[0], ficha_perfil, senioridade) if ficha_perfil is not None else None
+    if maximos is None:
+        erros.append(
+            ErroDelegacaoItem(
+                slug, "veste", REGRA_FONTE, f"exatamente um perfil com máximos para {senioridade!r}, e a ficha veste {papeis}"
+            )
+        )
+    elif not err_teto:
+        erros.extend(_conferir_maximos(slug, maximos, teto, aceitos, recorte))
+    if erros or ficha_perfil is None:
+        return None, erros
+
+    contexto_local = _inteiro(linhas_teto[0].get("contexto-local")) or ins.formas[FORMA_CADEIRINHA]["teto"].get("num_ctx")
+    modelo, conta = _modelo_padrao(modelos)
+    corpo: dict[str, Any] = {
+        "delegacao": slug,
+        "chave": f"delegacao:{slug}",
+        "rotulo": _escalar(ficha, "rotulo", slug),
+        "estado": "declarada",
+        "forma": FORMA_CADEIRINHA,
+        "papel": papeis[0],
+        "senioridade": senioridade,
+        "frase": frase,
+        "ator": {
+            "tipo": "cadeirinha",
+            "chave": f"cadeirinha:{slug}",
+            "slug": slug,
+            "rotulo": _escalar(ficha, "rotulo", slug),
+            "dinamico": False,
+            "parametro": None,
+        },
+        "perfil": {
+            "chave": f"perfil:{papeis[0]}",
+            "slug": papeis[0],
+            "rotulo": _escalar(ficha_perfil, "rotulo", papeis[0]),
+            "resumo": _escalar(ficha_perfil, "resumo"),
+        },
+        "modelos": modelos,
+        "modelo": modelo,
+        "conta_pagadora": conta,
+        "superficie": superficie,
+        "teto": {**teto, **_limites_locais(fonte["modelos"], contexto_local)},
+        "parametros_obrigatorios": parametros,
+        "fecho": {"saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO)},
+        "pre_voo": {"parametros_obrigatorios": parametros, **({"instrucao": chave_inst} if chave_inst else {})},
+    }
+    corpo["instrucao_montada"] = montar_instrucao(corpo, corpo_instrucao=texto_inst)
+    medida = medir_tokens(corpo["instrucao_montada"])
+    corpo["tamanho_tokens"] = {"instrucao": medida.tokens, "contador": medida.metodo}
+    fichas = [f"cadeirinha:{slug}", f"perfil:{papeis[0]}", *(m["chave"] for m in modelos)]
+    return _fechar_artefato(corpo, [*fichas, *([chave_inst] if chave_inst else [])], slug, ins), []
+
+
+def _compilar_cadeira(ins: _Insumos) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
+    bloco = ins.formas[FORMA_CADEIRA]
+    modelos, erros = _compilar_modelos(FONTE_FORMAS, bloco["modelos"], ins)
+    if erros:
+        return None, erros
+    modelo, conta = _modelo_padrao(modelos)
+    pre_voo = bloco["pre_voo"]
+    teto = {k: v for k, v in bloco["teto"].items() if k != "num_ctx"}
+    corpo: dict[str, Any] = {
+        "delegacao": FORMA_CADEIRA,
+        "chave": f"delegacao:{FORMA_CADEIRA}",
+        "rotulo": FORMA_CADEIRA,
+        "estado": "declarada",
+        "forma": FORMA_CADEIRA,
+        "ator": {
+            "tipo": "especialista",
+            "chave": None,
+            "slug": None,
+            "rotulo": "especialista em cadeira",
+            "dinamico": True,
+            "parametro": "cadeira",
+        },
+        "instrumento_de_delegacao": bloco["instrumento_de_delegacao"],
+        "forca_do_parecer": bloco["forca_do_parecer"],
+        "modelos": modelos,
+        "modelo": modelo,
+        "conta_pagadora": conta,
+        "superficie": _superficie_da_cadeira(ins),
+        "teto": {**teto, **_limites_locais(bloco["modelos"], bloco["teto"].get("num_ctx"))},
+        "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
+        "fecho": {"saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO)},
+        "pre_voo": {
+            "skills": list(pre_voo.get("skills") or ()),
+            "pecas": list(pre_voo.get("pecas") or ()),
+            "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
+        },
+    }
+    return _fechar_artefato(corpo, [m["chave"] for m in modelos], FONTE_FORMAS, ins), []
 
 
 def _gravar_atomico(destino: Path, payload: bytes) -> None:
@@ -1156,145 +793,80 @@ def _gravar_atomico(destino: Path, payload: bytes) -> None:
     os.replace(tmp_path, destino)
 
 
-def _montar_indice(
-    compiladas: Mapping[str, Mapping[str, Any]],
-    insumos: _InsumosDelegacao,
-) -> dict[str, Any]:
-    delegacoes_por_perfil: dict[str, list[str]] = {}
-    delegacoes_por_cad: dict[str, list[str]] = {}
-    lista_delegacoes: list[dict[str, Any]] = []
-    for slug in sorted(compiladas):
-        art = compiladas[slug]
-        perf_slug = art["perfil"]["slug"]
-        delegacoes_por_perfil.setdefault(perf_slug, []).append(slug)
-        if art["ator"]["tipo"] == "cadeirinha" and art["ator"]["slug"]:
-            delegacoes_por_cad.setdefault(art["ator"]["slug"], []).append(slug)
-        entrada_idx: dict[str, Any] = {
-            "slug": slug,
-            "chave": art["chave"],
-            "rotulo": art["rotulo"],
-            "estado": art["estado"],
-            "ator": art["ator"],
-            "instrumento_de_delegacao": art["instrumento_de_delegacao"],
-            "forca_do_parecer": art["forca_do_parecer"],
-            "perfil": perf_slug,
-        }
-        if "modelo" in art:
-            entrada_idx["modelo"] = art["modelo"]
-            entrada_idx["conta_pagadora"] = art["conta_pagadora"]
-        else:
-            entrada_idx["executor"] = art.get("executor", "motor")
-        entrada_idx.update(
-            {
-                "verbos": art["superficie"]["verbos"],
-                "atos_catalogo": art["superficie"]["atos_catalogo"],
-                "teto": art["teto"],
-                "arquivo": f"{slug}.yaml",
-                "digest": art["procedencia"]["digest"],
-            }
-        )
-        lista_delegacoes.append(entrada_idx)
+def _bloco_maximos(ins: _Insumos) -> list[dict[str, Any]]:
+    """O recorte, os modelos e o teto de cada par de papel e senioridade."""
+    blocos: list[dict[str, Any]] = []
+    for papel, ficha in sorted(ins.perfis.items()):
+        for senioridade in sorted({str(linha.get("senioridade")) for linha in _linhas(ficha, "maximos")}):
+            maximos = _ler_maximos(papel, ficha, senioridade)
+            if maximos is None:
+                continue
+            recorte: dict[str, list[str]] = {}
+            for verbo, ato in maximos.recorte:
+                recorte.setdefault(verbo, []).append(ato)
+            blocos.append(
+                {
+                    "papel": papel,
+                    "senioridade": senioridade,
+                    "resumo": _escalar(ficha, "resumo"),
+                    "atos_por_verbo": recorte,
+                    "modelos": list(maximos.modelos),
+                    "teto": dict(maximos.teto),
+                }
+            )
+    return blocos
 
-    lista_perfis = [
+
+def _montar_indice(compiladas: Mapping[str, Mapping[str, Any]], ins: _Insumos) -> dict[str, Any]:
+    copiados = (
+        "chave", "rotulo", "estado", "forma", "papel", "senioridade", "frase", "ator", "modelos", "modelo",
+        "conta_pagadora", "teto", "parametros_obrigatorios", "tamanho_tokens",
+    )  # fmt: skip
+    lista = [
         {
             "slug": slug,
-            "chave": f"perfil:{slug}",
-            "rotulo": _dado_escalar(ficha, "rotulo", slug),
-            "resumo": _dado_escalar(ficha, "resumo"),
-            "fronteira": _dado_escalar(ficha, "fronteira"),
-            "verbos": sorted(a.removeprefix("verbo:") for a in _alvos_ligacao(ficha, "alcanca") if a.startswith("verbo:")),
-            "atos": sorted(a.removeprefix("ato:") for a in _alvos_ligacao(ficha, "aceita") if a.startswith("ato:")),
-            "ativo": slug not in PERFIS_BACKLOG,
-            "delegacoes": delegacoes_por_perfil.get(slug, []),
+            **{campo: art[campo] for campo in copiados if campo in art},
+            "verbos": art["superficie"]["verbos"],
+            "atos_catalogo": art["superficie"]["atos_catalogo"],
+            "arquivo": f"{slug}.yaml",
+            "digest": art["procedencia"]["digest"],
         }
-        for slug, ficha in sorted(insumos.perfis.items())
+        for slug, art in sorted(compiladas.items())
     ]
-
-    lista_cadeirinhas = [
-        {
-            "slug": slug,
-            "chave": f"cadeirinha:{slug}",
-            "rotulo": _dado_escalar(ficha, "rotulo", slug),
-            "modelo": (
-                {"chave": f"modelo:{mods[0]}", "slug": mods[0]}
-                if (mods := insumos.modelo_por_cadeirinha.get(slug, ()))
-                else None
-            ),
-            "perfis": sorted(a.removeprefix("perfil:") for a in _alvos_ligacao(ficha, "veste") if a.startswith("perfil:")),
-            "delegacoes": delegacoes_por_cad.get(slug, []),
-        }
-        for slug, ficha in sorted(insumos.cadeirinhas.items())
-    ]
-
     conteudo = {
-        "delegacoes": lista_delegacoes,
-        "perfis": lista_perfis,
-        "cadeirinhas": lista_cadeirinhas,
-        "totais": {
-            "delegacoes": len(lista_delegacoes),
-            "perfis": len(lista_perfis),
-            "cadeirinhas": len(lista_cadeirinhas),
-        },
+        "delegacoes": lista,
+        "maximos": _bloco_maximos(ins),
+        "padroes": {forma: dict(ins.formas[forma]["teto"]) for forma in (FORMA_CADEIRINHA, FORMA_CADEIRA)},
+        "totais": {"delegacoes": len(lista)},
     }
-    digest = _digest_canonico(conteudo)
     return {
         "versao_formato": VERSAO_FORMATO_DELEGACOES,
         "procedencia": {
             "versao_formato": VERSAO_FORMATO_DELEGACOES,
-            "ficha": [
-                "classe:delegacao",
-                "classe:perfil",
-                "classe:cadeirinha",
-                "classe:modelo",
-            ],
-            "fornada": insumos.fornada,
-            "revisao": insumos.revisao,
-            "compilado_em": insumos.compilado_em,
-            "digest": digest,
+            "ficha": ["classe:cadeirinha", "classe:perfil", "classe:modelo", "classe:instrucao"],
+            "fornada": ins.fornada,
+            "revisao": ins.revisao,
+            "compilado_em": ins.compilado_em,
+            "digest": _digest_canonico(conteudo),
         },
         **conteudo,
     }
 
 
-def _carregar_esquema(arvore: Path) -> Mapping[str, Any]:
-    esquema_arq = arvore / _CAMINHO_ESQUEMA
-    if not esquema_arq.is_file():
-        raise ErroCompilacaoDelegacao(
-            [ErroDelegacaoItem("*", "esquema", "esquema-existente", f"esquema ausente: {esquema_arq}")]
-        )
-    try:
-        esquema = json.loads(esquema_arq.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ErroCompilacaoDelegacao([ErroDelegacaoItem("*", "esquema", "esquema-valido", str(exc))]) from exc
-    if not isinstance(esquema, Mapping):
-        raise ErroCompilacaoDelegacao([ErroDelegacaoItem("*", "esquema", "esquema-valido", "raiz deve ser objeto")])
-    return esquema
-
-
-def _conferir_paridade_fontes(
-    ativas: Mapping[str, Any],
+def _conferir_paridade(
+    prontas: Mapping[str, Any],
     fontes: Mapping[str, Any],
-    slugs_com_erro: frozenset[str],
+    com_erro: frozenset[str],
 ) -> list[ErroDelegacaoItem]:
     erros: list[ErroDelegacaoItem] = []
-    for slug in sorted(set(ativas) | set(fontes)):
-        if slug in slugs_com_erro:
-            continue
-        if slug not in ativas:
-            erros.append(
-                ErroDelegacaoItem(
-                    slug, "fichario", "2026.4777.r2", f"YAML operacional '{slug}.yaml' sem ficha declarada na Olaria"
-                )
-            )
-        elif slug not in fontes:
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    "fonte_operacional",
-                    "2026.4777.r2",
-                    f"delegacao:{slug} declarada sem YAML em registro/delegacoes/fontes/{slug}.yaml",
-                )
-            )
+    if FONTE_FORMAS not in fontes and FONTE_FORMAS not in com_erro:
+        erros.append(ErroDelegacaoItem(FONTE_FORMAS, "fonte", REGRA_FONTE, f"falta {_CAMINHO_FONTES}/{FONTE_FORMAS}.yaml"))
+    for slug in sorted((set(prontas) ^ set(fontes)) - com_erro - {FONTE_FORMAS}):
+        if slug in fontes:
+            detalhe = f"fonte '{slug}.yaml' sem ficha de cadeirinha com senioridade na Olaria"
+        else:
+            detalhe = f"ficha sem fonte em {_CAMINHO_FONTES}/{slug}.yaml"
+        erros.append(ErroDelegacaoItem(slug, "fonte", REGRA_FONTE, detalhe))
     return erros
 
 
@@ -1302,55 +874,46 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
     """Valida, cruza e materializa a projeção compilada em `pedido.saida_dir`."""
     esquema = _carregar_esquema(pedido.arvore_harness)
     vigentes, retirados, ops_por_verbo = _carregar_porta_e_verbos(pedido.arvore_harness)
-    ativas, erros = _separar_delegacoes_ativas(pedido.por_classe.get("delegacao", ()))
-    fontes, erros_fontes = _carregar_fontes_operacionais(pedido.arvore_harness, esquema)
-    erros.extend(erros_fontes)
-    erros.extend(_conferir_paridade_fontes(ativas, fontes, frozenset(e.delegacao for e in erros_fontes)))
+    prontas = cadeirinhas_prontas(pedido.por_classe.get("cadeirinha", ()))
+    fontes, erros = _carregar_fontes(pedido.arvore_harness, esquema)
+    erros.extend(_conferir_paridade(prontas, fontes, frozenset(e.delegacao for e in erros)))
+    if FONTE_FORMAS not in fontes:
+        raise ErroCompilacaoDelegacao(erros)
 
-    modelos = _indexar("modelo", pedido.por_classe.get("modelo", ()))
-    insumos = _InsumosDelegacao(
-        arvore=pedido.arvore_harness,
-        esquema=esquema,
+    perfis = _indexar("perfil", pedido.por_classe.get("perfil", ()))
+    insumos = _Insumos(
         verbos_vigentes=vigentes,
         verbos_retirados=retirados,
         ops_por_verbo=ops_por_verbo,
-        delegacoes_ativas=ativas,
-        perfis=_indexar("perfil", pedido.por_classe.get("perfil", ())),
-        cadeirinhas=_indexar("cadeirinha", pedido.por_classe.get("cadeirinha", ())),
-        personas=_indexar("persona", pedido.por_classe.get("persona", ())),
-        motores=_indexar_motores(pedido.por_classe.get("motor", ())),
-        modelos=modelos,
-        modelo_por_cadeirinha=_indexar_modelos_por_cadeirinha(modelos),
+        perfis={slug: ficha for slug, ficha in perfis.items() if _linhas(ficha, "maximos")},
+        modelos=_indexar("modelo", pedido.por_classe.get("modelo", ())),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
         substratos=_indexar("substrato", pedido.por_classe.get("substrato", ())),
         instrucoes=_indexar("instrucao", pedido.por_classe.get("instrucao", ())),
+        formas=fontes[FONTE_FORMAS],
         fornada=pedido.fornada,
         revisao=pedido.revisao,
         compilado_em=pedido.compilado_em,
     )
 
     compiladas: dict[str, dict[str, Any]] = {}
-    for slug in sorted(set(ativas) & set(fontes)):
-        art, err_item = _compilar_uma_delegacao(slug, ativas[slug], fontes[slug], insumos)
+    cadeira, err_cadeira = _compilar_cadeira(insumos)
+    erros.extend(err_cadeira)
+    if cadeira is not None:
+        compiladas[FORMA_CADEIRA] = cadeira
+    for slug in sorted(set(prontas) & set(fontes)):
+        art, err_item = _compilar_cadeirinha(slug, prontas[slug], fontes[slug], insumos)
         erros.extend(err_item)
         if art is not None:
             compiladas[slug] = art
-
     if erros:
         raise ErroCompilacaoDelegacao(erros)
 
     artefatos: list[ArtefatoDelegacaoCompilado] = []
-    for slug in sorted(compiladas):
+    for slug, art in sorted(compiladas.items()):
         destino = pedido.saida_dir / f"{slug}.yaml"
-        payload = yaml.safe_dump(compiladas[slug], allow_unicode=True, sort_keys=False).encode("utf-8")
-        _gravar_atomico(destino, payload)
-        artefatos.append(
-            ArtefatoDelegacaoCompilado(
-                slug=slug,
-                caminho=destino,
-                digest=str(compiladas[slug]["procedencia"]["digest"]),
-            )
-        )
+        _gravar_atomico(destino, _emitir_yaml(art))
+        artefatos.append(ArtefatoDelegacaoCompilado(slug, destino, str(art["procedencia"]["digest"])))
 
     indice = _montar_indice(compiladas, insumos)
     indice_arq = pedido.saida_dir / "indice.json"
@@ -1358,8 +921,23 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         indice_arq,
         (json.dumps(indice, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"),
     )
-    return ResultadoCompilacaoDelegacoes(
-        delegacoes=tuple(artefatos),
-        indice_caminho=indice_arq,
-        digest=str(indice["procedencia"]["digest"]),
-    )
+    return ResultadoCompilacaoDelegacoes(tuple(artefatos), indice_arq, str(indice["procedencia"]["digest"]))
+
+
+class _EmissorSemAncora(yaml.SafeDumper):
+    """Repete a lista em vez de apontar para ela, e deixa o texto montado legível em bloco."""
+
+    def ignore_aliases(self, data: Any) -> bool:  # noqa: ARG002
+        return True
+
+
+def _representar_texto(emissor: yaml.SafeDumper, texto: str) -> yaml.ScalarNode:
+    return emissor.represent_scalar("tag:yaml.org,2002:str", texto, style="|" if "\n" in texto else None)
+
+
+_EmissorSemAncora.add_representer(str, _representar_texto)
+
+
+def _emitir_yaml(artefato: Mapping[str, Any]) -> bytes:
+    texto = yaml.dump(dict(artefato), Dumper=_EmissorSemAncora, allow_unicode=True, sort_keys=False)
+    return texto.encode("utf-8")

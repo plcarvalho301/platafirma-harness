@@ -30,13 +30,6 @@ verbos:
       concessao), historico (leitura, concessao), vocabulario (leitura, concessao), politica
       (leitura, politica), importar (escrita, concessao), conceder (escrita, concessao),
       revogar (escrita, concessao), desligar (escrita, sujeito), orfaos (leitura, concessao)
-  agente:
-    modelo: false
-    descricao: >-
-      delega uma ação a um especialista, na hora · use para: delegar ação síncrona, «roda o
-      revisor», «chama o varredor», sub-agente para segunda opinião; definir especialista,
-      «quem são os especialistas?» · atos: listar (leitura, especialista), ler (leitura,
-      especialista), rodar (escrita, especialista), projetar (escrita, especialista)
   analise:
     modelo: false
     descricao: >-

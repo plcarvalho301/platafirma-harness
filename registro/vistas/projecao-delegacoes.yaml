@@ -3,14 +3,14 @@ versao: "1.0.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada projecoes/current/delegacoes/ (Política 0012) com arquivos YAML por delegação derivados de delegacao, perfil, cadeirinha, modelo e instrucao.
+resumo: Projeção compilada projecoes/current/delegacoes/ (Política 0012) com um YAML por cadeirinha pronta, um da cadeira delegada e o índice, derivados de cadeirinha, perfil, modelo e instrucao.
 lugar: "projecoes/current/delegacoes/"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/delegacoes.py"
   - "platafirma-harness@registro/esquemas/delegacao.schema.json"
 leitor:
   - "porta-delegacao"
-  - "verbo:agente"
+  - "verbo:ops"
 procedencia:
   campos:
     - fornada
@@ -22,12 +22,12 @@ procedencia:
   frescor: Recompilada na promoção da casa.
 forma:
   - "Leitura direta somente leitura de projecoes/current/delegacoes/<delegacao>.yaml."
-exemplo: "ops listar delegacao"
+exemplo: "ops listar fichario delegacao"
 obrigacao:
   manda: []
   credencial: Permissão de leitura em projecoes/current/delegacoes/ (sem escrita).
   antes:
-    - Validar contra registro/esquemas/delegacao.schema.json e conferir procedencia.
+    - Conferir versao_formato e procedencia.digest.
 contrapartida:
   volta:
     - nome: procedencia
@@ -36,8 +36,7 @@ contrapartida:
       pode_faltar: false
     - nome: delegacao
       tipo: object
-      significado: Manifesto compilado da delegação (perfil, cadeirinha, modelo, instrução e limites) conforme delegacao.schema.json.
-      esquema: "platafirma-harness@registro/esquemas/delegacao.schema.json"
+      significado: Papel, senioridade, frase, modelos, superfície com alvos, teto, parâmetros obrigatórios, instrução montada e tamanho em tokens.
       pode_faltar: false
   muda: nada
   repeticao: so-le
@@ -49,7 +48,7 @@ codigos:
   - codigo: contrato-corrompido
     classe: parar
     saida: 5
-    diagnostico: Digest inválido ou arquivo fora de delegacao.schema.json.
+    diagnostico: Digest ou versao_formato que não bate.
     correcao: Recompilar e promover a projeção de delegações antes de servir.
   - codigo: acesso-negado
     classe: parar

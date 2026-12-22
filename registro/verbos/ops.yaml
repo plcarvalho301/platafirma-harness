@@ -152,14 +152,15 @@ operacoes:
     ato_catalogo: despachar
     escrita: true
     operacao: o disparo da automação
-    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
+    resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
     uso:
-      - "ops despachar delegacao <slug> [--param <chave>=<valor>...] [--pedido <id>] [--json]"
+      - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar automacao <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saíem em ops listar fichario delegacao
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"
@@ -335,7 +336,7 @@ operacoes:
       - "ops criar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <timer:<cal>|manual> --dono <cadeira> [--slo <dur>] [--autor <cadeira>]"
     flags:
       - flag: "--roda <comando>"
-        resumo: comando, pipeline:<slug> ou agente:<slug> disparado pela automação
+        resumo: comando ou pipeline:<slug> disparado pela automação
       - flag: "--trigger <gatilho>"
         resumo: gatilho da automação (timer:<calendario> ou manual)
       - flag: "--dono <cadeira>"
@@ -365,7 +366,7 @@ operacoes:
       - flag: "--credencial <spec>"
         resumo: vincula segredo do cofre via LoadCredential= (NOME=stack/segredo)
       - flag: "--roda <comando>"
-        resumo: comando, pipeline:<slug> ou agente:<slug> disparado pela automação
+        resumo: comando ou pipeline:<slug> disparado pela automação
       - flag: "--trigger <gatilho>"
         resumo: gatilho da automação (timer:<calendario> ou manual)
       - flag: "--dono <cadeira>"

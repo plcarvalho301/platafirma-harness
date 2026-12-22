@@ -395,7 +395,6 @@ permitido:
   verbos:
     acervo: todos
     acesso: todos
-    agente: todos
     analise: todos
     busca: todos
     canal: todos

@@ -5,8 +5,7 @@ O transcript guarda o `usage` que a API devolveu em cada chamada ao modelo; cada
 conta uma vez, pelo último `usage` que trouxe (o Code repete a linha da resposta a cada bloco).
 Nada se estima: sem transcript, quem chama diz a falta.
 
-Quem usa: `descansar` (fecho da fita, pela pasta de fitas da cadeira) e `agente rodar` (pelo
-id da sessão que o `claude -p` devolve).
+Quem usa: `descansar` (fecho da fita, pela pasta de fitas da cadeira).
 """
 from __future__ import annotations
 

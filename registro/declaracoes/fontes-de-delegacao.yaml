@@ -1,34 +1,35 @@
 nome: fontes-de-delegacao
-versao: "1.0.0"
+versao: "2.0.0"
 sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
 leitura_do_que_entra: recusa-o-desconhecido
-resumo: Declaração fonte de cada delegação da casa (perfil, cadeirinha, modelo, instruções, limites e saída) compilada em projecoes/current/delegacoes/.
+resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e o teto padrão das duas formas de delegação, em formas.yaml, compilados em projecoes/current/delegacoes/.
 lugar: "platafirma-harness@registro/delegacoes/fontes/<slug>.yaml"
 forma_canonica:
   - "platafirma-harness@registro/esquemas/delegacao.schema.json"
 forma:
   - "Arquivo YAML 1.2.2 em registro/delegacoes/fontes/<slug>.yaml validado contra registro/esquemas/delegacao.schema.json."
-exemplo: "delegacao: parecerista\nperfil: parecerista"
+exemplo: "versao_esquema: 2\ncadeirinha: critico-de-figura\nmodelos:\n  - modelo: claude-sonnet\n    executor: claude-cli\n    modelo_execucao: sonnet\n    conta_pagadora: {id: agente-consultado, regime: federacao}\n    padrao: true"
 invariantes:
-  - "Cada delegação fonte corresponde a fichas delegacao, perfil e cadeirinha válidas no fichário."
+  - "Cada fonte tem ficha cadeirinha:<slug> com senioridade, e cada ficha dessas tem fonte."
+  - "Os modelos da fonte são os que a ficha aceita, com um só marcado como padrão."
 obrigacao:
   manda:
-    - nome: delegacao
+    - nome: cadeirinha
       tipo: string
-      significado: Slug da delegação correspondente à ficha delegacao:<slug>.
+      significado: Slug da ficha cadeirinha:<slug>.
       pode_faltar: false
-    - nome: perfil
-      tipo: string
-      significado: Slug do perfil de execução vinculado.
+    - nome: modelos
+      tipo: array
+      significado: Modelos aceitos, cada um com executor, nome de execução e conta pagadora, e um só marcado como padrão.
       pode_faltar: false
   credencial: "Commit aprovado na esteira em platafirma-harness."
   antes:
     - "Validar o arquivo contra registro/esquemas/delegacao.schema.json."
 contrapartida:
   volta: []
-  muda: "Compila projecoes/current/delegacoes/<slug>.json na promoção."
+  muda: "Compila projecoes/current/delegacoes/<slug>.yaml na promoção."
   repeticao: repete-sem-efeito-novo
 recusas:
   - yaml-invalido

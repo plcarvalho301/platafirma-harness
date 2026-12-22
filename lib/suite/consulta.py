@@ -130,7 +130,6 @@ AUTORIDADES_PADRAO: dict[str, str] = {
     "capacidade:comportamento": "produto",
     "capacidade:controles": "seguranca",
     "capacidade:dados": "dados",
-    "capacidade:delegacao": "ia",
     "capacidade:desenvolvimento": "engenharia",
     "capacidade:distribuicoes": "dados",
     "capacidade:gatilhos": "produto",

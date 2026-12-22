@@ -1,0 +1,39 @@
+versao_esquema: 2
+cadeirinha:
+  teto:
+    turnos: 25
+    chamadas: 40
+    tempo_maximo: 300
+    num_ctx: 12288
+cadeira:
+  instrumento_de_delegacao: pedido-de-parecer
+  forca_do_parecer: obrigatoria
+  modelos:
+    - modelo: gemini
+      executor: agy
+      modelo_execucao: gemini-4-neon-high
+      conta_pagadora: {id: conta-google, regime: plano}
+      padrao: true
+    - modelo: claude-sonnet
+      executor: claude-cli
+      modelo_execucao: sonnet
+      conta_pagadora: {id: agente-consultado, regime: federacao}
+    - modelo: claude-haiku
+      executor: claude-cli
+      modelo_execucao: haiku
+      conta_pagadora: {id: agente-consultado, regime: federacao}
+    - modelo: qwen
+      executor: ollama
+      modelo_execucao: "qwen3.5:9b"
+      conta_pagadora: {id: local-ollama, regime: local}
+      vram_max_mib: 12288
+  teto:
+    turnos: 20
+    chamadas: 40
+    tempo_maximo: 600
+    num_ctx: 12288
+    silencio_segundos: 180
+  pre_voo:
+    skills: [prosa]
+    pecas: ["procedimento:dar-parecer"]
+    parametros_obrigatorios: [cadeira, tarefa]

@@ -74,7 +74,6 @@ _CLASSES_COMPOSTAS = (
     "verbo",
     "ato",
     "parada",
-    "delegacao",
     "perfil",
     "cadeirinha",
     "persona",
@@ -1044,6 +1043,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/esquemas/atendente.schema.json",
         "registro/esquemas/verbo.schema.json",
         "registro/esquemas/fluxos-rastreador.schema.json",
+        "lib/tokenizador.py",
     ):
         arq = arvore_harness / rel
         if arq.is_file():
@@ -1057,7 +1057,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         pasta = arvore_harness / sub
         if pasta.is_dir():
             candidatos.extend(sorted(pasta.glob("*.yaml")))
-    for pkg in ("lib/projecoes", "lib/vista_alcance", "lib/pipelines", "lib/ajuda"):
+    for pkg in ("lib/projecoes", "lib/vista_alcance", "lib/pipelines", "lib/ajuda", "lib/delegacao"):
         pasta = arvore_harness / pkg
         if pasta.is_dir():
             candidatos.extend(sorted(p for p in pasta.rglob("*.py") if "__pycache__" not in p.parts))
@@ -1211,6 +1211,32 @@ def _coletar_classes_pelo_leitor(
     return fornada or "desconhecida", por_classe
 
 
+def _anexar_textos_instrucao(por_classe: dict[str, list[dict[str, Any]]]) -> str:
+    """Põe em `texto` o corpo de cada instrução que as cadeirinhas levam, e devolve o digest deles.
+
+    O corpo mora no arquivo da casa, e a mudança dele não troca a fornada das fichas: sem este
+    digest, a projeção seria reaproveitada com o texto antigo.
+    """
+    from delegacao import ErroDelegacao
+    from delegacao.montador import ler_ficha_pelo_leitor
+
+    from .delegacoes import instrucoes_em_uso
+
+    textos: dict[str, str] = {}
+    for slug in instrucoes_em_uso(por_classe.get("cadeirinha", ())):
+        try:
+            lido = ler_ficha_pelo_leitor(f"instrucao:{slug}")
+        except ErroDelegacao as exc:
+            raise ErroLeitorIndisponivel(exc.detalhe) from exc
+        if isinstance(lido, str):
+            textos[slug] = lido
+    for ficha in por_classe.get("instrucao", ()):
+        slug = _slug_da_ficha(ficha, "instrucao")
+        if slug in textos:
+            ficha["texto"] = textos[slug]
+    return _digest_canonico(textos)
+
+
 def _indexar_por_slug(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     indice: dict[str, dict[str, Any]] = {}
     for item in fichas:
@@ -1348,12 +1374,7 @@ def _compilar_delegacoes_composto(
 ) -> dict[str, dict[str, Any]]:
     esquema_del = ctx.arvore_harness / "registro" / "esquemas" / "delegacao.schema.json"
     dir_fontes = ctx.arvore_harness / "registro" / "delegacoes" / "fontes"
-    tem_fichas = bool(
-        por_classe.get("delegacao")
-        or por_classe.get("perfil")
-        or por_classe.get("cadeirinha")
-    )
-    if not (esquema_del.is_file() or dir_fontes.is_dir()) or not tem_fichas:
+    if not (esquema_del.is_file() or dir_fontes.is_dir()) or not por_classe.get("cadeirinha"):
         return {}
     from .delegacoes import (
         ErroCompilacaoDelegacao,
@@ -1380,10 +1401,8 @@ def _compilar_delegacoes_composto(
         "delegacoes": {
             "arquivo": "delegacoes",
             "ficha": [
-                "classe:delegacao",
                 "classe:perfil",
                 "classe:cadeirinha",
-                "classe:motor",
                 "classe:modelo",
                 "classe:instrucao",
             ],
@@ -1916,6 +1935,9 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     try:
         cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
+        if digest_fontes:
+            digest_textos = _anexar_textos_instrucao(por_classe)
+            digest_fontes = _digest_canonico([digest_fontes, digest_textos])
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc, digest_fluxos_atual=digest_fluxos)
 

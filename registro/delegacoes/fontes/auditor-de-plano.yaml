@@ -1,15 +1,12 @@
-versao_esquema: 1
-delegacao: auditor-de-plano
-executor: claude-cli
-modelo_execucao: sonnet
-conta_pagadora:
-  id: agente-consultado
-  regime: federacao
-teto:
-  turnos: 1
-  chamadas: 0
-  tempo_maximo: 120
-pre_voo:
-  skills: []
-  pecas: []
-  parametros_obrigatorios: []
+versao_esquema: 2
+cadeirinha: auditor-de-plano
+modelos:
+  - modelo: claude-sonnet
+    executor: claude-cli
+    modelo_execucao: sonnet
+    conta_pagadora: {id: agente-consultado, regime: federacao}
+    padrao: true
+  - modelo: claude-haiku
+    executor: claude-cli
+    modelo_execucao: haiku
+    conta_pagadora: {id: agente-consultado, regime: federacao}

@@ -1,11 +1,11 @@
 """Juízes da peça diagrama: o auditor de plano e o crítico de figura.
 
-Cada juiz é uma chamada de `agente rodar` com a entrada montada aqui. O código garante a ordem: o
+Cada juiz é uma cadeirinha despachada com a tarefa montada aqui. O código garante a ordem: o
 lint antes do auditor, a checagem estrutural antes do crítico. O gabarito e os documentos da fonte
 vêm de origin/main, porque vale o que subiu e não o que a bancada tem.
 
 Saída: 0 veredito 0; 1 defeito (lint, checagem, fonte fora de main ou veredito 1); 2 uso;
-3 dependência fora (git, acervo, agente, gabarito); 5 não deu para olhar (o agente falhou ou
+3 dependência fora (git, acervo, despacho, gabarito); 5 não deu para olhar (o juiz falhou ou
 respondeu sem a linha de veredito).
 """
 from __future__ import annotations
@@ -38,10 +38,9 @@ SECAO_DO_TIPO = {
     "fluxo": "Fluxo",
 }
 MAX_GALERIA = 2
-TETO_AGENTE_S = 240
-# Os dois juízes rodam por `agente rodar`, e a delegação a sub-agente está desligada até a feature do
-# sub-agente declarado (#4150): a porta nega a abertura da sessão do juiz. Ordem do dono (27/11/2026):
-# desligar os juízes até lá. Desligados, conferir-plano roda o lint e confere que cada fonte está em
+TETO_JUIZ_S = 240
+# Os dois juízes são cadeirinhas chamadas por `ops despachar delegacao`. Ordem do dono (27/11/2026):
+# ficam desligados até a feature do sub-agente declarado (#4150). Desligados, conferir-plano roda o lint e confere que cada fonte está em
 # main, e conferir-figura roda a checagem estrutural; nenhum dos dois chama agente. Religar é este
 # valor em True, no commit que acompanha a #4150.
 JUIZES_LIGADOS = False
@@ -203,43 +202,21 @@ def baixar_figura(titulo: str, pasta: Path) -> Path:
     return destino
 
 
-# --- o agente -------------------------------------------------------------------------------
+# --- o despacho -----------------------------------------------------------------------------
 
-_SITECUSTOMIZE_STDIN = """\
-import io, os, sys
-_meu_dir = os.path.dirname(os.path.abspath(__file__))
-_partes = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and os.path.abspath(p) != _meu_dir]
-if _partes:
-    os.environ["PYTHONPATH"] = os.pathsep.join(_partes)
-else:
-    os.environ.pop("PYTHONPATH", None)
-if not sys.stdin.isatty():
-    _dados = sys.stdin.read()
-    _null = os.open(os.devnull, os.O_RDONLY)
-    os.dup2(_null, 0)
-    os.close(_null)
-    sys.stdin = io.StringIO(_dados)
-    sys.stdin.isatty = lambda: False
-"""
-
-
-def chamar_agente(slug: str, tarefa: str, anexos: list[str] | None = None) -> tuple[int, str, str]:
-    cmd = [bin_do_harness("agente"), "rodar", slug, "--json"]
-    for a in anexos or []:
-        cmd += ["--anexo", a]
-    with tempfile.TemporaryDirectory(prefix="diagrama-stdin-") as guarda:
-        (Path(guarda) / "sitecustomize.py").write_text(_SITECUSTOMIZE_STDIN, encoding="utf-8")
-        env = dict(os.environ)
-        atual = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{guarda}{os.pathsep}{atual}" if atual else guarda
-        try:
-            r = subprocess.run(cmd, input=tarefa, capture_output=True, text=True,
-                               timeout=TETO_AGENTE_S, env=env)
-        except subprocess.TimeoutExpired:
-            return 5, "", f"agente {slug} estourou o teto de {TETO_AGENTE_S} s"
+def despachar_juiz(slug: str, tarefa: str, anexos: list[str] | None = None) -> tuple[int, str, str]:
+    """Despacha a cadeirinha com a tarefa pela entrada padrão. O despacho não leva imagem."""
+    if anexos:
+        raise Dependencia(f"juiz {slug} indisponível: o despacho de delegação não leva imagem")
+    cmd = [bin_do_harness("ops"), "despachar", "delegacao", slug, "--json"]
+    try:
+        r = subprocess.run(cmd, input=json.dumps({"tarefa": tarefa}, ensure_ascii=False),
+                           capture_output=True, text=True, timeout=TETO_JUIZ_S)
+    except subprocess.TimeoutExpired:
+        return 5, "", f"juiz {slug} estourou o teto de {TETO_JUIZ_S} s"
     retorno = r.stdout
     try:
-        retorno = json.loads(r.stdout)["retorno"]
+        retorno = json.loads(r.stdout)["conteudo"]
     except (ValueError, KeyError, TypeError):
         pass
     return r.returncode, retorno, r.stderr
@@ -256,9 +233,9 @@ def veredito_de(retorno: str) -> tuple[int, str]:
 
 
 def _rodar_juiz(slug: str, tarefa: str, anexos: list[str] | None = None) -> tuple[int, str]:
-    rc, retorno, erro = chamar_agente(slug, tarefa, anexos)
+    rc, retorno, erro = despachar_juiz(slug, tarefa, anexos)
     if rc != 0:
-        raise NaoOlhei(f"agente {slug} saiu {rc}: {erro.strip()[:300]}")
+        raise NaoOlhei(f"juiz {slug} saiu {rc}: {erro.strip()[:300]}")
     return veredito_de(retorno)
 
 

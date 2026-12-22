@@ -6,14 +6,14 @@
 # forma: objeto (declarar, desligar) / lista (listar) / fluxo (rodar) / predicado (caidas)
 # use para: delegar ação assíncrona ou por cron, «agenda isso toda noite»; «o que está agendado?»; desligar delegação; e sempre que uma execução cair, «o job caiu», automação parada
 # atos: declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita, agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
-# ato: declarar <slug> --roda "<verbo> [args]"|agente:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] — grava a ficha pelo acervo (idempotente: igual é «já declarada», diferente é 409) e, com timer, escreve <slug>.service e <slug>.timer, habilita e agenda
-#  --slo é obrigatório com timer: 1d, 6h, 30m, 90s, 1d12h ou ISO 8601 (P1D); o comando guarda só o quando (gatilho, responsável, SLO), nunca modelo nem conta de agente
-#  evento:<tipo> e timer com agente saem 4 nesta story; mudar uma declaração é desligar e declarar de novo
+# ato: declarar <slug> --roda "<verbo> [args]"|pipeline:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] — grava a ficha pelo acervo (idempotente: igual é «já declarada», diferente é 409) e, com timer, escreve <slug>.service e <slug>.timer, habilita e agenda
+#  --slo é obrigatório com timer: 1d, 6h, 30m, 90s, 1d12h ou ISO 8601 (P1D); o comando guarda só o quando (gatilho, responsável, SLO)
+#  evento:<tipo> sai 4, e agente:<slug> sai 2 com o despacho de delegação na cura; mudar uma declaração é desligar e declarar de novo
 # ato: listar [--estado viva|caida|planejada] [--json] — uma linha por declaração (dono, gatilho, último evento, estado, rodando), numa chamada do usuário; o estado vem calculado do serviço
 # ato: rodar <slug> — grava inicio, executa o argv da ficha sem shell, grava fim com o exit do que rodou e sai com ele; é o ExecStart da unit gerada
 # ato: desligar <slug> [--autor <cadeira>] — para o timer e o service, tira o .wants, apaga as units geradas, reset-failed, daemon-reload e só então retira a ficha; é a volta de declarar e se repete sem dano
 # ato: caidas — cruza systemctl --user com as fichas e com os declarantes de `release conferir jobs`; unit de automação failed ou unit sem declarante abre incidente, sem duplicar
-# exit: 0 ok · 1 negativo de mérito (declaração divergente, verbo ou cadeira desconhecidos, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora ou falha de credencial (acervo 401, sem a rota ou fora do ar, systemctl, .wants sem escrita) · 4 recusa de política (403, evento, timer com agente, unit homônima ou de manifesto, recursão: --roda "automacao rodar ...") · 5 indeterminável (não consegui olhar o systemd ou o serviço); rodar sai com o exit do que rodou
+# exit: 0 ok · 1 negativo de mérito (declaração divergente, verbo ou cadeira desconhecidos, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora ou falha de credencial (acervo 401, sem a rota ou fora do ar, systemctl, .wants sem escrita) · 4 recusa de política (403, evento, unit homônima ou de manifesto, recursão: --roda "automacao rodar ...") · 5 indeterminável (não consegui olhar o systemd ou o serviço); rodar sai com o exit do que rodou
 # le: declarar=arquivo-local
 # le: listar=acervo.registro
 # le: rodar=acervo.registro
@@ -24,11 +24,11 @@
 # escreve: rodar=acervo.registro
 # escreve: desligar=acervo.registro,arquivo-local
 # escreve: caidas=rastreador
-# consome: motor_acervo@platafirma-conhecimento/rag/motor_acervo/openapi/acervo-escrita.yaml >=1.1.0, tarefas, agente
-# ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao agente rodar, que a exige; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_AUTOMACAO_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
+# consome: motor_acervo@platafirma-conhecimento/rag/motor_acervo/openapi/acervo-escrita.yaml >=1.1.0, tarefas
+# ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao comando disparado; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_AUTOMACAO_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
 # escrita: declarar grava a ficha pela API do acervo e <slug>.service e <slug>.timer na morada das units, mais o link no timers.target.wants; desligar desfaz; rodar grava dois eventos pela API; caidas abre incidente por `tarefas criar`; nada em listar
-# depende: systemctl --user, systemd-analyze, tarefas, agente, lib/units, lib/raizes, lib/ajuda
-# conforme: parcial — evento:<tipo> fica recusado até a ligação na fila; timer com agente fica recusado até haver sujeito de máquina; parar e historico são de story nova; o .wants de ~/.config/systemd/user pode exigir o dono da máquina
+# depende: systemctl --user, systemd-analyze, tarefas, lib/units, lib/raizes, lib/ajuda
+# conforme: parcial — evento:<tipo> fica recusado até a ligação na fila; parar e historico são de story nova; o .wants de ~/.config/systemd/user pode exigir o dono da máquina
 #
 from __future__ import annotations
 
@@ -595,7 +595,7 @@ def _validar_declaracao(
     saidas_merito: str | None = None,
     mesa_para: str | None = None,
 ) -> tuple[dict, str, str, dict | None, str]:
-    """Valida entrada, calendário, recursão e agente antes de tocar no acervo ou em disco."""
+    """Valida entrada, calendário e recursão antes de tocar no acervo ou em disco."""
     if not units.SLUG.fullmatch(slug):
         raise Falha(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2)
     autor = _autor(autor_arg)
@@ -612,13 +612,14 @@ def _validar_declaracao(
     except ValueError as e:
         raise Falha(f"--roda mal formado: {e}", 2) from e
     if not tokens:
-        raise Falha('--roda pede "<verbo> [args]", pipeline:<slug> [args] ou agente:<slug>', 2)
+        raise Falha('--roda pede "<verbo> [args]" ou pipeline:<slug> [args]', 2)
     if tokens[0].startswith("agente:"):
-        ref = tokens[0].split(":", 1)[1]
-        if len(tokens) > 1 or not REF.fullmatch(ref):
-            raise Falha("--roda agente:<slug> leva só o slug do agente, sem argumentos", 2)
-        roda_tipo, roda_ref, roda_args = "agente", ref, []
-    elif tokens[0].startswith("pipeline:"):
+        raise Falha(
+            "--roda não aceita agente:<slug>; para mandar trabalho a uma cadeirinha, use "
+            "ops despachar delegacao <slug>, com os parâmetros que ops listar fichario delegacao mostra",
+            2,
+        )
+    if tokens[0].startswith("pipeline:"):
         ref = tokens[0].split(":", 1)[1]
         if not units.SLUG.fullmatch(ref):
             raise Falha(f"--roda pipeline:<slug> exige slug em kebab-case: {ref!r}", 2)
@@ -663,17 +664,6 @@ def _validar_declaracao(
             "--roda não pode disparar automação recursivamente; cada disparo subiria outra, sem freio",
             4,
         )
-    if roda_tipo == "agente":
-        if tipo == "timer":
-            raise Falha(
-                "timer que chama agente não liga: o trabalho em segundo plano ainda não tem sujeito de "
-                "máquina (trava de segurança)",
-                4,
-            )
-        p = _roda([str(_bin() / "agente"), "ler", roda_ref], timeout=30)
-        if p.returncode != 0:
-            motivo = (p.stderr.strip().splitlines() or ["sem retorno"])[0]
-            raise Falha(f"agente ler {roda_ref} saiu {p.returncode}: {motivo}", {1: 1, 4: 4, 5: 5}.get(p.returncode, 3))
     if tipo == "timer":
         _valida_calendario(arg)
     corpo = {
@@ -840,11 +830,7 @@ def ato_rodar(slug: str) -> int:
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
     eh_pipeline = _eh_despacho_pipeline(ficha)
     merito = _ler_merito(slug, ficha)
-    if ficha.get("roda_tipo") == "agente":
-        if ficha.get("trigger_tipo") == "timer":
-            return _erro(f"{slug} é timer que chama agente: não há sujeito de máquina, não executo", 4)
-        argv = [str(_bin() / "agente"), "rodar", ref, "--ligacao", "agendado"]
-    elif ficha.get("roda_tipo") == "pipeline":
+    if ficha.get("roda_tipo") == "pipeline":
         entra_por = _resolver_entra_por_pipeline(ref)
         alvo = _bin() / entra_por
         argv = [

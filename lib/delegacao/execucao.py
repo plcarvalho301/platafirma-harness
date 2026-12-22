@@ -76,6 +76,23 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
     )
 
 
+def _tarefa_da_cadeirinha(projecao: Mapping[str, Any], tarefa: str) -> str:
+    """Tira da tarefa os parâmetros que a instrução montada já traz, para não irem duas vezes."""
+    obrigatorios = set(projecao.get("parametros_obrigatorios") or ())
+    if projecao.get("forma") != "cadeirinha" or not obrigatorios:
+        return tarefa
+    try:
+        dados = json.loads(tarefa)
+    except ValueError:
+        return tarefa
+    if not isinstance(dados, dict):
+        return tarefa
+    extras = {k: v for k, v in dados.items() if k not in obrigatorios}
+    if extras:
+        return json.dumps(extras, ensure_ascii=False, indent=2)
+    return "Faça o trabalho da instrução com os parâmetros recebidos nela."
+
+
 def _ler_superficie_e_token(ctx: Any, token_arq_raw: str) -> tuple[tuple[str, ...], str]:
     superficie = (
         ctx.projecao.get("superficie")
@@ -170,6 +187,7 @@ def executar_pedido_delegacao(
     try:
         tarefa = _extrair_tarefa(pedido, parametros)
         ctx = montar_contexto(delegacao_slug, parametros, opcoes=opcoes_montador)
+        tarefa = _tarefa_da_cadeirinha(ctx.projecao, tarefa)
         pasta = preparar_pasta_isolada(
             execucao_id,
             raiz_existente=Path(home_raw) if home_raw else None,
@@ -200,7 +218,7 @@ def executar_pedido_delegacao(
             "execucao_id": execucao_id,
             "delegacao": ctx.delegacao,
             "ator": ctx.ator_resolvido,
-            "perfil": ctx.projecao.get("perfil", {}).get("slug"),
+            "perfil": (ctx.projecao.get("perfil") or {}).get("slug"),
             "modelo": {
                 "slug": modelo_info.get("slug"),
                 "executor": executor,
