@@ -396,30 +396,12 @@ def _indexar_repos_por_stack(
     return resolvidos
 
 
-def _resolver_repo_stack(
-    ficha: Mapping[str, Any],
-    slug: str,
-    compose_val: Any,
-    repo_por_stack: Mapping[str, str],
-) -> str:
-    repo_compose = _repo_de_compose(compose_val)
-    if repo_compose:
-        return repo_compose
-    repo_comp = repo_por_stack.get(slug, "")
-    if repo_comp:
-        return repo_comp
-    alvos_repo = _alvos_ligacao(ficha, "vem-de") or _alvos_ligacao(ficha, "repositorio")
-    if alvos_repo:
-        return alvos_repo[0].removeprefix("repositorio:")
-    return str(
-        _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "repo", padrao=""))
-    ).strip()
+def _resolver_repo_stack(slug: str, compose_val: Any, repo_por_stack: Mapping[str, str]) -> str:
+    return _repo_de_compose(compose_val) or repo_por_stack.get(slug, "")
 
 
 def _hosts_da_stack(ficha: Mapping[str, Any]) -> list[str]:
     alvos = [a for a in _alvos_ligacao(ficha, "roda-em") if a.startswith("host:")]
-    if not alvos:
-        alvos = [a for a in _alvos_ligacao(ficha, "mora-em") if a.startswith("host:")]
     return sorted({a.removeprefix("host:").strip() for a in alvos if a.removeprefix("host:").strip()})
 
 
@@ -443,7 +425,7 @@ def _compilar_uma_stack(
     return {
         "slug": slug,
         "forma": str(_escalar(_primeiro_campo(ficha, "forma", padrao="conteiner"))).strip() or "conteiner",
-        "repo": _resolver_repo_stack(ficha, slug, compose_val, repo_por_stack),
+        "repo": _resolver_repo_stack(slug, compose_val, repo_por_stack),
         "hosts": _hosts_da_stack(ficha),
         "bibliotecas": _bibliotecas_da_stack(ficha),
         "papel": str(_escalar(_primeiro_campo(ficha, "papel", "resumo", padrao=""))).strip(),

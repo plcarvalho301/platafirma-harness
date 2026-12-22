@@ -885,7 +885,7 @@ def _criar_base_declarada(executor: ExecutorPsql) -> None:
                 codigo="migracao-falhou",
                 recebido=alvo.base,
                 regra=f"Nome de base '{alvo.base}' ou dono '{alvo.dono}' inválido para criação automática.",
-                cura="Revise base e dono-banco na ficha do serviço em bancos.json.",
+                cura="Revise base e dono-banco na ficha do substrato do banco, de onde sai o bancos.json.",
                 fatos={"banco": alvo.slug, "base": alvo.base},
             )
         )

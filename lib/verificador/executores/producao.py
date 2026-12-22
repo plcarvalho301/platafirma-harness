@@ -883,9 +883,6 @@ def _repositorio_da_stack(
         repo_comp = _repo_de_compose(_lista_str(ficha_stack.dados.get("compose")))
         if repo_comp:
             return repo_comp
-        fam_legado = _primeiro_str(ficha_stack.dados, "familia-de-release")
-        if fam_legado:
-            return fam_legado
     return slug_stack
 
 
@@ -982,17 +979,10 @@ def _servicos_da_stack(
 def _digest_declarado_para_servico(
     ficha_svc: FichaProducao,
     digests_release: Sequence[str],
-    ctx: ContextoProducao,
 ) -> str:
     direto = _primeiro_str(ficha_svc.dados, "digest")
     if direto:
         return _normalizar_hex_digest(direto)
-    for lig_tipo in ("usa", "mapeia", "roda", "deriva-de"):
-        for destino in ficha_svc.saida.get(lig_tipo, ()):
-            if destino in ctx.fichas_imagem:
-                dig = _digest_da_ficha_imagem(ctx.fichas_imagem[destino])
-                if dig:
-                    return dig
     if len(digests_release) == 1:
         return digests_release[0]
     return ""
@@ -1249,7 +1239,7 @@ def _verificar_servico_conteiner(
         )
 
     digest_serv = str(conteiner.get("digest") or "").strip()
-    digest_decl = _digest_declarado_para_servico(ficha_svc, digests_release, ctx)
+    digest_decl = _digest_declarado_para_servico(ficha_svc, digests_release)
     if digest_decl:
         if not _digests_compativeis(digest_serv, digest_decl):
             apontamentos.append(
@@ -1311,8 +1301,7 @@ def _verificar_servico_conteiner(
 
 
 def _servico_em_conta_coleta(ficha_svc: FichaProducao) -> bool:
-    contas = ficha_svc.saida.get("roda-em", ()) or ficha_svc.saida.get("mora-em", ())
-    return _CONTA_COLETA in contas
+    return _CONTA_COLETA in ficha_svc.saida.get("roda-em", ())
 
 
 def _comando_ajudante_coleta(
