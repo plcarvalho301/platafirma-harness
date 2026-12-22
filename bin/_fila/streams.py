@@ -309,10 +309,24 @@ def gerar_msgid(de: str, existentes, rc=None) -> str:
         seg += 1
 
 
-def _registra_msgid(rc, msgid: str, caixa: str, tecnico: str, de: str):
+def _registra_msgid(
+    rc,
+    msgid: str,
+    caixa: str,
+    tecnico: str,
+    de: str,
+    *,
+    tipo: str = "",
+    assunto: str = "",
+):
     """Ponteiro O(1) em `msgid:<id>` + indice `enviadas:<de>` (TTL 8d)."""
     if hasattr(rc, "set"):
-        meta = json.dumps({"caixa": caixa, "tecnico": tecnico, "de": de}, ensure_ascii=False)
+        dados = {"caixa": caixa, "tecnico": tecnico, "de": de}
+        if tipo:
+            dados["tipo"] = tipo
+        if assunto:
+            dados["assunto"] = assunto
+        meta = json.dumps(dados, ensure_ascii=False)
         rc.set(f"msgid:{msgid}", meta, ex=RETENCAO_INDICE_SEG)
     if hasattr(rc, "zadd"):
         agora = time.time()
@@ -361,8 +375,155 @@ def _pre_tratadas(rc, persona: str) -> set:
     return set(rc.smembers(f"tratadas:{persona}") or ())
 
 
-def _apaga_carta(rc, chave: str, tecnico: str, *, de: str = "", msgid: str = "") -> None:
+def _chave_tratadas_meta(persona: str) -> str:
+    return f"tratadas:meta:{canoniza_persona(persona) or persona}"
+
+
+def _caixa_da_chave_stream(chave: str) -> str:
+    return chave[6:] if chave.startswith("caixa:") else chave
+
+
+def _registra_tratada_meta(
+    rc,
+    caixa: str,
+    msgid: str,
+    *,
+    tecnico: str = "",
+    de: str = "",
+    tipo: str = "",
+    assunto: str = "",
+    motivo: str = "tratada",
+) -> None:
+    """Guarda cabecalho leve (sem corpo) de carta ja tratada por 8 dias."""
+    if not caixa or not msgid:
+        return
+    caixa_c = canoniza_persona(caixa) or caixa
+    meta = _ler_meta_msgid(rc, msgid) or {}
+    de_final = de or meta.get("de", "")
+    tipo_final = tipo or meta.get("tipo", "")
+    assunto_final = assunto or meta.get("assunto", "")
+    tecnico_final = meta.get("tecnico") or tecnico
+    if hasattr(rc, "set"):
+        atualizado = {
+            "caixa": caixa_c,
+            "tecnico": tecnico_final,
+            "de": de_final,
+            "tipo": tipo_final,
+            "assunto": assunto_final,
+            "tratada": True,
+            "motivo": motivo,
+        }
+        rc.set(f"msgid:{msgid}", json.dumps(atualizado, ensure_ascii=False), ex=RETENCAO_INDICE_SEG)
+    if hasattr(rc, "hset"):
+        chave_meta = _chave_tratadas_meta(caixa_c)
+        resumo = {
+            "msgid": msgid,
+            "de": de_final,
+            "tipo": tipo_final,
+            "assunto": assunto_final,
+            "motivo": motivo,
+        }
+        rc.hset(chave_meta, msgid, json.dumps(resumo, ensure_ascii=False))
+        if hasattr(rc, "expire"):
+            rc.expire(chave_meta, RETENCAO_INDICE_SEG)
+
+
+def _texto_ja_tratada(info: dict) -> str:
+    tipo = (info.get("tipo") or "").strip().lower()
+    motivo = (info.get("motivo") or "").strip()
+    if tipo and (motivo == "informativa-na-leitura" or _eh_informativa(tipo)):
+        return f"ja tratada ({tipo} sai da caixa na leitura)"
+    return "ja tratada"
+
+
+def _info_carta_ja_tratada(rc, persona: str, msgid: str) -> dict | None:
+    persona_c = canoniza_persona(persona) or persona
+    if hasattr(rc, "hget"):
+        bruto = rc.hget(_chave_tratadas_meta(persona_c), msgid)
+        if isinstance(bruto, str) and bruto.startswith("{"):
+            try:
+                dado = json.loads(bruto)
+                if isinstance(dado, dict):
+                    return dado
+            except json.JSONDecodeError:
+                pass
+    meta = _ler_meta_msgid(rc, msgid)
+    if meta:
+        caixa_meta = canoniza_persona(meta.get("caixa", "")) or meta.get("caixa", "")
+        if caixa_meta == persona_c:
+            return meta
+    return None
+
+
+def _casa_filtro_tratada(
+    mid: str,
+    info: dict,
+    de_c: str | None,
+    tipo: str | None,
+    trecho: str,
+    ate: str | None,
+) -> bool:
+    info_de = canoniza_persona(info.get("de", "")) or info.get("de", "")
+    if de_c and info_de != de_c:
+        return False
+    if tipo and info.get("tipo", "") != tipo:
+        return False
+    if trecho and trecho not in (info.get("assunto") or "").lower():
+        return False
+    return not (ate and mid[:15] > ate)
+
+
+def _selecionar_ja_tratadas(
+    rc,
+    persona: str,
+    de: str = None,
+    tipo: str = None,
+    assunto: str = None,
+    ate: str = None,
+) -> list[tuple[str, str]]:
+    if not hasattr(rc, "hgetall"):
+        return []
+    bruto = rc.hgetall(_chave_tratadas_meta(persona)) or {}
+    de_c = (canoniza_persona(de) or de) if de else None
+    trecho = (assunto or "").lower()
+    encontradas: list[tuple[str, str]] = []
+    for mid, val in sorted(bruto.items()):
+        idade = _idade_seg_do_msgid(mid)
+        if idade is not None and idade > RETENCAO_INDICE_SEG:
+            continue
+        if not isinstance(val, str) or not val.startswith("{"):
+            continue
+        try:
+            info = json.loads(val)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(info, dict) and _casa_filtro_tratada(mid, info, de_c, tipo, trecho, ate):
+            encontradas.append((mid, _texto_ja_tratada(info)))
+    return encontradas
+
+
+def _apaga_carta(
+    rc,
+    chave: str,
+    tecnico: str,
+    *,
+    de: str = "",
+    msgid: str = "",
+    tipo: str = "",
+    assunto: str = "",
+    motivo: str = "tratada",
+) -> None:
     """Remove carta ja tratada do stream da malha e do indice `enviadas:<de>`."""
+    _registra_tratada_meta(
+        rc,
+        _caixa_da_chave_stream(chave),
+        msgid,
+        tecnico=tecnico,
+        de=de,
+        tipo=tipo,
+        assunto=assunto,
+        motivo=motivo,
+    )
     if hasattr(rc, "xdel"):
         rc.xdel(chave, tecnico)
     if de and msgid and hasattr(rc, "zrem"):
@@ -445,13 +606,22 @@ def novas(rc, persona: str, quantas: int = 500):
     for tecnico, plano in resp[0][1]:
         if tecnico in pre:
             rc.xack(chave, GRUPO, tecnico)
-            _apaga_carta(rc, chave, tecnico, de=plano.get("de", ""), msgid=plano.get("id", tecnico))
+            _apaga_carta(
+                rc, chave, tecnico,
+                de=plano.get("de", ""), msgid=plano.get("id", tecnico),
+                tipo=plano.get("tipo", ""), assunto=plano.get("assunto", ""),
+            )
             if hasattr(rc, "srem"):
                 rc.srem(f"tratadas:{persona}", tecnico)
             continue
         if _confirma_na_entrega(persona, plano.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
-            _apaga_carta(rc, chave, tecnico, de=plano.get("de", ""), msgid=plano.get("id", tecnico))
+            _apaga_carta(
+                rc, chave, tecnico,
+                de=plano.get("de", ""), msgid=plano.get("id", tecnico),
+                tipo=plano.get("tipo", ""), assunto=plano.get("assunto", ""),
+                motivo="informativa-na-leitura",
+            )
         saida.append(_campos(plano, tecnico))
     return saida
 
@@ -532,7 +702,12 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
         m = _campos(plano, t)
         if _confirma_na_entrega(persona, m.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
-            _apaga_carta(rc, chave, tecnico, de=m["de"], msgid=m["msgid"])
+            _apaga_carta(
+                rc, chave, tecnico,
+                de=m["de"], msgid=m["msgid"],
+                tipo=m.get("tipo", ""), assunto=m.get("assunto", ""),
+                motivo="informativa-na-leitura",
+            )
             continue
         m["estado"] = "pendurada"
         candidatas.append((tecnico, m))
@@ -548,7 +723,11 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
         de_c = canoniza_persona(m["de"]) or m["de"]
         if (persona, mid) in respondidas or (de_c, mid) in respondidas:
             rc.xack(chave, GRUPO, tecnico)
-            _apaga_carta(rc, chave, tecnico, de=m["de"], msgid=m["msgid"])
+            _apaga_carta(
+                rc, chave, tecnico,
+                de=m["de"], msgid=m["msgid"],
+                tipo=m.get("tipo", ""), assunto=m.get("assunto", ""),
+            )
             continue
         vivas.append(m)
     return vivas
@@ -589,7 +768,7 @@ def tratar(rc, persona: str, msgids):
     for t, plano in rc.xrange(chave, min="-", max="+"):
         mid_plano = plano.get("id", t)
         por_msgid.setdefault(mid_plano, t)
-        por_tecnico[t] = (plano.get("de", ""), mid_plano)
+        por_tecnico[t] = (plano.get("de", ""), mid_plano, plano.get("tipo", ""), plano.get("assunto", ""))
     pend = set(_ids_pendurados(rc, persona))
     pre = _pre_tratadas(rc, persona)
     ponteiro = "0-0"
@@ -606,16 +785,20 @@ def tratar(rc, persona: str, msgids):
     for mid in msgids:
         tecnico = por_msgid.get(mid) or (mid if mid in pend else None)
         if tecnico is None:
-            saida.append((mid, "nao existe"))
+            info_tratada = _info_carta_ja_tratada(rc, persona, mid)
+            if info_tratada is not None:
+                saida.append((mid, _texto_ja_tratada(info_tratada)))
+            else:
+                saida.append((mid, "nao existe"))
         elif tecnico in pend:
             rc.xack(chave, GRUPO, tecnico)
-            de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
-            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
+            de_c, mid_c, tipo_c, assunto_c = por_tecnico.get(tecnico, ("", mid, "", ""))
+            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c, tipo=tipo_c, assunto=assunto_c)
             saida.append((mid, "tratada"))
         elif _id(tecnico) > _id(ponteiro):
             if hasattr(rc, "xdel"):
-                de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
-                _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
+                de_c, mid_c, tipo_c, assunto_c = por_tecnico.get(tecnico, ("", mid, "", ""))
+                _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c, tipo=tipo_c, assunto=assunto_c)
                 if tecnico in pre and hasattr(rc, "srem"):
                     rc.srem(f"tratadas:{persona}", tecnico)
                 saida.append((mid, "tratada"))
@@ -630,8 +813,8 @@ def tratar(rc, persona: str, msgids):
             else:
                 saida.append((mid, "nao lida"))
         else:
-            de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
-            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
+            de_c, mid_c, tipo_c, assunto_c = por_tecnico.get(tecnico, ("", mid, "", ""))
+            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c, tipo=tipo_c, assunto=assunto_c)
             saida.append((mid, "ja tratada"))
     return saida
 
@@ -1098,6 +1281,14 @@ def cmd_tratar(rc, eu: str, args):
         args.msgids = selecionar(rc, alvo, de=filtros["de"], tipo=filtros["tipo"],
                                  assunto=filtros["assunto"], ate=ate)
         if not args.msgids:
+            ja_tratadas = _selecionar_ja_tratadas(
+                rc, alvo, de=filtros["de"], tipo=filtros["tipo"],
+                assunto=filtros["assunto"], ate=ate,
+            )
+            if ja_tratadas:
+                for mid, res in ja_tratadas:
+                    print(f"{mid}: {res}")
+                return
             sys.exit(escrever_lista(
                 [Recusa(
                     saida=1,
@@ -1537,7 +1728,10 @@ def _grava_carta_do_dono(rc: object, persona: str, campos: dict[str, str]) -> st
     msgid = gerar_msgid(DONO, existentes, rc)
     entrada = {"id": msgid, "de": DONO, "ref": "", **campos}
     tecnico = rc.xadd(stream_key(persona), entrada)
-    _registra_msgid(rc, msgid, persona, tecnico, DONO)
+    _registra_msgid(
+        rc, msgid, persona, tecnico, DONO,
+        tipo=campos.get("tipo", ""), assunto=campos.get("assunto", ""),
+    )
     if campos.get("responde"):
         _registra_resposta(rc, DONO, msgid, campos["responde"])
         _fecha_pedido_aberto(rc, persona, campos["responde"])
@@ -1686,7 +1880,11 @@ def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: 
             sys.stderr.write(f"aviso: a notificacao nao saiu ({exc}); a carta ficou pendurada na caixa do dono (`fila status dono`).\n")
             return
     rc.xack(chave, GRUPO, tecnico)
-    _apaga_carta(rc, chave, tecnico, de=carta.get("de", ""), msgid=carta.get("msgid", ""))
+    _apaga_carta(
+        rc, chave, tecnico,
+        de=carta.get("de", ""), msgid=carta.get("msgid", ""),
+        tipo=carta.get("tipo", ""), assunto=carta.get("assunto", ""),
+    )
 
 
 def _assunto_do_corpo(corpo: str, limite: int = 120) -> str:
@@ -1790,7 +1988,7 @@ def cmd_enviar(rc, eu: str, args):
             "id": msgid, "de": de, "tipo": tipo, "assunto": assunto,
             "ref": args.ref or "", "responde": args.responde or "", "corpo": corpo,
         })
-        _registra_msgid(rc, msgid, dest, tecnico, de)
+        _registra_msgid(rc, msgid, dest, tecnico, de, tipo=tipo, assunto=assunto)
         if args.responde:
             _registra_resposta(rc, de, msgid, args.responde)
         if dest == DONO:
@@ -1807,7 +2005,7 @@ def cmd_enviar(rc, eu: str, args):
         for mid, res in tratar(rc, eu, [args.responde]):
             if res == "tratada":
                 sys.stderr.write(f"responde: {mid} tratada\n")
-            elif res == "ja tratada":
+            elif res.startswith("ja tratada"):
                 sys.stderr.write(f"responde: {mid} ja estava tratada\n")
             elif res == "nao existe":
                 for dest in destinatarios:
@@ -2139,7 +2337,7 @@ def cmd_enviar_automacao(rc, args):
             "id": msgid, "de": de, "tipo": tipo, "assunto": assunto,
             "ref": args.ref or "", "responde": args.responde or "", "corpo": corpo,
         })
-        _registra_msgid(rc, msgid, dest, tecnico, de)
+        _registra_msgid(rc, msgid, dest, tecnico, de, tipo=tipo, assunto=assunto)
         if args.responde:
             _registra_resposta(rc, de, msgid, args.responde)
         print(msgid)
@@ -2173,11 +2371,12 @@ def cmd_contestar(rc, args):
         _sair_recusa(2, "corpo-vazio", "fila contestar", "(ausente)", ato="contestar")
     existentes = {m["msgid"] for m in frias(rc, para)}
     msgid = gerar_msgid(de, existentes, rc)
+    assunto_cont = f"contestacao do indicador: {indicador}"
     tecnico = rc.xadd(stream_key(para), {
-        "id": msgid, "de": de, "tipo": TIPO_CONTESTACAO, "assunto": f"contestacao do indicador: {indicador}",
+        "id": msgid, "de": de, "tipo": TIPO_CONTESTACAO, "assunto": assunto_cont,
         "ref": indicador, "responde": "", "corpo": fundamento,
     })
-    _registra_msgid(rc, msgid, para, tecnico, de)
+    _registra_msgid(rc, msgid, para, tecnico, de, tipo=TIPO_CONTESTACAO, assunto=assunto_cont)
     print(json.dumps({"msgid": msgid, "de": de, "para": para, "tipo": TIPO_CONTESTACAO, "indicador": indicador},
                      ensure_ascii=False))
 
