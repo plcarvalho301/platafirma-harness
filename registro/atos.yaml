@@ -533,6 +533,26 @@ codigos_comuns:
         proximo:
           tipo: ao_dono
           texto: "A política negou {operacao} para esta conta; autorize ou execute com a conta adequada."
+  - codigo: fora-do-recorte
+    situacao: politica-negou
+    frase: "A chamada saiu do recorte desta delegação; nada foi alterado."
+    regra: "referencia:cadeirinha#o-que-a-ficha-declara"
+    diagnostico: "A chamada {verbo} {ato} saiu do recorte da delegação."
+    cura: "Refaça só com o que cabe no recorte e devolva o resto a quem chamou."
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "O que ficou fora do recorte e os alvos aceitos nele."
+    moldes:
+      - id: fora-do-recorte-com-motivo
+        exige_fatos: [motivo]
+        cura: "{motivo}. Refaça só com o que cabe no recorte e devolva o resto a quem chamou."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: tempo-esgotado
     situacao: resultado-incerto
     regra: "referencia:verbo#o-executor"
