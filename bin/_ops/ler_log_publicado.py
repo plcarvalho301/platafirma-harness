@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Leitura canônica de logs publicados `log:<porta|teste|release-gate>/<arquivo>` via `ops ler telemetria` (DT 1604).
+"""Leitura canônica de logs publicados `log:<porta|teste|release-gate|release-promover>/<arquivo>` via `ops ler telemetria` (DT 1604).
 
 Serve fora e dentro da porta sem depender de `ler_arquivo`:
-- valida o formato `log:<porta|teste|release-gate>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
+- valida o formato `log:<porta|teste|release-gate|release-promover>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
 - confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 2 (`caminho-fora-da-raiz`) e aviso de depreciação de `fora-de-morada`;
 - fatia por `--linhas`, `--termo`, `--offset` e `--max-bytes` em fronteira UTF-8 segura;
 - emite texto puro (padrão) ou envelope JSON estruturado (`--json`) e recusa canônica de 6 campos em stderr.
@@ -16,10 +16,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_RE_CHAVE_LOG = re.compile(r"^log:(porta|teste|release-gate)/([A-Za-z0-9][A-Za-z0-9._@-]*)$")
+_RE_CHAVE_LOG = re.compile(
+    r"^log:(porta|teste|release-gate|release-promover)/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
+)
 _TETO_PADRAO = 50_000
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)
-_REGRA_FORMATO = "verbo:ops §Ler e listar · log:<porta|teste|release-gate>/<arquivo>"
+_REGRA_FORMATO = "verbo:ops §Ler e listar · log:<porta|teste|release-gate|release-promover>/<arquivo>"
 _AVISO_DEPRECIACAO_ESCAPE = (
     "ops ler telemetria: aviso — código `fora-de-morada` (saída 4) depreciado; "
     "substituído por `caminho-fora-da-raiz` (saída 2)"
@@ -58,7 +60,7 @@ def resolver_diretorio_log(
     instancia_raiz: Path | None = None,
     resultado_dir: Path | None = None,
 ) -> Path:
-    """Resolve o diretório físico de um escopo de log publicado (`porta`, `teste`, `release-gate`)."""
+    """Resolve o diretório físico de um escopo de log publicado (`porta`, `teste`, `release-gate`, `release-promover`)."""
     if escopo == "porta":
         if resultado_dir is not None:
             return Path(resultado_dir)
@@ -214,7 +216,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
             onde="ops ler telemetria",
             recebido="",
             regra=_REGRA_FORMATO,
-            cura="informe log:<porta|teste|release-gate>/<arquivo>",
+            cura="informe log:<porta|teste|release-gate|release-promover>/<arquivo>",
             proximo="ops ler telemetria log:teste/<arquivo>",
         )
         return None, rc
@@ -263,7 +265,7 @@ def ler_log_publicado(
             "onde": "chave",
             "recebido": chave,
             "regra": "formato-chave-log",
-            "cura": "use log:<porta|teste|release-gate>/<arquivo> sem subdiretórios",
+            "cura": "use log:<porta|teste|release-gate|release-promover>/<arquivo> sem subdiretórios",
             "proximo": "ops ler telemetria log:teste/<arquivo>",
         }
     escopo, arquivo = m.group(1), m.group(2)

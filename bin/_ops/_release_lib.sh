@@ -2845,7 +2845,7 @@ resumo_imprime() {
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
   { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: |release-ficha:[[:space:]]*AVISO|bibliotecas:[[:space:]]*AVISO)|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
-  printf 'log:       %s\n' "$PROMO_LOG"
+  printf 'log:       log:release-promover/%s\n' "$(basename "$PROMO_LOG")"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
   [ -z "$sha_final" ] || printf '%s\n' "$sha_final"
   PROMO_LOG=""
