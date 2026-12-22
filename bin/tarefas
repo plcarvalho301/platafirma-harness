@@ -5386,11 +5386,9 @@ PY
   ) || rc=$?
   rm -f "$proj_arq"
   if [ "$rc" -eq 2 ]; then
-    local msg_e fatos_e
-    msg_e=$(printf '%s' "$out" | jq -r '.erro')
-    fatos_e=$(printf '%s' "$out" | jq -c --arg f "$slug" '{fluxo: $f, fluxos_validos: (.validos // [])}')
-    printf '%s\n' "$msg_e" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "$slug" "verbo:tarefas#o-que-trava" "$msg_e" "tarefas fluxo listar" "$fatos_e"
+    local fatos_e
+    fatos_e=$(printf '%s' "$out" | jq -c --arg f "$slug" '{campo: "fluxo", valor: $f, validos: (.validos // [])}')
+    _tarefas_recusar 2 "valor-fora-da-lista" "tarefas fluxo ler" "$slug" "$fatos_e" "nenhum" ""
     return 2
   fi
   [ "$rc" -eq 0 ] || return "$rc"
@@ -5442,19 +5440,70 @@ fluxo_trocar() {
        else "" end)'
 }
 
+fluxo_do_card() {
+  local ref="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*)     ajuda_recusar_flag tarefas fluxo "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        else
+          _tarefas_recusar 2 "argumento-excedente" "tarefas fluxo" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <id> e --json"}')"
+          return 2
+        fi ;;
+    esac
+  done
+  local id resp fluxo_slug
+  id=$(so_id "$ref") || return $?
+  resp=$(busca GET "/itens/$id") || return $?
+  fluxo_slug=$(printf '%s' "$resp" | jq -r '.fluxo // ""')
+  if [ "$como_json" -eq 1 ]; then
+    local def_json="null"
+    if [ -n "$fluxo_slug" ]; then
+      def_json=$(fluxo_ler "$fluxo_slug" --json 2>/dev/null || printf 'null')
+    fi
+    printf '%s' "$resp" | jq --argjson def "$def_json" '{
+      card: (.chave // (.id | tostring)),
+      fluxo: (.fluxo // null),
+      fluxo_versao: (.fluxo_versao // null),
+      estado: (.estado // null),
+      estado_nome: (.estado_nome // null),
+      definicao: $def
+    }'
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r "$JQ_ROT"'
+    rotn
+    + (if (.fluxo // "") != "" then " · fluxo: " + .fluxo + (if (.fluxo_versao // "") != "" then " (" + .fluxo_versao + ")" else "" end) else " · sem fluxo" end)
+    + " · estado: " + (.estado_nome // .estado // "—")'
+  if [ -n "$fluxo_slug" ]; then
+    printf '\n'
+    fluxo_ler "$fluxo_slug"
+  fi
+}
+
 fluxo() {
   local sub="${1:-}"
   case "$sub" in
     -h|--help|--ajuda) ajuda_atender_se_pedida tarefas fluxo --help ;;
-    "")                ajuda_recusar_uso tarefas fluxo --recebido "(ausente)" ;;
+    "")
+      _tarefas_recusar 2 "argumento-ausente" "tarefas fluxo" "(ausente)" \
+        '{"argumento":"<subcomando|id>","formato":"listar | ler <slug> | trocar <id> <fluxo> | <id>"}'
+      return 2 ;;
   esac
+  if _parece_ref_card "$sub"; then
+    fluxo_do_card "$@"
+    return $?
+  fi
   shift
   case "$sub" in
     listar) fluxo_listar "$@" ;;
     ler)    fluxo_ler "$@" ;;
     trocar) fluxo_trocar "$@" ;;
     -*)     ajuda_recusar_flag tarefas fluxo "$sub" ;;
-    *)      ajuda_recusar_uso tarefas fluxo --recebido "$sub" ;;
+    *)      _tarefas_recusar 2 "valor-fora-da-lista" "tarefas fluxo" "$sub" "$(jq -cn --arg v "$sub" '{campo: "subcomando", valor: $v, validos: ["listar", "ler", "trocar", "<id>"]}')" "nenhum" ""; return 2 ;;
   esac
 }
 
@@ -5481,6 +5530,7 @@ case "$cmd" in
   fluxo)
     case "${1:-}" in
       listar|ler) _SO_FUNIL=1 ;;
+      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
     esac ;;
   abrange)
     _ab_pos=0; _ab_esc=0

@@ -1082,6 +1082,7 @@ operacoes:
     forma:
       - "tarefas fluxo listar [--nivel <n>] [--json]"
       - "tarefas fluxo ler <slug> [--json]"
+      - "tarefas fluxo <chave> [--json]"
       - "tarefas fluxo trocar <chave> <fluxo> [--motivo \"<txt>\"] [--json]"
     opcoes:
       - opcao: "--nivel <nivel>"

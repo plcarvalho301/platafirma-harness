@@ -713,6 +713,7 @@ operacoes:
     uso:
       - "tarefas fluxo listar [--nivel <n>] [--json]"
       - "tarefas fluxo ler <slug> [--json]"
+      - "tarefas fluxo <id> [--json]"
       - "tarefas fluxo trocar <id> <fluxo> [--motivo <txt>] [--json]"
     subcomandos:
       - listar
