@@ -651,9 +651,13 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
     if resp.exit_code == SAIDA_USO:
         # A cura que chega a quem chamou vem do catálogo de recusas, preenchida pelos fatos.
         codigo = "parametro-invalido"
-        if recebido in ("", "ausente", "(ausente)"):
+        if cura.startswith("informe o"):
+            nomes = [parametro] if recebido == "(ausente)" else recebido.split(", ")
             codigo = "argumento-ausente"
-            fatos |= {"argumento": parametro, "formato": f"--param {parametro}=<valor>"}
+            fatos |= {
+                "argumento": ", ".join(nomes),
+                "formato": " ".join(f"--param {nome}=<valor>" for nome in nomes),
+            }
         elif cura.startswith("modelos aceitos"):
             codigo = "valor-fora-da-lista"
             fatos |= {"campo": parametro, "valor": recebido, "validos": cura.rsplit(": ", 1)[-1]}
