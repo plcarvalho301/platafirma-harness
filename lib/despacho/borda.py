@@ -802,6 +802,15 @@ def _frases_da_guarda(parada: Mapping[str, Any], *, recusou: bool) -> list[str]:
     return [f for f in frases if f]
 
 
+def _o_que_faltou(parada: Mapping[str, Any]) -> str:
+    """O que a cadeirinha disse que faltou; vazio quando a parada tem outro desfecho.
+
+    A cura manda informar esse dado, e quem chamou só o vê se ele vier na orientação.
+    """
+    desfecho = parada.get("desfecho")
+    return " ".join(str(desfecho.get("faltou") or "").split()) if isinstance(desfecho, Mapping) else ""
+
+
 def _recusa_da_parada(resp: RespostaClienteDespacho, verbo: str) -> Recusa | None:
     """Parada do pipeline com a saída, o código e a cura do envelope interno, ou `None` sem envelope.
 
@@ -827,6 +836,8 @@ def _recusa_da_parada(resp: RespostaClienteDespacho, verbo: str) -> Recusa | Non
         frases.insert(0, f"Código da parada: {interno}.")
         if recebido and not parada.get("guarda"):
             frases.append(f"Retorno do passo: {_frase_final(cortar(recebido, _TETO_RETORNO_DO_PASSO))}")
+        if faltou := _o_que_faltou(parada):
+            frases.append(f"O que faltou: {_frase_final(cortar(faltou, _TETO_RETORNO_DO_PASSO))}")
         frases.append(_frase_final(cura))
     frases.append(_frase_do_efeito(resp, parada))
 
