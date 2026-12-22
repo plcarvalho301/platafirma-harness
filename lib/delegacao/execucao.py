@@ -5,7 +5,7 @@ estritamente por processo entre porta e harness. Monta o contexto enxuto, constr
 ambiente limpo por lista branca, configura o MCP `0600` no formato do executor com o
 token lido de arquivo restrito, despacha para o adaptador do executor declarado e
 devolve uma linha JSON estruturada em stdout com o desfecho canônico (`concluiu`,
-`parou-no-teto` ou `parou-por-decisao-de-negocio`).
+`parou-no-teto` ou `faltou-informacao`).
 """
 from __future__ import annotations
 

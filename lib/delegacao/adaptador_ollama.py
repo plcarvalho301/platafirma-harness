@@ -19,7 +19,6 @@ import fcntl
 import json
 import math
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -37,6 +36,7 @@ import tokenizador
 
 from . import (
     DESFECHO_PAROU_NO_TETO,
+    RE_DESFECHO,
     SAIDA_DEPENDENCIA,
     SAIDA_INDETERMINAVEL,
     SAIDA_OK,
@@ -78,9 +78,6 @@ MODO_DIR_TRAVA = stat.S_IRWXU
 MODO_ARQ_TRAVA = stat.S_IRUSR | stat.S_IWUSR
 
 _HOSTS_LOOPBACK: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
-_RE_DESFECHO_EXPLICITO = re.compile(
-    r"(?im)^\s*(?:DESFECHO|FECHO)\s*:\s*(concluiu|parou-no-teto|parou-por-decisao-de-negocio)\s*$"
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -779,7 +776,7 @@ def _finalizar_stream_chat(
 
     desfecho = extrair_desfecho(conteudo)
     motivo_parada = ""
-    if estado.done_reason == "length" and _RE_DESFECHO_EXPLICITO.search(conteudo) is None:
+    if estado.done_reason == "length" and RE_DESFECHO.search(conteudo) is None:
         desfecho = DESFECHO_PAROU_NO_TETO
         motivo_parada = f"num_predict={params.num_predict}"
     return ResultadoExecucaoDelegacao(

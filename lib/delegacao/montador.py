@@ -3,12 +3,14 @@
 Compõe o prompt de sistema da delegação diretamente a partir da projeção compilada
 (`projecoes/current/delegacoes/<slug>.yaml`), sem passar por `expediente abrir` nem
 alterar `shape:roteiro`:
-- cadeirinha: só a instrução padrão, os parâmetros e o fecho, por `montar_instrucao`, que o
+- cadeirinha: só a instrução padrão, os parâmetros, com a régua citada pela chave já aberta, o
+  que a senioridade manda fazer diante do não previsto e o fecho, por `montar_instrucao`, que o
   compilador da projeção também chama;
 - cadeira: ofício, persona, chapéu opcional e instrumento/força, lidos pelo leitor único,
   mais superfície, peças, skills e fecho.
 
-O fecho tem três saídas: `concluiu`, `parou-no-teto` e `parou-por-decisao-de-negocio`.
+O fecho tem três saídas: `concluiu`, `parou-no-teto` e `faltou-informacao`. A peça que o despacho
+cita e a Olaria não tem é recusada: a delegação trabalharia sem ela e responderia como se a tivesse.
 """
 from __future__ import annotations
 
@@ -27,8 +29,9 @@ import yaml
 
 from . import (
     DESFECHO_CONCLUIU,
-    DESFECHO_PAROU_NEGOCIO,
+    DESFECHO_FALTOU_INFORMACAO,
     DESFECHO_PAROU_NO_TETO,
+    RE_DESFECHO,
     SAIDA_DEPENDENCIA,
     SAIDA_OK,
     SAIDA_USO,
@@ -37,9 +40,9 @@ from . import (
 
 VERSAO_FORMATO_DELEGACOES = 1
 _RE_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-_RE_DESFECHO = re.compile(
-    r"(?im)^\s*(?:DESFECHO|FECHO)\s*:\s*(concluiu|parou-no-teto|parou-por-decisao-de-negocio)\s*$"
-)
+_RE_CHAVE_DE_PECA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][A-Za-z0-9._/-]*")
+PARAMETRO_REGUA = "regua"
+SENIORIDADE_PLENO = "pleno"
 _PAGINAS_MAX = 200
 
 LeitorFichaFn = Callable[[str], str | Mapping[str, Any] | None]
@@ -265,16 +268,19 @@ def ler_skill_padrao(slug: str, *, harness_dir: Path | None = None) -> str | Non
 
 
 def extrair_desfecho(texto: str) -> str:
-    """Extrai a saída declarada do fecho (`concluiu`, `parou-no-teto`, `parou-por-decisao-de-negocio`)."""
-    achados = _RE_DESFECHO.findall(texto or "")
-    if not achados:
-        return DESFECHO_CONCLUIU
-    ultimo = achados[-1].strip().lower()
-    if ultimo == DESFECHO_PAROU_NEGOCIO:
-        return DESFECHO_PAROU_NEGOCIO
-    if ultimo == DESFECHO_PAROU_NO_TETO:
-        return DESFECHO_PAROU_NO_TETO
-    return DESFECHO_CONCLUIU
+    """Extrai a saída declarada do fecho (`concluiu`, `parou-no-teto`, `faltou-informacao`)."""
+    achados = RE_DESFECHO.findall(texto or "")
+    return achados[-1].lower() if achados else DESFECHO_CONCLUIU
+
+
+def _texto_da_peca(chave: str, ler_ficha: LeitorFichaFn) -> str:
+    """Texto da peça que o despacho cita; a que não existe recusa o despacho."""
+    conteudo = ler_ficha(chave)
+    if isinstance(conteudo, Mapping):
+        return f"```json\n{json.dumps(conteudo, ensure_ascii=False, indent=2)}\n```"
+    if not (conteudo or "").strip():
+        raise ErroDelegacao(SAIDA_USO, "peca-inexistente", f"{chave} não existe na Olaria ou não tem texto")
+    return str(conteudo).strip()
 
 
 def _validar_parametros_obrigatorios(
@@ -349,10 +355,9 @@ def _bloco_ator_especialista(
 
     if chapeu_slug:
         chave_chapeu = f"chapeu:{chapeu_slug}"
-        doc_chapeu = leitor_ficha(chave_chapeu)
-        if isinstance(doc_chapeu, str) and doc_chapeu.strip():
-            pecas_lidas.append(chave_chapeu)
-            linhas.extend(["", "## Chapéu", "", doc_chapeu.strip()])
+        texto_chapeu = _texto_da_peca(chave_chapeu, leitor_ficha)
+        pecas_lidas.append(chave_chapeu)
+        linhas.extend(["", "## Chapéu", "", texto_chapeu])
 
     ator_res = {
         "tipo": "especialista",
@@ -410,15 +415,9 @@ def _bloco_pecas_e_skills(
     pecas_lidas: list[str] = []
     skills_lidas: list[str] = []
     for chave in chaves_pecas:
-        conteudo = ler_ficha(chave)
-        if isinstance(conteudo, str) and conteudo.strip():
-            pecas_lidas.append(chave)
-            blocos.append(f"## Peça de referência: {chave}\n\n{conteudo.strip()}")
-        elif isinstance(conteudo, Mapping):
-            pecas_lidas.append(chave)
-            blocos.append(
-                f"## Peça de referência: {chave}\n\n```json\n{json.dumps(conteudo, ensure_ascii=False, indent=2)}\n```"
-            )
+        texto_peca = _texto_da_peca(chave, ler_ficha)
+        pecas_lidas.append(chave)
+        blocos.append(f"## Peça de referência: {chave}\n\n{texto_peca}")
 
     for skill_slug in pre_voo.get("skills") or ():
         s_limpo = str(skill_slug).strip()
@@ -441,9 +440,26 @@ def _bloco_fecho_tres_saidas() -> str:
         f"- `DESFECHO: {DESFECHO_CONCLUIU}` — encargo entregue.\n"
         f"- `DESFECHO: {DESFECHO_PAROU_NO_TETO}` — teto de turnos, chamadas ou tempo atingido antes de concluir; "
         "devolva o que já foi apurado e o que faltou.\n"
-        f"- `DESFECHO: {DESFECHO_PAROU_NEGOCIO}` — faltou informação para seguir, ou o caso pede decisão de quem "
-        "chamou; diga o que falta e devolva o ponto em aberto."
+        f"- `DESFECHO: {DESFECHO_FALTOU_INFORMACAO}` — sem um dado que o encargo não traz, não dá para seguir; "
+        "diga o que falta e devolva o que já foi apurado."
     )
+
+
+def _bloco_nao_previsto(projecao: Mapping[str, Any]) -> str:
+    """O que a cadeirinha faz diante do que a instrução não prevê, conforme a senioridade.
+
+    A senioridade diz quanto se decide; o que se alcança é do recorte, igual nas duas.
+    """
+    parar = f"não decida: diga o que falta e encerre com `DESFECHO: {DESFECHO_FALTOU_INFORMACAO}`"
+    segue = "Quando a instrução já diz o que fazer com o caso, siga a instrução."
+    if projecao.get("senioridade") == SENIORIDADE_PLENO:
+        regra = (
+            f"{segue} No caso que ela não prevê, decida dentro da régua recebida e aponte o trecho da régua "
+            f"que sustenta a decisão. Se nenhum trecho da régua cobre o caso, {parar}."
+        )
+    else:
+        regra = f"{segue} No caso que ela não prevê, {parar}."
+    return f"## O que a instrução não prevê\n\n{regra}"
 
 
 _RE_LINHA_ENTIDADE = re.compile(r"(?m)^Entidade:[^\n]*\n?")
@@ -477,6 +493,7 @@ def montar_instrucao(
         if parametros:
             entradas = "\n\n".join(f"<{p}>\n{{{p}}}\n</{p}>" for p in parametros)
             blocos.append(f"## Parâmetros recebidos\n\n{entradas}")
+        blocos.append(_bloco_nao_previsto(projecao))
         blocos.append(_bloco_fecho_tres_saidas())
         molde = "\n\n".join(blocos) + "\n"
     if valores is None or not parametros:
@@ -485,7 +502,20 @@ def montar_instrucao(
     return marcador.sub(lambda m: str(valores.get(m.group(1)) or "").strip(), molde)
 
 
-def _contexto_cadeirinha(projecao: Mapping[str, Any], parametros: Mapping[str, Any]) -> ContextoMontado:
+def _abrir_regua(
+    parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn
+) -> tuple[Mapping[str, Any], tuple[str, ...]]:
+    """Troca a régua citada pela chave pelo texto dela; régua escrita no despacho passa como veio."""
+    chaves = str(parametros.get(PARAMETRO_REGUA) or "").replace(",", " ").split()
+    if not chaves or not all(_RE_CHAVE_DE_PECA.fullmatch(chave) for chave in chaves):
+        return parametros, ()
+    textos = [f"{chave}\n\n{_texto_da_peca(chave, ler_ficha)}" for chave in chaves]
+    return {**parametros, PARAMETRO_REGUA: "\n\n".join(textos)}, tuple(chaves)
+
+
+def _contexto_cadeirinha(
+    projecao: Mapping[str, Any], parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn
+) -> ContextoMontado:
     """A cadeirinha recebe só a instrução montada da projeção, com os valores do despacho."""
     if not str(projecao.get("instrucao_montada") or "").strip():
         raise ErroDelegacao(
@@ -501,12 +531,13 @@ def _contexto_cadeirinha(projecao: Mapping[str, Any], parametros: Mapping[str, A
         "slug": str(ator.get("slug") or ""),
         "rotulo": str(ator.get("rotulo") or ator.get("slug") or ""),
     }
+    valores, reguas = _abrir_regua(parametros, ler_ficha)
     return ContextoMontado(
         delegacao=str(projecao["delegacao"]),
-        sistema=montar_instrucao(projecao, valores=parametros),
+        sistema=montar_instrucao(projecao, valores=valores),
         projecao=dict(projecao),
         ator_resolvido=ator_res,
-        pecas_lidas=(chave_instrucao,) if chave_instrucao else (),
+        pecas_lidas=((chave_instrucao,) if chave_instrucao else ()) + reguas,
         skills_lidas=(),
     )
 
@@ -525,8 +556,9 @@ def montar_contexto(
 
     ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
     tipo_ator = str(ator.get("tipo") or "")
+    ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
     if tipo_ator == "cadeirinha":
-        return _contexto_cadeirinha(projecao, params)
+        return _contexto_cadeirinha(projecao, params, ler_ficha)
     if tipo_ator != "especialista":
         raise ErroDelegacao(
             SAIDA_USO,
@@ -534,7 +566,6 @@ def montar_contexto(
             f"tipo de ator não suportado no montador: {tipo_ator!r}",
         )
 
-    ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
     ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
     pecas_lidas: list[str] = []
 

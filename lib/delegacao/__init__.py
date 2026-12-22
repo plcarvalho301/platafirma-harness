@@ -7,6 +7,7 @@ lista branca (`ambiente`), dos adaptadores de executor (`adaptador_claude` e
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,13 +20,15 @@ SAIDA_INDETERMINAVEL = 5
 
 DESFECHO_CONCLUIU = "concluiu"
 DESFECHO_PAROU_NO_TETO = "parou-no-teto"
-DESFECHO_PAROU_NEGOCIO = "parou-por-decisao-de-negocio"
+DESFECHO_FALTOU_INFORMACAO = "faltou-informacao"
 
 DESFECHOS_FECHO: tuple[str, ...] = (
     DESFECHO_CONCLUIU,
     DESFECHO_PAROU_NO_TETO,
-    DESFECHO_PAROU_NEGOCIO,
+    DESFECHO_FALTOU_INFORMACAO,
 )
+# A linha final em que a delegação declara a saída; a última que aparece no texto vale.
+RE_DESFECHO = re.compile(rf"(?im)^\s*(?:DESFECHO|FECHO)\s*:\s*({'|'.join(DESFECHOS_FECHO)})\s*$")
 
 
 class ErroDelegacao(RuntimeError):
@@ -63,8 +66,9 @@ class ResultadoExecucaoDelegacao:
 __all__ = [
     "DESFECHOS_FECHO",
     "DESFECHO_CONCLUIU",
-    "DESFECHO_PAROU_NEGOCIO",
+    "DESFECHO_FALTOU_INFORMACAO",
     "DESFECHO_PAROU_NO_TETO",
+    "RE_DESFECHO",
     "SAIDA_DEPENDENCIA",
     "SAIDA_ENGANO",
     "SAIDA_INDETERMINAVEL",

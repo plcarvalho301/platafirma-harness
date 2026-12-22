@@ -55,7 +55,7 @@ CADEIRINHAS_SEM_INSTRUCAO: frozenset[str] = frozenset({"auditor-de-plano", "crit
 SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
     "concluiu",
     "parou-no-teto",
-    "parou-por-decisao-de-negocio",
+    "faltou-informacao",
 )
 FORMA_CADEIRA = "cadeira"
 FORMA_CADEIRINHA = "cadeirinha"
