@@ -149,11 +149,15 @@ def _despachar_executor(
             config=configs.agy,
         )
     if dados.executor == "ollama":
+        verbos, token_bearer = _ler_superficie_e_token(dados.ctx, dados.token_arq_raw)
         return executar_ollama(
             PedidoOllama(
                 projecao=dados.ctx.projecao,
                 sistema=dados.ctx.sistema,
                 tarefa=dados.tarefa,
+                url_porta=dados.url_porta,
+                token_bearer=token_bearer,
+                verbos=verbos,
             ),
             config=configs.ollama,
         )
