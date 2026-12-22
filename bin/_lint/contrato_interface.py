@@ -318,8 +318,7 @@ def _verbo_do_caminho(rel: str, conhecidos: set[str]) -> str | None:
         return Path(partes[2]).stem if Path(partes[2]).suffix.lower() in _EXTENSOES_OFERTA else None
     if len(partes) >= _PARTES_MIN_BIN and partes[0] == "bin":
         cand = partes[1].lstrip("_")
-        if cand in conhecidos:
-            return cand
+        return cand if cand in conhecidos else None
     return None
 
 
@@ -571,7 +570,13 @@ def _rodar_oferta_contra_servido(
     return achados, nao_conferidos
 
 
-# ------------------------------------------------------------------ compatibilidade
+@dataclass(frozen=True, slots=True)
+class _EscopoDado:
+    """Sentido e prefixo usados ao comparar campos de entrada ou saída."""
+
+    sentido: str
+    prefixo: str
+    ctx: _ContextoCompat
 
 
 def _tipo_interface_do_caminho(rel: str) -> str | None:
@@ -611,10 +616,7 @@ def _comparar_valores_dado(
     nome: str,
     d_ant: Mapping[str, Any],
     d_novo: Mapping[str, Any],
-    *,
-    sentido: str,
-    prefixo: str,
-    ctx: _ContextoCompat,
+    escopo: _EscopoDado,
 ) -> list[Apontamento]:
     val_ant = d_ant.get("valores")
     val_novo = d_novo.get("valores")
@@ -622,24 +624,24 @@ def _comparar_valores_dado(
         return []
     set_ant = {str(v) for v in val_ant}
     set_novo = {str(v) for v in val_novo}
-    if sentido == "entrada" and (set_ant - set_novo):
+    if escopo.sentido == "entrada" and (set_ant - set_novo):
         perdidos = ", ".join(sorted(set_ant - set_novo))
         return [
             _apontar_interface(
-                ctx.arquivo,
-                ctx.item,
+                escopo.ctx.arquivo,
+                escopo.ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' estreitou valores aceitos na entrada de {prefixo} (removidos: {perdidos})",
+                f"campo '{nome}' estreitou valores aceitos na entrada de {escopo.prefixo} (removidos: {perdidos})",
             )
         ]
-    if sentido == "saida" and (set_novo - set_ant):
+    if escopo.sentido == "saida" and (set_novo - set_ant):
         novos = ", ".join(sorted(set_novo - set_ant))
         return [
             _apontar_interface(
-                ctx.arquivo,
-                ctx.item,
+                escopo.ctx.arquivo,
+                escopo.ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' alargou valores em enumerado fechado na saída de {prefixo} (novos: {novos})",
+                f"campo '{nome}' alargou valores em enumerado fechado na saída de {escopo.prefixo} (novos: {novos})",
             )
         ]
     return []
@@ -649,11 +651,9 @@ def _comparar_um_dado(
     nome: str,
     d_ant: Mapping[str, Any],
     d_novo: Mapping[str, Any],
-    *,
-    sentido: str,
-    prefixo: str,
-    ctx: _ContextoCompat,
+    escopo: _EscopoDado,
 ) -> list[Apontamento]:
+    ctx = escopo.ctx
     achados: list[Apontamento] = []
     if d_ant.get("tipo") != d_novo.get("tipo"):
         achados.append(
@@ -661,54 +661,50 @@ def _comparar_um_dado(
                 ctx.arquivo,
                 ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' mudou tipo de {d_ant.get('tipo')!r} para {d_novo.get('tipo')!r} em {prefixo}",
+                f"campo '{nome}' mudou tipo de {d_ant.get('tipo')!r} para {d_novo.get('tipo')!r} em {escopo.prefixo}",
             )
         )
     if d_ant.get("formato") != d_novo.get("formato") and (
-        sentido == "entrada" or d_ant.get("formato") is not None
+        escopo.sentido == "entrada" or d_ant.get("formato") is not None
     ):
         achados.append(
             _apontar_interface(
                 ctx.arquivo,
                 ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' mudou formato em {prefixo} ({sentido})",
+                f"campo '{nome}' mudou formato em {escopo.prefixo} ({escopo.sentido})",
             )
         )
     ant_opt = bool(d_ant.get("pode_faltar"))
     novo_opt = bool(d_novo.get("pode_faltar"))
-    if sentido == "entrada" and ant_opt and not novo_opt:
+    if escopo.sentido == "entrada" and ant_opt and not novo_opt:
         achados.append(
             _apontar_interface(
                 ctx.arquivo,
                 ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' passou de opcional para obrigatório na entrada de {prefixo}",
+                f"campo '{nome}' passou de opcional para obrigatório na entrada de {escopo.prefixo}",
             )
         )
-    if sentido == "saida" and not ant_opt and novo_opt:
+    if escopo.sentido == "saida" and not ant_opt and novo_opt:
         achados.append(
             _apontar_interface(
                 ctx.arquivo,
                 ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"campo '{nome}' passou de obrigatório para opcional na saída de {prefixo}",
+                f"campo '{nome}' passou de obrigatório para opcional na saída de {escopo.prefixo}",
             )
         )
-    achados.extend(
-        _comparar_valores_dado(nome, d_ant, d_novo, sentido=sentido, prefixo=prefixo, ctx=ctx)
-    )
+    achados.extend(_comparar_valores_dado(nome, d_ant, d_novo, escopo))
     return achados
 
 
 def _comparar_lista_dados(
     ant_lista: Sequence[Any],
     novo_lista: Sequence[Any],
-    *,
-    sentido: str,
-    prefixo: str,
-    ctx: _ContextoCompat,
+    escopo: _EscopoDado,
 ) -> list[Apontamento]:
+    ctx = escopo.ctx
     ant_map = {
         str(d.get("nome") or "").strip(): d
         for d in ant_lista
@@ -728,21 +724,19 @@ def _comparar_lista_dados(
                         ctx.arquivo,
                         ctx.item,
                         PREDICADO_OFERTA_COMPAT,
-                        f"campo '{nome}' removido em {prefixo} ({sentido}) sem depreciação prévia",
+                        f"campo '{nome}' removido em {escopo.prefixo} ({escopo.sentido}) sem depreciação prévia",
                     )
                 )
             continue
-        achados.extend(
-            _comparar_um_dado(nome, d_ant, novo_map[nome], sentido=sentido, prefixo=prefixo, ctx=ctx)
-        )
+        achados.extend(_comparar_um_dado(nome, d_ant, novo_map[nome], escopo))
 
-    if sentido == "entrada":
+    if escopo.sentido == "entrada":
         achados.extend(
             _apontar_interface(
                 ctx.arquivo,
                 ctx.item,
                 PREDICADO_OFERTA_COMPAT,
-                f"novo campo obrigatório '{nome}' acrescentado na entrada de {prefixo}",
+                f"novo campo obrigatório '{nome}' acrescentado na entrada de {escopo.prefixo}",
             )
             for nome, d_novo in sorted(novo_map.items())
             if nome not in ant_map and not bool(d_novo.get("pode_faltar"))
@@ -790,17 +784,15 @@ def _comparar_operacao(
     obrig_novo = op_novo.get("obrigacao") if isinstance(op_novo.get("obrigacao"), Mapping) else {}
     manda_ant = obrig_ant.get("manda") if isinstance(obrig_ant.get("manda"), Sequence) else ()
     manda_novo = obrig_novo.get("manda") if isinstance(obrig_novo.get("manda"), Sequence) else ()
-    achados.extend(
-        _comparar_lista_dados(manda_ant, manda_novo, sentido="entrada", prefixo=f"operação '{nome}'", ctx=ctx)
-    )
+    escopo_ent = _EscopoDado(sentido="entrada", prefixo=f"operação '{nome}'", ctx=ctx)
+    achados.extend(_comparar_lista_dados(manda_ant, manda_novo, escopo_ent))
 
     contra_ant = op_ant.get("contrapartida") if isinstance(op_ant.get("contrapartida"), Mapping) else {}
     contra_novo = op_novo.get("contrapartida") if isinstance(op_novo.get("contrapartida"), Mapping) else {}
     volta_ant = contra_ant.get("volta") if isinstance(contra_ant.get("volta"), Sequence) else ()
     volta_novo = contra_novo.get("volta") if isinstance(contra_novo.get("volta"), Sequence) else ()
-    achados.extend(
-        _comparar_lista_dados(volta_ant, volta_novo, sentido="saida", prefixo=f"operação '{nome}'", ctx=ctx)
-    )
+    escopo_sai = _EscopoDado(sentido="saida", prefixo=f"operação '{nome}'", ctx=ctx)
+    achados.extend(_comparar_lista_dados(volta_ant, volta_novo, escopo_sai))
 
     rep_ant = str(contra_ant.get("repeticao") or "").strip()
     rep_novo = str(contra_novo.get("repeticao") or "").strip()
