@@ -59,6 +59,10 @@ LARGURA_CELULAR = 390
 ALTURA_VIEWPORT = 900
 ESCALA_MESA = 2
 ESCALA_CELULAR = 3
+# No celular o Fichário oculta as tabelas e só mostra a região de resultados depois de uma busca
+# pelo nome; o termo casa com a ficha do envelope contratual em `vistas_leitura`.
+_TERMO_BUSCA_CELULAR = "lousa"
+_ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR = frozenset({"vazio", "carregando", "velho"})
 _MIN_PRAZO_S = 1.0
 _MIN_TIMEOUT_MS = 100
 _TETO_ESPERA_LEITURAS_S = 8.0
@@ -1473,6 +1477,12 @@ def _avaliar_combinacao_tela(
         if origem.rota_inicial is not None
         else comb.rota
     )
+    if (
+        comb.alvo == "tela:fichario"
+        and comb.largura <= LARGURA_CELULAR
+        and comb.estado in _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR
+    ):
+        rota_efetiva = f"{rota_efetiva}?busca={_TERMO_BUSCA_CELULAR}"
     tag = comb.rotulo
     prefixo = ctx.prefixo
     apontamentos: list[Apontamento] = []

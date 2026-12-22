@@ -463,10 +463,10 @@ def _envelope_raro_fichario(
         )
     if verbo == "busca" and ato == "consultar":
         if vazio:
-            return _envelope_ok({"itens": [], "total": 0})
+            return _envelope_ok({"fichas": [], "total": 0})
         return _envelope_ok(
             {
-                "itens": [{"chave": "tela:lousa", "rotulo": "Lousa", "classe": "tela"}],
+                "fichas": [{"chave": "tela:lousa", "rotulo": "Lousa", "classe": "tela"}],
                 "total": 1,
             }
         )
