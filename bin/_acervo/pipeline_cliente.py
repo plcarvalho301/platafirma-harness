@@ -97,6 +97,10 @@ def criar_job(pasta: str, lote_id: str) -> dict:
     return chamar("POST", "/acervo/jobs", {"pasta": pasta, "lote_id": lote_id})
 
 
+def estado_transcricao_lote(lote_id: str) -> dict:
+    return chamar("GET", f"/acervo/lotes/{lote_id}/transcrever")
+
+
 def ver_job(job_id: str, espera: int = 0) -> dict:
     espera = max(0, min(int(espera), TETO_ESPERA_S))
     caminho = f"/acervo/jobs/{job_id}" + (f"?espera={espera}" if espera else "")

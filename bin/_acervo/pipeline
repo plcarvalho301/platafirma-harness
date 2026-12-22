@@ -9,7 +9,7 @@
                                                 solta a obra estacionada que o dono liberou; o job retoma
 
 Cliente fino: nao espelha, nao classifica nem indexa. O job roda no servidor do acervo, em segundo plano: espelha
-as obras (liga o conversor antes), depois anda obra a obra,
+as obras (liga o conversor antes quando ha etapa espelhar pendente ou retomavel), depois anda obra a obra,
 pausa cada obra em `classificar` ate a sessao responder (`acervo catalogar biblioteca obra --job <id>`) e
 estaciona a obra com duplicata provavel (par com Jaccard de 0,8 ou mais, ou o mesmo identificador canonico)
 ate o dono liberar com `--liberar`; quem nao se liberta se apaga (`acervo apagar biblioteca obra <obra> --motivo "..." --apply`).
@@ -43,6 +43,7 @@ INGERIR = Path(os.environ.get("PF_INGERIR") or HARNESS_DIR / "bin" / "_acervo" /
 PRAZO_INGERIR_S = 500
 # ligar o conversor espera ele responder; o acordar tem o teto dele, e este é a folga da chamada
 PRAZO_CONVERSOR_S = 240
+_ESTADOS_ESPELHAR_ENCERRADOS = frozenset({"concluido", "cancelado"})
 
 USO = """Resumo por etapa/estado e excecoes paginadas (20 por pagina); --json usa contrato versao 1.
 --tabela devolve o job integral no formato JSON anterior; --parte escolhe a pagina de excecoes.
@@ -145,8 +146,32 @@ def _acordar_conversor() -> None:
                          "a causa, e `acervo pipeline --lote <id>` retoma\n")
 
 
+def _lote_precisa_conversor(lote_id: str) -> bool:
+    """Confere no servidor se o lote tem obra com etapa `espelhar` pendente ou retomavel."""
+    try:
+        estado = pc.estado_transcricao_lote(lote_id)
+    except pc.Falha as e:
+        if e.codigo in (1, 2, 4):
+            _recusar_falha_pc(e, alvo_lote=lote_id)
+        return True
+    job_id = estado.get("job_id")
+    if not job_id:
+        return estado.get("estado") != "concluido"
+    try:
+        job_atual = pc.ver_job(job_id)
+    except pc.Falha as e:
+        if e.codigo in (1, 2, 4):
+            _recusar_falha_pc(e, alvo_lote=lote_id)
+        return True
+    etapas_espelhar = [e for e in (job_atual.get("etapas") or []) if e.get("etapa") == "espelhar"]
+    if not etapas_espelhar:
+        return True
+    return any(e.get("estado") not in _ESTADOS_ESPELHAR_ENCERRADOS for e in etapas_espelhar)
+
+
 def _job_do_lote(pasta: str, lote_id: str, opcoes: argparse.Namespace) -> int:
-    _acordar_conversor()
+    if _lote_precisa_conversor(lote_id):
+        _acordar_conversor()
     try:
         job = pc.criar_job(pasta, lote_id)
         if opcoes.espera:
