@@ -31,8 +31,6 @@ if como_json:
     print(json.dumps(dados, ensure_ascii=False))
     sys.exit(0)
 
-SENIORIDADES = {"junior": "júnior", "pleno": "pleno"}
-
 
 def _fmt_modelos(item):
     return ", ".join(m["slug"] + (" (padrão)" if m.get("padrao") else "") for m in item["modelos"])
@@ -60,15 +58,14 @@ prontas = [d for d in delegacoes if d["forma"] == "cadeirinha"]
 print(f"cadeirinhas ({len(prontas)}):")
 print("CADEIRINHA\tFORMA\tPAPEL\tSENIORIDADE\tPARAMETROS\tMODELOS\tALCANCE\tGRAVA\tFRASE")
 for item in prontas:
-    senioridade = SENIORIDADES.get(item["senioridade"], item["senioridade"])
-    colunas = [item["slug"], "pronta", item["papel"], senioridade, _fmt_parametros(item), _fmt_modelos(item)]
+    colunas = [item["slug"], "pronta", item["papel"], item["senioridade"], _fmt_parametros(item), _fmt_modelos(item)]
     print("\t".join([*colunas, _fmt_alcance(item), _fmt_grava(item), item["frase"]]))
 
 print("\nfeita na hora, sem chave, com papel, senioridade e instrucao (alvo quando grava), até estes máximos:")
 print("PAPEL\tSENIORIDADE\tMODELOS\tALCANCE\tGRAVA\tTETO\tRESUMO")
 for par in dados["maximos"]:
     alcance, grava = _fmt_alcance(par["superficie"]), _fmt_grava(par["superficie"])
-    colunas = [par["papel"], SENIORIDADES.get(par["senioridade"], par["senioridade"])]
+    colunas = [par["papel"], par["senioridade"]]
     modelos = _fmt_modelos({"modelos": par["modelos_aceitos"]})
     print("\t".join([*colunas, modelos, alcance, grava, _fmt_teto(par["teto"]), par["resumo"]]))
 
