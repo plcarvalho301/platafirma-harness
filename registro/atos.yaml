@@ -565,6 +565,74 @@ codigos_comuns:
     diagnostico: "A execução de {verbo} {ato} parou antes de devolver resultado conclusivo."
     cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
     proximo: ""
+  - codigo: pipeline-parou-por-inexistente
+    situacao: nao-existe
+    frase: "O pipeline parou porque algo que ele pediu não existe."
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O pipeline parou com a saída 1."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Código, retorno e cura do passo que parou, e o que já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Próxima chamada devolvida pelo pipeline."
+  - codigo: pipeline-parou-por-regra
+    situacao: nao-cumpre-a-regra
+    frase: "O pipeline parou porque uma regra recusou o que ele recebeu."
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O pipeline parou com a saída 2."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Código, retorno e cura do passo que parou, e o que já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Próxima chamada devolvida pelo pipeline."
+  - codigo: pipeline-parou-por-falha
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    frase: "O pipeline parou porque uma parte da casa falhou."
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O pipeline parou com a saída 3."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Código, retorno e cura do passo que parou, e o que já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Próxima chamada devolvida pelo pipeline."
+  - codigo: pipeline-parou-por-politica
+    situacao: politica-negou
+    frase: "O pipeline parou porque uma política da casa negou um passo à conta atual."
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O pipeline parou com a saída 4."
+    cura: "{orientacao}"
+    proximo: ""
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Código, retorno e cura do passo que parou, e o que já tinha concluído."
+  - codigo: pipeline-parou-sem-certeza
+    situacao: resultado-incerto
+    frase: "O pipeline parou sem saber se o último passo terminou."
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O pipeline parou com a saída 5."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Código, retorno e cura do passo que parou, e o que já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Próxima chamada devolvida pelo pipeline."
   - codigo: teto-atingido
     situacao: limite-da-sessao
     dispara: parada:teto-de-delegacao

@@ -653,6 +653,21 @@ codigos:
     diagnostico: "A guarda {guarda} devolveu veredito não e parou o pipeline."
     cura: "Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline."
     proximo: "ops despachar --help"
+  - codigo: guarda-recusou
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    frase: "Uma guarda recusou a mudança e parou o pipeline."
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Uma guarda do pipeline devolveu veredito não."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Guarda, régua, linhas apontadas e o que o pipeline já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Chamada que o pipeline devolveu para conferir a correção."
   - codigo: guarda-inconclusiva
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia

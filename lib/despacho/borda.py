@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import yaml
-from cliente_io.recusa import Recusa, escrever
+from cliente_io.recusa import Recusa, cortar, escrever
 
 from .cliente import (
     PRAZO_ESPERA_PADRAO_S,
@@ -34,9 +34,22 @@ from .cliente import (
 from .execucao import PAPEIS, SENIORIDADES, ler_execucao, ler_feitas_na_hora
 
 SAIDA_OK = 0
+SAIDA_INEXISTENTE = 1
 SAIDA_USO = 2
 SAIDA_DEPENDENCIA = 3
 SAIDA_NEGADA = 4
+SAIDA_INDETERMINAVEL = 5
+
+# Código comum que repete a saída do pipeline; o código interno vai na orientação.
+_CODIGO_DA_PARADA: dict[int, str] = {
+    SAIDA_INEXISTENTE: "pipeline-parou-por-inexistente",
+    SAIDA_USO: "pipeline-parou-por-regra",
+    SAIDA_DEPENDENCIA: "pipeline-parou-por-falha",
+    SAIDA_NEGADA: "pipeline-parou-por-politica",
+    SAIDA_INDETERMINAVEL: "pipeline-parou-sem-certeza",
+}
+_TETO_APONTAMENTOS_NA_FITA = 10
+_TETO_RETORNO_DO_PASSO = 600
 
 REGRA_DECLARACAO_ATO = "ato:despachar §O que o verbo declara para aceitar o despachar?"
 REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
@@ -741,6 +754,97 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho, verbo: str) -> Recusa | No
     )
 
 
+def _passos_concluidos(parada: Mapping[str, Any]) -> list[str]:
+    """Passos concluídos do pipeline e, quando a parada veio de dentro, os do pipeline interno."""
+    efeito = parada.get("efeito_parcial")
+    concluidos = efeito.get("passos_concluidos") if isinstance(efeito, Mapping) else None
+    passos = [str(p) for p in concluidos or ()]
+    causa = parada.get("causa")
+    interna = causa.get("parada") if isinstance(causa, Mapping) else None
+    if isinstance(interna, Mapping):
+        passos.extend(f"{interna.get('pipeline') or 'interno'}/{p}" for p in _passos_concluidos(interna))
+    return passos
+
+
+def _frase_do_efeito(resp: RespostaClienteDespacho, parada: Mapping[str, Any]) -> str:
+    if isinstance(resp.dados.get("execucoes"), list):
+        # O erro é da pior execução do fan-out e não conta o que as outras mudaram.
+        return ""
+    if passos := _passos_concluidos(parada):
+        return f"Passos concluídos antes da parada: {', '.join(passos)}."
+    if resp.exit_code in (SAIDA_INEXISTENTE, SAIDA_USO, SAIDA_NEGADA):
+        return "Nenhum passo concluiu, e nada foi alterado."
+    return "Nenhum passo concluiu."
+
+
+def _frase_final(texto: str) -> str:
+    limpo = " ".join(texto.split())
+    return f"{limpo[:1].upper()}{limpo[1:]}".rstrip(".") + "." if limpo else ""
+
+
+def _frases_da_guarda(parada: Mapping[str, Any], *, recusou: bool) -> list[str]:
+    """Guarda, régua e linhas apontadas, que o envelope traz fora da cura."""
+    guarda = parada.get("guarda")
+    if not isinstance(guarda, Mapping):
+        return []
+    reguas = ", ".join(str(r) for r in guarda.get("reguas") or ()) or "régua não informada"
+    verbo = "recusou" if recusou else "parou"
+    frases = [f"A guarda {guarda.get('id') or '(sem nome)'} {verbo} pela régua {reguas}."]
+    apontamentos = [a for a in parada.get("apontamentos") or () if isinstance(a, Mapping)]
+    for item in apontamentos[:_TETO_APONTAMENTOS_NA_FITA]:
+        lugar = ":".join(str(item[c]) for c in ("alvo", "lugar") if item.get(c))
+        motivo = "; ".join(str(item[c]) for c in ("exigencia", "cura") if item.get(c))
+        frases.append(_frase_final(" — ".join(p for p in (lugar, motivo) if p)))
+    if (restantes := len(apontamentos) - _TETO_APONTAMENTOS_NA_FITA) > 0:
+        frases.append(f"Há mais {restantes} apontamentos no retorno com --json.")
+    if not apontamentos and guarda.get("constatacao"):
+        frases.append(_frase_final(str(guarda["constatacao"])))
+    return [f for f in frases if f]
+
+
+def _recusa_da_parada(resp: RespostaClienteDespacho, verbo: str) -> Recusa | None:
+    """Parada do pipeline com a saída, o código e a cura do envelope interno, ou `None` sem envelope.
+
+    O pipeline já julgou o próprio efeito ao escolher a saída. Sem desfecho gravado, a porta troca
+    essa saída por resultado incerto e esconde a causa.
+    """
+    erro = resp.dados.get("erro")
+    if resp.exit_code not in _CODIGO_DA_PARADA or not isinstance(erro, Mapping):
+        return None
+    bruta = erro.get("parada")
+    parada: Mapping[str, Any] = bruta if isinstance(bruta, Mapping) else {}
+    interno = str(erro.get("codigo") or "passo-quebrou")
+    onde = str(erro.get("onde") or "")
+    recebido = " ".join(str(erro.get("recebido") or "").split())
+    cura = str(erro.get("cura") or "")
+
+    recusou = interno == "guarda-recusou"
+    frases = _frases_da_guarda(parada, recusou=recusou)
+    codigo = _CODIGO_DA_PARADA[resp.exit_code]
+    if verbo == "ops" and resp.exit_code == SAIDA_USO and recusou:
+        codigo = interno
+    else:
+        frases.insert(0, f"Código da parada: {interno}.")
+        if recebido and not parada.get("guarda"):
+            frases.append(f"Retorno do passo: {_frase_final(cortar(recebido, _TETO_RETORNO_DO_PASSO))}")
+        frases.append(_frase_final(cura))
+    frases.append(_frase_do_efeito(resp, parada))
+
+    execucao = resp.execucao_id or str(parada.get("execucao_id") or "")
+    reserva = f"{verbo} ler execucao {execucao}" if execucao else f"{verbo} despachar --help"
+    proximo = str(erro.get("proximo") or "").strip() or reserva
+    return Recusa(
+        resp.exit_code,
+        codigo,
+        onde=onde,
+        recebido=recebido,
+        regra=str(erro.get("regra") or ""),
+        cura=cura,
+        proximo=proximo,
+        fatos={"orientacao": " ".join(f for f in frases if f), "proxima_chamada": proximo},
+    )
+
+
 def executar_despachar(
     verbo: str,
     argv: Sequence[str],
@@ -800,6 +904,8 @@ def executar_despachar(
             out.flush()
 
     recusa_core = _recusa_do_pre_voo(resp, pedido.verbo)
+    if recusa_core is None and pedido.alvo_classe == "pipeline":
+        recusa_core = _recusa_da_parada(resp, pedido.verbo)
     if recusa_core is not None:
         escrever(recusa_core, fluxo=err, verbo=pedido.verbo, ato="despachar")
     if resp.stderr:
