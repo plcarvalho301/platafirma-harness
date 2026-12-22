@@ -25,9 +25,64 @@ _ops_ler_instancia_backup() {
   INFRA_BACKUPS_REG="$reg" exec "$py" "$AQUI/_infra/backup.py" --alvo "$alvo" "$@"
 }
 
+# Limites efetivos por contêiner de pé: `[stack:<slug>|<contêiner>] --limites [--json]`; sem alvo, todos.
+_ops_ler_instancia_limites() {
+  local alvo="" a nome est saude linhas="" de_pe py
+  local -a nomes=() saida=()
+  for a in "$@"; do
+    case "$a" in
+      --limites) ;;
+      --json) saida=(--json) ;;
+      -*) ajuda_recusar_flag ops ler "$a" ;;
+      *)
+        [ -z "$alvo" ] || ajuda_recusar_uso ops ler --recebido "$a" --regra "ops ler instancia --limites aceita um alvo só"
+        alvo="$a" ;;
+    esac
+  done
+  # A lista vem antes da resolução do alvo: daemon fora não pode virar «nenhum contêiner de pé».
+  de_pe="$(docker ps --format '{{.Names}}' 2>/dev/null)" || ops_recusar 3 "dependencia-sem-resposta" \
+    "ops ler instancia --limites" "docker" "o daemon dos contêineres não respondeu" \
+    "confira o Docker da conta antes de repetir" "ops ler instancia saude" "dependencia=docker" "ato=ler"
+  if [ -z "$alvo" ]; then
+    linhas="$(sort <<<"$de_pe")"
+  elif [[ "$alvo" != stack:* ]] && e_conteiner "$alvo"; then
+    linhas="$alvo"
+  else
+    local slug="${alvo#stack:}"
+    [ -n "$slug" ] || ajuda_recusar_uso ops ler --codigo argumento-ausente --onde "ops ler instancia" --recebido "stack:" --argumento "<stack>"
+    if ! _stack_registrada "$slug"; then
+      if [[ "$alvo" == stack:* ]]; then
+        ops_recusar 1 "stack-inexistente" "ops ler instancia" "$alvo" "interface-de-verbo:ops#codigos-de-saida" \
+          "Liste as stacks declaradas e informe um slug existente." "ops listar instancia" "stack=$slug"
+      fi
+      ops_recusar 1 "alvo-inexistente" "ops ler instancia" "$alvo" "interface-de-verbo:ops#codigos-de-saida" \
+        "Confira a chave do alvo antes de repetir." "ops listar instancia" "alvo=$alvo"
+    fi
+    linhas="$(_conteineres_da_stack "$slug")"
+  fi
+  while read -r nome est saude; do
+    [ -n "$nome" ] || continue
+    if grep -Fxq -- "$nome" <<<"$de_pe"; then nomes+=("$nome"); fi
+  done <<<"$linhas"
+  py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler instancia --limites" "python" \
+    "leitura de limites exige interpretador Python" "verifique o venv do harness ou PF_OPS_PYTHON" "ops ler --help"
+  "$py" "$AQUI/_ops/limites_conteiner.py" "${saida[@]+"${saida[@]}"}" "${nomes[@]+"${nomes[@]}"}"
+}
+
 ops_ler_instancia() {
   ATO_ATUAL="ler"
   if [ $# -eq 0 ]; then estado; return $?; fi
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "--limites" ]; then
+      case "$1" in
+        saude|estado|imagens|ps|config|pecas|configuracao|configuracao:*|backup|backup:*|coleta|pf-coleta-*)
+          ajuda_recusar_uso ops ler --recebido "$1 --limites" --regra "--limites vale para stack:<slug>, contêiner ou sem alvo" ;;
+      esac
+      _ops_ler_instancia_limites "$@"
+      return $?
+    fi
+  done
   local sub="$1"
   case "$sub" in
     --json) estado "$@" ;;
