@@ -5,9 +5,12 @@ versao_esquema: 2
 pipeline: ingestao
 entra_por: acervo
 parametros:
+  # Pasta de entrada local ou do Drive; omitida, o passo entrada usa a pasta padrão do dono no Drive
+  # (1k8MlHOkqo3co8nEVJhVUmCdW4xTOsLnW, https://drive.google.com/drive/folders/1k8MlHOkqo3co8nEVJhVUmCdW4xTOsLnW).
   - nome: origem
     tipo: texto
-    obrigatorio: true
+    obrigatorio: false
+  # Coleção de destino (firma ou pessoal); omitida, o passo entrada usa firma.
   - nome: colecao
     tipo: texto
     obrigatorio: false

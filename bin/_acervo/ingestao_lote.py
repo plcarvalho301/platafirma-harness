@@ -800,6 +800,7 @@ def encadear_estagios(lote: dict, ate: str, motor: str, autor: str) -> dict[str,
 _BLOCO_LEITURA_BYTES = 65536
 _TETO_RECOMENDADO_OBRAS = 50
 _COLECOES_VALIDAS = ("firma", "pessoal")
+_ORIGEM_PADRAO_DRIVE = "https://drive.google.com/drive/folders/1k8MlHOkqo3co8nEVJhVUmCdW4xTOsLnW"
 _REGRA_PIPELINE_INGESTAO = "configuracao:ingestao"
 _ESTADOS_FIM_LOTE = ("concluido", "falhou", "cancelado")
 _VEREDITOS_EXCECAO = ("reprovado", "bloqueada", "ja_ingerido", "auxiliar", "sem_leitor", "vazio", "json_comum")
@@ -809,6 +810,13 @@ def _normalizar_colecao(valor: str | None) -> str:
     limpo = (valor or "").strip()
     if not limpo or limpo == "{colecao}":
         return "firma"
+    return limpo
+
+
+def _normalizar_origem(valor: str | None) -> str:
+    limpo = (valor or "").strip()
+    if not limpo or limpo == "{origem}":
+        return _ORIGEM_PADRAO_DRIVE
     return limpo
 
 
@@ -1041,15 +1049,12 @@ def _cmd_lote_entrada(argv: list[str]) -> int:
     args, desconhecidos = p.parse_known_args(argv)
 
     if args.ajuda:
-        sys.stderr.write("uso: acervo ingerir lote entrada --origem <pasta|gdrive|url> [--colecao <c>] [--json]\n")
+        sys.stderr.write("uso: acervo ingerir lote entrada [--origem <pasta|gdrive|url>] [--colecao <c>] [--json]\n")
         return 2
     if desconhecidos:
         _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", " ".join(desconhecidos),
                          "informe apenas --origem, --colecao e --json")
-    origem = (args.origem or "").strip()
-    if not origem:
-        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", "(ausente)",
-                         "informe --origem <pasta|gdrive|url>")
+    origem = _normalizar_origem(args.origem)
     colecao = _normalizar_colecao(args.colecao)
     if colecao not in _COLECOES_VALIDAS:
         _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", colecao,
