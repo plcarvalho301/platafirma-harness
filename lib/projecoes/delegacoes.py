@@ -67,6 +67,7 @@ FORMA_CADEIRINHA = "cadeirinha"
 FONTE_FORMAS = "formas"
 EXECUTOR_LOCAL = "ollama"
 ATOS_QUE_GRAVAM: frozenset[str] = frozenset({"escrever", "apagar"})
+MARCADOR_ALVO = "{alvo}"
 _RE_PARAMETRO_NO_ALVO = re.compile(r"\{([^{}]+)\}")
 _RE_CLASSE_OU_CHAVE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?::[A-Za-z0-9][A-Za-z0-9._/:-]*)?")
 # Chave da fonte que já mora na ficha da cadeirinha: a recusa aponta a ficha.
@@ -886,9 +887,48 @@ def _gravar_atomico(destino: Path, payload: bytes) -> None:
     os.replace(tmp_path, destino)
 
 
-def _bloco_maximos(ins: _Insumos) -> list[dict[str, Any]]:
-    """O recorte, os modelos e o teto de cada par de papel e senioridade."""
+def _superficie_do_maximo(
+    onde: str, recorte: Sequence[tuple[str, str]], ins: _Insumos
+) -> tuple[dict[str, Any], list[ErroDelegacaoItem]]:
+    """O recorte máximo já conferido, com o alvo do despacho como marcador em cada ato que grava."""
+    linhas = [
+        {
+            "verbo": verbo,
+            "ato": ato,
+            "alvo": MARCADOR_ALVO if ins.ops_por_verbo.get(verbo, {}).get(ato) in ATOS_QUE_GRAVAM else "",
+        }
+        for verbo, ato in recorte
+    ]
+    return superficie_do_recorte(onde, linhas, ("alvo",), ins)
+
+
+def _modelos_do_maximo(
+    onde: str, slugs: Sequence[str], superficie: Mapping[str, Any], ins: _Insumos
+) -> tuple[list[dict[str, Any]], dict[str, int], list[ErroDelegacaoItem]]:
+    """Modelos do papel com o executor e a conta da cadeira; o primeiro da ordem é o padrão."""
+    da_cadeira = {str(m["modelo"]): m for m in ins.formas[FORMA_CADEIRA]["modelos"]}
+    erros = [
+        ErroDelegacaoItem(onde, f"modelos/{slug}", REGRA_FONTE, f"sem executor em {_CAMINHO_FONTES}/{FONTE_FORMAS}.yaml")
+        for slug in slugs
+        if slug not in da_cadeira
+    ]
+    if erros:
+        return [], {}, erros
+    declarados = [{**da_cadeira[slug], "padrao": ordem == 0} for ordem, slug in enumerate(slugs)]
+    linhas, erros = _compilar_modelos(
+        onde, declarados, ins, ferramentas_local=_recorte_somente_leitura(superficie)
+    )
+    return linhas, _limites_locais(declarados, ins.formas[FORMA_CADEIRINHA]["teto"].get("num_ctx")), erros
+
+
+def _bloco_maximos(ins: _Insumos) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
+    """O recorte, os modelos e o teto de cada par de papel e senioridade.
+
+    A cadeirinha feita na hora sai daqui: `superficie`, `modelos_aceitos` e `limites_locais` já
+    passaram pela mesma conferência da pronta.
+    """
     blocos: list[dict[str, Any]] = []
+    erros: list[ErroDelegacaoItem] = []
     for papel, ficha in sorted(ins.perfis.items()):
         for senioridade in sorted({str(linha.get("senioridade")) for linha in _linhas(ficha, "maximos")}):
             maximos = _ler_maximos(papel, ficha, senioridade)
@@ -897,6 +937,10 @@ def _bloco_maximos(ins: _Insumos) -> list[dict[str, Any]]:
             recorte: dict[str, list[str]] = {}
             for verbo, ato in maximos.recorte:
                 recorte.setdefault(verbo, []).append(ato)
+            onde = f"feita-na-hora-{papel}-{senioridade}"
+            superficie, err_superficie = _superficie_do_maximo(onde, maximos.recorte, ins)
+            modelos, limites, err_modelos = _modelos_do_maximo(onde, maximos.modelos, superficie, ins)
+            erros.extend([*err_superficie, *err_modelos])
             blocos.append(
                 {
                     "papel": papel,
@@ -905,12 +949,17 @@ def _bloco_maximos(ins: _Insumos) -> list[dict[str, Any]]:
                     "atos_por_verbo": recorte,
                     "modelos": list(maximos.modelos),
                     "teto": dict(maximos.teto),
+                    "superficie": superficie,
+                    "modelos_aceitos": modelos,
+                    "limites_locais": limites,
                 }
             )
-    return blocos
+    return blocos, erros
 
 
-def _montar_indice(compiladas: Mapping[str, Mapping[str, Any]], ins: _Insumos) -> dict[str, Any]:
+def _montar_indice(
+    compiladas: Mapping[str, Mapping[str, Any]], maximos: Sequence[Mapping[str, Any]], ins: _Insumos
+) -> dict[str, Any]:
     copiados = (
         "chave", "rotulo", "estado", "forma", "papel", "senioridade", "frase", "ator", "modelos", "modelo",
         "conta_pagadora", "teto", "parametros_obrigatorios", "tamanho_tokens",
@@ -928,7 +977,7 @@ def _montar_indice(compiladas: Mapping[str, Mapping[str, Any]], ins: _Insumos) -
     ]
     conteudo = {
         "delegacoes": lista,
-        "maximos": _bloco_maximos(ins),
+        "maximos": list(maximos),
         "padroes": {forma: dict(ins.formas[forma]["teto"]) for forma in (FORMA_CADEIRINHA, FORMA_CADEIRA)},
         "totais": {"delegacoes": len(lista)},
     }
@@ -1004,6 +1053,8 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         erros.extend(err_item)
         if art is not None:
             compiladas[slug] = art
+    maximos, err_maximos = _bloco_maximos(insumos)
+    erros.extend(err_maximos)
     if erros:
         raise ErroCompilacaoDelegacao(erros)
 
@@ -1013,7 +1064,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         _gravar_atomico(destino, _emitir_yaml(art))
         artefatos.append(ArtefatoDelegacaoCompilado(slug, destino, str(art["procedencia"]["digest"])))
 
-    indice = _montar_indice(compiladas, insumos)
+    indice = _montar_indice(compiladas, maximos, insumos)
     indice_arq = pedido.saida_dir / "indice.json"
     _gravar_atomico(
         indice_arq,

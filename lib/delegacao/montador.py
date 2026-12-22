@@ -577,6 +577,12 @@ def montar_instrucao(
     return marcador.sub(lambda m: str(valores.get(m.group(1)) or "").strip(), molde)
 
 
+def _montar_instrucao_dita(projecao: Mapping[str, Any]) -> str:
+    """Instrução da cadeirinha feita na hora: o texto do despacho, sem retoque, e os dois blocos da casa."""
+    blocos = (str(projecao["instrucao_dita"]).strip(), _bloco_nao_previsto(projecao), _bloco_fecho_tres_saidas())
+    return "\n\n".join(blocos) + "\n"
+
+
 def _abrir_regua(
     parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn
 ) -> tuple[Mapping[str, Any], tuple[str, ...]]:
@@ -591,8 +597,9 @@ def _abrir_regua(
 def _contexto_cadeirinha(
     projecao: Mapping[str, Any], parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn
 ) -> ContextoMontado:
-    """A cadeirinha recebe só a instrução montada da projeção, com os valores do despacho."""
-    if not str(projecao.get("instrucao_montada") or "").strip():
+    """A cadeirinha recebe só a instrução da projeção: a montada, com os valores do despacho, ou a dita nele."""
+    dita = bool(str(projecao.get("instrucao_dita") or "").strip())
+    if not dita and not str(projecao.get("instrucao_montada") or "").strip():
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "projecao-delegacoes-invalida",
@@ -609,7 +616,7 @@ def _contexto_cadeirinha(
     valores, reguas = _abrir_regua(parametros, ler_ficha)
     return ContextoMontado(
         delegacao=str(projecao["delegacao"]),
-        sistema=montar_instrucao(projecao, valores=valores),
+        sistema=_montar_instrucao_dita(projecao) if dita else montar_instrucao(projecao, valores=valores),
         projecao=dict(projecao),
         ator_resolvido=ator_res,
         pecas_lidas=((chave_instrucao,) if chave_instrucao else ()) + reguas,

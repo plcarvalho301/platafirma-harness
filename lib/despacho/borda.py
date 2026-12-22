@@ -42,6 +42,7 @@ REGRA_DECLARACAO_ATO = "ato:despachar §O que o verbo declara para aceitar o des
 REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 REGRA_DELEGACAO_UNICA = "2026.4777.r1"
+CHAVE_FEITA_NA_HORA = "feita-na-hora"
 CLASSES_DESPACHO_ACEITAS: frozenset[str] = frozenset({"pipeline", "delegacao"})
 
 _RE_KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -474,7 +475,10 @@ def converter_chamada_despachar(
             args=tuple(args),
         )
 
-    if len(posicionais) == 1:
+    if posicionais == ["delegacao"]:
+        # Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrução.
+        alvo_classe, chave_bruta = "delegacao", CHAVE_FEITA_NA_HORA
+    elif len(posicionais) == 1:
         chave_bruta = posicionais[0].strip()
         alvo_classe = "delegacao" if chave_bruta.startswith("delegacao:") else "pipeline"
     else:
@@ -634,7 +638,7 @@ def _escrever_recusa_borda(
 _RE_VALORES_ACEITOS = re.compile(r"\baceit(?:[ao]s?(?: em \S+)?: |a )(.+)$", re.DOTALL)
 
 
-def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
+def _recusa_do_pre_voo(resp: RespostaClienteDespacho, verbo: str) -> Recusa | None:
     """Recusa dada pelo core antes de qualquer passo, ou `None` nos demais retornos.
 
     Vale para a política (saída 4) e para o parâmetro recusado (saída 2). Sem desfecho gravado, a
@@ -669,6 +673,11 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
             codigo = "valor-fora-da-lista"
             campo = "parametros" if cura.startswith("delegacao:") else parametro
             fatos |= {"campo": campo, "valor": recebido, "validos": aceito.group(1)}
+    proximo = str(erro.get("proximo") or "").strip()
+    if verbo == "ops" and resp.exit_code == SAIDA_USO and proximo.startswith("ops despachar delegacao"):
+        # A chamada corrigida pela porta vai inteira num fato: o texto padrão do catálogo é só a ajuda.
+        codigo = "parametro-de-delegacao-recusado"
+        fatos |= {"orientacao": f"{cura[:1].upper()}{cura[1:]}".rstrip(".") + ".", "proxima_chamada": proximo}
     return Recusa(
         resp.exit_code,
         codigo,
@@ -676,6 +685,7 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
         recebido=recebido,
         regra=str(erro.get("regra") or ""),
         cura=cura,
+        proximo=proximo,
         fatos=fatos,
     )
 
@@ -738,7 +748,7 @@ def executar_despachar(
             out.write(texto_out)
             out.flush()
 
-    recusa_core = _recusa_do_pre_voo(resp)
+    recusa_core = _recusa_do_pre_voo(resp, pedido.verbo)
     if recusa_core is not None:
         escrever(recusa_core, fluxo=err, verbo=pedido.verbo, ato="despachar")
     if resp.stderr:
@@ -753,6 +763,8 @@ def executar_despachar(
 
 
 def _validar_delegacao_compilada(verbo: str, slug: str, amb: AmbienteBordaDespachar) -> None:
+    if slug == CHAVE_FEITA_NA_HORA:
+        return
     if amb.delegacoes_compiladas is not None:
         compiladas = amb.delegacoes_compiladas
     else:

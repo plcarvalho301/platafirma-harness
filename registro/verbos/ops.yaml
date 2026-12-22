@@ -14,7 +14,14 @@ operacoes:
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
       - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
+      - "ops ler execucao --feitas-na-hora [--papel <ler|escrever|julgar>] [--senioridade <junior|pleno>] [--json]"
     flags:
+      - flag: "--feitas-na-hora"
+        resumo: junta por instrução as cadeirinhas feitas na hora e marca como candidata a pronta a que se repete
+      - flag: "--papel <slug>"
+        resumo: filtra --feitas-na-hora por ler, escrever ou julgar
+      - flag: "--senioridade <slug>"
+        resumo: filtra --feitas-na-hora por junior ou pleno
       - flag: "--termo <padrao>"
         resumo: filtra texto na árvore ou log
       - flag: "--literal"
@@ -158,19 +165,20 @@ operacoes:
     resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
     uso:
       - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--pedido <id>] [--json]"
       - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar automacao <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saíem em ops listar fichario delegacao
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrucao, e o alvo é obrigatório quando ela grava
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"
         resumo: chave de idempotência da execução
       - flag: "--json"
         resumo: emite o retorno ou envelope de parada em JSON
-    exemplo: "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4500"
+    exemplo: "ops despachar delegacao --param papel=ler --param senioridade=junior --param instrucao='Abra politica:0014 e devolva o trecho que separa as duas formas de delegação.'"
 
   - nome: promover
     ato_catalogo: despachar
@@ -584,6 +592,20 @@ codigos:
     diagnostico: "O parâmetro {parametro} está ausente ou fora do formato esperado."
     cura: "Informe os parâmetros no formato --param chave=valor conforme o pipeline."
     proximo: "ops despachar --help"
+  - codigo: parametro-de-delegacao-recusado
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    regra: "ato:despachar#como-se-despacha-uma-delegacao"
+    diagnostico: "Um parâmetro da delegação falta, sobra ou está fora dos valores aceitos, e nenhuma execução foi aberta."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O que corrigir, com os valores aceitos."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "A mesma chamada já corrigida, com marcador no que falta preencher."
   - codigo: peca-inexistente
     situacao: nao-cumpre-a-regra
     atos: [despachar]
