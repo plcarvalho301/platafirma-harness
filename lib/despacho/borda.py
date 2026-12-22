@@ -36,6 +36,7 @@ from .execucao import ler_execucao
 SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_DEPENDENCIA = 3
+SAIDA_NEGADA = 4
 
 REGRA_DECLARACAO_ATO = "ato:despachar §O que o verbo declara para aceitar o despachar?"
 REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
@@ -629,6 +630,28 @@ def _escrever_recusa_borda(
     return escrever(recusa, fluxo=err, verbo=verbo, ato=ato)
 
 
+def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
+    """Recusa de política dada pelo core antes de qualquer passo, ou `None` nos demais retornos.
+
+    Sem desfecho gravado, a porta lê a saída 4 como resultado incerto e manda repetir a chamada.
+    """
+    erro = resp.dados.get("erro")
+    if resp.exit_code != SAIDA_NEGADA or not isinstance(erro, Mapping):
+        return None
+    parada = erro.get("parada")
+    if not isinstance(parada, Mapping) or parada.get("fase") != "pre-voo":
+        return None
+    return Recusa(
+        SAIDA_NEGADA,
+        str(erro.get("codigo") or "acesso-negado"),
+        onde=str(erro.get("onde") or ""),
+        recebido=str(erro.get("recebido") or ""),
+        regra=str(erro.get("regra") or ""),
+        cura=str(erro.get("cura") or ""),
+        fatos={"pipeline": str(parada.get("pipeline") or "")},
+    )
+
+
 def executar_despachar(
     verbo: str,
     argv: Sequence[str],
@@ -687,6 +710,9 @@ def executar_despachar(
             out.write(texto_out)
             out.flush()
 
+    recusa_core = _recusa_do_pre_voo(resp)
+    if recusa_core is not None:
+        escrever(recusa_core, fluxo=err, verbo=pedido.verbo, ato="despachar")
     if resp.stderr:
         err.write(resp.stderr if resp.stderr.endswith("\n") else resp.stderr + "\n")
         err.flush()
