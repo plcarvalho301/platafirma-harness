@@ -93,34 +93,30 @@ def _registrar_hunk_diff(m_hunk: re.Match[str], linhas_arq: set[int]) -> int:
     return b_ini
 
 
-def _abrir_arquivo_diff(
-    alvo: str,
-    origem_nula: bool,
-    linhas_map: dict[str, set[int]],
-    trechos_map: dict[str, list[tuple[int, str]]],
-    ordem_arquivos: list[str],
-    novos: set[str],
-) -> str | None:
-    if alvo == "/dev/null":
-        return None
-    rel = _limpar_caminho_git(alvo)
-    if rel not in linhas_map:
-        linhas_map[rel] = set()
-        trechos_map[rel] = []
-        ordem_arquivos.append(rel)
-    if origem_nula:
-        novos.add(rel)
-    return rel
+@dataclass(slots=True)
+class _AcumDiff:
+    linhas_map: dict[str, set[int]]
+    trechos_map: dict[str, list[tuple[int, str]]]
+    ordem_arquivos: list[str]
+    novos: set[str]
+
+    def abrir(self, alvo: str, *, origem_nula: bool) -> str | None:
+        if alvo == "/dev/null":
+            return None
+        rel = _limpar_caminho_git(alvo)
+        if rel not in self.linhas_map:
+            self.linhas_map[rel] = set()
+            self.trechos_map[rel] = []
+            self.ordem_arquivos.append(rel)
+        if origem_nula:
+            self.novos.add(rel)
+        return rel
 
 
 def parsear_diff_u0(texto_diff: str, raiz: Path) -> DiffCodigo:
     """Extrai arquivos tocados, novos, linhas alteradas e trechos `+` de `git diff -U0`."""
     raiz_res = raiz.resolve()
-    linhas_map: dict[str, set[int]] = {}
-    trechos_map: dict[str, list[tuple[int, str]]] = {}
-    novos: set[str] = set()
-    ordem_arquivos: list[str] = []
-
+    acum = _AcumDiff(linhas_map={}, trechos_map={}, ordem_arquivos=[], novos=set())
     rel_atual: str | None = None
     origem_nula = False
     linha_cursor = 0
@@ -132,27 +128,25 @@ def parsear_diff_u0(texto_diff: str, raiz: Path) -> DiffCodigo:
         elif linha.startswith("--- "):
             origem_nula = linha[4:].strip() == "/dev/null"
         elif linha.startswith("+++ "):
-            rel_atual = _abrir_arquivo_diff(
-                linha[4:].strip(), origem_nula, linhas_map, trechos_map, ordem_arquivos, novos
-            )
+            rel_atual = acum.abrir(linha[4:].strip(), origem_nula=origem_nula)
             em_hunk = False
         elif rel_atual is not None:
             m_hunk = _RE_HUNK.match(linha)
             if m_hunk:
-                linha_cursor = _registrar_hunk_diff(m_hunk, linhas_map[rel_atual])
+                linha_cursor = _registrar_hunk_diff(m_hunk, acum.linhas_map[rel_atual])
                 em_hunk = True
             elif em_hunk and linha.startswith("+") and not linha.startswith("+++"):
-                trechos_map[rel_atual].append((linha_cursor, linha[1:]))
+                acum.trechos_map[rel_atual].append((linha_cursor, linha[1:]))
                 linha_cursor += 1
 
     arquivos_existentes = tuple(
-        raiz_res / rel for rel in ordem_arquivos if (raiz_res / rel).is_file()
+        raiz_res / rel for rel in acum.ordem_arquivos if (raiz_res / rel).is_file()
     )
     return DiffCodigo(
         arquivos=arquivos_existentes,
-        arquivos_novos=frozenset(novos),
-        linhas_por_arquivo={k: frozenset(v) for k, v in linhas_map.items()},
-        trechos_por_arquivo={k: tuple(v) for k, v in trechos_map.items()},
+        arquivos_novos=frozenset(acum.novos),
+        linhas_por_arquivo={k: frozenset(v) for k, v in acum.linhas_map.items()},
+        trechos_por_arquivo={k: tuple(v) for k, v in acum.trechos_map.items()},
         tem_base=True,
     )
 
