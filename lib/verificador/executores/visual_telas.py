@@ -664,6 +664,52 @@ _JS_MEDIR_TELA = r"""
     });
   }
 
+  // Miolos que limitam o que se vê de `el`: ele e cada ancestral que rola ou corta. Posição
+  // absoluta e fixa escapam do ancestral que não é o bloco de contenção delas. `body` e `html`
+  // ficam de fora porque o corte deles passa para a janela.
+  const cortesDe = (el) => {
+    const cortes = [];
+    let posicao = 'static';
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
+      const cs = getComputedStyle(cur);
+      const contemFixo = cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none' ||
+        /paint|layout|strict|content/.test(cs.contain || '');
+      const contem = posicao === 'fixed'
+        ? contemFixo
+        : (posicao !== 'absolute' || contemFixo || cs.position !== 'static');
+      if (contem) {
+        const x = cs.overflowX !== 'visible';
+        const y = cs.overflowY !== 'visible';
+        const temMiolo = cur instanceof HTMLElement && cs.display !== 'inline' && cs.display !== 'contents';
+        if (temMiolo && (x || y)) {
+          const rc = cur.getBoundingClientRect();
+          const left = rc.left + cur.clientLeft;
+          const top = rc.top + cur.clientTop;
+          cortes.push({ x, y, left, top, right: left + cur.clientWidth, bottom: top + cur.clientHeight });
+        }
+        posicao = cs.position;
+      }
+      cur = cur.assignedSlot || paiAtravessandoShadow(cur);
+    }
+    return cortes;
+  };
+
+  const parteVisivel = (r, cortes) => {
+    let { left, top, right, bottom } = r;
+    for (const c of cortes) {
+      if (c.x) {
+        left = Math.max(left, c.left);
+        right = Math.min(right, c.right);
+      }
+      if (c.y) {
+        top = Math.max(top, c.top);
+        bottom = Math.min(bottom, c.bottom);
+      }
+    }
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
+
   // Sobreposição real de linhas de texto (usando Range.getClientRects)
   const blocosTexto = [];
   for (const el of todosElementos) {
@@ -672,15 +718,14 @@ _JS_MEDIR_TELA = r"""
     if (temAncestral(el, (c) => c.getAttribute('aria-hidden') === 'true')) continue;
     const csEl = getComputedStyle(el);
     if ((csEl.overflow === 'hidden' || csEl.overflowX === 'hidden') && parseFloat(csEl.textIndent || '0') < -50) continue;
-    const rEl = el.getBoundingClientRect();
+    const cortes = cortesDe(el);
     for (const no of el.childNodes) {
       if (no.nodeType !== 3 || !(no.textContent || '').trim()) continue;
       try {
         const range = document.createRange();
         range.selectNodeContents(no);
-        const rects = Array.from(range.getClientRects()).filter((r) => (
-          r.width >= 4 && r.height >= 4 && r.right > 0 && r.left >= -2 &&
-          !(csEl.overflow === 'hidden' && (r.right <= rEl.left || r.left >= rEl.right || r.bottom <= rEl.top || r.top >= rEl.bottom))
+        const rects = Array.from(range.getClientRects(), (r) => parteVisivel(r, cortes)).filter((r) => (
+          r.width >= 4 && r.height >= 4 && r.right > 0 && r.left >= -2
         ));
         if (rects.length) {
           blocosTexto.push({ el, rects, texto: (no.textContent || '').trim().slice(0, 30) });
