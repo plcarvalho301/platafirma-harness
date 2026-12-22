@@ -29,8 +29,9 @@ from ..tipos import AmbienteVerificacao, PedidoVerificacao
 
 URL_PADRAO = "http://127.0.0.1:8104"
 TETO_MOTOR_S = 45.0
-_FOLGA_PORTA_S = 4.0
+_FOLGA_PORTA_S = 8.0
 _REGRA_LAUDO = "verbo:casa#o-que-trava"
+_CODIGOS_INDISPONIVEL_CASA = frozenset({"dependencia-sem-resposta", "raciocinador-fora", "falha-interna"})
 _TAM_PAR_RESPOSTA = 2
 _HTTP_OK = 200
 _HTTP_BAD_REQUEST = 400
@@ -182,10 +183,11 @@ def _consultar_motor(
         return status, corpo if isinstance(corpo, Mapping) else {}
 
     transporte = TransporteMotorFrases.do_ambiente(env)
+    prazo_porta = max(_MIN_PRAZO_S, _teto_porta_s(env) - _FOLGA_PORTA_S)
     try:
         status, corpo = transporte.pedir_laudo(
             alvos,
-            prazo_s=prazo_s,
+            prazo_s=min(float(prazo_s), prazo_porta),
             pedido=pedido,
             com_juiz=com_juiz,
             gabarito=gabarito,
@@ -195,6 +197,18 @@ def _consultar_motor(
     return int(status), corpo
 
 
+def _teto_porta_s(env: Mapping[str, str] | None) -> float:
+    fonte = os.environ if env is None else env
+    bruto = (fonte.get("PF_PRAZO_S") or "").strip()
+    if not bruto:
+        return TETO_MOTOR_S
+    try:
+        valor = float(bruto)
+    except ValueError:
+        return TETO_MOTOR_S
+    return valor if valor > _MIN_PRAZO_S else TETO_MOTOR_S
+
+
 def _recusa_motor_indisponivel(
     alvos: Sequence[str],
     detalhe: str,
@@ -202,14 +216,17 @@ def _recusa_motor_indisponivel(
     codigo: str = "dependencia-sem-resposta",
     onde: str = "motor-frases",
 ) -> Recusa:
+    codigo_efetivo = codigo if codigo in _CODIGOS_INDISPONIVEL_CASA else "dependencia-sem-resposta"
+    causa_limpa = sanitizar_recebido(detalhe)
     return Recusa(
         3,
-        codigo or "dependencia-sem-resposta",
+        codigo_efetivo,
         onde=onde or "motor-frases",
         recebido=sanitizar_recebido(", ".join(alvos)),
         regra=_REGRA_LAUDO,
         cura=f"sem laudo: {detalhe}",
         proximo="ops ler instancia stack:olaria",
+        fatos={"causa": causa_limpa} if causa_limpa else {},
     )
 
 
@@ -266,14 +283,16 @@ def executar_laudo_motor_frases(
             or err0.get("regra")
             or f"o alvo '{receb}' não existe no fichário ({cod})"
         ).strip()
+        alvo_limpo = sanitizar_recebido(receb)
         raise Recusa(
             1,
             "alvo-inexistente",
             onde="alvo",
-            recebido=sanitizar_recebido(receb),
+            recebido=alvo_limpo,
             regra=_REGRA_LAUDO,
             cura=cura,
             proximo=prox,
+            fatos={"alvo": alvo_limpo} if alvo_limpo else {},
         )
 
     if status == _HTTP_UNAVAILABLE or status >= _HTTP_SERVER_ERROR or estado == "sem-laudo":

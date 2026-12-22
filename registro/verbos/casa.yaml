@@ -975,6 +975,19 @@ codigos:
     diagnostico: "O raciocinador não rodou durante o pedido de laudo."
     cura: "Confira a saúde da stack olaria e a disponibilidade do raciocinador antes de repetir."
     proximo: "ops ler instancia stack:olaria"
+    fatos:
+      causa:
+        obrigatorio: false
+        significado: "Motivo da falha devolvido pelo raciocinador."
+    moldes:
+      - id: raciocinador-com-causa
+        exige_fatos: [causa]
+        cura: "O raciocinador falhou: {causa}. Confira a saúde da stack olaria antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "stack:olaria"]
   - codigo: fornada-passou-do-teto
     situacao: resultado-incerto
     regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
@@ -988,6 +1001,19 @@ codigos:
     diagnostico: "O alvo informado em casa verificar não existe no fichário."
     cura: "Confira a chave do alvo antes de repetir a verificação."
     proximo: "busca consultar --classe shape"
+    fatos:
+      alvo:
+        obrigatorio: false
+        significado: "Chave do alvo não encontrada no fichário."
+    moldes:
+      - id: alvo-verificacao-inexistente
+        exige_fatos: [alvo]
+        cura: "O alvo {alvo} não existe no fichário. Confira a chave antes de repetir a verificação."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "consultar"
+          args: ["--classe", "shape"]
   - codigo: alvo-inexistente
     situacao: nao-existe
     atos: [criar, trocar, recompor, ensaiar]
@@ -1086,6 +1112,19 @@ codigos:
     diagnostico: "Um serviço exigido por casa verificar não respondeu."
     cura: "Confira a saúde da stack olaria antes de repetir."
     proximo: "ops ler instancia stack:olaria"
+    fatos:
+      causa:
+        obrigatorio: false
+        significado: "Motivo da falha devolvido pelo serviço ou pelo transporte."
+    moldes:
+      - id: dependencia-com-causa
+        exige_fatos: [causa]
+        cura: "A verificação não concluiu: {causa}. Confira a saúde da stack olaria antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "stack:olaria"]
   - codigo: falha-interna
     situacao: resultado-incerto
     atos: [verificar]
