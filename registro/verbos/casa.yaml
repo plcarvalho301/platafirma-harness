@@ -316,7 +316,7 @@ operacoes:
     resumo: verifica conformidade de shape, capacidade, estrato, ficha, prosa inline ou figura HTML (stdin), ou pede o laudo do motor de frases (--laudo)
     uso:
       - "casa verificar <shape:<classe>|referencia:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--verboso] [--json]"
-      - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|<processo>...|catalogo> --laudo [--regua <gabarito:ontologia-integridade|gabarito:ontologia-percurso|gabarito:ontologia-fidelidade|gabarito:processos>] [--juiz] [--pedido <id>] [--verboso] [--json]"
+      - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|<processo>...|catalogo> --laudo [--regua <gabarito>] [--juiz] [--pedido <id>] [--verboso] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
@@ -327,9 +327,9 @@ operacoes:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para --laudo
       - flag: "--verboso"
-        resumo: lista os avisos 9.11 de ligação opcional ausente, que saem só na fidelidade e o padrão resume numa linha
+        resumo: lista os avisos 9.11 da fidelidade, que o padrão resume
       - flag: "--regua <gabarito>"
-        resumo: escolhe um nível da ontologia (gabarito:ontologia-integridade, gabarito:ontologia-percurso ou gabarito:ontologia-fidelidade); sem ela, saem os três, cada um com a classe e a ficha; prosa, gabarito:marcas-pt-br; figura, gabarito:conferir-diagramas; a de prosa confere o documento da chave; gabarito:prosa-registro só quando pedida; com --laudo, uma por chamada, de um nível ou gabarito:processos
+        resumo: gabarito:ontologia-<integridade|percurso|fidelidade>; sem ela, os três, cada um com classe e ficha; prosa, gabarito:marcas-pt-br; figura, gabarito:conferir-diagramas; a de prosa confere o documento da chave; gabarito:prosa-registro só quando pedida; com --laudo, uma só, ou gabarito:processos
       - flag: "--classe <slug>"
         resumo: classe da casa usada para herdar densidade e gênero padrão em rascunho de prosa
       - flag: "--densidade <slug>"
