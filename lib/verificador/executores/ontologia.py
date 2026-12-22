@@ -10,7 +10,7 @@ from cliente_io.recusa import Recusa
 
 from ..emissao import resolver_versao_servico_real
 from ..tipos import (
-    CHAVE_GABARITO_ONTOLOGIA,
+    GABARITOS_ONTOLOGIA,
     SERVICO_OLARIA,
     AlvoColhido,
     AlvoVerificado,
@@ -40,6 +40,14 @@ _PROXIMO_POR_CODIGO: Mapping[str, str] = {
     "capacidade-inexistente": "busca listar capacidade",
     "estrato-inexistente": "busca listar shape",
     "classe-inexistente": "busca listar shape",
+}
+
+_LADOS = ("classe", "ficha")
+_LADO_SEM_PECA = "nao-se-aplica"
+_VEREDITO_DO_LADO: Mapping[str, tuple[str, str]] = {
+    "conforme": ("sim", "conforme"),
+    "divergente": ("nao", "divergente"),
+    "nao-conferido": ("nao-sei", "inconclusivo"),
 }
 
 
@@ -77,6 +85,7 @@ def _consultar_olaria(
     alvo: AlvoVerificado,
     ambiente: AmbienteVerificacao,
     *,
+    gabarito: str,
     prazo_restante_s: float,
     transporte: TransporteOlaria | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
@@ -91,7 +100,7 @@ def _consultar_olaria(
         )
     if ambiente.executor_olaria is not None:
         try:
-            bruto = ambiente.executor_olaria(alvo.chave, prazo_s=prazo_restante_s)
+            bruto = ambiente.executor_olaria(alvo.chave, gabarito=gabarito, prazo_s=prazo_restante_s)
         except Recusa:
             raise
         except (OSError, TimeoutError) as exc:
@@ -105,7 +114,7 @@ def _consultar_olaria(
 
     transporte = transporte or _abrir_transporte_olaria()
     try:
-        status, corpo = transporte.raciocinar(alvo.chave, prazo_s=prazo_restante_s, origem="casa verificar")
+        status, corpo = transporte.raciocinar(alvo.chave, gabarito=gabarito, prazo_s=prazo_restante_s)
     except OlariaSemResposta as exc:
         raise _recusa_olaria_indisponivel(alvo.chave, str(exc)) from exc
     return int(status), corpo if isinstance(corpo, Mapping) else {}
@@ -116,6 +125,9 @@ def _item_ontologia(
     estado_item: tuple[str, str],
     apontamentos: tuple[Apontamento, ...],
     meta: tuple[str, str, str],
+    *,
+    lado: str = "",
+    nao_julgados: tuple[str, ...] = (),
 ) -> VereditoItem:
     resultado, constatacao = estado_item
     quesito_str, versao_servico, versao_regua = meta
@@ -132,6 +144,8 @@ def _item_ontologia(
         contexto="gravado",
         metodo="deterministico",
         reutilizavel=True,
+        lado=lado,
+        nao_julgados=nao_julgados,
     )
 
 
@@ -145,14 +159,86 @@ def _codigo_alvo_inexistente(lista_erros: Sequence[Any]) -> str | None:
     return None
 
 
+def _apontar_erro(alvo_chave: str, erro: Mapping[str, Any]) -> Apontamento:
+    return Apontamento(
+        item=str(erro.get("codigo") or "divergencia"),
+        alvo=alvo_chave,
+        lugar=str(erro.get("onde") or alvo_chave),
+        exigencia=_extrair_ancora(erro),
+        severidade="bloqueante",
+        cura=str(erro.get("cura") or ""),
+    )
+
+
+def _apontar_aviso(alvo_chave: str, aviso: Mapping[str, Any]) -> Apontamento:
+    regra = str(aviso.get("regra") or _extrair_ancora(aviso)).strip()
+    recebido = str(aviso.get("recebido") or "").strip()
+    return Apontamento(
+        item=f"{str(aviso.get('quesito') or '').strip()} {str(aviso.get('codigo') or 'aviso').strip()}".strip(),
+        alvo=alvo_chave,
+        lugar=str(aviso.get("onde") or alvo_chave),
+        exigencia=f"{regra} (recebido: {recebido})" if recebido else regra,
+        severidade="aviso",
+        cura=str(aviso.get("cura") or ""),
+    )
+
+
+def _do_lado(corpo: Mapping[str, Any], campo: str, lado: str) -> list[Mapping[str, Any]]:
+    itens = corpo.get(campo)
+    if not isinstance(itens, list):
+        return []
+    return [i for i in itens if isinstance(i, Mapping) and i.get("lado") == lado]
+
+
+def _itens_por_lado(
+    alvo_chave: str, corpo: Mapping[str, Any], gabarito: str, versao_regua: str
+) -> tuple[VereditoItem, ...]:
+    """Um item para a classe e outro para a ficha; o que ninguém conferiu sai em não julgados, nunca conforme."""
+    lados = corpo.get("lados")
+    if corpo.get("gabarito") != gabarito or not isinstance(lados, Mapping):
+        raise _recusa_olaria_indisponivel(alvo_chave, f"a Olaria não disse que usou o {gabarito}")
+    meta = (gabarito, resolver_versao_servico_real(str(corpo.get("versao") or "")), versao_regua)
+    itens: list[VereditoItem] = []
+    for lado in _LADOS:
+        resumo = lados.get(lado)
+        estado = str(resumo.get("estado") or "") if isinstance(resumo, Mapping) else ""
+        if estado == _LADO_SEM_PECA:
+            continue
+        if estado not in _VEREDITO_DO_LADO:
+            raise _recusa_olaria_indisponivel(alvo_chave, f"a Olaria não disse o estado da {lado}")
+        erros = tuple(_apontar_erro(alvo_chave, e) for e in _do_lado(corpo, "erros", lado))
+        avisos = tuple(_apontar_aviso(alvo_chave, a) for a in _do_lado(corpo, "avisos", lado))
+        itens.append(
+            _item_ontologia(
+                alvo_chave,
+                _VEREDITO_DO_LADO[estado],
+                (*erros, *avisos),
+                meta,
+                lado=lado,
+                nao_julgados=(f"{lado}, que neste nível se confere por leitura",) if estado == "nao-conferido" else (),
+            )
+        )
+    if itens:
+        return tuple(itens)
+    vazio = Apontamento(
+        item="ONT0",
+        alvo=alvo_chave,
+        lugar=alvo_chave,
+        exigencia="nenhuma classe, dicionário, tipo de ligação ou ficha devolvida pela Olaria",
+        severidade="aviso",
+        cura="confira se a capacidade ou estrato possui peças gravadas na Olaria",
+    )
+    return (_item_ontologia(alvo_chave, ("nao-sei", "inconclusivo"), (vazio,), meta),)
+
+
 def _avaliar_resposta_olaria(
     alvo: AlvoVerificado,
     status: int,
     corpo: Mapping[str, Any],
     *,
-    quesito_str: str,
+    gabarito: str,
     versao_regua: str,
-) -> VereditoItem:
+) -> tuple[VereditoItem, ...]:
     estado = str(corpo.get("estado") or "").strip()
 
     if status in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
@@ -183,7 +269,9 @@ def _avaliar_resposta_olaria(
 
     erros_brutos = corpo.get("erros")
     lista_erros = list(erros_brutos) if isinstance(erros_brutos, list) else []
-    cod_ausente = _codigo_alvo_inexistente(lista_erros) if status == _HTTP_UNPROCESSABLE else None
+    # com o nível dito, o alvo foi achado: o erro terminado em -inexistente é achado da conferência
+    alvo_ausente = status == _HTTP_UNPROCESSABLE and not corpo.get("gabarito")
+    cod_ausente = _codigo_alvo_inexistente(lista_erros) if alvo_ausente else None
     if cod_ausente is not None:
         prox_err = next(
             (str(e.get("proximo") or "").strip() for e in lista_erros if isinstance(e, Mapping) and e.get("proximo")),
@@ -200,71 +288,7 @@ def _avaliar_resposta_olaria(
             proximo=proximo,
         )
 
-    versao_servico = resolver_versao_servico_real(str(corpo.get("versao") or ""))
-    meta = (quesito_str, versao_servico, versao_regua)
-    avisos_brutos = corpo.get("avisos")
-    lista_avisos = list(avisos_brutos) if isinstance(avisos_brutos, list) else []
-    avisos_ap = tuple(
-        Apontamento(
-            item=(
-                f"{str(av.get('quesito') or '').strip()} {str(av.get('codigo') or 'aviso').strip()}".strip()
-            ),
-            alvo=alvo.chave,
-            lugar=str(av.get("onde") or alvo.chave),
-            exigencia=(
-                f"{str(av.get('regra') or _extrair_ancora(av)).strip()} "
-                f"(recebido: {str(av.get('recebido') or '').strip()})"
-                if str(av.get("recebido") or "").strip()
-                else str(av.get("regra") or _extrair_ancora(av)).strip()
-            ),
-            severidade="aviso",
-            cura=str(av.get("cura") or ""),
-        )
-        for av in lista_avisos
-        if isinstance(av, Mapping)
-    )
-
-    if status == _HTTP_OK and estado == "conforme" and not lista_erros:
-        if alvo.classe in ("capacidade", "estrato"):
-            listas = [corpo.get(k) for k in ("classes", "dicionarios", "tipos_de_ligacao", "fichas")]
-            alguma_lista = any(isinstance(x, list) for x in listas)
-            tem_item = any(isinstance(x, list) and len(x) > 0 for x in listas)
-            if alguma_lista and not tem_item:
-                ap_vazio = Apontamento(
-                    item="ONT0",
-                    alvo=alvo.chave,
-                    lugar=alvo.chave,
-                    exigencia="nenhuma classe, dicionário, tipo de ligação ou ficha devolvida pela Olaria",
-                    severidade="aviso",
-                    cura="confira se a capacidade ou estrato possui peças gravadas na Olaria",
-                )
-                return _item_ontologia(alvo.chave, ("nao-sei", "inconclusivo"), (ap_vazio,), meta)
-        return _item_ontologia(alvo.chave, ("sim", "conforme"), avisos_ap, meta)
-
-    apontamentos = tuple(
-        Apontamento(
-            item=str(err.get("codigo") or "divergencia"),
-            alvo=alvo.chave,
-            lugar=str(err.get("onde") or alvo.chave),
-            exigencia=_extrair_ancora(err),
-            severidade="bloqueante",
-            cura=str(err.get("cura") or ""),
-        )
-        for err in lista_erros
-        if isinstance(err, Mapping)
-    )
-    if not apontamentos:
-        apontamentos = (
-            Apontamento(
-                item="ONT1",
-                alvo=alvo.chave,
-                lugar=alvo.chave,
-                exigencia=f"Olaria devolveu estado '{estado or 'desconhecido'}' sem lista de erros",
-                severidade="bloqueante",
-                cura="inspecione o retorno de POST /raciocinar na Olaria para este alvo",
-            ),
-        )
-    return _item_ontologia(alvo.chave, ("nao", "divergente"), (*apontamentos, *avisos_ap), meta)
+    return _itens_por_lado(alvo.chave, corpo, gabarito, versao_regua)
 
 
 def executar_ontologia(
@@ -282,17 +306,17 @@ def executar_ontologia(
             regra=_REGRA_ONTOLOGIA,
             cura=f"o adaptador da ontologia atende apenas '{SERVICO_OLARIA}'",
         )
-    if regua_casada.chaves != (CHAVE_GABARITO_ONTOLOGIA,):
+    if len(regua_casada.chaves) != 1 or regua_casada.chaves[0] not in GABARITOS_ONTOLOGIA:
         raise Recusa(
             5,
             "sem-motor-deterministico",
             onde="regua",
             recebido=", ".join(regua_casada.chaves),
             regra=_REGRA_ONTOLOGIA,
-            cura=f"a Olaria confere apenas '{CHAVE_GABARITO_ONTOLOGIA}'",
+            cura=f"a Olaria confere um destes por vez: {', '.join(GABARITOS_ONTOLOGIA)}",
         )
 
-    quesito_str = ", ".join(regua_casada.chaves)
+    gabarito = regua_casada.chaves[0]
     versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
     limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     transporte = _abrir_transporte_olaria() if ambiente.executor_olaria is None else None
@@ -303,15 +327,16 @@ def executar_ontologia(
         status, corpo = _consultar_olaria(
             alvo,
             ambiente,
+            gabarito=gabarito,
             prazo_restante_s=resta,
             transporte=transporte,
         )
-        itens.append(
+        itens.extend(
             _avaliar_resposta_olaria(
                 alvo,
                 status,
                 corpo,
-                quesito_str=quesito_str,
+                gabarito=gabarito,
                 versao_regua=versao_regua,
             )
         )
@@ -352,12 +377,11 @@ class JulgadorOntologia:
             contra_o_que=quesito.contra_o_que,
         )
         itens = executar_ontologia(rc, (alvo_v,), self._ambiente)
-        primeiro = itens[0]
-        abstencoes = ("ontologia-vazia",) if primeiro.resultado == "nao-sei" else ()
+        abstencoes = tuple(i.lado or "ontologia-vazia" for i in itens if i.resultado == "nao-sei")
         return ResultadoJulgamento(
             servico=SERVICO_OLARIA,
-            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
-            apontamentos=primeiro.apontamentos,
+            versao_servico=resolver_versao_servico_real(itens[0].versao_servico),
+            apontamentos=tuple(ap for i in itens for ap in i.apontamentos),
             abstencoes_bloqueantes=abstencoes,
             modo="enquadrou",
             metodo="deterministico",

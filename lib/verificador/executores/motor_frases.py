@@ -238,7 +238,7 @@ def executar_laudo_motor_frases(
 ) -> dict[str, Any]:
     """Solicita o laudo ao motor de frases e traduz recusas para o contrato de saídas do verbo."""
     alvos = pedido.alvos or ((pedido.alvo,) if pedido.alvo else ())
-    gabarito = pedido.reguas[0] if pedido.reguas else None
+    gabarito = ",".join(pedido.reguas) or None
     status, corpo = _consultar_motor(
         alvos,
         ambiente,
@@ -322,6 +322,12 @@ def _lista_str(valor: object) -> list[str]:
 
 
 _LIMITE_CHAVES_INLINE = 40
+_GRUPOS_DO_JUIZ = (
+    ("sentido_suspeito", "Sentido suspeito"),
+    ("declaracao_divergente", "Declaração divergente"),
+    ("duvida_do_juiz", "Dúvida do juiz"),
+    ("candidatos", "Candidatos"),
+)
 
 
 def _formatar_chaves_inline(itens: Sequence[str], *, limite: int = _LIMITE_CHAVES_INLINE) -> str:
@@ -624,6 +630,42 @@ def _formatar_passou_limpo(limpo_map: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _formatar_lado(nome: str, lado: Mapping[str, Any], *, verboso: bool) -> list[str]:
+    resultado = str(lado.get("resultado") or "nao-sei")
+    if resultado == "nao-se-aplica":
+        return [f"  {nome}: não se aplica (o recorte não tem peça deste lado)"]
+    conferido_bruto = lado.get("conferido")
+    conferido = conferido_bruto if isinstance(conferido_bruto, Mapping) else {}
+    quesitos = ", ".join(_lista_str(conferido.get("quesitos"))) or "nenhum"
+    pecas = _lista_str(conferido.get("pecas"))
+    corpo = [f"Conferido pela máquina ({len(pecas)} peça(s); quesitos: {quesitos}): {_formatar_chaves_inline(pecas)}"]
+    so_na_gravacao = _lista_str(conferido.get("so_na_gravacao"))
+    if so_na_gravacao:
+        corpo.append(f"Conferido só na gravação: {', '.join(so_na_gravacao)}")
+    corpo.extend(_formatar_defeitos_forma(lado, verboso=verboso))
+    achados_brutos = lado.get("achados_do_juiz")
+    achados = achados_brutos if isinstance(achados_brutos, Mapping) else {}
+    for grupo, titulo in _GRUPOS_DO_JUIZ:
+        if achados.get(grupo):
+            corpo.extend(_formatar_grupo_simples(titulo, achados[grupo]))
+    corpo.extend(_formatar_pontos_em_aberto(lado))
+    return [f"  {nome}: {resultado}", *(f"    {linha}" for linha in corpo)]
+
+
+def _formatar_nivel(nivel: Mapping[str, Any], *, verboso: bool) -> list[str]:
+    linhas = [f"Nível {nivel.get('nivel')} · {nivel.get('gabarito')} · versão {nivel.get('versao_do_gabarito')}"]
+    passos = _formatar_bloco_juiz(nivel)
+    if isinstance(nivel.get("raciocinador"), Mapping):
+        passos.extend(_formatar_bloco_raciocinador(nivel))
+    linhas.extend(f"  {linha}" for linha in passos)
+    lados = nivel.get("lados")
+    if isinstance(lados, Mapping):
+        for nome, lado in lados.items():
+            if isinstance(lado, Mapping):
+                linhas.extend(_formatar_lado(str(nome), lado, verboso=verboso))
+    return linhas
+
+
 def formatar_laudo_texto(
     laudo: Mapping[str, Any],
     *,
@@ -656,7 +698,9 @@ def formatar_laudo_texto(
             linhas_em.append("nota: pedido repetido — mesma chave mantida sem abrir outro laudo")
         return "\n".join(linhas_em)
 
-    veredito = str(laudo.get("veredito") or "nao-sei")
+    niveis = _mapas(laudo.get("niveis"))
+    # o laudo por nível não tem veredito único: cada lado de cada nível traz o seu
+    veredito = "concluído" if niveis else str(laudo.get("veredito") or "nao-sei")
     versao = str(laudo.get("versao_catalogo") or laudo.get("versao") or "-")
     fechamento = str(laudo.get("motivo_fechamento") or "-")
     duracao = laudo.get("duracao_s")
@@ -667,6 +711,9 @@ def formatar_laudo_texto(
     ]
     if laudo.get("chave"):
         cabecalho.append(f"chave: {laudo['chave']}")
+    if niveis:
+        blocos = [linha for nivel in niveis for linha in _formatar_nivel(nivel, verboso=verboso)]
+        return "\n".join([*cabecalho, *blocos, *_formatar_textos_do_estrato(laudo)])
     if laudo.get("gabarito"):
         cabecalho.append(f"gabarito: {laudo['gabarito']}")
         return "\n".join([*cabecalho, *_formatar_laudo_dos_processos(laudo)])
@@ -694,6 +741,19 @@ def formatar_laudo_texto(
     return "\n".join([*cabecalho, *corpo])
 
 
+def _enxugar_niveis(copia: dict[str, Any], teto_bytes: int) -> None:
+    """Tira do laudo por nível as listas mais longas primeiro, dizendo quantos itens saíram de cada uma."""
+    lados = [lado for nivel in copia.get("niveis") or [] for lado in nivel["lados"].values()]
+    listas = [(lado["conferido"], "pecas") for lado in lados]
+    listas += [(ponto, "pecas") for lado in lados for ponto in lado["pontos_em_aberto"]]
+    listas += [(lado, campo) for campo in ("avisos", "erros") for lado in lados]
+    for dono, campo in listas:
+        if _bytes_utf8(json.dumps(copia, ensure_ascii=False)) <= teto_bytes:
+            return
+        dono[campo + "_omitidos"] = len(dono.get(campo) or [])
+        dono[campo] = []
+
+
 def formatar_laudo_json(
     laudo: Mapping[str, Any],
     *,
@@ -706,6 +766,9 @@ def formatar_laudo_json(
     copia = json.loads(texto)
     copia["cortado_no_teto"] = True
     copia["bytes_originais"] = _bytes_utf8(texto)
+    if copia.get("niveis"):
+        _enxugar_niveis(copia, teto_bytes)
+        return json.dumps(copia, ensure_ascii=False)
     for caminho in (
         ("conferido_pela_maquina", "pecas"),
         ("conferido_pela_maquina", "fichas"),

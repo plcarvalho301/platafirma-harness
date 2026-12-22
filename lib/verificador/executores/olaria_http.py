@@ -46,9 +46,11 @@ class TransporteOlaria:
             raise OlariaSemResposta("ambiente sem OLARIA_CHAVE")
         return cls(url=url.rstrip("/"), chave=chave, sujeito=env.get("PF_SUJEITO", ""))
 
-    def raciocinar(self, alvo: str, *, prazo_s: float, origem: str = "casa verificar") -> tuple[int, dict[str, Any]]:
+    def raciocinar(
+        self, alvo: str, *, gabarito: str, prazo_s: float, origem: str = "casa verificar"
+    ) -> tuple[int, dict[str, Any]]:
         """Devolve `(status, corpo)` de `POST /raciocinar`; erro HTTP também volta como status."""
-        dados = json.dumps({"alvo": alvo}, ensure_ascii=False).encode("utf-8")
+        dados = json.dumps({"alvo": alvo, "gabarito": gabarito}, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(self.url + "/raciocinar", data=dados, method="POST")
         req.add_header("X-Olaria-Chave", self.chave)
         req.add_header("Content-Type", "application/json; charset=utf-8")

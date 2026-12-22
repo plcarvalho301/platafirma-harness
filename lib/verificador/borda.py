@@ -31,6 +31,7 @@ from .tipos import (
     DIMENSOES_RECORTE_VISUAL,
     ESTADOS_VISUAIS_TELA,
     FORMAS_VERIFICACAO,
+    GABARITOS_ONTOLOGIA,
     INTENTOS_PROSA,
     LARGURAS_VISUAIS_TELA,
     LINGUAS_PROSA,
@@ -56,6 +57,7 @@ from .tipos import (
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 REGUA_LAUDO_PROCESSOS = "gabarito:processos"
+REGUAS_DO_LAUDO = frozenset({*GABARITOS_ONTOLOGIA, REGUA_LAUDO_PROCESSOS})
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/@-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
@@ -864,7 +866,8 @@ def _validar_e_normalizar_laudo(
             cura="--laudo é aceito apenas em casa verificar",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
-    if estado.reguas and set(estado.reguas) != {REGUA_LAUDO_PROCESSOS}:
+    reguas = set(estado.reguas)
+    if len(reguas) > 1 or not reguas <= REGUAS_DO_LAUDO:
         raise Recusa(
             2,
             "regua-incompativel",
@@ -872,10 +875,10 @@ def _validar_e_normalizar_laudo(
             recebido=sanitizar_recebido(", ".join(estado.reguas)),
             regra=_REGRA_BORDA,
             cura=(
-                f"--laudo só aceita --regua {REGUA_LAUDO_PROCESSOS}, sobre processos; "
-                "sem --regua, o laudo confere a ontologia"
+                f"--laudo aceita uma --regua por chamada: {', '.join(GABARITOS_ONTOLOGIA)} ou, sobre processos, "
+                f"{REGUA_LAUDO_PROCESSOS}; sem --regua, saem os três níveis da ontologia"
             ),
-            proximo=f"casa verificar estrato:processo --laudo --regua {REGUA_LAUDO_PROCESSOS}",
+            proximo=f"casa verificar capacidade:ontologia --laudo --regua {GABARITOS_ONTOLOGIA[0]}",
         )
     if any(
         (
@@ -897,7 +900,7 @@ def _validar_e_normalizar_laudo(
             onde="flag --laudo",
             recebido="--laudo",
             regra=_REGRA_BORDA,
-            cura="--laudo aceita apenas --regua gabarito:processos, --juiz, --pedido, --verboso e --json além dos alvos do recorte da ontologia",
+            cura="--laudo aceita apenas --regua, --juiz, --pedido, --verboso e --json além dos alvos do recorte da ontologia",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
     _recusar_caminhos_soltos(posicionais, verbo_limpo)
@@ -998,7 +1001,7 @@ def converter_chamada(
             verbo=verbo_limpo,
             substrato=None,
             alvos=alvos_laudo,
-            reguas=tuple(dict.fromkeys(estado.reguas)),
+            reguas=tuple(dict.fromkeys(estado.reguas)) or GABARITOS_ONTOLOGIA,
             como_json=estado.como_json,
             prazo_s=prazo_s,
             com_laudo=True,

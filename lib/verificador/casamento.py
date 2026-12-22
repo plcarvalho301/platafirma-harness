@@ -16,7 +16,6 @@ from cliente_io.recusa import Recusa
 
 from .tipos import (
     CHAVE_FIGURA_INLINE,
-    CHAVE_GABARITO_ONTOLOGIA,
     CLASSE_PROSA_INLINE,
     CLASSES_ONTOLOGIA_CASA,
     CLASSES_PRODUCAO_ACERVO,
@@ -26,6 +25,7 @@ from .tipos import (
     CLASSES_PRODUCAO_SEG_DECLARADO,
     CLASSES_PROSA_ALVO,
     CLASSES_VISUAL,
+    GABARITOS_ONTOLOGIA,
     MOTOR_SUITE_TESTES,
     REGUA_ACERVO,
     REGUA_ALCANCE,
@@ -189,12 +189,15 @@ _FALLBACK_OFFLINE_ACERVO: dict[str, ReguaFicha] = {
 }
 
 _FALLBACK_OFFLINE_CASA: dict[str, ReguaFicha] = {
-    CHAVE_GABARITO_ONTOLOGIA: _ficha_offline(
-        CHAVE_GABARITO_ONTOLOGIA,
-        trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_ONTOLOGIA_CASA)),
-        contra_o_que="construcao",
-        apoia_se_em=SERVICO_OLARIA,
-    ),
+    **{
+        chave: _ficha_offline(
+            chave,
+            trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_ONTOLOGIA_CASA)),
+            contra_o_que="construcao",
+            apoia_se_em=SERVICO_OLARIA,
+        )
+        for chave in GABARITOS_ONTOLOGIA
+    },
     REGUA_MARCAS_PT_BR: _ficha_offline(
         REGUA_MARCAS_PT_BR, trata_de=(), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
     ),
@@ -398,7 +401,7 @@ def _resolver_chaves_regua(
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
         return [REGUAS_PADRAO_ACERVO[classe_alvo]]
     if pedido.verbo == "casa" and classe_alvo != CLASSE_PROSA_INLINE:
-        return [CHAVE_GABARITO_ONTOLOGIA]
+        return list(GABARITOS_ONTOLOGIA)
     if classe_alvo in CLASSES_PRODUCAO_HOST or (
         pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO
     ):
@@ -510,7 +513,7 @@ def _regua_compativel_com_alvo(
 ) -> bool:
     if classe_alvo == CLASSE_PROSA_INLINE:
         return _prosa_inline_compativel(regua, fichario)
-    if regua.chave == CHAVE_GABARITO_ONTOLOGIA and (
+    if regua.chave in GABARITOS_ONTOLOGIA and (
         verbo == "casa" or regua.apoia_se_em == SERVICO_OLARIA
     ):
         return True

@@ -107,6 +107,8 @@ def _resumir_item_dict(item: VereditoItem) -> dict[str, Any]:
         "constatacao": item.constatacao,
         "apontamentos": [],
     }
+    if item.lado:
+        dados["lado"] = item.lado
     if item.apontamentos:
         dados["apontamentos_total"] = len(item.apontamentos)
     if item.chave:
@@ -230,7 +232,8 @@ def _linhas_itens_texto(
     ocultos = 0
     fichas_ocultas: set[str] = set()
     for item in itens:
-        linhas.append(f"  - {item.alvo}: {item.resultado} ({item.constatacao})")
+        nome = f"{item.alvo} · {item.lado}" if item.lado else item.alvo
+        linhas.append(f"  - {nome}: {item.resultado} ({item.constatacao})")
         for ap in item.apontamentos:
             if not verboso and eh_aviso_ligacao_opcional_ausente(ap.item, ap.severidade):
                 ocultos += 1

@@ -17,7 +17,12 @@ SERVICO_LINT = "servico:harness:lint"
 SERVICO_OLARIA = "olaria:olaria"
 SERVICO_MOTOR_FRASES = "servico:olaria:motor-frases"
 ALVO_CATALOGO = "catalogo"
-CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
+# Um gabarito por nível da ontologia, na ordem em que os resultados saem sem --regua.
+GABARITOS_ONTOLOGIA: tuple[str, ...] = (
+    "gabarito:ontologia-integridade",
+    "gabarito:ontologia-percurso",
+    "gabarito:ontologia-fidelidade",
+)
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 SERVICO_OPS = "servico:harness:ops"
 SERVICO_SEG = "servico:harness:seguranca"
@@ -708,6 +713,7 @@ class VereditoItem:
     avisos_antigos_fora: int = 0
     aviso_recorte: str = ""
     formato_blocos: bool = False
+    lado: str = ""
 
     def __post_init__(self) -> None:
         if self.resultado not in RESULTADOS_VEREDITO:
@@ -722,6 +728,8 @@ class VereditoItem:
             "constatacao": self.constatacao,
             "apontamentos": [a.como_dict() for a in self.apontamentos],
         }
+        if self.lado:
+            dados["lado"] = self.lado
         if self.chave:
             dados["chave"] = self.chave
         if self.retrato_colhido:

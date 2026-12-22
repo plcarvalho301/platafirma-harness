@@ -194,14 +194,14 @@ operacoes:
     resumo: Confere a conformidade das fichas, do catálogo, da prosa e da figura e, com --laudo, pede o laudo do motor de frases.
     forma:
       - "casa verificar <shape:<classe>|referencia:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--verboso] [--json]"
-      - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--verboso] [--json]"
+      - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--regua <gabarito:ontologia-integridade|gabarito:ontologia-percurso|gabarito:ontologia-fidelidade>] [--juiz] [--pedido <id>] [--verboso] [--json]"
       - "casa verificar <estrato:processo|shape:<classe>|<processo>...> --laudo --regua gabarito:processos [--pedido <id>] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
       - opcao: "--laudo"
         resumo: Pede o laudo do recorte ou de catalogo ao motor de frases (só máquina por padrão, com pontos em aberto para julgar à mão).
-        se_nao_mandar: Executa a conferência padrão do verificador contra o gabarito da ontologia.
+        se_nao_mandar: Executa a conferência padrão do verificador contra os três gabaritos da ontologia.
       - opcao: "--juiz"
         resumo: Aciona o juiz por modelo junto com --laudo (opcional, nunca obrigatório).
         se_nao_mandar: Roda apenas a parte da máquina (forma e raciocinador) e traz os quesitos do juiz como pontos em aberto no laudo.
@@ -209,11 +209,11 @@ operacoes:
         resumo: Identificador de idempotência do pedido de laudo com --laudo; repetir devolve a mesma chave sem abrir outro laudo.
         se_nao_mandar: Abre um novo laudo a cada chamada com --laudo.
       - opcao: "--verboso"
-        resumo: Lista um a um os avisos 9.11 de ligação opcional ausente em ficha.
+        resumo: Lista um a um os avisos 9.11 de ligação opcional ausente em ficha, que saem só na fidelidade.
         se_nao_mandar: Resume esses avisos numa linha com quantos e em quantas fichas, sem contá-las como limpas.
       - opcao: "--regua <gabarito>"
-        resumo: Informa a régua explícita para a conferência padrão; com --laudo, só gabarito:processos, que confere o texto dos processos.
-        se_nao_mandar: Usa o gabarito da ontologia, na conferência padrão e no laudo.
+        resumo: Escolhe um nível da ontologia (gabarito:ontologia-integridade, gabarito:ontologia-percurso ou gabarito:ontologia-fidelidade) ou outra régua da conferência padrão; com --laudo, vai uma por chamada, de um nível ou gabarito:processos, que confere o texto dos processos.
+        se_nao_mandar: Traz os três níveis da ontologia, na conferência padrão e no laudo, cada um com um resultado para a classe e outro para a ficha.
       - opcao: "--json"
         resumo: Devolve o veredito ou o laudo em JSON.
     exemplo: "casa verificar capacidade:ontologia --laudo"
