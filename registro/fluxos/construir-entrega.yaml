@@ -165,6 +165,7 @@ passagens:
       - predicado: sem_insumos_em_escrita
         parametros:
           permitir_em_task: true
+      - predicado: secoes_obrigatorias_do_estagio
   - de: em-execucao
     para: entregue
     condicoes:
@@ -266,6 +267,7 @@ passagens:
         parametros:
           estado: priorizada
           exige_formalizada: false
+      - predicado: secoes_obrigatorias_do_estagio
   - de: despriorizada
     para: cancelada
     ganchos:

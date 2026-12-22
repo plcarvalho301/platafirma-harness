@@ -450,8 +450,8 @@ _eh_sessao_irrestrita() {
   return 1
 }
 
-_validar_texto_forma_card() { # _validar_texto_forma_card <rotulo_alvo> <onde> <proximo> <texto_card>
-  local rotulo_alvo="$1" onde="$2" proximo="$3" texto_card="$4"
+_validar_texto_forma_card() { # _validar_texto_forma_card <rotulo_alvo> <onde> <proximo> <texto_card> [estado_destino]
+  local rotulo_alvo="$1" onde="$2" proximo="$3" texto_card="$4" estado_dest="${5:-}"
   local aqui py out rc=0 err_arq err_txt
   aqui="$(dirname "$(readlink -f "$0")")"
   py="$(_pf_ajuda_python)" || {
@@ -463,6 +463,7 @@ _validar_texto_forma_card() { # _validar_texto_forma_card <rotulo_alvo> <onde> <
     cd "$aqui/.."
     PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
     PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
+    PF_LINT_ESTADO_DESTINO="$estado_dest" \
     PYTHONPATH="$aqui/../lib:$aqui${PYTHONPATH:+:$PYTHONPATH}" \
     PF_RASCUNHO_ALVO="$rotulo_alvo" \
     PF_RASCUNHO_TEXTO="$texto_card" \
@@ -522,7 +523,7 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
   if ! [[ "$ref_cmd" =~ ^[0-9]+$ ]]; then
     local txt_card
     txt_card=$(PF_DESFECHO_ARQUIVO="" _SO_FUNIL=0 ler "$id" 2>/dev/null) || return 0
-    _validar_texto_forma_card "$ref_cmd" "tarefas mover $ref_cmd $destino" "tarefas ler $ref_cmd" "$txt_card"
+    _validar_texto_forma_card "$ref_cmd" "tarefas mover $ref_cmd $destino" "tarefas ler $ref_cmd" "$txt_card" "$destino"
     return $?
   fi
   aqui="$(dirname "$(readlink -f "$0")")"
@@ -1757,13 +1758,14 @@ ler() {
       + (if ((.bloqueado_por // []) | length) > 0
          then "\n  bloqueado por: " + ([.bloqueado_por[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
-         then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))' | para_texto
+         then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))'
     } \
       | _fatiar ler "${ref_bruta#\#}" --stdin "${leitura_args[@]}"
     return 0
   fi
   {
     [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
+    if [ "$(printf '%s' "$j" | jq -r '.regime_corpo // ""')" = "secoes" ]; then
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       def _trim: tostring | sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "");
       def _fmt_sec($rot; $txt):
@@ -1792,8 +1794,7 @@ ler() {
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
          then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)),
       "",
-      (if .regime_corpo == "secoes" then
-         ([(.secoes // [])[] | select(.chave == "pedido")][0] // null) as $ped
+      (([(.secoes // [])[] | select(.chave == "pedido")][0] // null) as $ped
          | (if $ped != null then (($ped.texto // "") | _trim) else "" end) as $ped_txt
          | ((if $ped != null then (($ped.rotulo // "Pedido") | _trim) else "Pedido" end) | if . == "" then "Pedido" else . end) as $ped_rot
          | (if $ped_txt == "" then "Pedido: (não registrado)" else _fmt_sec($ped_rot; $ped_txt) end) as $bloco_ped
@@ -1814,10 +1815,37 @@ ler() {
             | join("\n\n")) as $bloco_fluxo
          | ([$bloco_ped, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
             | map(select(. != null and . != ""))
-            | join("\n\n"))
-       else
-         (if (.descricao // "") != "" then .descricao else "" end)
-       end))' | para_texto
+            | join("\n\n")))'
+    else
+    printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
+      "# \(.titulo)",
+      "\(rot) · \(if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end) · "
+      + (if .estado_derivado != null
+         then "\(.estado_derivado) [derivado; cru: \(.estado_nome) (\(.estado_fase))]"
+         else "\(.estado_nome) (\(.estado_fase))"
+         end)
+      + (if (.fluxo // "") != "" then " · fluxo: \(.fluxo)" else "" end)
+      + " · cadeira: \(.cadeira // "—")"
+      + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
+      + (if .executor then " · executor: \(.executor)" else "" end)
+      + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
+      + (if ((.capacidades // []) | length) > 0 then "\n  capacidades: " + (.capacidades | join(", ")) else "" end)
+      + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
+      + (if ((.bloqueia // []) | length) > 0
+         then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
+      + (if ((.bloqueado_por // []) | length) > 0
+         then "\n  bloqueado por: " + ([.bloqueado_por[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
+      + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
+         then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))'
+    local desc_leg
+    desc_leg=$(printf '%s' "$j" | jq -r '.descricao // ""')
+    if [ -n "$desc_leg" ]; then
+      printf '\n'
+      printf '%s\n' "$desc_leg" | para_texto
+    else
+      printf '\n\n'
+    fi
+    fi
     # Story #4317 (feature 4314): a feature mostra a linha das contagens do inventário, sem os
     # itens, e a story mostra as regras que cumpre, inteiras, e os produtos documentais que muda.
     _inventario_na_leitura "$j"

@@ -1717,7 +1717,7 @@ def verificar_forma_de_card(
         else (os.environ.get("PF_LINT_ESTADO_DESTINO") or "").strip() or estado
     )
     apontamentos: list[Apontamento] = []
-    apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id, fluxo=fluxo)
+    apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado_inv, itens_por_id, fluxo=fluxo)
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc8_fc9_inventario(
