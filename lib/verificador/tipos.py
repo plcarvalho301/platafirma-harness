@@ -53,6 +53,7 @@ ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
         "fichario": "/fichario/fichas",
         "desfechos": "/fichario/desfechos",
         "delegacoes": "/fichario/delegacoes",
+        "painel-da-cadeirinha": "/fichario/delegacoes/operador-do-fichario",
         "situacao": "/fichario/ficha/situacao:falta-algo",
     }
 )
