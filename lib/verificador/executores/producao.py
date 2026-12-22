@@ -2182,6 +2182,24 @@ def _checar_sha_release_servido(
     return []
 
 
+def _itens_da_stack_nao_olhada(
+    alvo_stack: str,
+    parcial: ErroVerificacaoParcial,
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    """Itens da stack que não pôde ser lida por inteiro, sempre com ao menos um inconclusivo."""
+    itens = list(parcial.itens)
+    if any(i.resultado == "nao-sei" for i in itens):
+        return itens
+    ap = (
+        "PR0",
+        alvo_stack,
+        str(parcial.recusa.cura),
+        f"repita com `ops verificar instancia {alvo_stack} --regua gabarito:declarado`",
+    )
+    return [*itens, item_veredito(alvo_stack, "nao-sei", ctx.regua.servico, apontamento=ap)]
+
+
 def _verificar_release_unica(
     chave_alvo: str,
     ficha_rel: FichaProducao,
@@ -2197,16 +2215,20 @@ def _verificar_release_unica(
         sha_linha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
         itens.extend(_checar_sha_release_servido(f"release:{st_slug}:{sha_linha}" if sha_linha else chave_alvo, fam, sha_linha, rel_serv, ctx))
         digests_linha = _digests_de_linha_fixa(attrs, ctx)
-        itens.extend(
-            _verificar_stack(
-                st_slug,
-                ctx,
-                digests_release=tuple(digests_linha),
-                profundidade=1,
-                visitados={chave_alvo},
-                itens_acumulados=itens,
+        try:
+            itens.extend(
+                _verificar_stack(
+                    st_slug,
+                    ctx,
+                    digests_release=tuple(digests_linha),
+                    profundidade=1,
+                    visitados={chave_alvo},
+                )
             )
-        )
+        except ErroVerificacaoParcial as exc:
+            itens.extend(_itens_da_stack_nao_olhada(alvo_stack, exc, ctx))
+            if exc.recusa.codigo != "parte-nao-olhada":
+                raise ErroVerificacaoParcial(exc.recusa, itens) from exc
     if not itens:
         itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido={"fixas": 0}))
     return itens
