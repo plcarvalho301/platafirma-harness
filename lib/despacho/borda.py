@@ -643,15 +643,28 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
     if not isinstance(parada, Mapping) or parada.get("fase") != "pre-voo":
         return None
     onde = str(erro.get("onde") or "")
-    padrao = "acesso-negado" if resp.exit_code == SAIDA_NEGADA else "parametro-invalido"
+    recebido = str(erro.get("recebido") or "")
+    cura = str(erro.get("cura") or "")
+    parametro = onde.rsplit("/", 1)[-1]
+    codigo = str(erro.get("codigo") or "acesso-negado")
+    fatos = {"pipeline": str(parada.get("pipeline") or ""), "parametro": parametro}
+    if resp.exit_code == SAIDA_USO:
+        # A cura que chega a quem chamou vem do catálogo de recusas, preenchida pelos fatos.
+        codigo = "parametro-invalido"
+        if recebido in ("", "ausente", "(ausente)"):
+            codigo = "argumento-ausente"
+            fatos |= {"argumento": parametro, "formato": f"--param {parametro}=<valor>"}
+        elif cura.startswith("modelos aceitos"):
+            codigo = "valor-fora-da-lista"
+            fatos |= {"campo": parametro, "valor": recebido, "validos": cura.rsplit(": ", 1)[-1]}
     return Recusa(
         resp.exit_code,
-        str(erro.get("codigo") or padrao),
+        codigo,
         onde=onde,
-        recebido=str(erro.get("recebido") or ""),
+        recebido=recebido,
         regra=str(erro.get("regra") or ""),
-        cura=str(erro.get("cura") or ""),
-        fatos={"pipeline": str(parada.get("pipeline") or ""), "parametro": onde.rsplit("/", 1)[-1]},
+        cura=cura,
+        fatos=fatos,
     )
 
 
