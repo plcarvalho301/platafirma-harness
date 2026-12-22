@@ -489,7 +489,10 @@
           "then": {
             "properties": {
               "descricao_em_recorte": {
-                "const": "preserva-gatilho-com-enum-recortado"
+                "enum": [
+                  "preserva-gatilho-com-enum-recortado",
+                  "descricao-curta-por-recorte"
+                ]
               }
             }
           },
@@ -512,6 +515,7 @@
           "type": "string",
           "enum": [
             "preserva-gatilho-com-enum-recortado",
+            "descricao-curta-por-recorte",
             "nao-se-aplica"
           ]
         },

@@ -968,6 +968,16 @@ def _extrair_alvos_registro_verbo(slug: str, verbos_dir: Path) -> dict[str, dict
         raise ErroCompilacaoProjecao(str(exc)) from exc
 
 
+def _extrair_detalhes_registro_verbo(slug: str, verbos_dir: Path) -> dict[str, dict[str, Any]]:
+    """Resumo e uso de entrada padrão por ato, para a descrição curta da portinha."""
+    from .ferramentas_curtas import detalhes_por_ato
+
+    arq = verbos_dir / f"{slug}.yaml"
+    if not arq.is_file():
+        return {}
+    return detalhes_por_ato(_ler_yaml_verbo(arq))
+
+
 def compilar_manifesto_porta(
     porta: Path | str | Mapping[str, Any],
     gatilhos: Mapping[str, Any],
@@ -1001,6 +1011,8 @@ def compilar_manifesto_porta(
                 verbos_out[slug]["atos"] = atos
                 if alvos := _extrair_alvos_registro_verbo(slug, pasta_verbos):
                     verbos_out[slug]["alvos"] = alvos
+                if detalhes := _extrair_detalhes_registro_verbo(slug, pasta_verbos):
+                    verbos_out[slug]["atos_detalhe"] = detalhes
 
     retirados_bruto = doc_porta.get("retirados")
     retirados_out = (
