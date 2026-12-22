@@ -1815,7 +1815,7 @@ ler() {
             | join("\n\n")) as $bloco_fluxo
          | ([$bloco_ped, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
             | map(select(. != null and . != ""))
-            | join("\n\n")))'
+            | join("\n\n"))))'
     else
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       "# \(.titulo)",
