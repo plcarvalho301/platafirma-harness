@@ -119,30 +119,29 @@ def _importar_modulos_gatilho(raiz: Path) -> tuple[Any, Any]:
     return registro_porta, compilador
 
 
-def _carregar_fichas_gatilho_leitor(compilador: Any) -> list[dict[str, Any]]:
+def _carregar_fichas_leitor(compilador: Any, classe: str) -> list[dict[str, Any]]:
     leitor = compilador._abrir_cliente_leitor()
     ctx = compilador._contexto_compilador()
-    _versao, fichas = compilador._ler_classe_pelo_leitor(leitor, ctx, "gatilho")
+    _versao, fichas = compilador._ler_classe_pelo_leitor(leitor, ctx, classe)
     return fichas
 
 
 def _resolver_destino_porta(
-    ficha: Mapping[str, Any],
     chave: str,
+    verbo_por_gatilho: Mapping[str, str],
     verbos_reg: Mapping[str, Any],
     compilador: Any,
 ) -> tuple[str | None, Apontamento | None]:
-    destinos = compilador._alvos_ligacao(ficha, "dispara")
-    if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
+    verbo_slug = verbo_por_gatilho.get(chave)
+    if verbo_slug is None:
         return None, Apontamento(
             chave,
             1,
-            f"{chave}: gatilho tool-na-porta sem ligacao dispara para verbo:<slug>",
-            "vincular dispara -> verbo:<slug> valido ou retirar da porta",
+            f"{chave}: nenhuma ficha recepcao:* expoe este gatilho tool-na-porta com um verbo",
+            f"ligar uma recepcao:<slug> por expoe a {chave} e ao verbo, ou retirar o gatilho da porta",
             severidade="bloqueante",
             id="GATILHO_SEM_DESTINO",
         )
-    verbo_slug = destinos[0].removeprefix("verbo:").strip()
     if verbo_slug not in compilador.VERBOS_COM_GATILHO or verbo_slug not in verbos_reg:
         return None, Apontamento(
             chave,
@@ -157,6 +156,7 @@ def _resolver_destino_porta(
 
 def _auditar_fichas_gatilho(
     fichas_gatilho: Sequence[Mapping[str, Any]],
+    verbo_por_gatilho: Mapping[str, str],
     verbos_reg: Mapping[str, Any],
     compilador: Any,
 ) -> tuple[
@@ -206,7 +206,7 @@ def _auditar_fichas_gatilho(
             )
 
         if via == "tool-na-porta":
-            verbo_slug, erro = _resolver_destino_porta(ficha, chave, verbos_reg, compilador)
+            verbo_slug, erro = _resolver_destino_porta(chave, verbo_por_gatilho, verbos_reg, compilador)
             if erro is not None:
                 apontamentos.append(erro)
                 continue
@@ -398,7 +398,7 @@ def _obter_fichas_gatilho(
 ) -> tuple[list[Mapping[str, Any]], Apontamento | None]:
     if fichas_gatilho is None:
         try:
-            fichas: list[Mapping[str, Any]] = list(_carregar_fichas_gatilho_leitor(compilador))
+            fichas: list[Mapping[str, Any]] = list(_carregar_fichas_leitor(compilador, "gatilho"))
         except Exception as exc:  # noqa: BLE001
             return [], Apontamento(
                 "registro/porta.yaml",
@@ -420,6 +420,35 @@ def _obter_fichas_gatilho(
             id="GATILHO_FONTE_INDISPONIVEL",
         )
     return fichas, None
+
+
+def _obter_verbo_por_gatilho(
+    fichas_recepcao: Sequence[Mapping[str, Any]] | None,
+    compilador: Any,
+) -> tuple[dict[str, str], Apontamento | None]:
+    if fichas_recepcao is None:
+        try:
+            fichas_recepcao = _carregar_fichas_leitor(compilador, "recepcao")
+        except Exception as exc:  # noqa: BLE001
+            return {}, Apontamento(
+                "registro/porta.yaml",
+                1,
+                f"leitor unico indisponivel para conferir fichas recepcao:*: {exc}",
+                "restabelecer o leitor unico antes de rodar lint arranque",
+                severidade="bloqueante",
+                id="GATILHO_FONTE_INDISPONIVEL",
+            )
+    try:
+        return compilador.mapear_verbos_por_gatilho(fichas_recepcao), None
+    except compilador.ErroCompilacaoProjecao as exc:
+        return {}, Apontamento(
+            "registro/porta.yaml",
+            1,
+            str(exc),
+            "ligar cada recepcao:<slug> por expoe a um gatilho e a um verbo",
+            severidade="bloqueante",
+            id="GATILHO_SEM_DESTINO",
+        )
 
 
 def _auditar_porta_yaml_contra_fichas(
@@ -461,7 +490,7 @@ def _auditar_porta_yaml_contra_fichas(
                     "registro/porta.yaml",
                     1,
                     f"verbo {slug!r} sem ficha gatilho:* com via tool-na-porta",
-                    f"gravar ficha gatilho:{slug} disparando verbo:{slug}",
+                    f"gravar a ficha gatilho:{slug} e expo-la em recepcao:{slug} com verbo:{slug}",
                     severidade="bloqueante",
                     id="GATILHO_SEM_DESTINO",
                 )
@@ -487,6 +516,7 @@ def verificar_gatilhos_manifesto(
     raiz: Path | str,
     fichas_gatilho: Sequence[Mapping[str, Any]] | None = None,
     projecao_dir: Path | str | None = None,
+    fichas_recepcao: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[Apontamento]:
     """Audita igualdade literal, teto e carga imediata entre fichas gatilho:*, porta.yaml e projecoes."""
     raiz = Path(raiz)
@@ -512,9 +542,13 @@ def verificar_gatilhos_manifesto(
     fichas, erro_fonte = _obter_fichas_gatilho(fichas_gatilho, compilador)
     if erro_fonte is not None:
         return [erro_fonte]
+    verbo_por_gatilho, erro_recepcao = _obter_verbo_por_gatilho(fichas_recepcao, compilador)
+    if erro_recepcao is not None:
+        return [erro_recepcao]
 
     apontamentos, esperados_verbos, esperados_skills, permanentes = _auditar_fichas_gatilho(
         fichas,
+        verbo_por_gatilho,
         reg["verbos"],
         compilador,
     )

@@ -66,6 +66,7 @@ _CLASSES_BASE = (
     "componente",
     "tela",
     "gatilho",
+    "recepcao",
     "capacidade",
 )
 _CLASSES_COMPOSTAS = (
@@ -704,21 +705,37 @@ def _extrair_campos_gatilho(ficha: Mapping[str, Any], chave_ficha: str) -> tuple
     return texto_bruto, via, perm_bruto
 
 
+def mapear_verbos_por_gatilho(fichas_recepcao: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Liga cada `gatilho:<slug>` ao verbo exposto pela mesma ficha `recepcao:*`."""
+    verbo_por_gatilho: dict[str, str] = {}
+    for ficha in fichas_recepcao:
+        chave = str(ficha.get("chave") or f"recepcao:{_slug_da_ficha(ficha, 'recepcao')}").strip()
+        expostos = _alvos_ligacao(ficha, "expoe")
+        gatilhos = [alvo for alvo in expostos if alvo.startswith("gatilho:")]
+        verbos = [alvo.removeprefix("verbo:").strip() for alvo in expostos if alvo.startswith("verbo:")]
+        if len(gatilhos) != 1 or len(verbos) != 1:
+            raise ErroCompilacaoProjecao(
+                f"{chave}: a recepção precisa expor um gatilho e um verbo (recebido {expostos!r})"
+            )
+        if gatilhos[0] in verbo_por_gatilho:
+            raise ErroCompilacaoProjecao(f"{chave}: {gatilhos[0]} já está exposto por outra recepção")
+        verbo_por_gatilho[gatilhos[0]] = verbos[0]
+    return verbo_por_gatilho
+
+
 def _validar_destino_porta_gatilho(
-    ficha: Mapping[str, Any],
     chave_ficha: str,
+    verbo_por_gatilho: Mapping[str, str],
     verbos_porta_set: set[str] | None,
 ) -> str:
-    destinos = _alvos_ligacao(ficha, "dispara")
-    if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
+    verbo_slug = verbo_por_gatilho.get(chave_ficha)
+    if verbo_slug is None:
         raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: gatilho tool-na-porta sem ligação `dispara` "
-            f"para verbo:<slug> (recebido {destinos!r})"
+            f"{chave_ficha}: nenhuma ficha recepcao:* expõe este gatilho tool-na-porta com um verbo"
         )
-    verbo_slug = destinos[0].removeprefix("verbo:").strip()
-    if not verbo_slug or verbo_slug not in VERBOS_COM_GATILHO:
+    if verbo_slug not in VERBOS_COM_GATILHO:
         raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: destino de porta inválido {destinos[0]!r}; "
+            f"{chave_ficha}: destino de porta inválido {verbo_slug!r}; "
             f"permitidos: {sorted(VERBOS_COM_GATILHO)}"
         )
     if verbos_porta_set is not None and verbo_slug not in verbos_porta_set:
@@ -730,10 +747,16 @@ def _validar_destino_porta_gatilho(
 
 def compilar_gatilhos(
     fichas_gatilho: Sequence[Mapping[str, Any]],
+    fichas_recepcao: Sequence[Mapping[str, Any]],
     verbos_porta: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    """Compila as fichas `gatilho:*` em estrutura canônica de verbos da porta e skills do harness."""
+    """Compila as fichas `gatilho:*` em verbos da porta e skills do harness.
+
+    O verbo de cada ferramenta vem da `recepcao:*` que expõe o gatilho; o `dispara` do gatilho
+    não entra na conta e pode apontar a instrução.
+    """
     verbos_porta_set = set(verbos_porta) if verbos_porta is not None else None
+    verbo_por_gatilho = mapear_verbos_por_gatilho(fichas_recepcao)
     verbos: dict[str, dict[str, Any]] = {}
     skills: dict[str, dict[str, Any]] = {}
     permanentes: set[str] = set()
@@ -746,7 +769,7 @@ def compilar_gatilhos(
         texto, via, permanente = _extrair_campos_gatilho(ficha, chave_ficha)
         chars = len(texto)
         if via == "tool-na-porta":
-            verbo_slug = _validar_destino_porta_gatilho(ficha, chave_ficha, verbos_porta_set)
+            verbo_slug = _validar_destino_porta_gatilho(chave_ficha, verbo_por_gatilho, verbos_porta_set)
             if verbo_slug in verbos:
                 raise ErroCompilacaoProjecao(
                     f"{chave_ficha}: destino de porta duplicado {verbo_slug!r}"
@@ -1499,14 +1522,18 @@ def _compilar_porta_composto(
     if not base_porta.is_file() or not fichas_gatilho:
         return {}
     doc_porta = _carregar_porta_base(base_porta)
-    gatilhos_comp = compilar_gatilhos(fichas_gatilho, verbos_porta=doc_porta["verbos"].keys())
+    gatilhos_comp = compilar_gatilhos(
+        fichas_gatilho,
+        por_classe.get("recepcao", ()),
+        verbos_porta=doc_porta["verbos"].keys(),
+    )
     manifesto_porta = compilar_manifesto_porta(
         doc_porta,
         gatilhos_comp,
         verbos_dir=ctx.arvore_harness / "registro" / "verbos",
     )
     proc_porta = _construir_procedencia(
-        fichas=["classe:gatilho"],
+        fichas=["classe:gatilho", "classe:recepcao"],
         fornada=ctx.fornada,
         revisao=ctx.revisao,
         compilado_em=ctx.compilado_em,
@@ -1521,7 +1548,7 @@ def _compilar_porta_composto(
     return {
         "porta": {
             "arquivo": "porta.json",
-            "ficha": ["classe:gatilho"],
+            "ficha": ["classe:gatilho", "classe:recepcao"],
             "digest": proc_porta["digest"],
         }
     }
@@ -1756,7 +1783,12 @@ def _montar_pacotes_json(
         ("bancos", "bancos.json", ["classe:substrato"], compilar_bancos(por_classe.get("substrato", ()))),
         ("telas", "telas.json", ["classe:tela"], compilar_telas(por_classe.get("tela", ()))),
         ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
-        ("gatilhos", "gatilhos.json", ["classe:gatilho"], compilar_gatilhos(por_classe.get("gatilho", ()))),
+        (
+            "gatilhos",
+            "gatilhos.json",
+            ["classe:gatilho", "classe:recepcao"],
+            compilar_gatilhos(por_classe.get("gatilho", ()), por_classe.get("recepcao", ())),
+        ),
         (
             "capacidades",
             "capacidades.json",
