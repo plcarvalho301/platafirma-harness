@@ -11,6 +11,11 @@
       "pasta": "casa-db/init",
       "arquivos_legados_duplicados": []
     },
+    "identidade": {
+      "familia": "platafirma-core",
+      "pasta": "deploy/identidade/init",
+      "arquivos_legados_duplicados": []
+    },
     "rastreador": {
       "familia": "platafirma-rastreador",
       "pasta": "sql",
