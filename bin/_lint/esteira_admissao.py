@@ -32,7 +32,7 @@ _PASTAS_FORA = frozenset(
 )
 _CLASSES_SOBRE = frozenset({"componente", "servico", "stack", "tela"})
 _ESTADOS_FECHADOS = frozenset(
-    {"entregue", "fechada", "fechado", "cancelada", "cancelado", "descartada", "descartado", "resolvido", "saida", "englobada"}
+    {"entregue", "fechada", "fechado", "cancelada", "cancelado", "descartada", "descartado", "resolvido", "saida"}
 )
 _MOTIVO_ESTADO_CARD = "estado-do-card-mutavel"
 

@@ -140,7 +140,6 @@ _ESTADOS_TERMINAIS_CARD = frozenset(
         "entregue",
         "recusada",
         "cancelada",
-        "englobada",
         "encerrada",
         "resolvido",
         "resolvida",
@@ -1047,8 +1046,6 @@ def _importar_leitor_rastreador() -> tuple[Any, type[Exception]]:
 
 
 def _item_card_terminal(item: Mapping[str, Any]) -> bool:
-    if item.get("resolvido_de") is not None:
-        return True
     if str(item.get("estado_natureza") or "").strip().lower() == "terminal":
         return True
     if str(item.get("estado_fase") or "").strip().lower() == "terminal":

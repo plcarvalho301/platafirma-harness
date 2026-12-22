@@ -121,7 +121,6 @@ ESTADOS_TERMINAIS = frozenset(
         "entregue",
         "recusada",
         "cancelada",
-        "englobada",
         "encerrada",
         "resolvido",
         "descartada",

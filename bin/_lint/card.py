@@ -1221,7 +1221,7 @@ def _conferir_regras(nome_alvo: str, conteudo: str) -> list[Apontamento]:
 # aviso, nunca bloqueante. Story em estado terminal é histórico (as listas das stories que já
 # existem ficam no corpo e não migram) e não se aponta; sem estado lido (arquivo, stdin), aponta.
 ROTULOS_FORA_DO_CORPO = ("Tarefas", "Unidades")
-ESTADOS_DE_HISTORICO = {"entregue", "cancelada", "encerrada", "englobada", "descartada", "recusada"}
+ESTADOS_DE_HISTORICO = {"entregue", "cancelada", "encerrada", "descartada", "recusada"}
 CURA_TASKS = ("o passo da story é task filha dela: `tarefas criar \"<o que fazer>\" --nivel task "
               "--pai <story>`; Tarefas e Unidades saíram do corpo")
 
