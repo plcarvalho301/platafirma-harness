@@ -468,7 +468,11 @@ def ato_abrir(
                     onde="expediente abrir --sessao-id",
                     recebido=sid_existente,
                     regra="A abertura ocorre uma vez por conversa e não cria segunda sessão sobre sessão ativa.",
-                    cura="A sessão já está aberta; use expediente ler para remontar o contexto.",
+                    cura=(
+                        "Se esta conversa já recebeu o pacote dessa sessão, siga com ela ou remonte com "
+                        "expediente ler --sessao-id <uuid>; se a conversa for nova e não tiver o pacote, "
+                        "não adote essa sessão e abra uma nova com expediente abrir sem --sessao-id."
+                    ),
                     proximo="expediente ler --help",
                 ),
             )

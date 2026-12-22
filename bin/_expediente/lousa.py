@@ -646,18 +646,17 @@ def _corpo_inicial(args: argparse.Namespace) -> str:
 
 
 def _edicao_corpo_de_args(args: argparse.Namespace) -> EdicaoDeCorpo:
-    anexar, depois = args.anexar, args.depois
-    substituir = args.substituir if args.substituir is not None else args.corpo
+    anexar = args.anexar if args.anexar is not None else args.corpo
+    depois = args.depois
+    substituir = args.substituir
     if args.stdin:
         texto_stdin = sys.stdin.read()
-        if anexar is not None:
-            anexar = texto_stdin
-        elif substituir is not None:
+        if substituir is not None:
             substituir = texto_stdin
         elif args.antes is not None:
             depois = texto_stdin
         else:
-            substituir = texto_stdin
+            anexar = texto_stdin
     return EdicaoDeCorpo(
         anexar=anexar,
         antes=args.antes,
@@ -806,6 +805,23 @@ def _anotar_existente(
     return 0
 
 
+def _conflito_edicao_corpo(args: argparse.Namespace) -> str | None:
+    if args.corpo is None:
+        return None
+    conflitos = [
+        nome
+        for nome, ativo in (
+            ("--substituir", args.substituir is not None),
+            ("--anexar", args.anexar is not None),
+            ("--stdin", bool(args.stdin)),
+            ("--antes", args.antes is not None),
+            ("--limpar", bool(args.limpar)),
+        )
+        if ativo
+    ]
+    return "--corpo + " + " + ".join(conflitos) if conflitos else None
+
+
 def anotar(argv: Sequence[str], *, cadeira: str, sessao_id: str = "") -> int:
     """Cria ou atualiza ponteiros e notas do dono no item da lousa, recusando campos de estado ou sangria."""
     _ = sessao_id
@@ -815,15 +831,16 @@ def anotar(argv: Sequence[str], *, cadeira: str, sessao_id: str = "") -> int:
     args, rc = _parsear(_parser_anotar(), "anotar", list(argv))
     if args is None:
         return rc
-    if args.corpo is not None and args.substituir is not None:
+    conflito_corpo = _conflito_edicao_corpo(args)
+    if conflito_corpo is not None:
         return _recusar(
             _DadosRecusa(
                 saida=2,
                 codigo="combinacao-invalida",
                 onde="expediente anotar",
-                recebido="--corpo + --substituir",
-                regra="--corpo substitui o corpo inteiro como --substituir",
-                cura="Use só --corpo ou só --substituir.",
+                recebido=conflito_corpo,
+                regra="Use apenas uma forma de edição do corpo por chamada: --corpo e --stdin acrescentam ao item, e --substituir troca o corpo inteiro.",
+                cura="Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro.",
                 proximo="expediente anotar --help",
             )
         )

@@ -165,7 +165,7 @@ operacoes:
       - flag: "--nota <t>"
         resumo: nota do dono a guardar no item com as palavras dele (repetível)
       - flag: "--corpo <t>"
-        resumo: texto livre de nota até 1500 tokens (ou --stdin, --anexar, --substituir, --antes/--depois/--todos, --limpar)
+        resumo: acrescenta texto livre de nota até 1500 tokens ao item (como --stdin e --anexar; para trocar o corpo inteiro use --substituir ou --limpar)
       - flag: "--versao <v>"
         resumo: versão otimista esperada (saída 1 se divergir)
       - flag: "--sessao-id <uuid>"
@@ -228,7 +228,7 @@ codigos:
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
     diagnostico: "A sessão {sessao_id} já está aberta nesta conversa."
-    cura: "Use expediente ler para remontar o contexto."
+    cura: "Se esta conversa já recebeu o pacote dessa sessão, siga com ela ou remonte com expediente ler --sessao-id <uuid>; se a conversa for nova e não tiver o pacote, não adote essa sessão e abra uma nova com expediente abrir sem --sessao-id."
     proximo: "expediente ler --help"
   - codigo: cadeira-desconhecida
     situacao: nome-errado
@@ -284,7 +284,7 @@ codigos:
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
-    cura: "Use apenas uma forma de edição do corpo por chamada."
+    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro."
     proximo: "expediente anotar --help"
   - codigo: argumento-ausente
     situacao: falta-algo

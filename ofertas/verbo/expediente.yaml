@@ -193,7 +193,7 @@ codigos:
       - abrir
     regra: "verbo:expediente"
     diagnostico: "A sessão já está ativa; reabertura bloqueada."
-    cura: "Use expediente ler para remontar o contexto da sessão ativa."
+    cura: "Se esta conversa já recebeu o pacote dessa sessão, siga com ela ou remonte com expediente ler --sessao-id <uuid>; se a conversa for nova e não tiver o pacote, não adote essa sessão e abra uma nova com expediente abrir sem --sessao-id."
     proximo: "expediente ler --help"
   - codigo: sem-sessao
     classe_saida: erro
@@ -238,7 +238,7 @@ codigos:
       - anotar
     regra: "verbo:expediente"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
-    cura: "Use apenas uma forma de edição do corpo por chamada."
+    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro."
     proximo: "expediente anotar --help"
   - codigo: campo-proibido-na-lousa
     classe_saida: erro
