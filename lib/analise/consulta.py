@@ -10,8 +10,10 @@ from __future__ import annotations
 import csv
 import io
 import os
+import re
 import subprocess
 import uuid
+from collections.abc import Callable
 
 from . import Falha, exigir
 from .extrator import CORRECAO_ROLE, ROLE_LEITURA
@@ -21,6 +23,108 @@ TETO_LINHAS_PADRAO = 200
 TETO_LINHAS_MAX = 1000
 TETO_BYTES_SAIDA = 512 * 1024
 PRAZO_CONSULTA_S = 30
+_TETO_TRECHO_SQL = 60
+
+_RE_PREFIXO_PSQL = re.compile(r"^(?:psql:[^\s:]+:\d+:\s*)?(?:ERROR|ERRO):\s*", re.IGNORECASE)
+
+
+def _limpar_trecho(texto: str) -> str:
+    limpo = " ".join(texto.strip().strip('"').split())
+    return limpo if len(limpo) <= _TETO_TRECHO_SQL else limpo[: _TETO_TRECHO_SQL - 1] + "…"
+
+
+_REGRAS_ERRO_SQL: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+    (
+        re.compile(r'column "([^"]+)" of relation "([^"]+)" does not exist', re.IGNORECASE),
+        lambda m: f"a coluna '{_limpar_trecho(m[1])}' não existe em '{_limpar_trecho(m[2])}'",
+    ),
+    (
+        re.compile(r"column ([^\s]+) does not exist", re.IGNORECASE),
+        lambda m: f"a coluna '{_limpar_trecho(m[1])}' não existe na tabela consultada",
+    ),
+    (
+        re.compile(r'relation "([^"]+)" does not exist', re.IGNORECASE),
+        lambda m: f"a tabela '{_limpar_trecho(m[1])}' não existe neste banco",
+    ),
+    (
+        re.compile(r'schema "([^"]+)" does not exist', re.IGNORECASE),
+        lambda m: f"o esquema '{_limpar_trecho(m[1])}' não existe neste banco",
+    ),
+    (
+        re.compile(r'invalid input syntax for type ([^:]+):\s*"([^"]*)"', re.IGNORECASE),
+        lambda m: f"valor '{_limpar_trecho(m[2])}' inválido para o tipo {_limpar_trecho(m[1])}",
+    ),
+    (
+        re.compile(r"operator does not exist:\s*(.+)", re.IGNORECASE),
+        lambda m: f"tipos incompatíveis na comparação ({_limpar_trecho(m[1])}); converta os tipos explicitamente",
+    ),
+    (
+        re.compile(r"COALESCE types (.+?) and (.+?) cannot be matched", re.IGNORECASE),
+        lambda m: f"tipos incompatíveis em COALESCE ({_limpar_trecho(m[1])} e {_limpar_trecho(m[2])}); converta para o mesmo tipo",
+    ),
+    (
+        re.compile(r"cannot cast type (.+?) to (.+)", re.IGNORECASE),
+        lambda m: f"não é possível converter o tipo {_limpar_trecho(m[1])} para {_limpar_trecho(m[2])}",
+    ),
+    (
+        re.compile(r"argument of ([^\s]+) must be type ([^,]+), not type (.+)", re.IGNORECASE),
+        lambda m: f"expressão em {_limpar_trecho(m[1])} exige tipo {_limpar_trecho(m[2])}, mas recebeu {_limpar_trecho(m[3])}",
+    ),
+    (
+        re.compile(r'syntax error at or near "([^"]*)"', re.IGNORECASE),
+        lambda m: f"erro de sintaxe perto de '{_limpar_trecho(m[1])}'",
+    ),
+    (
+        re.compile(r"syntax error at end of input", re.IGNORECASE),
+        lambda _m: "erro de sintaxe no fim da consulta",
+    ),
+    (
+        re.compile(r'unterminated quoted string at or near "([^"]*)"', re.IGNORECASE),
+        lambda m: f"texto entre aspas sem fechamento perto de '{_limpar_trecho(m[1])}'",
+    ),
+    (
+        re.compile(r"function ([^(]+\([^)]*\)) does not exist", re.IGNORECASE),
+        lambda m: f"a função '{_limpar_trecho(m[1])}' não existe ou recebeu tipos incompatíveis",
+    ),
+    (
+        re.compile(r'column "([^"]+)" must appear in the GROUP BY clause', re.IGNORECASE),
+        lambda m: f"a coluna '{_limpar_trecho(m[1])}' precisa entrar no GROUP BY ou em função de agregação",
+    ),
+    (
+        re.compile(r"aggregate functions are not allowed in (.+)", re.IGNORECASE),
+        lambda m: f"função de agregação não é permitida em {_limpar_trecho(m[1])}",
+    ),
+    (
+        re.compile(r'column reference "([^"]+)" is ambiguous', re.IGNORECASE),
+        lambda m: f"a coluna '{_limpar_trecho(m[1])}' é ambígua; informe o apelido da tabela",
+    ),
+    (
+        re.compile(r'missing FROM-clause entry for table "([^"]+)"', re.IGNORECASE),
+        lambda m: f"falta declarar a tabela ou o apelido '{_limpar_trecho(m[1])}' na cláusula FROM",
+    ),
+    (
+        re.compile(r"division by zero", re.IGNORECASE),
+        lambda _m: "divisão por zero na expressão da consulta",
+    ),
+    (
+        re.compile(r"more than one row returned by a subquery", re.IGNORECASE),
+        lambda _m: "subconsulta devolveu mais de uma linha onde se espera valor único",
+    ),
+)
+
+
+def _descrever_erro_sql(err: str) -> str:
+    """Traduz a linha de erro do PostgreSQL para linguagem da casa sem vazar saída crua do psql."""
+    linha = next(
+        (ln.strip() for ln in err.splitlines() if "error:" in ln.lower() or "erro:" in ln.lower()),
+        "",
+    )
+    detalhe = _RE_PREFIXO_PSQL.sub("", linha).strip()
+    for padrao, tradutor in _REGRAS_ERRO_SQL:
+        casou = padrao.search(detalhe)
+        if casou is not None:
+            return tradutor(casou)
+    return "o banco recusou a sintaxe, tabela, coluna ou expressão da consulta"
 
 
 def _comando_consulta(banco: dict) -> list[str]:
@@ -68,7 +172,7 @@ def _roteiro_consulta(sql: str, marca_ini: str, marca_fim: str, prazo_s: int) ->
     return "\n".join(linhas)
 
 
-def _causa_consulta(slug: str, err: str) -> Falha:
+def _causa_consulta(slug: str, err: str, *, prazo_s: int = PRAZO_CONSULTA_S) -> Falha:
     e = err.lower()
     if (
         "no such container" in e
@@ -84,13 +188,13 @@ def _causa_consulta(slug: str, err: str) -> Falha:
     if "permission denied" in e or "read-only transaction" in e:
         return Falha(4, "consulta-recusada:" + slug)
     if "statement timeout" in e or "lock timeout" in e or "canceling statement" in e:
-        return Falha(5, "consulta-estourou-prazo:" + slug)
-    if "error:" in e:
-        primeira = next(
-            (ln.strip() for ln in err.splitlines() if "error:" in ln.lower()),
-            "corrija o SQL e tente novamente",
+        return Falha(
+            2,
+            "consulta-estourou-prazo:" + slug,
+            f"a consulta excedeu o teto de {prazo_s} segundos; estreite filtros, reduza junções ou acrescente LIMIT",
         )
-        return Falha(1, "sql-invalido:" + slug, primeira[:240])
+    if "error:" in e or "erro:" in e:
+        return Falha(2, "sql-invalido:" + slug, _descrever_erro_sql(err))
     return Falha(5, "consulta-incompleta:" + slug)
 
 
@@ -146,10 +250,14 @@ def consultar(
     except OSError:
         raise Falha(3, "docker-ausente") from None
     except subprocess.TimeoutExpired:
-        raise Falha(5, "consulta-estourou-prazo:" + slug) from None
+        raise Falha(
+            2,
+            "consulta-estourou-prazo:" + slug,
+            f"a consulta excedeu o teto de {prazo_s} segundos; estreite filtros, reduza junções ou acrescente LIMIT",
+        ) from None
 
     if proc.returncode != 0:
-        raise _causa_consulta(slug, proc.stderr or proc.stdout)
+        raise _causa_consulta(slug, proc.stderr or proc.stdout, prazo_s=prazo_s)
 
     trecho = _extrair_bloco(proc.stdout, marca_ini, marca_fim, slug)
     if not trecho.strip():

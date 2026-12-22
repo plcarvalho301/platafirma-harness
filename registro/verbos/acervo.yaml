@@ -811,13 +811,82 @@ codigos:
     cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
     proximo: "acervo retirar --help"
   - codigo: sql-invalido
-    situacao: estado-nao-permite
-    frase: "O banco não aceitou a consulta por tabela, coluna ou expressão inválida; nada foi alterado."
+    situacao: nao-cumpre-a-regra
+    frase: "A consulta SQL falhou no banco; nada foi alterado."
     atos: [consultar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna ou expressão inválida."
-    cura: "Confira as tabelas e colunas do banco antes de repetir a consulta."
+    diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna, tipo ou sintaxe inválida."
+    cura: "Corrija a consulta conforme o esquema do banco antes de repetir."
     proximo: "acervo ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Nome do banco consultado."
+      motivo:
+        obrigatorio: false
+        significado: "Coluna, tabela, tipo ou trecho que falhou, em linguagem da casa."
+    moldes:
+      - id: sql-invalido-com-motivo-e-banco
+        atos: [consultar]
+        exige_fatos: [banco, motivo]
+        cura: "Corrija a consulta em {banco}: {motivo}."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+      - id: sql-invalido-com-motivo
+        atos: [consultar]
+        exige_fatos: [motivo]
+        cura: "Corrija a consulta: {motivo}."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "listar"
+          args: ["banco"]
+      - id: sql-invalido-com-banco
+        atos: [consultar]
+        exige_fatos: [banco]
+        cura: "Confira as tabelas e colunas de {banco} antes de repetir a consulta."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+  - codigo: consulta-estourou-prazo
+    situacao: nao-cumpre-a-regra
+    frase: "A consulta excedeu o teto de 30 segundos e foi interrompida; nada foi alterado."
+    atos: [consultar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A consulta SQL no banco {banco} excedeu o teto de {prazo_s} segundos."
+    cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de 30 segundos."
+    proximo: "acervo ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Nome do banco consultado."
+      prazo_s:
+        obrigatorio: false
+        significado: "Teto de tempo da consulta em segundos."
+    moldes:
+      - id: consulta-prazo-com-banco
+        atos: [consultar]
+        exige_fatos: [banco, prazo_s]
+        cura: "Estreite a consulta em {banco} com filtros mais seletivos, menos junções ou LIMIT para caber no teto de {prazo_s} segundos."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+      - id: consulta-prazo-simples
+        atos: [consultar]
+        exige_fatos: [prazo_s]
+        cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de {prazo_s} segundos."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "consultar"
+          args: ["--help"]
   - codigo: banco-inexistente
     situacao: nao-existe
     frase: "O banco informado não consta no registro analítico; nada foi alterado."

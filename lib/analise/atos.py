@@ -462,11 +462,11 @@ def _recusar_falha_desfechante(
     onde = f"{verbo_desf} {ato_desf}"
     if causa_base == "sql-invalido":
         rec = Recusa(
-            saida=1,
+            saida=2,
             codigo="sql-invalido",
             onde=onde,
             recebido=detalhe,
-            fatos={"banco": detalhe} if detalhe else {},
+            fatos={k: v for k, v in (("banco", detalhe), ("motivo", exc.correcao)) if v},
         )
     elif causa_base == "banco-fora-do-registro":
         rec = Recusa(
@@ -494,7 +494,15 @@ def _recusar_falha_desfechante(
     elif causa_base in {"consulta-recusada", "identidade-ausente", "acesso-negado"}:
         rec = Recusa(saida=4, codigo="acesso-negado", onde=onde, recebido=detalhe or causa_base)
     elif causa_base == "consulta-estourou-prazo":
-        rec = Recusa(saida=5, codigo="tempo-esgotado", onde=onde, recebido=detalhe)
+        from .consulta import PRAZO_CONSULTA_S
+
+        rec = Recusa(
+            saida=2,
+            codigo="consulta-estourou-prazo",
+            onde=onde,
+            recebido=detalhe,
+            fatos={k: v for k, v in (("banco", detalhe), ("prazo_s", str(PRAZO_CONSULTA_S))) if v},
+        )
     elif causa_base in {"consulta-excedeu-teto", "consulta-incompleta"}:
         rec = Recusa(saida=5, codigo="indeterminavel", onde=onde, recebido=detalhe)
     elif causa_base in {"objeto-nao-encontrado", "execucao-nao-encontrada", "base-nao-encontrada"}:

@@ -127,15 +127,23 @@ operacoes:
       repeticao: so-le
     recusas:
       - sql-invalido
+      - consulta-estourou-prazo
       - forma-invalida
       - acesso-negado
 codigos:
   - codigo: sql-invalido
-    classe_saida: engano
-    saida: 1
+    classe_saida: erro
+    saida: 2
     regra: "verbo:acervo"
-    diagnostico: "A consulta SQL falhou no banco consultado por tabela, coluna ou expressão inválida."
-    cura: "Confira o esquema do banco antes de repetir a consulta."
+    diagnostico: "A consulta SQL falhou no banco consultado por tabela, coluna, tipo ou sintaxe inválida."
+    cura: "Corrija a consulta conforme o esquema do banco antes de repetir."
+    proximo: "acervo ler banco <banco>"
+  - codigo: consulta-estourou-prazo
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:acervo"
+    diagnostico: "A consulta SQL excedeu o teto de 30 segundos."
+    cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de 30 segundos."
     proximo: "acervo ler banco <banco>"
   - codigo: ato-desconhecido
     classe_saida: erro
