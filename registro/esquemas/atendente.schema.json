@@ -244,7 +244,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["opcao", "valores"],
-            "properties": {"opcao": {"type": "string", "pattern": "^--"}, "valores": {"$ref": "#/$defs/valores_de_alvo"}}
+            "properties": {"opcao": {"type": "string", "pattern": "^--[a-z][a-z0-9-]*$"}, "valores": {"$ref": "#/$defs/valores_de_alvo"}}
           }
         },
         "entrada": {
