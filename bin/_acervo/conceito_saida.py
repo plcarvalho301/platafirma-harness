@@ -37,8 +37,7 @@ def _valor(argv: list[str], nome: str) -> str | None:
 
 def _autor() -> str:
     cad = (os.environ.get("PF_CADEIRA") or os.environ.get("PF_CONTA") or "").strip().lower()
-    autor = cad.removeprefix("claudinho-").removeprefix("claudinha-") or "dados"
-    return "time-platafirma" if autor in {"engenharia", "ti", "ia", "arquiteto", "seguranca"} else autor
+    return cad.removeprefix("claudinho-").removeprefix("claudinha-") or "dados"
 
 
 def _exportar() -> str:

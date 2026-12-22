@@ -131,10 +131,7 @@ def curar_conceitos(argv):
     motivo = (_valor(argv, "--motivo") or "").strip() or None
     aplicar = "--apply" in argv
     cad = (os.environ.get("PF_CADEIRA") or os.environ.get("PF_CONTA") or "").strip().lower()
-    # o mesmo curador que o bin/curar resolve: cadeira de engenharia lavra como time-platafirma
     autor = cad.removeprefix("claudinho-").removeprefix("claudinha-") or "dados"
-    if autor in {"engenharia", "ti", "ia", "arquiteto", "seguranca"}:
-        autor = "time-platafirma"
     try:
         resultado = pc.curar_indicacoes(
             None if lote == "todas" else lote, aplicar, termos, descartar, autor, motivo=motivo,
