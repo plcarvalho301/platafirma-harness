@@ -543,6 +543,9 @@ def _chamar_mcp_porta(
         "MCP-Protocol-Version": _VERSAO_MCP_CANONICA,
         "Mcp-Method": metodo,
     }
+    nome_mcp = rpc_params.get("name")
+    if isinstance(nome_mcp, str) and nome_mcp:
+        headers["Mcp-Name"] = nome_mcp
     req = urllib.request.Request(
         params.url_porta,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -567,10 +570,15 @@ def _chamar_mcp_porta(
     except urllib.error.HTTPError as exc:
         if exc.code == HTTP_UNAUTHORIZED:
             return _RespostaMcp(parada=_MOTIVO_SUBSESSAO_REVOGADA)
+        det = ""
+        with contextlib.suppress(OSError, ValueError):
+            corpo_err = exc.read()
+            if isinstance(corpo_err, (bytes, bytearray)) and corpo_err:
+                det = f": {corpo_err.decode('utf-8', errors='replace').strip()[:200]}"
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "porta-delegacao-indisponivel",
-            mascarar_segredos(f"portinha respondeu HTTP {exc.code} em {metodo}"),
+            mascarar_segredos(f"portinha respondeu HTTP {exc.code} em {metodo}{det}"),
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         if _eh_erro_timeout(exc) and cfg.relogio() >= deadline_exec:
