@@ -43,6 +43,7 @@ _RE_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _RE_CHAVE_DE_PECA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][A-Za-z0-9._/-]*")
 PARAMETRO_REGUA = "regua"
 SENIORIDADE_PLENO = "pleno"
+CHAVE_INSTRUCAO_CADEIRA_DELEGADA = "instrucao:trabalhar-como-cadeira-delegada"
 _PAGINAS_MAX = 200
 
 LeitorFichaFn = Callable[[str], str | Mapping[str, Any] | None]
@@ -371,15 +372,74 @@ def _bloco_ator_especialista(
     return "\n".join(linhas), ator_res
 
 
-def _bloco_superficie_e_teto(projecao: Mapping[str, Any]) -> str:
+def _bloco_abertura_cadeira_delegada(
+    abertura_delegada: Mapping[str, Any],
+    projecao: Mapping[str, Any],
+    parametros: Mapping[str, Any],
+    pecas_lidas: list[str],
+) -> tuple[str, dict[str, Any]]:
+    roteiro = str(abertura_delegada.get("roteiro") or "").strip()
+    cadeira_slug = str(abertura_delegada.get("cadeira") or parametros.get("cadeira") or "").strip().removeprefix("cadeira:")
+    persona_slug = str(abertura_delegada.get("persona") or "").strip() or None
+    chapeu_slug = str(abertura_delegada.get("chapeu") or "").strip() or None
+    instrumento = str(projecao.get("instrumento_de_delegacao") or "pedido-de-parecer")
+    forca = str(projecao.get("forca_do_parecer") or "")
+    for parte in abertura_delegada.get("partes") or ():
+        if isinstance(parte, Mapping):
+            ref = str(parte.get("ref") or "").strip()
+            if ref and not ref.endswith(":") and ref not in pecas_lidas:
+                pecas_lidas.append(ref)
+    ator_res = {
+        "tipo": "especialista",
+        "chave": f"persona:{persona_slug or cadeira_slug}",
+        "slug": cadeira_slug,
+        "cadeira": cadeira_slug,
+        "persona": persona_slug,
+        "chapeu": chapeu_slug,
+        "instrumento": instrumento,
+        "forca_do_parecer": forca or None,
+        "modo": str(abertura_delegada.get("modo") or "cadeira-delegada"),
+        "sessao_id": abertura_delegada.get("sessao_id"),
+        "origem_sessao": abertura_delegada.get("origem_sessao"),
+    }
+    return roteiro, ator_res
+
+
+def _bloco_instrucao_cadeira_delegada(
+    ler_ficha: LeitorFichaFn,
+    pecas_lidas: list[str],
+) -> str:
+    texto = _texto_da_peca(CHAVE_INSTRUCAO_CADEIRA_DELEGADA, ler_ficha)
+    corpo = _RE_LINHA_ENTIDADE.sub("", texto.strip(), count=1)
+    corpo = re.sub(r"\n{3,}", "\n\n", corpo).strip()
+    if CHAVE_INSTRUCAO_CADEIRA_DELEGADA not in pecas_lidas:
+        pecas_lidas.append(CHAVE_INSTRUCAO_CADEIRA_DELEGADA)
+    return corpo
+
+
+def _bloco_superficie_e_teto(projecao: Mapping[str, Any], *, eh_cadeira: bool = False) -> str:
     superficie = projecao.get("superficie") if isinstance(projecao.get("superficie"), Mapping) else {}
     verbos = list(superficie.get("verbos") or ())
     atos_por_verbo = superficie.get("atos_por_verbo") if isinstance(superficie.get("atos_por_verbo"), Mapping) else {}
     teto = projecao.get("teto") if isinstance(projecao.get("teto"), Mapping) else {}
 
-    linhas = ["## Superfície e teto", ""]
+    linhas = ["## Perfil e teto" if eh_cadeira else "## Superfície e teto", ""]
+    if eh_cadeira:
+        instrumento = str(projecao.get("instrumento_de_delegacao") or "").strip()
+        forca = str(projecao.get("forca_do_parecer") or "").strip()
+        if instrumento:
+            sufixo = f" (força do parecer: {forca})" if forca else ""
+            linhas.append(f"- Instrumento de delegação: {instrumento}{sufixo}.")
     if not verbos:
         linhas.append("- Modo sem ferramentas: avalie apenas a entrada entregue, sem acionar ferramentas externas.")
+    elif eh_cadeira:
+        linhas.append(
+            "- Ferramentas disponíveis pela porta normal com o alcance de quem chamou, "
+            "sem recorte de verbo, ato ou alvo, salvo delegar."
+        )
+        linhas.append(
+            "- Não abra nem encerre expediente nem envie `sessao_id`: a sessão delegada já está aberta no servidor."
+        )
     else:
         for v in verbos:
             atos = atos_por_verbo.get(v) or ()
@@ -431,9 +491,23 @@ def _bloco_pecas_e_skills(
     return "\n\n".join(blocos), pecas_lidas, skills_lidas
 
 
-def _bloco_fecho_tres_saidas() -> str:
+def _bloco_fecho_tres_saidas(em_nome_de: str | None = None, *, eh_cadeira: bool = False) -> str:
+    leitor = ""
+    if eh_cadeira or em_nome_de:
+        chamador = (em_nome_de or "").strip()
+        if chamador:
+            leitor = (
+                f"Quem chamou esta execução e lê a sua resposta é `{chamador}` "
+                "(o dono não está nesta conversa). "
+            )
+        else:
+            leitor = (
+                "Quem chamou esta execução e lê a sua resposta é a cadeira chamadora "
+                "(o dono não está nesta conversa). "
+            )
     return (
         "## Contrato de encerramento (obrigatório)\n\n"
+        f"{leitor}"
         "Esta execução corre em disparo único, sem ida e volta com quem chamou. "
         "Ao concluir, encerre a resposta com exatamente uma linha final no formato `DESFECHO: <valor>`, "
         "escolhendo uma das três saídas canônicas:\n"
@@ -547,6 +621,8 @@ def montar_contexto(
     parametros: Mapping[str, Any] | None = None,
     *,
     opcoes: OpcoesMontador | None = None,
+    abertura_delegada: Mapping[str, Any] | None = None,
+    em_nome_de: str | None = None,
 ) -> ContextoMontado:
     """Monta o contexto enxuto de pré-voo para a delegação informada."""
     opts = opcoes or OpcoesMontador()
@@ -569,8 +645,19 @@ def montar_contexto(
     ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
     pecas_lidas: list[str] = []
 
-    bloco_ator, ator_res = _bloco_ator_especialista(projecao, params, ler_ficha, pecas_lidas)
-    blocos = [bloco_ator, _bloco_superficie_e_teto(projecao)]
+    if isinstance(abertura_delegada, Mapping) and str(abertura_delegada.get("roteiro") or "").strip():
+        bloco_ator, ator_res = _bloco_abertura_cadeira_delegada(
+            abertura_delegada, projecao, params, pecas_lidas
+        )
+    else:
+        bloco_ator, ator_res = _bloco_ator_especialista(projecao, params, ler_ficha, pecas_lidas)
+
+    bloco_instrucao = _bloco_instrucao_cadeira_delegada(ler_ficha, pecas_lidas)
+    blocos = [
+        bloco_ator,
+        bloco_instrucao,
+        _bloco_superficie_e_teto(projecao, eh_cadeira=True),
+    ]
     bloco_extra, pecas_extra, skills_lidas = _bloco_pecas_e_skills(
         projecao,
         params,
@@ -580,7 +667,8 @@ def montar_contexto(
     pecas_lidas.extend(pecas_extra)
     if bloco_extra:
         blocos.append(bloco_extra)
-    blocos.append(_bloco_fecho_tres_saidas())
+    quem_chamou = (em_nome_de or str((abertura_delegada or {}).get("em_nome_de") or "")).strip() or None
+    blocos.append(_bloco_fecho_tres_saidas(em_nome_de=quem_chamou, eh_cadeira=True))
 
     return ContextoMontado(
         delegacao=str(projecao["delegacao"]),
@@ -605,7 +693,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ErroDelegacao(SAIDA_USO, "entrada-invalida", "stdin deve ser objeto JSON")
         slug = str(pedido.get("delegacao") or "").strip()
         params = pedido.get("parametros") if isinstance(pedido.get("parametros"), Mapping) else {}
-        ctx = montar_contexto(slug, params, opcoes=OpcoesMontador(projecoes_dir=args.projecoes_dir))
+        abertura_delegada = (
+            pedido.get("abertura_delegada")
+            if isinstance(pedido.get("abertura_delegada"), Mapping)
+            else None
+        )
+        em_nome_de = str(pedido.get("em_nome_de") or "").strip() or None
+        ctx = montar_contexto(
+            slug,
+            params,
+            opcoes=OpcoesMontador(projecoes_dir=args.projecoes_dir),
+            abertura_delegada=abertura_delegada,
+            em_nome_de=em_nome_de,
+        )
     except ErroDelegacao as exc:
         sys.stderr.write(
             json.dumps({"erro": exc.detalhe, "codigo": exc.codigo}, ensure_ascii=False) + "\n"

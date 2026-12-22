@@ -547,6 +547,18 @@ def _eh_despacho_pipeline(ficha: dict) -> bool:
     return ficha.get("roda_tipo") == "verbo" and len(args) >= 3 and args[0] == "despachar" and args[1] == "pipeline"
 
 
+def _eh_despacho_delegacao(ficha: dict) -> bool:
+    if ficha.get("roda_tipo") == "delegacao":
+        return True
+    args = [str(a) for a in (ficha.get("roda_args") or [])]
+    return (
+        ficha.get("roda_tipo") == "verbo"
+        and len(args) >= 3
+        and args[0] == "despachar"
+        and args[1] == "delegacao"
+    )
+
+
 def _enviar_carta_parada_fallback(slug: str, ficha: dict, rc: int, detalhe: str) -> None:
     destino = str(ficha.get("autor") or ficha.get("dono") or "").strip()
     if not destino:
@@ -828,7 +840,7 @@ def ato_rodar(slug: str) -> int:
     ref = str(ficha.get("roda_ref") or "")
     if not REF.fullmatch(ref):
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
-    eh_pipeline = _eh_despacho_pipeline(ficha)
+    eh_despacho = _eh_despacho_pipeline(ficha) or _eh_despacho_delegacao(ficha)
     merito = _ler_merito(slug, ficha)
     if ficha.get("roda_tipo") == "pipeline":
         entra_por = _resolver_entra_por_pipeline(ref)
@@ -844,7 +856,7 @@ def ato_rodar(slug: str) -> int:
         alvo = _bin() / ref
         argv = [str(alvo) if alvo.is_file() else ref, *[str(a) for a in ficha.get("roda_args") or []]]
     ambiente = {**os.environ, CADEIA: ",".join([*cadeia, slug])}   # o filho que chamar automacao de novo vê a cadeia
-    if eh_pipeline:
+    if eh_despacho:
         declarante = str(ficha.get("autor") or ficha.get("dono") or "").strip()
         ambiente["PF_AUTOMACAO_SLUG"] = slug
         ambiente["PF_AUTOMACAO_ENTE"] = f"automacao:{slug}"
@@ -902,7 +914,7 @@ def ato_rodar(slug: str) -> int:
         except OSError as e:
             print(f"automacao: {Path(argv[0]).name}: não executou ({e})", file=sys.stderr)
             rc = 127
-            if eh_pipeline:
+            if eh_despacho:
                 _enviar_carta_parada_fallback(slug, ficha, rc, f"{Path(argv[0]).name}: {e}")
         if recebidos:
             rc = 128 + signal.SIGTERM                               # 143

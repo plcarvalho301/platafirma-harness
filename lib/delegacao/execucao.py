@@ -188,9 +188,23 @@ def executar_pedido_delegacao(
     criou_pasta = not bool(home_raw)
     pasta_raiz_limpar: Path | None = None
 
+    abertura_delegada = (
+        pedido.get("abertura_delegada")
+        if isinstance(pedido.get("abertura_delegada"), Mapping)
+        else None
+    )
+    ident = pedido.get("ident") if isinstance(pedido.get("ident"), Mapping) else {}
+    em_nome_de = str(pedido.get("em_nome_de") or ident.get("em_nome_de") or "").strip() or None
+
     try:
         tarefa = _extrair_tarefa(pedido, parametros)
-        ctx = montar_contexto(delegacao_slug, parametros, opcoes=opcoes_montador)
+        ctx = montar_contexto(
+            delegacao_slug,
+            parametros,
+            opcoes=opcoes_montador,
+            abertura_delegada=abertura_delegada,
+            em_nome_de=em_nome_de,
+        )
         tarefa = _tarefa_da_cadeirinha(ctx.projecao, tarefa)
         pasta = preparar_pasta_isolada(
             execucao_id,
