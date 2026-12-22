@@ -29,7 +29,10 @@
       "properties": {
         "versao_esquema": {"$ref": "#/$defs/versao_esquema"},
         "cadeirinha": {"$ref": "#/$defs/slug"},
-        "modelos": {"$ref": "#/$defs/modelos"}
+        "modelos": {
+          "$ref": "#/$defs/modelos",
+          "items": {"not": {"required": ["preco"]}}
+        }
       }
     },
     "fonte_formas": {
@@ -94,6 +97,18 @@
           "padrao": {
             "description": "Marca o modelo do despacho que não escolhe. Os outros ficam sem a chave.",
             "const": true
+          },
+          "preco": {
+            "description": "Preço público do modelo em dólar por milhão de tokens, só em formas.yaml. Sem preço público, a chave fica de fora.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["entrada", "saida", "cache", "lido_em"],
+            "properties": {
+              "entrada": {"type": "number", "minimum": 0},
+              "saida": {"type": "number", "minimum": 0},
+              "cache": {"type": "number", "minimum": 0},
+              "lido_em": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+            }
           },
           "vram_max_mib": {
             "description": "Limite de memória de vídeo da máquina, só no executor ollama.",

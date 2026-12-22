@@ -12,6 +12,7 @@ cadeira:
     - modelo: gemini
       executor: agy
       modelo_execucao: gemini-4-neon-high
+      preco: {entrada: 3.00, saida: 15.00, cache: 0.15, lido_em: "2026-12-22"}
       conta_pagadora: {id: conta-google, regime: plano}
       padrao: true
     - modelo: claude-sonnet

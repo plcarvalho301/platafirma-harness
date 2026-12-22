@@ -1078,13 +1078,15 @@ def _montar_uso(
     duracao_fila_ms: int,
 ) -> dict[str, Any]:
     return {
-        "entrada": acum.prompt_eval_count or orcamento.entrada_pre_voo,
-        "saida": acum.eval_count,
+        "entrada": acum.prompt_eval_count or orcamento.entrada_pre_voo or None,
+        "saida": acum.eval_count or None,
         "entrada_pre_voo": orcamento.entrada_pre_voo,
         "metodo_tokenizador": orcamento.metodo_tokenizador,
         "num_ctx": params.num_ctx,
         "num_predict": orcamento.num_predict,
         "turnos": acum.turnos,
+        "custo_usd": 0,
+        "variacao_uso": None,
         "chamadas": acum.chamadas,
         "duracao_fila_ms": duracao_fila_ms,
         "duracao_carga_ms": _ns_para_ms(acum.load_duration),
@@ -1384,12 +1386,12 @@ def _chamar_chat_ollama(
     params: _ParametrosOllama,
     cfg: ConfigAdaptadorOllama,
     ctx: _CtxChatOllama,
+    acum: _EstadoLaco,
 ) -> ResultadoExecucaoDelegacao:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": pedido.sistema},
         {"role": "user", "content": pedido.tarefa},
     ]
-    acum = _EstadoLaco()
     while True:
         if acum.turnos == 0:
             num_predict_turno = ctx.orcamento.num_predict
@@ -1513,7 +1515,13 @@ def executar_ollama(
             tools_ollama=tools_ollama,
             tools_json=tools_json,
         )
-        return _chamar_chat_ollama(pedido, params, cfg, ctx)
+        acum = _EstadoLaco()
+        try:
+            return _chamar_chat_ollama(pedido, params, cfg, ctx, acum)
+        except ErroDelegacao as exc:
+            if acum.turnos and not exc.uso:
+                exc.uso = _montar_uso(params, orcamento, acum, duracao_fila_ms=duracao_fila_ms)
+            raise
     finally:
         with contextlib.suppress(OSError):
             os.close(fd_trava)

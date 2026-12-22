@@ -33,13 +33,14 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import agy_cli
 
 from . import (
+    CODIGO_CREDITO,
     DESFECHO_PAROU_NO_TETO,
     SAIDA_DEPENDENCIA,
     SAIDA_INDETERMINAVEL,
@@ -58,6 +59,22 @@ TIMEOUT_GANCHO_S = 5
 TIMEOUT_JOIN_THREAD_S = 1.0
 MAX_LINHAS_STDERR = 20
 MAX_CHARS_ERRO = 500
+TIMEOUT_COTA_S = 15.0
+FRACAO_PRAZO_COTA = 0.25
+RESERVA_SAIDA_S = 3.0
+ESPERA_MIN_COTA_S = 1.0
+TOKENS_POR_PRECO = 1_000_000
+# Textos da recusa por cota ou crédito esgotado; o que não casar segue como `agy-falhou`.
+_CREDITO_ESGOTADO: tuple[str, ...] = (
+    "resource_exhausted",
+    "resource exhausted",
+    "quota exceeded",
+    "exceeded your current quota",
+    "quota reached",
+    "insufficient credits",
+    "out of credits",
+    "credit balance is too low",
+)
 
 MODO_DIR_ISOLADO = stat.S_IRWXU
 MODO_ARQ_SEGREDO = stat.S_IRUSR | stat.S_IWUSR
@@ -90,6 +107,7 @@ class ConfigAdaptadorAgy:
     origem_home: Path | None = None
     python_gancho: str = "python3"
     popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen
+    rodar_cota: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     nome_servidor_mcp: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO
     folga_encerramento_s: float = FOLGA_ENCERRAMENTO_S
     timeout_espera_kill_s: float = TIMEOUT_ESPERA_KILL_S
@@ -751,20 +769,129 @@ def _consumir_stream_agy(
     return estado
 
 
-def _montar_uso_agy(estado: _EstadoStreamAgy) -> dict[str, Any]:
+def _campo(obj: Mapping[str, Any], nome: str) -> Any:
+    """Lê a chave em snake_case ou camelCase."""
+    if nome in obj:
+        return obj[nome]
+    cabeca, *resto = nome.split("_")
+    return obj.get(cabeca + "".join(p.capitalize() for p in resto))
+
+
+def _achar_grupos_cota(obj: Any) -> list[Mapping[str, Any]]:
+    """Primeira lista `groups` do retorno, em qualquer nível."""
+    if not isinstance(obj, Mapping):
+        return []
+    grupos = obj.get("groups")
+    if isinstance(grupos, list):
+        return [g for g in grupos if isinstance(g, Mapping)]
+    for valor in obj.values():
+        if achados := _achar_grupos_cota(valor):
+            return achados
+    return []
+
+
+def _restante_do_limite(limite: Mapping[str, Any]) -> float | None:
+    restante = _campo(limite, "remaining")
+    if isinstance(restante, Mapping):
+        restante = _campo(restante, "remaining_fraction")
+    fracao = _campo(limite, "remaining_fraction")
+    valor = fracao if fracao is not None else restante
+    return float(valor) if isinstance(valor, (int, float)) and not isinstance(valor, bool) else None
+
+
+def _cota_do_modelo(texto: str, modelo_execucao: str) -> tuple[str, dict[str, float]] | None:
+    """Grupo do modelo e o que resta em cada janela, tirados de `agy usage --json`."""
+    try:
+        doc = json.loads(texto)
+    except ValueError:
+        return None
+    familia = modelo_execucao.split("-", 1)[0].lower()
+    for grupo in _achar_grupos_cota(doc):
+        nome = str(_campo(grupo, "display_name") or grupo.get("name") or "")
+        if not familia or familia not in nome.lower():
+            continue
+        limites = grupo.get("buckets")
+        janelas: dict[str, float] = {}
+        for limite in limites if isinstance(limites, list) else ():
+            if not isinstance(limite, Mapping):
+                continue
+            janela = str(limite.get("window") or _campo(limite, "display_name") or _campo(limite, "bucket_id") or "")
+            restante = _restante_do_limite(limite)
+            if janela and restante is not None:
+                janelas[janela] = restante
+        if janelas:
+            return nome, janelas
+    return None
+
+
+def _ler_cota_agy(
+    binario: str,
+    pasta: _ambiente.PastaIsolada,
+    env: Mapping[str, str],
+    cfg: ConfigAdaptadorAgy,
+    *,
+    espera_s: float,
+) -> str:
+    """Retorno bruto de `agy usage --json`; vazio quando falha, porque a execução segue sem ele."""
+    if espera_s < ESPERA_MIN_COTA_S:
+        return ""
+    try:
+        proc = cfg.rodar_cota(
+            [binario, "usage", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=min(TIMEOUT_COTA_S, espera_s),
+            check=False,
+            cwd=str(pasta.cwd),
+            env=dict(env),
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    return proc.stdout or proc.stderr or ""
+
+
+def _variacao_da_cota(antes: str, depois: str, modelo_execucao: str) -> tuple[dict[str, Any] | None, str]:
+    """Variação da assinatura e o aviso de por que ela não foi medida."""
+    lida_antes = _cota_do_modelo(antes, modelo_execucao)
+    lida_depois = _cota_do_modelo(depois, modelo_execucao)
+    if lida_antes is None or lida_depois is None:
+        bruto = antes if lida_antes is None else depois
+        amostra = _ambiente.mascarar_segredos(" ".join(bruto.split()))[:MAX_CHARS_ERRO]
+        return None, f"variação da assinatura não medida: {amostra or 'agy usage sem retorno'}"
+    return {"grupo": lida_antes[0], "antes": lida_antes[1], "depois": lida_depois[1]}, ""
+
+
+def _custo_estimado(soma: Mapping[str, int], preco: Any) -> float | None:
+    """Tokens vezes o preço público por milhão, em dólar; nulo quando o modelo não tem preço."""
+    if not isinstance(preco, Mapping):
+        return None
+    total = (
+        soma["entrada_nova"] * float(preco["entrada"])
+        + soma["cache_leitura"] * float(preco["cache"])
+        + soma["saida"] * float(preco["saida"])
+    )
+    return round(total / TOKENS_POR_PRECO, 6)
+
+
+def _montar_uso_agy(
+    estado: _EstadoStreamAgy,
+    *,
+    preco: Any = None,
+    variacao: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     soma = dict(estado.soma)
     final = estado.final or {}
     if soma["entrada"] == 0 and soma["saida"] == 0:
         uso_final = final.get("usage")
         if isinstance(uso_final, Mapping):
             _acumular_uso(soma, uso_final)
+    contou = bool(soma["entrada"] or soma["saida"])
     return {
-        "entrada": soma["entrada"],
-        "saida": soma["saida"],
-        "entrada_nova": soma["entrada_nova"],
-        "cache_leitura": soma["cache_leitura"],
-        "pensamento": soma["pensamento"],
+        **{campo: valor if contou else None for campo, valor in soma.items()},
         "turnos": estado.turnos_feitos,
+        "custo_usd": _custo_estimado(soma, preco) if contou else None,
+        "variacao_uso": dict(variacao) if variacao else None,
         "ferramentas": estado.ferramentas,
         "conversa_agy": final.get("conversation_id"),
     }
@@ -783,14 +910,21 @@ def _primeira_linha_erro_agy(returncode: int | None, estado: _EstadoStreamAgy) -
     return f"returncode={returncode}"
 
 
+def _recusou_por_credito(estado: _EstadoStreamAgy) -> bool:
+    final = estado.final or {}
+    textos = (*estado.stderr_linhas, str(final.get("error") or ""), str(final.get("status") or ""))
+    combinado = "\n".join(textos).lower()
+    return any(marca in combinado for marca in _CREDITO_ESGOTADO)
+
+
 def _interpretar_resultado_agy(
     returncode: int | None,
     estado: _EstadoStreamAgy,
     *,
     turnos: int,
     credencial_rotulo: str,
+    uso: dict[str, Any],
 ) -> ResultadoExecucaoDelegacao:
-    uso = _montar_uso_agy(estado)
     final = estado.final or {}
     resposta = str(final.get("response") or "").strip() or "".join(estado.textos).strip()
 
@@ -823,10 +957,13 @@ def _interpretar_resultado_agy(
     status = str(final.get("status") or "")
     if returncode != 0 or (final and status != "SUCCESS") or not resposta:
         detalhe = _primeira_linha_erro_agy(returncode, estado)
+        if _recusou_por_credito(estado):
+            raise ErroDelegacao(SAIDA_DEPENDENCIA, CODIGO_CREDITO, f"crédito ou cota esgotada: {detalhe}", uso=uso)
         raise ErroDelegacao(
             SAIDA_INDETERMINAVEL,
             "agy-falhou",
             f"agy não concluiu (saiu {returncode}): {detalhe}",
+            uso=uso,
         )
 
     return ResultadoExecucaoDelegacao(
@@ -856,6 +993,7 @@ def executar_agy(
 ) -> ResultadoExecucaoDelegacao:
     """Executa uma delegação em `agy` travado (`0555`) com ambiente limpo e contenção local."""
     cfg = config or ConfigAdaptadorAgy()
+    inicio = cfg.relogio()
     binario = _resolver_binario_agy(cfg)
 
     projecao = pedido.projecao
@@ -914,6 +1052,13 @@ def executar_agy(
             "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
         },
     )
+    cota_antes = _ler_cota_agy(
+        binario,
+        pedido.pasta,
+        env_limpo,
+        cfg,
+        espera_s=tempo_maximo * FRACAO_PRAZO_COTA,
+    )
     argv = montar_argv_agy(
         binario,
         settings_path=settings_path,
@@ -953,12 +1098,22 @@ def executar_agy(
         turnos=turnos,
         tempo_maximo=tempo_maximo,
         silencio_s=silencio_s,
-        prazo_abs=max(1.0, tempo_maximo - float(cfg.folga_encerramento_s)),
+        prazo_abs=max(1.0, tempo_maximo - float(cfg.folga_encerramento_s) - (cfg.relogio() - inicio)),
     )
     estado = _consumir_stream_agy(proc, limites, cfg)
-    return _interpretar_resultado_agy(
+    cota_depois = _ler_cota_agy(
+        binario,
+        pedido.pasta,
+        env_limpo,
+        cfg,
+        espera_s=tempo_maximo - RESERVA_SAIDA_S - (cfg.relogio() - inicio),
+    )
+    variacao, aviso = _variacao_da_cota(cota_antes, cota_depois, modelo_execucao)
+    resultado = _interpretar_resultado_agy(
         proc.returncode,
         estado,
         turnos=turnos,
         credencial_rotulo=credencial_rotulo,
+        uso=_montar_uso_agy(estado, preco=modelo_info.get("preco"), variacao=variacao),
     )
+    return replace(resultado, aviso=aviso) if aviso else resultado

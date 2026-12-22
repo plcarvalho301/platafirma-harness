@@ -31,6 +31,7 @@ from . import (
     DESFECHO_CONCLUIU,
     DESFECHO_FALTOU_INFORMACAO,
     DESFECHO_PAROU_NO_TETO,
+    DESFECHO_SEM_DECLARACAO,
     RE_DESFECHO,
     SAIDA_DEPENDENCIA,
     SAIDA_OK,
@@ -269,9 +270,9 @@ def ler_skill_padrao(slug: str, *, harness_dir: Path | None = None) -> str | Non
 
 
 def extrair_desfecho(texto: str) -> str:
-    """Extrai a saída declarada do fecho (`concluiu`, `parou-no-teto`, `faltou-informacao`)."""
+    """Saída declarada na linha final ou, sem ela, `sem-desfecho-declarado`."""
     achados = RE_DESFECHO.findall(texto or "")
-    return achados[-1].lower() if achados else DESFECHO_CONCLUIU
+    return achados[-1].lower() if achados else DESFECHO_SEM_DECLARACAO
 
 
 def _texto_da_peca(chave: str, ler_ficha: LeitorFichaFn) -> str:

@@ -548,6 +548,11 @@ def _compilar_modelos(
     erros: list[ErroDelegacaoItem] = []
     linhas: list[dict[str, Any]] = []
     vistos: set[str] = set()
+    precos = {
+        (str(m["modelo"]), str(m["modelo_execucao"])): m["preco"]
+        for m in ins.formas[FORMA_CADEIRA]["modelos"]
+        if m.get("preco")
+    }
     for item in declarados:
         mod = str(item["modelo"])
         onde = f"modelos/{mod}"
@@ -574,6 +579,8 @@ def _compilar_modelos(
             "conta_pagadora": dict(item["conta_pagadora"]),
             "ferramentas": ferramentas_local if local else True,
         }
+        if preco := precos.get((mod, linha["modelo_execucao"])):
+            linha["preco"] = dict(preco)
         if item.get("padrao"):
             linha["padrao"] = True
         linhas.append(linha)

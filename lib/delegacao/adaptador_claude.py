@@ -32,6 +32,7 @@ from . import (
     SAIDA_OK,
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
+    normalizar_uso,
 )
 from .ambiente import (
     NOME_SERVIDOR_MCP_PADRAO,
@@ -196,6 +197,8 @@ def _decodificar_json_claude(stdout: str) -> dict[str, Any]:
 
 def _extrair_uso_claude(obj: Mapping[str, Any]) -> dict[str, Any]:
     u = obj.get("usage") if isinstance(obj.get("usage"), Mapping) else {}
+    if not u:
+        return normalizar_uso({"turnos": obj.get("num_turns"), "custo_usd": obj.get("total_cost_usd")})
     nova = int(u.get("input_tokens") or 0)
     criacao = int(u.get("cache_creation_input_tokens") or 0)
     leitura = int(u.get("cache_read_input_tokens") or 0)
@@ -208,6 +211,7 @@ def _extrair_uso_claude(obj: Mapping[str, Any]) -> dict[str, Any]:
         "cache_leitura": leitura,
         "turnos": obj.get("num_turns"),
         "custo_usd": obj.get("total_cost_usd"),
+        "variacao_uso": None,
     }
 
 
@@ -266,7 +270,12 @@ def _abrir_credencial_federada(
     return cred_ctx, cred_obj
 
 
-def _verificar_falha_renovacao(cred_obj: Any, causa: BaseException | None = None) -> None:
+def _verificar_falha_renovacao(
+    cred_obj: Any,
+    causa: BaseException | None = None,
+    *,
+    uso: Mapping[str, Any] | None = None,
+) -> None:
     falha = getattr(cred_obj, "falha", None) if cred_obj is not None else None
     if falha is None:
         return
@@ -274,6 +283,7 @@ def _verificar_falha_renovacao(cred_obj: Any, causa: BaseException | None = None
         SAIDA_DEPENDENCIA,
         getattr(falha, "motivo", "emissor"),
         mascarar_segredos(str(falha)),
+        uso=uso,
     )
     if causa is not None:
         raise erro from causa
@@ -302,7 +312,9 @@ def _interpretar_saida_claude(
             motivo_parada=f"max_turns={turnos}",
         )
     if returncode != 0 or obj.get("is_error") or not isinstance(obj.get("result"), str):
-        raise _classificar_falha_claude(returncode, stderr, obj, usa_federacao=usa_federacao)
+        erro = _classificar_falha_claude(returncode, stderr, obj, usa_federacao=usa_federacao)
+        erro.uso = uso
+        raise erro
     conteudo = str(obj["result"])
     return ResultadoExecucaoDelegacao(
         desfecho=extrair_desfecho(conteudo),
@@ -403,7 +415,7 @@ def executar_claude(
                 motivo_parada=f"tempo_maximo={int(tempo_maximo)}s",
             )
 
-        _verificar_falha_renovacao(cred_obj)
+        _verificar_falha_renovacao(cred_obj, uso=_extrair_uso_claude(_decodificar_json_claude(stdout or "")))
         return _interpretar_saida_claude(
             proc.returncode,
             stdout or "",

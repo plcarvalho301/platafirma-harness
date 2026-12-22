@@ -24,6 +24,7 @@ from . import (
     SAIDA_USO,
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
+    normalizar_uso,
 )
 from .adaptador_agy import ConfigAdaptadorAgy, PedidoAgy, executar_agy
 from .adaptador_claude import ConfigAdaptadorClaude, PedidoClaude, executar_claude
@@ -245,7 +246,7 @@ def executar_pedido_delegacao(
             "conta_pagadora": ctx.projecao.get("conta_pagadora"),
             "desfecho": resultado.desfecho,
             "conteudo": resultado.conteudo,
-            "uso": resultado.uso,
+            "uso": normalizar_uso(resultado.uso),
             "credencial": resultado.credencial,
             "dur_ms": dur_ms,
             "exit_code": resultado.exit_code,
@@ -258,7 +259,7 @@ def executar_pedido_delegacao(
     except ErroDelegacao as exc:
         dur_ms = int((time.monotonic() - inicio) * 1000)
         erro_limpo = mascarar_segredos(exc.detalhe)
-        return exc.saida, {
+        envelope_erro: dict[str, Any] = {
             "execucao_id": execucao_id,
             "delegacao": delegacao_slug,
             "desfecho": exc.desfecho or "erro",
@@ -267,6 +268,11 @@ def executar_pedido_delegacao(
             "dur_ms": dur_ms,
             "exit_code": exc.saida,
         }
+        if exc.uso:
+            envelope_erro["uso"] = normalizar_uso(exc.uso)
+        if exc.motivo_parada:
+            envelope_erro["motivo_parada"] = exc.motivo_parada
+        return exc.saida, envelope_erro
     finally:
         if pasta_raiz_limpar is not None:
             limpar_pasta_isolada(pasta_raiz_limpar)
