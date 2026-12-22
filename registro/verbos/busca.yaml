@@ -232,6 +232,13 @@ codigos:
     diagnostico: "A condição de consulta está mal formada."
     cura: "Ajuste os filtros conforme a sinopse do ato."
     proximo: "busca consultar --help"
+  - codigo: alvo-mal-formado
+    situacao: nao-cumpre-a-regra
+    atos: [consultar]
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "O alvo da ligação em busca consultar está ausente ou mal formado."
+    cura: "Informe a ligação com alvo no formato [saida:|chegada:]<ligacao>[/<1..8>]=<alvo>."
+    proximo: "busca consultar --help"
   - codigo: caminho-solto-recusado
     situacao: nao-cumpre-a-regra
     atos: [ler]
