@@ -193,10 +193,9 @@ operacoes:
     modo: leitura
     resumo: Confere a conformidade das fichas, do catálogo, da prosa e da figura e, com --laudo, pede o laudo do motor de frases.
     forma:
-      - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--verboso] [--json]"
+      - "casa verificar <shape:<classe>|referencia:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--verboso] [--json]"
       - "casa verificar <capacidade:<slug>|estrato:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--verboso] [--json]"
       - "casa verificar <estrato:processo|shape:<classe>|<processo>...> --laudo --regua gabarito:processos [--pedido <id>] [--json]"
-      - "casa verificar <referencia:<classe>|<chave da ficha>> --regua gabarito:marcas-pt-br [--regua <gabarito de prosa>]... [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
