@@ -57,8 +57,10 @@ _SERVICO_VISUAL_PADRAO = "servico:harness:visual"
 
 LARGURA_CELULAR = 390
 ALTURA_VIEWPORT = 900
-ESCALA_MESA = 2
-ESCALA_CELULAR = 3
+# Escala simples (1x): o Chromium corta iframes de origem opaca (`pf-moldura` com
+# `sandbox="allow-scripts"`) em 1/dpr na captura `full_page=True` quando `device_scale_factor > 1`.
+ESCALA_MESA = 1
+ESCALA_CELULAR = 1
 # No celular o Fichário oculta as tabelas e só mostra a região de resultados depois de uma busca
 # pelo nome; o termo casa com a ficha do envelope contratual em `vistas_leitura`.
 _TERMO_BUSCA_CELULAR = "lousa"
