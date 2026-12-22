@@ -120,7 +120,6 @@ SLUGS_GABARITO_PROSA_NOMINAIS = frozenset(
 PREFIXO_GABARITO_CODIGO = "codigo-"
 SLUGS_GABARITO_FAMILIA_CODIGO = frozenset(
     {
-        "antipadroes-de-codigo",
         "contrato-de-interface",
         "desenho-do-componente",
     }

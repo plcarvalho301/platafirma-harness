@@ -1,4 +1,4 @@
-"""predicados — detectores da casa para a lista `antipadroes-de-codigo`.
+"""predicados — detectores da casa para os gabaritos de codigo.
 
 O ruff nao aceita regra de fora: todas as regras dele vem compiladas, e o projeto nao tem
 sistema de plugin (docs.astral.sh/ruff/faq). O que a lista pede e nenhum analisador pronto

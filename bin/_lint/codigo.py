@@ -1,4 +1,4 @@
-"""codigo — a classe `codigo` do lint: aplica a lista `antipadroes-de-codigo` ao codigo da bancada.
+"""codigo — a classe `codigo` do lint: aplica os gabaritos de codigo ao codigo da bancada.
 
 A regua e a lista, nao a configuracao de cada repositorio (spec_lint §3). A coluna detector
 de cada criterio diz quem o mede, em tres formas:
@@ -43,7 +43,7 @@ TODOS_PREDICADOS = {**PREDICADOS, **PREDICADOS_STACK}
 LEEM_O_REPOSITORIO = DO_REPOSITORIO | DO_REPOSITORIO_STACK
 TETO_PERGUNTAS = 400
 
-CHAVE_LISTA = "antipadroes-de-codigo"
+CHAVE_LISTA = "codigo-da-mudanca"
 
 # Fora do PATH, o analisador vem pelo uvx, com versao presa: a regua nao muda quando o
 # indice publica versao nova.

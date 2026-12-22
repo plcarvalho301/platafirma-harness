@@ -99,7 +99,6 @@ PREDICADOS_ESTEIRA = {
 
 # Mapa canônico de slug de gabarito → classe de detector do lint.
 MAPA_REGUA_CLASSE: Mapping[str, str] = {
-    "antipadroes-de-codigo": "codigo",
     "marcas-pt-br": "prosa",
     "antipadroes-de-discovery": "card",
     "forma-de-card": "card",
@@ -148,7 +147,7 @@ _SLUGS_PROSA_NOMINAIS = frozenset(
 _PREFIXO_SLUG_PROSA = "prosa-"
 _PREFIXO_SLUG_CODIGO = "codigo-"
 _SLUGS_CODIGO_NOMINAIS = frozenset(
-    {"antipadroes-de-codigo", "contrato-de-interface", "desenho-do-componente"}
+    {"contrato-de-interface", "desenho-do-componente"}
 )
 _MARGEM_PRAZO_PROSA_S = 2.0
 

@@ -54,12 +54,12 @@ instrucoes:
           nao-sei: para
           nao-sei-na-catraca: segue
           escape: segue
-      - id: guarda-antipadroes-de-codigo
+      - id: guarda-codigo-teste
         verbo: ops
         substrato: "repositorio:{repositorio}"
         servico: "servico:harness:lint"
         reguas:
-          - "gabarito:antipadroes-de-codigo"
+          - "gabarito:codigo-teste"
         args:
           - "repositorio:{repositorio}"
           - "{ler-ramo.sha}"
