@@ -132,11 +132,13 @@ async (params) => {
     await Promise.race([customElements.whenDefined('pf-regiao').then(() => true), prazo]);
   }
 
+  // Região dentro de bloco oculto (a tabela no celular, a subvista fechada) não conta como visível.
+  const aparece = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const temVisivelNoEstado = (est) => regioes.some((reg) => {
     const atual = reg.dataset?.estado || reg.getAttribute('estado') || '';
     if (atual !== est) return false;
     const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${est}"]`);
-    return bloco ? !bloco.hidden : !reg.hidden;
+    return aparece(bloco || reg);
   });
 
   const precisaInduzir = (
