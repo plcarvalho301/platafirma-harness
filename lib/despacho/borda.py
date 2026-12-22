@@ -630,6 +630,10 @@ def _escrever_recusa_borda(
     return escrever(recusa, fluxo=err, verbo=verbo, ato=ato)
 
 
+# O pré-voo diz na cura o que aceita: modelos, atos, alvos, faixa do teto ou parâmetros.
+_RE_VALORES_ACEITOS = re.compile(r"\baceit(?:[ao]s?(?: em \S+)?: |a )(.+)$", re.DOTALL)
+
+
 def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
     """Recusa dada pelo core antes de qualquer passo, ou `None` nos demais retornos.
 
@@ -658,9 +662,13 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho) -> Recusa | None:
                 "argumento": ", ".join(nomes),
                 "formato": " ".join(f"--param {nome}=<valor>" for nome in nomes),
             }
-        elif cura.startswith("modelos aceitos"):
+        elif erro.get("codigo") == "peca-inexistente":
+            codigo = "peca-inexistente"
+            fatos |= {"peca": recebido.split(" ", 1)[0]}
+        elif aceito := _RE_VALORES_ACEITOS.search(cura):
             codigo = "valor-fora-da-lista"
-            fatos |= {"campo": parametro, "valor": recebido, "validos": cura.rsplit(": ", 1)[-1]}
+            campo = "parametros" if cura.startswith("delegacao:") else parametro
+            fatos |= {"campo": campo, "valor": recebido, "validos": aceito.group(1)}
     return Recusa(
         resp.exit_code,
         codigo,

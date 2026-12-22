@@ -581,6 +581,26 @@ codigos:
     diagnostico: "O parâmetro {parametro} está ausente ou fora do formato esperado."
     cura: "Informe os parâmetros no formato --param chave=valor conforme o pipeline."
     proximo: "ops despachar --help"
+  - codigo: peca-inexistente
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    regra: "ato:despachar#como-se-despacha-uma-delegacao"
+    diagnostico: "A peça citada no despacho não existe na Olaria, e nenhuma execução foi aberta."
+    cura: "Confira a chave da peça citada no despacho."
+    proximo: "busca consultar --help"
+    fatos:
+      peca:
+        obrigatorio: false
+        significado: "Chave da peça que o despacho citou."
+    moldes:
+      - id: peca-pela-chave
+        exige_fatos: [peca]
+        cura: "{peca} não existe na Olaria; confira a chave ou escreva o texto no próprio parâmetro."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "consultar"
+          args: ["--help"]
   - codigo: recurso-declarado
     situacao: nao-cumpre-a-regra
     atos: [limpar]
