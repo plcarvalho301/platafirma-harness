@@ -23,7 +23,7 @@ REGRA_ANALITICO = "interface-de-verbo:busca §Leitura analítica"
 REGRA_PORTAO_TERMINAL = "interface-de-verbo:busca §Portão de card terminal"
 USO_LER_ANALISE = (
     "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> "
-    "[--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
+    "[--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
     "[--max-bytes <n>] [--inteiro] [--json]"
 )
 
@@ -77,7 +77,7 @@ _RE_FAIXA_TABELA = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
 _RE_TAG_QUEBRA = re.compile(r"(?i)<br\s*/?>|</p>|</li>|</h[1-6]>|</pre>|</tr>")
 _RE_TAG_HTML = re.compile(r"<[^>]*>")
 _RE_CARD_REF = re.compile(r"^(?:[a-z-]+:)?#?(.+)$", re.IGNORECASE)
-_FLAGS_COM_VALOR = frozenset({"--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
+_FLAGS_COM_VALOR = frozenset({"--insumo", "--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
 _FLAGS_SEM_VALOR = frozenset({"--inteiro", "--json"})
 _PREFIXOS_OBJETO = (("bs-", "base"), ("rs-", "resultado"), ("ex-", "execucao"))
 
@@ -97,6 +97,7 @@ class PedidoAnalitico:
     """Argumentos validados de `busca ler-analise`."""
 
     alvo: AlvoAnalitico
+    insumo: int | None = None
     tabela: str | None = None
     linhas: str | None = None
     projecao: str | None = None
@@ -640,6 +641,17 @@ def _validar_combinacoes(alvo: AlvoAnalitico, valores: Mapping[str, str]) -> Non
             cura="escolha apenas --tabela ou --projecao por chamada",
             proximo=f"busca ler-analise {shlex.quote(alvo.chave)} --tabela {shlex.quote(tabela)}",
         )
+    insumo = valores.get("--insumo")
+    if insumo and alvo.tipo != "card":
+        raise Recusa(
+            SAIDA_ERRO,
+            "forma-invalida",
+            onde="--insumo",
+            recebido=insumo,
+            regra=REGRA_ANALITICO,
+            cura="--insumo aplica-se apenas a card em estado terminal",
+            proximo=f"busca ler-analise {shlex.quote(alvo.chave)}",
+        )
     if alvo.tipo == "card" and (tabela or projecao):
         raise Recusa(
             SAIDA_ERRO,
@@ -697,6 +709,7 @@ def parsear_pedido(args: Sequence[str]) -> PedidoAnalitico:
     )
     return PedidoAnalitico(
         alvo=alvo,
+        insumo=_parse_inteiro("--insumo", valores["--insumo"], 1) if "--insumo" in valores else None,
         tabela=valores.get("--tabela"),
         linhas=valores.get("--linhas"),
         projecao=valores.get("--projecao"),
@@ -1045,7 +1058,33 @@ def _html_para_texto(bruto: str | None) -> str:
     return "\n".join(ln.rstrip() for ln in texto.splitlines()).strip()
 
 
-def _formatar_card_terminal(item: Mapping[str, Any], comentarios: Sequence[Mapping[str, Any]]) -> str:
+def _formatar_lista_insumos(rot: str, insumos: Sequence[Mapping[str, Any]]) -> list[str]:
+    if not insumos:
+        return []
+    linhas = ["", f"## Insumos ({len(insumos)})"]
+    for ins in insumos:
+        iid = ins.get("id", "?")
+        linhas.append(
+            f"#{iid} · {ins.get('titulo') or ''} · vira: {ins.get('vira') or '—'} · {ins.get('estado') or '—'} "
+            f"(busca ler-analise card:{rot} --insumo {iid})"
+        )
+    return linhas
+
+
+def _formatar_insumo(insumo: Mapping[str, Any]) -> str:
+    """Cabeçalho curto e corpo do insumo como foi gravado, sem converter o HTML da figura."""
+    cabeca = (
+        f"# Insumo #{insumo.get('id', '?')} · {insumo.get('titulo') or ''}\n"
+        f"estado: {insumo.get('estado') or '—'} · vira: {insumo.get('vira') or '—'}\n\n"
+    )
+    return cabeca + str(insumo.get("corpo") or "")
+
+
+def _formatar_card_terminal(
+    item: Mapping[str, Any],
+    comentarios: Sequence[Mapping[str, Any]],
+    insumos: Sequence[Mapping[str, Any]] = (),
+) -> str:
     rot = rotulo_card(item, "?")
     titulo = str(item.get("titulo") or "").strip()
     nivel = str(item.get("nivel_nome") or item.get("classe") or "card")
@@ -1068,6 +1107,7 @@ def _formatar_card_terminal(item: Mapping[str, Any], comentarios: Sequence[Mappi
     corpo = _html_para_texto(str(item.get("descricao") or ""))
     if corpo:
         linhas.extend(("", corpo))
+    linhas.extend(_formatar_lista_insumos(rot, insumos))
     linhas.extend(("", f"## Comentários ({len(comentarios)})"))
     if not comentarios:
         linhas.append("(sem comentários)")
@@ -1121,8 +1161,9 @@ def _emitir_texto_fatiado(
     versao_final = versao or str(res.get("versao") or "")
     parte = "inteiro" if not parcial and ini_b == 0 else f"bytes {ini_b}–{fim_b} de {total_b}"
     extra_mb = f" --max-bytes {ped.max_bytes}" if ped.max_bytes else ""
+    extra_ins = f" --insumo {ped.insumo}" if ped.insumo is not None else ""
     proximo = (
-        f"busca ler-analise {shlex.quote(ped.alvo.chave)} --offset {fim_b}{extra_mb}"
+        f"busca ler-analise {shlex.quote(ped.alvo.chave)}{extra_ins} --offset {fim_b}{extra_mb}"
         if parcial
         else "fim"
     )
@@ -1225,6 +1266,42 @@ def _extrair_lista_comentarios(com_resp: Any) -> list[Mapping[str, Any]]:
     return []
 
 
+def _ler_insumo_card_terminal(
+    ped: PedidoAnalitico,
+    *,
+    url_insumos: str,
+    headers: Mapping[str, str],
+    insumos: Sequence[Mapping[str, Any]],
+    saida: TextIO,
+) -> int:
+    """Serve o corpo gravado de um insumo do card terminal pedido em `--insumo`."""
+    if not any(ins.get("id") == ped.insumo for ins in insumos):
+        raise Recusa(
+            SAIDA_ENGANO,
+            "chave-inexistente",
+            onde="--insumo",
+            recebido=f"{ped.alvo.chave} --insumo {ped.insumo}",
+            regra=REGRA_ANALITICO,
+            cura=f"o insumo {ped.insumo} não existe em {ped.alvo.chave}; a leitura do card lista os insumos dele",
+            proximo=f"busca ler-analise {shlex.quote(ped.alvo.chave)}",
+        )
+    insumo = _obter_json_rastreador(
+        f"{url_insumos}/{ped.insumo}",
+        headers,
+        ped.alvo.chave,
+        etapa="ler insumo do card",
+    )
+    dados = insumo if isinstance(insumo, Mapping) else {}
+    versao = str(dados.get("atualizado_em") or dados.get("criado_em") or "")
+    return _emitir_texto_fatiado(
+        ped,
+        _formatar_insumo(dados),
+        versao=versao,
+        saida=saida,
+        extra_json={"insumo": ped.insumo, "vira": dados.get("vira"), "estado": dados.get("estado")},
+    )
+
+
 def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: TextIO) -> int:
     _exigir_sujeito(env, ped.alvo.chave)
     base = _base_rastreador(env)
@@ -1281,6 +1358,20 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
             proximo=f"tarefas ler {rot}",
         )
 
+    url_insumos = f"{base}/itens/{item_id}/insumos"
+    ins_resp = _obter_json_rastreador(
+        url_insumos,
+        headers,
+        ped.alvo.chave,
+        etapa="listar insumos do card",
+    )
+    ins_lista = ins_resp.get("insumos") if isinstance(ins_resp, Mapping) else None
+    insumos = [i for i in ins_lista if isinstance(i, Mapping)] if isinstance(ins_lista, list) else []
+    if ped.insumo is not None:
+        return _ler_insumo_card_terminal(
+            ped, url_insumos=url_insumos, headers=headers, insumos=insumos, saida=saida,
+        )
+
     com_resp = _obter_json_rastreador(
         f"{base}/itens/{item_id}/comentarios",
         headers,
@@ -1288,7 +1379,7 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
         etapa="ler comentários do card",
     )
     comentarios = _extrair_lista_comentarios(com_resp)
-    texto = _formatar_card_terminal(item, comentarios)
+    texto = _formatar_card_terminal(item, comentarios, insumos)
     versao = str(item.get("ultimo_movimento") or item.get("chave") or rot)
     return _emitir_texto_fatiado(
         ped,

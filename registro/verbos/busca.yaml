@@ -141,8 +141,10 @@ operacoes:
     operacao: a leitura de análise ou de card entregue
     resumo: lê base publicada, resultado ou execução de análise e histórico de card em estado terminal
     uso:
-      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
+      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
     flags:
+      - flag: "--insumo <n>"
+        resumo: lê o corpo de um insumo do card terminal, com o HTML da figura como foi gravado
       - flag: "--tabela <nome>"
         resumo: lê página de uma tabela publicada da base ou do resultado
       - flag: "--linhas <a-b>"
