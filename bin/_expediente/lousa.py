@@ -753,7 +753,11 @@ def _anotar_existente(
     pedido: _PedidoAnotar,
     lousa: LousaDeTrabalho,
 ) -> int:
-    ponteiros_base = () if args.limpar else existente.ponteiros
+    ponteiros_finais = (
+        pedido.ponteiros
+        if pedido.ponteiros
+        else (() if args.limpar else existente.ponteiros)
+    )
     notas_base = () if args.limpar else existente.notas
     try:
         novo_corpo = (
@@ -766,7 +770,7 @@ def _anotar_existente(
             cadeira=existente.cadeira,
             card=existente.card,
             turno=existente.turno,
-            ponteiros=(*ponteiros_base, *pedido.ponteiros),
+            ponteiros=ponteiros_finais,
             notas=(*notas_base, *pedido.notas),
             corpo=novo_corpo,
             atualizado_em=agora_iso(),

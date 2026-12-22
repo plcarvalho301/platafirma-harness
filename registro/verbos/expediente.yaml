@@ -161,7 +161,7 @@ operacoes:
       - flag: "--card <n>"
         resumo: chave card:<n> (também --turno <id> ou --chave <k>)
       - flag: "--ponteiro <p>"
-        resumo: ponteiro a guardar no item (chave de ficha, caminho, insumo ou comentário; repetível)
+        resumo: ponteiro a guardar no item (chave de ficha, caminho, insumo ou comentário; repetível; substitui a lista de ponteiros do item quando informado)
       - flag: "--nota <t>"
         resumo: nota do dono a guardar no item com as palavras dele (repetível)
       - flag: "--corpo <t>"
