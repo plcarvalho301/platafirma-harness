@@ -766,29 +766,26 @@ class _InsumosCompilacao:
     compilado_em: str
 
 
+def _motivo_par_incompleto(slug: str, insumos: _InsumosCompilacao) -> str | None:
+    """Devolve o motivo quando falta ficha no fichário ou arquivo fonte do pipeline."""
+    if slug not in insumos.fichas_pipeline:
+        return f"arquivo fonte '{slug}.yaml' sem ficha pipeline:{slug} no fichário"
+    ficha_cfg = insumos.fichas_config.get(slug)
+    if ficha_cfg is None:
+        return f"pipeline:{slug} sem ficha configuracao:{slug} no fichário"
+    arq_fonte = _caminho_fonte_config(slug, ficha_cfg, insumos.arvore_real)
+    if not arq_fonte.is_file():
+        return f"arquivo '{arq_fonte}' não encontrado para pipeline:{slug}"
+    return None
+
+
 def _compilar_um_pipeline(
     slug: str,
     insumos: _InsumosCompilacao,
 ) -> tuple[list[ErroCompilacaoItem], tuple[str, dict[str, Any], str, str] | None]:
-    if slug not in insumos.fichas_pipeline:
-        return (
-            [ErroCompilacaoItem(slug, "fichario", "ficha-pipeline-existente", f"arquivo fonte '{slug}.yaml' sem ficha pipeline:{slug} no fichário")],
-            None,
-        )
     ficha_pip = insumos.fichas_pipeline[slug]
-    ficha_cfg = insumos.fichas_config.get(slug)
-    if ficha_cfg is None:
-        return (
-            [ErroCompilacaoItem(slug, "fichario", "ficha-configuracao-existente", f"pipeline:{slug} sem ficha configuracao:{slug} no fichário")],
-            None,
-        )
-
+    ficha_cfg = insumos.fichas_config[slug]
     arq_fonte = _caminho_fonte_config(slug, ficha_cfg, insumos.arvore_real)
-    if not arq_fonte.is_file():
-        return (
-            [ErroCompilacaoItem(slug, "configuracao", "arquivo-configuracao-existente", f"arquivo '{arq_fonte}' não encontrado")],
-            None,
-        )
 
     try:
         bruto = yaml.safe_load(arq_fonte.read_text(encoding="utf-8"))
@@ -854,6 +851,10 @@ def compilar_pipelines(
     erros: list[ErroCompilacaoItem] = []
     prontos: list[tuple[str, dict[str, Any], str, str]] = []
     for slug in sorted(set(fichas_pipeline) | slugs_fontes):
+        motivo_incompleto = _motivo_par_incompleto(slug, insumos)
+        if motivo_incompleto is not None:
+            sys.stderr.write(f"pipelines: aviso: {slug} fora da compilação ({motivo_incompleto})\n")
+            continue
         erros_slug, pronto = _compilar_um_pipeline(slug, insumos)
         erros.extend(erros_slug)
         if pronto is not None:
