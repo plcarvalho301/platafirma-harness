@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -304,6 +305,9 @@ def _carregar_lista_regua(slug: str, classe: str) -> dict[str, Any] | None:
     return lista
 
 
+_RE_DETECTOR_LEITURA = re.compile(r"^`?\s*leitura\b", re.IGNORECASE)
+
+
 def _analisar_leitura_da_lista(lista: dict[str, Any] | None) -> tuple[list[str], bool]:
     """Identifica itens de `leitura` na régua servida e se algum deles é bloqueante."""
     if not lista:
@@ -311,8 +315,8 @@ def _analisar_leitura_da_lista(lista: dict[str, Any] | None) -> tuple[list[str],
     nao_julgados: list[str] = []
     tem_bloqueante_leitura = False
     for item in lista.get("itens", []):
-        detector = str(item.get("detector", "")).strip().lower()
-        if detector == "leitura" or detector.startswith("leitura "):
+        detector = str(item.get("detector", "")).strip()
+        if _RE_DETECTOR_LEITURA.match(detector):
             ident = str(item.get("id") or item.get("o_que_fere") or "").strip()
             if ident and ident not in nao_julgados:
                 nao_julgados.append(ident)
