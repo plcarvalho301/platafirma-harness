@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,13 @@ CAMPOS_DELEGACAO = (
 PAPEIS = ("ler", "escrever", "julgar")
 SENIORIDADES = ("junior", "pleno")
 VEZES_PARA_CANDIDATA = 2
+DESFECHO_AUSENTE = "sem-desfecho-declarado"
+_CONTAGEM_POR_DESFECHO = {
+    "faltou-informacao": "faltou_informacao",
+    DESFECHO_AUSENTE: "sem_desfecho_declarado",
+    "concluiu": "concluiu",
+    "parou-no-teto": "parou_no_teto",
+}
 
 
 def _normalizar_fase(bruta: Mapping[str, Any]) -> dict[str, Any]:
@@ -238,6 +246,97 @@ def ler_feitas_na_hora(
     for grupo in grupos.values():
         grupo["candidata_a_pronta"] = grupo["vezes"] >= VEZES_PARA_CANDIDATA
     return sorted(grupos.values(), key=lambda g: -g["vezes"])
+
+
+def _delegacoes_encerradas(
+    dias: Sequence[str],
+    verbo_entrada: str,
+    diretorio_oplog: Path | None,
+) -> Iterator[dict[str, Any]]:
+    """O último evento de cada delegação encerrada nos dias dados, da mais nova à mais velha.
+
+    O aviso de andamento pode ser gravado depois do evento final, e por isso não conta.
+    """
+    vistas: set[str] = set()
+    for dia in reversed(dias):
+        for reg in reversed(list(oplog.ler(dia, diretorio_=diretorio_oplog))):
+            if reg.get("evento") != "execucao" or reg.get("alvo_classe") != "delegacao":
+                continue
+            if verbo_entrada and reg.get("verbo_entrada") not in (None, "", verbo_entrada):
+                continue
+            chave = str(reg.get("execucao_id") or "")
+            if not chave or chave in vistas or reg.get("estado") == ESTADO_EM_ANDAMENTO:
+                continue
+            vistas.add(chave)
+            yield reg
+
+
+def _somar_desfechos(desfechos: Sequence[str]) -> dict[str, Any]:
+    contagem = Counter(_CONTAGEM_POR_DESFECHO.get(d, "outros") for d in desfechos)
+    total = len(desfechos)
+    faltou, ausente = contagem["faltou_informacao"], contagem["sem_desfecho_declarado"]
+    return {
+        "total": total,
+        "faltou_informacao": faltou,
+        "parcela_faltou_informacao": round(faltou / total, 4) if total else 0.0,
+        "sem_desfecho_declarado": ausente,
+        "parcela_sem_desfecho_declarado": round(ausente / total, 4) if total else 0.0,
+        "concluiu": contagem["concluiu"],
+        "parou_no_teto": contagem["parou_no_teto"],
+        "outros": contagem["outros"],
+    }
+
+
+def _ordem_do_par(par: tuple[str, str]) -> tuple[int, int, str, str]:
+    papel, senioridade = par
+    return (
+        PAPEIS.index(papel) if papel in PAPEIS else len(PAPEIS),
+        SENIORIDADES.index(senioridade) if senioridade in SENIORIDADES else len(SENIORIDADES),
+        papel,
+        senioridade,
+    )
+
+
+def ler_desfechos_delegacao(
+    verbo_entrada: str,
+    *,
+    papel: str = "",
+    senioridade: str = "",
+    desde: str = "",
+    ate: str = "",
+    diretorio_oplog: Path | None = None,
+) -> dict[str, Any]:
+    """Parcelas de cada desfecho das cadeirinhas encerradas na janela, por papel e senioridade.
+
+    A execução sem papel ou senioridade (cadeira delegada ou registro antigo) fica fora da conta e
+    aparece à parte, para não distorcer a comparação entre júnior e pleno.
+    """
+    dias = [
+        dia
+        for dia in oplog.dias_no_disco(diretorio_oplog)
+        if (not desde or dia >= desde) and (not ate or dia <= ate)
+    ]
+    por_par: dict[tuple[str, str], list[str]] = {}
+    ignoradas = 0
+    for reg in _delegacoes_encerradas(dias, verbo_entrada, diretorio_oplog):
+        par = (str(reg.get("papel") or ""), str(reg.get("senioridade") or ""))
+        if not all(par):
+            ignoradas += 1
+        elif (not papel or par[0] == papel) and (not senioridade or par[1] == senioridade):
+            por_par.setdefault(par, []).append(str(reg.get("desfecho") or DESFECHO_AUSENTE))
+    return {
+        "janela": {
+            "dias_lidos": len(dias),
+            "primeiro_dia": dias[0] if dias else "",
+            "ultimo_dia": dias[-1] if dias else "",
+            "ignoradas_sem_papel_senioridade": ignoradas,
+        },
+        "grupos": [
+            {"papel": par[0], "senioridade": par[1], **_somar_desfechos(por_par[par])}
+            for par in sorted(por_par, key=_ordem_do_par)
+        ],
+        "totais": _somar_desfechos([d for desfechos in por_par.values() for d in desfechos]),
+    }
 
 
 def _anexar_conteudo_publicado(

@@ -18,6 +18,7 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -31,7 +32,13 @@ from .cliente import (
     RespostaClienteDespacho,
     despachar_pelo_core,
 )
-from .execucao import PAPEIS, SENIORIDADES, ler_execucao, ler_feitas_na_hora
+from .execucao import (
+    PAPEIS,
+    SENIORIDADES,
+    ler_desfechos_delegacao,
+    ler_execucao,
+    ler_feitas_na_hora,
+)
 
 SAIDA_OK = 0
 SAIDA_INEXISTENTE = 1
@@ -88,8 +95,11 @@ class PedidoBordaLerExecucao:
     chave_execucao: str
     como_json: bool = False
     feitas_na_hora: bool = False
+    desfechos: bool = False
     papel: str = ""
     senioridade: str = ""
+    desde: str = ""
+    ate: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -538,55 +548,86 @@ def converter_chamada_despachar(
     )
 
 
-_FILTROS_FEITAS_NA_HORA = {"--papel": PAPEIS, "--senioridade": SENIORIDADES}
+_VALORES_DO_FILTRO = {"--papel": PAPEIS, "--senioridade": SENIORIDADES}
+_FORMATO_DATA = "AAAA-MM-DD"
+_RE_DATA = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+# Leituras que juntam várias execuções, com os filtros que cada uma aceita.
+_FILTROS_POR_LEITURA: dict[str, tuple[str, ...]] = {
+    "--feitas-na-hora": ("--papel", "--senioridade"),
+    "--desfechos": ("--papel", "--senioridade", "--desde", "--ate"),
+}
 
 
-def _converter_chamada_feitas_na_hora(verbo: str, argv: Sequence[str]) -> PedidoBordaLerExecucao:
-    """`ler execucao --feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]`."""
+def _e_data(valor: str) -> bool:
+    if not _RE_DATA.fullmatch(valor):
+        return False
+    try:
+        date.fromisoformat(valor)
+    except ValueError:
+        return False
+    return True
+
+
+def _recusar_valor_do_filtro(
+    onde: str, flag: str, valor: str, validos: Sequence[str], argv: Sequence[str]
+) -> Recusa:
+    return Recusa(
+        SAIDA_USO,
+        "valor-fora-da-lista",
+        onde=f"{onde}/{flag}",
+        recebido=valor,
+        fatos={"campo": flag, "valor": valor or "(ausente)", "validos": list(validos)},
+        args=tuple(argv),
+    )
+
+
+def _converter_leitura_agregada(verbo: str, argv: Sequence[str], leitura: str) -> PedidoBordaLerExecucao:
+    """`ler execucao --feitas-na-hora|--desfechos [filtros da leitura] [--json]`."""
     onde = f"{verbo} ler execucao"
+    aceitos = _FILTROS_POR_LEITURA[leitura]
     filtros: dict[str, str] = {}
     como_json = False
     # O pedido direto à borda repete a palavra «execucao» na frente.
-    restantes = [tok for tok in argv if tok not in ("execucao", "--feitas-na-hora")]
+    restantes = [tok for tok in argv if tok not in ("execucao", leitura)]
     while restantes:
         tok = restantes.pop(0)
         if tok == "--json":
             como_json = True
             continue
         flag, igual, valor = tok.partition("=")
-        validos = _FILTROS_FEITAS_NA_HORA.get(flag)
-        if validos is None:
-            fatos: dict[str, Any] = {"flag": flag, "aceitas": ["--feitas-na-hora", *_FILTROS_FEITAS_NA_HORA, "--json"]}
+        if flag not in aceitos:
+            fatos: dict[str, Any] = {"flag": flag, "aceitas": [leitura, *aceitos, "--json"]}
             codigo = "flag-desconhecida"
-            if not tok.startswith("-"):
-                fatos = {"excedente": tok, "aceitos": "--feitas-na-hora, sem chave de execução"}
+            if not tok.startswith("-") or flag in _FILTROS_POR_LEITURA:
+                fatos = {"excedente": tok, "aceitos": f"{leitura}, sem chave nem outra leitura junto"}
                 codigo = "argumento-excedente"
             raise Recusa(SAIDA_USO, codigo, onde=onde, recebido=tok, fatos=fatos, args=tuple(argv))
         if not igual:
             valor = restantes.pop(0) if restantes else ""
-        if valor not in validos:
-            raise Recusa(
-                SAIDA_USO,
-                "valor-fora-da-lista",
-                onde=f"{onde}/{flag}",
-                recebido=valor,
-                fatos={"campo": flag, "valor": valor or "(ausente)", "validos": list(validos)},
-                args=tuple(argv),
-            )
+        validos = _VALORES_DO_FILTRO.get(flag, (_FORMATO_DATA,))
+        if not (valor in validos if flag in _VALORES_DO_FILTRO else _e_data(valor)):
+            raise _recusar_valor_do_filtro(onde, flag, valor, validos, argv)
         filtros[flag] = valor
+    desde, ate = filtros.get("--desde", ""), filtros.get("--ate", "")
+    if desde and ate and desde > ate:
+        raise _recusar_valor_do_filtro(onde, "--ate", ate, (f"data a partir de {desde}",), argv)
     return PedidoBordaLerExecucao(
         verbo=verbo,
         chave_execucao="",
         como_json=como_json,
-        feitas_na_hora=True,
+        feitas_na_hora=leitura == "--feitas-na-hora",
+        desfechos=leitura == "--desfechos",
         papel=filtros.get("--papel", ""),
         senioridade=filtros.get("--senioridade", ""),
+        desde=desde,
+        ate=ate,
     )
 
 
 def _converter_chamada_ler_execucao(verbo: str, argv: Sequence[str]) -> PedidoBordaLerExecucao:
-    if "--feitas-na-hora" in argv:
-        return _converter_chamada_feitas_na_hora(verbo, argv)
+    leitura = next((tok for tok in argv if tok in _FILTROS_POR_LEITURA), "")
+    if leitura:
+        return _converter_leitura_agregada(verbo, argv, leitura)
     posicionais: list[str] = []
     como_json = False
     somente_pos = False
@@ -603,7 +644,7 @@ def _converter_chamada_ler_execucao(verbo: str, argv: Sequence[str]) -> PedidoBo
                 "flag-desconhecida",
                 onde=f"{verbo} ler execucao",
                 recebido=tok,
-                fatos={"flag": tok.split("=", 1)[0], "aceitas": ["--feitas-na-hora", "--json"]},
+                fatos={"flag": tok.split("=", 1)[0], "aceitas": [*_FILTROS_POR_LEITURA, "--json"]},
                 args=tuple(argv),
             )
         posicionais.append(tok)
@@ -1031,6 +1072,55 @@ def _formatar_texto_feitas_na_hora(grupos: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(linhas) + "\n"
 
 
+def _formatar_texto_desfechos(dados: Mapping[str, Any]) -> str:
+    janela, grupos = dados["janela"], dados["grupos"]
+    linhas = ["nenhuma cadeirinha encerrada no registro para este filtro"]
+    if grupos:
+        linhas = [
+            "PAPEL\tSENIORIDADE\tTOTAL\tFALTOU INFORMACAO\tPARCELA\tSEM DESFECHO DECLARADO\tPARCELA"
+            "\tCONCLUIU\tPAROU NO TETO\tOUTROS"
+        ]
+        geral = [{"papel": "todos", "senioridade": "todas", **dados["totais"]}] if len(grupos) > 1 else []
+        for g in (*grupos, *geral):
+            campos = (
+                g["papel"],
+                g["senioridade"],
+                g["total"],
+                g["faltou_informacao"],
+                f"{g['parcela_faltou_informacao']:.1%}",
+                g["sem_desfecho_declarado"],
+                f"{g['parcela_sem_desfecho_declarado']:.1%}",
+                g["concluiu"],
+                g["parou_no_teto"],
+                g["outros"],
+            )
+            linhas.append("\t".join(str(c) for c in campos))
+    if janela["dias_lidos"]:
+        linhas.append(f"janela: {janela['primeiro_dia']} a {janela['ultimo_dia']}")
+    if ignoradas := janela["ignoradas_sem_papel_senioridade"]:
+        linhas.append(f"fora da conta, sem papel ou senioridade: {ignoradas}")
+    return "\n".join(linhas) + "\n"
+
+
+def _texto_da_leitura_agregada(pedido: PedidoBordaLerExecucao, dir_oplog: Path | None) -> str:
+    if pedido.desfechos:
+        dados = ler_desfechos_delegacao(
+            pedido.verbo,
+            papel=pedido.papel,
+            senioridade=pedido.senioridade,
+            desde=pedido.desde,
+            ate=pedido.ate,
+            diretorio_oplog=dir_oplog,
+        )
+        return json.dumps(dados, ensure_ascii=False) + "\n" if pedido.como_json else _formatar_texto_desfechos(dados)
+    grupos = ler_feitas_na_hora(
+        pedido.verbo, papel=pedido.papel, senioridade=pedido.senioridade, diretorio_oplog=dir_oplog
+    )
+    if pedido.como_json:
+        return json.dumps({"feitas_na_hora": grupos}, ensure_ascii=False) + "\n"
+    return _formatar_texto_feitas_na_hora(grupos)
+
+
 def _linhas_de_limites(limites: Mapping[str, Any]) -> list[str]:
     linhas: list[str] = []
     teto = limites.get("teto")
@@ -1092,12 +1182,8 @@ def executar_ler_execucao(
             env_oplog = (os.environ.get("PF_OPLOG_DIR") or "").strip()
             if env_oplog:
                 dir_oplog = Path(env_oplog)
-        if pedido.feitas_na_hora:
-            grupos = ler_feitas_na_hora(
-                verbo_limpo, papel=pedido.papel, senioridade=pedido.senioridade, diretorio_oplog=dir_oplog
-            )
-            texto = json.dumps({"feitas_na_hora": grupos}, ensure_ascii=False) + "\n"
-            out.write(texto if pedido.como_json else _formatar_texto_feitas_na_hora(grupos))
+        if pedido.feitas_na_hora or pedido.desfechos:
+            out.write(_texto_da_leitura_agregada(pedido, dir_oplog))
             out.flush()
             return SAIDA_OK
         dados = ler_execucao(

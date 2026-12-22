@@ -14,9 +14,12 @@ operacoes:
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
       - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
       - "ops ler execucao <chave>|--feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]"
+      - "ops ler execucao --desfechos [--papel <p>] [--senioridade <s>] [--desde <d>] [--ate <d>] [--json]"
     flags:
       - flag: "--feitas-na-hora"
         resumo: cadeirinhas feitas na hora, por instrução
+      - flag: "--desfechos"
+        resumo: parcelas dos desfechos por papel e senioridade
       - flag: "--termo <padrao>"
         resumo: filtra texto na árvore ou log
       - flag: "--literal"
