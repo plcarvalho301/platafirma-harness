@@ -477,6 +477,23 @@ try:
     apontamentos, _, _, _ = verificar_forma_de_card(alvo=alvo, texto=texto, comentarios="")
 except ValueError as exc:
     msg = str(exc.args[1] if len(exc.args) > 1 else exc)
+    if "fluxo desconhecido" in msg.lower():
+        print(
+            json.dumps(
+                {
+                    "bloqueantes": [
+                        {
+                            "id": "FC1",
+                            "linha": 1,
+                            "mensagem": msg,
+                            "cura": "Confira o cabeçalho e o fluxo do card.",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        )
+        sys.exit(2)
     sys.stderr.write(msg + "\n")
     sys.exit(3)
 except Exception as exc:
@@ -508,7 +525,10 @@ PY
     _tarefas_recusar 2 "forma-de-card-invalida" "$onde" "$rotulo_alvo" "$fatos" "nenhum" ""
     return 2
   fi
-  _tarefas_recusar 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" '{}' "nenhum" '{"origem":"dependencia","parte":"verificador"}'
+  local detalhe_err falha_crua
+  detalhe_err="${err_txt%%$'\n'*}"
+  falha_crua=$(jq -cn --arg d "$detalhe_err" '{origem: "dependencia", parte: "verificador"} + (if $d != "" then {detalhe: $d} else {} end)' 2>/dev/null || printf '{"origem":"dependencia","parte":"verificador"}')
+  _tarefas_recusar 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" '{}' "nenhum" "$falha_crua"
   return 3
 }
 

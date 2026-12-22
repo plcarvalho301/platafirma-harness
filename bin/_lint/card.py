@@ -251,16 +251,10 @@ def _ler_projecao_rastreador() -> dict:
 
 
 def _fluxo_do_cabecalho(conteudo: str | None) -> str:
-    """Extrai `fluxo: <slug>` do cabeçalho do card (antes da primeira linha em branco)."""
+    """Extrai `fluxo: <slug>` do cabeçalho do card."""
     if not conteudo:
         return ""
-    viu_texto = False
-    for ln in conteudo.splitlines():
-        if not ln.strip():
-            if viu_texto:
-                break
-            continue
-        viu_texto = True
+    for ln in _linhas_cabecalho(conteudo):
         m = _RE_FLUXO_CABECALHO.match(ln)
         if m:
             return m.group(1).strip().lower()
@@ -531,15 +525,50 @@ def _visivel(s: str) -> str:
 RE_CABECALHO = re.compile(
     r"^#?(\d+(?:\.t\d+)?|t\d+|(?:pe|dt|ac|dv)-\d+|\d{4}\.\d+\.[a-z-]+)\s+·\s+(\S+)\s+·\s+([^\[·]+)"
 )
+_RE_SECAO_CORPO = re.compile(r"^\s*#{2,6}\s+")
+_LIMITE_LINHAS_CABECALHO = 50
+
+
+def _encontrar_linha_cabecalho(texto: str) -> tuple[int, str, re.Match[str]] | None:
+    for idx, linha in enumerate(texto.splitlines()[:_LIMITE_LINHAS_CABECALHO], 1):
+        limpa = linha.strip()
+        if _RE_SECAO_CORPO.match(limpa):
+            break
+        m = RE_CABECALHO.match(limpa)
+        if m:
+            return idx, limpa, m
+    return None
+
+
+def _linhas_cabecalho(texto: str) -> list[str]:
+    linhas = texto.splitlines()
+    achado = _encontrar_linha_cabecalho(texto)
+    if achado is not None:
+        saida: list[str] = []
+        for ln in linhas[achado[0] - 1 :]:
+            if not ln.strip():
+                break
+            saida.append(ln)
+        return saida
+    saida = []
+    viu_texto = False
+    for ln in linhas:
+        if not ln.strip():
+            if viu_texto:
+                break
+            continue
+        viu_texto = True
+        saida.append(ln)
+    return saida
 
 
 def ler_cabecalho(texto: str) -> dict[str, str]:
     """`#N · nivel · estado` da saida de `tarefas ler`; {} quando o texto nao a traz."""
-    for linha in texto.splitlines()[:6]:
-        m = RE_CABECALHO.match(linha.strip())
-        if m:
-            return {"numero": m.group(1), "nivel": m.group(2).strip(), "estado": m.group(3).strip()}
-    return {}
+    achado = _encontrar_linha_cabecalho(texto)
+    if achado is None:
+        return {}
+    _, _, m = achado
+    return {"numero": m.group(1), "nivel": m.group(2).strip(), "estado": m.group(3).strip()}
 
 
 def _nivel_canonico(bruto: str) -> str | None:
@@ -1337,15 +1366,10 @@ def _fc2_metadados(
 ) -> list[Apontamento]:
     if nivel not in ("feature", "story"):
         return []
-    linha_cab = ""
-    num_linha = 1
-    for idx, ln in enumerate(conteudo.splitlines()[:6], 1):
-        if RE_CABECALHO.match(ln.strip()):
-            linha_cab = ln.strip()
-            num_linha = idx
-            break
-    if not linha_cab:
+    achado = _encontrar_linha_cabecalho(conteudo)
+    if achado is None:
         return []
+    num_linha, linha_cab, _ = achado
 
     campos: dict[str, str] = {}
     for seg in linha_cab.split("·")[3:]:
@@ -1583,15 +1607,9 @@ _RE_ALVO_PE = re.compile(r"^(?:card:)?(?:(?:pe|dt)-(\d+)|\d{4}\.(\d+)\.pe)$", re
 
 
 def _capacidades_do_cabecalho(conteudo: str) -> list[str]:
-    """Extrai slugs de capacidades do cabeçalho do card (antes da primeira linha em branco)."""
+    """Extrai slugs de capacidades do cabeçalho do card."""
     brutos: list[str] = []
-    viu_texto = False
-    for ln in conteudo.splitlines():
-        if not ln.strip():
-            if viu_texto:
-                break
-            continue
-        viu_texto = True
+    for ln in _linhas_cabecalho(conteudo):
         m = _RE_LINHA_CAPACIDADES.match(ln)
         if m:
             brutos.append(m.group(1))
