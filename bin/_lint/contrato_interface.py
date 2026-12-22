@@ -61,6 +61,20 @@ _SEGUNDOS_MES = 30 * _SEGUNDOS_DIA
 _SEGUNDOS_ANO = 365 * _SEGUNDOS_DIA
 _PARTES_MIN_OFERTA = 3
 _PARTES_MIN_VERBO = 3
+_PARTES_MIN_BIN = 2
+
+
+@dataclass(frozen=True, slots=True)
+class PedidoInterface:
+    """Parâmetros agrupados para executar os detectores de contrato de interface."""
+
+    raiz: Path
+    predicados_ativos: Mapping[str, Mapping[str, Any]]
+    diff: DiffCodigo | None = None
+    git: Any = None
+    sha_base: str = ""
+    caminho_alvo: str | None = None
+    raiz_porta: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,9 +177,7 @@ def _flags_de_textos(textos: Sequence[Any]) -> set[str]:
     for texto in textos:
         if not isinstance(texto, str):
             continue
-        for flag in _RE_FLAG_LONGA.findall(texto):
-            if flag not in _FLAGS_IGNORADAS:
-                flags.add(flag)
+        flags.update(flag for flag in _RE_FLAG_LONGA.findall(texto) if flag not in _FLAGS_IGNORADAS)
     return flags
 
 
@@ -255,7 +267,6 @@ def _resolver_raizes_harness_e_porta(
 
 
 def _carregar_manifesto_porta(raiz_harness: Path) -> tuple[set[str], set[str], set[str]]:
-    """Devolve `(publicos, ocultos_modelo_false, retirados)` de `registro/porta.yaml`."""
     arq = raiz_harness / "registro" / "porta.yaml"
     if not arq.is_file():
         return set(), set(), set()
@@ -289,21 +300,23 @@ def _todos_verbos_conhecidos(raiz_harness: Path) -> set[str]:
     for pasta in (raiz_harness / "ofertas" / "verbo", raiz_harness / "registro" / "verbos"):
         if not pasta.is_dir():
             continue
-        for arq in pasta.iterdir():
-            if arq.is_file() and arq.suffix.lower() in _EXTENSOES_OFERTA:
-                nomes.add(arq.stem)
+        nomes.update(
+            arq.stem
+            for arq in pasta.iterdir()
+            if arq.is_file() and arq.suffix.lower() in _EXTENSOES_OFERTA
+        )
     return nomes
 
 
 def _verbo_do_caminho(rel: str, conhecidos: set[str]) -> str | None:
     partes = Path(rel).parts
-    if len(partes) >= _PARTES_MIN_VERBO and partes[0] == "ofertas" and partes[1] in ("verbo", "recepcao"):
-        stem = Path(partes[2]).stem
-        return stem if Path(partes[2]).suffix.lower() in _EXTENSOES_OFERTA else None
-    if len(partes) >= _PARTES_MIN_VERBO and partes[0] == "registro" and partes[1] == "verbos":
-        stem = Path(partes[2]).stem
-        return stem if Path(partes[2]).suffix.lower() in _EXTENSOES_OFERTA else None
-    if len(partes) >= 2 and partes[0] == "bin":
+    eh_yaml_verbo = len(partes) >= _PARTES_MIN_VERBO and (
+        (partes[0] == "ofertas" and partes[1] in ("verbo", "recepcao"))
+        or (partes[0] == "registro" and partes[1] == "verbos")
+    )
+    if eh_yaml_verbo:
+        return Path(partes[2]).stem if Path(partes[2]).suffix.lower() in _EXTENSOES_OFERTA else None
+    if len(partes) >= _PARTES_MIN_BIN and partes[0] == "bin":
         cand = partes[1].lstrip("_")
         if cand in conhecidos:
             return cand
@@ -325,14 +338,14 @@ def _selecionar_verbos_alvo(
         return [unico] if unico else []
 
     if diff is not None and diff.tem_base:
-        tocados = list(diff.linhas_por_arquivo.keys())
+        tocados = tuple(diff.linhas_por_arquivo)
         if "registro/porta.yaml" in tocados:
             return sorted(conhecidos)
-        selecionados: set[str] = set()
-        for rel in tocados:
-            verbo = _verbo_do_caminho(rel, conhecidos)
-            if verbo:
-                selecionados.add(verbo)
+        selecionados = {
+            verbo
+            for rel in tocados
+            if (verbo := _verbo_do_caminho(rel, conhecidos)) is not None
+        }
         return sorted(selecionados)
 
     return sorted(conhecidos)
@@ -389,28 +402,28 @@ def _comparar_recepcao_verbo(
                 f"oferta de recepção ilegível ({erro})",
             )
         ]
-    achados: list[Apontamento] = []
     atos_rec = _atos_explicitos_recepcao(rec, variantes_ato)
-    if atos_rec is not None:
-        for ato in sorted(atos_reg - atos_rec):
-            achados.append(
-                _apontar_interface(
-                    rel_rec,
-                    item,
-                    PREDICADO_OFERTA_SERVIDO,
-                    f"ato '{ato}' servido pelo verbo '{verbo}' falta na oferta de recepção",
-                )
-            )
-        for ato in sorted(atos_rec - atos_reg):
-            achados.append(
-                _apontar_interface(
-                    rel_rec,
-                    item,
-                    PREDICADO_OFERTA_SERVIDO,
-                    f"ato '{ato}' declarado na recepção de '{verbo}' não existe no registro do verbo",
-                )
-            )
-    return achados
+    if atos_rec is None:
+        return []
+    faltam = [
+        _apontar_interface(
+            rel_rec,
+            item,
+            PREDICADO_OFERTA_SERVIDO,
+            f"ato '{ato}' servido pelo verbo '{verbo}' falta na oferta de recepção",
+        )
+        for ato in sorted(atos_reg - atos_rec)
+    ]
+    sobram = [
+        _apontar_interface(
+            rel_rec,
+            item,
+            PREDICADO_OFERTA_SERVIDO,
+            f"ato '{ato}' declarado na recepção de '{verbo}' não existe no registro do verbo",
+        )
+        for ato in sorted(atos_rec - atos_reg)
+    ]
+    return [*faltam, *sobram]
 
 
 def _comparar_opcoes_comuns(
@@ -426,24 +439,24 @@ def _comparar_opcoes_comuns(
     for ato in sorted(set(ops_of) & set(ops_reg)):
         flags_of = _flags_da_operacao_oferta(ops_of[ato], variantes_flag)
         flags_reg = _flags_da_operacao_registro(ops_reg[ato], variantes_flag)
-        for flag in sorted(flags_reg - flags_of):
-            achados.append(
-                _apontar_interface(
-                    rel_of,
-                    item,
-                    PREDICADO_OFERTA_SERVIDO,
-                    f"opção '{flag}' do ato '{ato}' de '{verbo}' existe no registro mas falta na oferta",
-                )
+        achados.extend(
+            _apontar_interface(
+                rel_of,
+                item,
+                PREDICADO_OFERTA_SERVIDO,
+                f"opção '{flag}' do ato '{ato}' de '{verbo}' existe no registro mas falta na oferta",
             )
-        for flag in sorted(flags_of - flags_reg):
-            achados.append(
-                _apontar_interface(
-                    rel_reg,
-                    item,
-                    PREDICADO_OFERTA_SERVIDO,
-                    f"opção '{flag}' do ato '{ato}' de '{verbo}' existe na oferta mas falta no registro",
-                )
+            for flag in sorted(flags_reg - flags_of)
+        )
+        achados.extend(
+            _apontar_interface(
+                rel_reg,
+                item,
+                PREDICADO_OFERTA_SERVIDO,
+                f"opção '{flag}' do ato '{ato}' de '{verbo}' existe na oferta mas falta no registro",
             )
+            for flag in sorted(flags_of - flags_reg)
+        )
     return achados
 
 
@@ -500,25 +513,24 @@ def _comparar_um_verbo(
     ops_of = _operacoes_por_nome(doc_of, variantes_ato)
     ops_reg = _operacoes_por_nome(doc_reg, variantes_ato)
 
-    for ato in sorted(set(ops_reg) - set(ops_of)):
-        achados.append(
-            _apontar_interface(
-                rel_of,
-                item,
-                PREDICADO_OFERTA_SERVIDO,
-                f"ato '{ato}' servido em {rel_reg} falta na oferta {rel_of}",
-            )
+    achados.extend(
+        _apontar_interface(
+            rel_of,
+            item,
+            PREDICADO_OFERTA_SERVIDO,
+            f"ato '{ato}' servido em {rel_reg} falta na oferta {rel_of}",
         )
-    for ato in sorted(set(ops_of) - set(ops_reg)):
-        achados.append(
-            _apontar_interface(
-                rel_reg,
-                item,
-                PREDICADO_OFERTA_SERVIDO,
-                f"ato '{ato}' declarado em {rel_of} não existe em {rel_reg}",
-            )
+        for ato in sorted(set(ops_reg) - set(ops_of))
+    )
+    achados.extend(
+        _apontar_interface(
+            rel_reg,
+            item,
+            PREDICADO_OFERTA_SERVIDO,
+            f"ato '{ato}' declarado em {rel_of} não existe em {rel_reg}",
         )
-
+        for ato in sorted(set(ops_of) - set(ops_reg))
+    )
     achados.extend(_comparar_opcoes_comuns(verbo, ops_of, ops_reg, variantes_flag, item))
 
     if raiz_porta is not None and verbo in publicos_porta:
@@ -529,29 +541,26 @@ def _comparar_um_verbo(
 
 
 def _rodar_oferta_contra_servido(
-    raiz: Path,
+    pedido: PedidoInterface,
     item: Mapping[str, Any],
-    *,
-    diff: DiffCodigo | None,
-    caminho_alvo: str | None,
-    raiz_porta: Path | None,
 ) -> tuple[list[Apontamento], list[tuple[str, str]]]:
-    raiz_harness, porta_ef = _resolver_raizes_harness_e_porta(raiz, raiz_porta)
-    verbos = _selecionar_verbos_alvo(raiz_harness, diff=diff, caminho_alvo=caminho_alvo)
+    raiz_harness, porta_ef = _resolver_raizes_harness_e_porta(pedido.raiz, pedido.raiz_porta)
+    verbos = _selecionar_verbos_alvo(
+        raiz_harness,
+        diff=pedido.diff,
+        caminho_alvo=pedido.caminho_alvo,
+    )
     if not verbos:
         return [], []
 
     publicos, _ocultos, _retirados = _carregar_manifesto_porta(raiz_harness)
     nao_conferidos: list[tuple[str, str]] = []
     cid = str(item.get("id") or "I1").strip()
-    precisa_porta = any(v in publicos for v in verbos)
-    if porta_ef is None and precisa_porta:
+    if porta_ef is None and any(v in publicos for v in verbos):
         nao_conferidos.append(
-            (cid, "árvore de platafirma-porta indisponível para conferir recepções na porta")
+            (cid, "árvore de platafirma-porta indisponível; conferência de recepção na porta não executada")
         )
 
-    # Reaproveita o carregador de esquemas JSON Schema 2020-12 de esteira_ofertas para
-    # garantir consistência de leitura das ofertas de verbo quando o diretório existe.
     pastas_esq = _esteira_ofertas._pastas_esquemas(raiz_harness)
     if pastas_esq:
         _esteira_ofertas._carregar_esquemas(pastas_esq)
@@ -569,12 +578,11 @@ def _tipo_interface_do_caminho(rel: str) -> str | None:
     partes = Path(rel).parts
     if rel.endswith(".schema.json"):
         return "schema"
-    if len(partes) >= _PARTES_MIN_OFERTA and partes[0] == "ofertas":
-        if Path(rel).suffix.lower() in _EXTENSOES_OFERTA:
-            return partes[1]
-    if len(partes) >= _PARTES_MIN_OFERTA and partes[0] == "registro" and partes[1] == "vistas":
-        if Path(rel).suffix.lower() in _EXTENSOES_OFERTA:
-            return "vista"
+    eh_yaml = Path(rel).suffix.lower() in _EXTENSOES_OFERTA
+    if len(partes) >= _PARTES_MIN_OFERTA and partes[0] == "ofertas" and eh_yaml:
+        return partes[1]
+    if len(partes) >= _PARTES_MIN_OFERTA and partes[0] == "registro" and partes[1] == "vistas" and eh_yaml:
+        return "vista"
     return None
 
 
@@ -599,6 +607,100 @@ def _duracao_iso_segundos(texto: Any) -> int | None:
     )
 
 
+def _comparar_valores_dado(
+    nome: str,
+    d_ant: Mapping[str, Any],
+    d_novo: Mapping[str, Any],
+    *,
+    sentido: str,
+    prefixo: str,
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    val_ant = d_ant.get("valores")
+    val_novo = d_novo.get("valores")
+    if not (isinstance(val_ant, Sequence) and isinstance(val_novo, Sequence)):
+        return []
+    set_ant = {str(v) for v in val_ant}
+    set_novo = {str(v) for v in val_novo}
+    if sentido == "entrada" and (set_ant - set_novo):
+        perdidos = ", ".join(sorted(set_ant - set_novo))
+        return [
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' estreitou valores aceitos na entrada de {prefixo} (removidos: {perdidos})",
+            )
+        ]
+    if sentido == "saida" and (set_novo - set_ant):
+        novos = ", ".join(sorted(set_novo - set_ant))
+        return [
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' alargou valores em enumerado fechado na saída de {prefixo} (novos: {novos})",
+            )
+        ]
+    return []
+
+
+def _comparar_um_dado(
+    nome: str,
+    d_ant: Mapping[str, Any],
+    d_novo: Mapping[str, Any],
+    *,
+    sentido: str,
+    prefixo: str,
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    achados: list[Apontamento] = []
+    if d_ant.get("tipo") != d_novo.get("tipo"):
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' mudou tipo de {d_ant.get('tipo')!r} para {d_novo.get('tipo')!r} em {prefixo}",
+            )
+        )
+    if d_ant.get("formato") != d_novo.get("formato") and (
+        sentido == "entrada" or d_ant.get("formato") is not None
+    ):
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' mudou formato em {prefixo} ({sentido})",
+            )
+        )
+    ant_opt = bool(d_ant.get("pode_faltar"))
+    novo_opt = bool(d_novo.get("pode_faltar"))
+    if sentido == "entrada" and ant_opt and not novo_opt:
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' passou de opcional para obrigatório na entrada de {prefixo}",
+            )
+        )
+    if sentido == "saida" and not ant_opt and novo_opt:
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{nome}' passou de obrigatório para opcional na saída de {prefixo}",
+            )
+        )
+    achados.extend(
+        _comparar_valores_dado(nome, d_ant, d_novo, sentido=sentido, prefixo=prefixo, ctx=ctx)
+    )
+    return achados
+
+
 def _comparar_lista_dados(
     ant_lista: Sequence[Any],
     novo_lista: Sequence[Any],
@@ -618,7 +720,6 @@ def _comparar_lista_dados(
         if isinstance(d, Mapping) and str(d.get("nome") or "").strip()
     }
     achados: list[Apontamento] = []
-
     for nome, d_ant in sorted(ant_map.items()):
         if nome not in novo_map:
             if not _esta_depreciado(d_ant):
@@ -631,84 +732,21 @@ def _comparar_lista_dados(
                     )
                 )
             continue
-        d_novo = novo_map[nome]
-        if d_ant.get("tipo") != d_novo.get("tipo"):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{nome}' mudou tipo de {d_ant.get('tipo')!r} para {d_novo.get('tipo')!r} em {prefixo}",
-                )
-            )
-        if d_ant.get("formato") != d_novo.get("formato") and (
-            sentido == "entrada" or d_ant.get("formato") is not None
-        ):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{nome}' mudou formato em {prefixo} ({sentido})",
-                )
-            )
-        ant_opt = bool(d_ant.get("pode_faltar"))
-        novo_opt = bool(d_novo.get("pode_faltar"))
-        if sentido == "entrada" and ant_opt and not novo_opt:
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{nome}' passou de opcional para obrigatório na entrada de {prefixo}",
-                )
-            )
-        if sentido == "saida" and not ant_opt and novo_opt:
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{nome}' passou de obrigatório para opcional na saída de {prefixo}",
-                )
-            )
-        val_ant = d_ant.get("valores")
-        val_novo = d_novo.get("valores")
-        if isinstance(val_ant, Sequence) and isinstance(val_novo, Sequence):
-            set_ant = {str(v) for v in val_ant}
-            set_novo = {str(v) for v in val_novo}
-            if sentido == "entrada" and (set_ant - set_novo):
-                perdidos = ", ".join(sorted(set_ant - set_novo))
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"campo '{nome}' estreitou valores aceitos na entrada de {prefixo} (removidos: {perdidos})",
-                    )
-                )
-            if sentido == "saida" and (set_novo - set_ant):
-                novos = ", ".join(sorted(set_novo - set_ant))
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"campo '{nome}' alargou valores em enumerado fechado na saída de {prefixo} (novos: {novos})",
-                    )
-                )
+        achados.extend(
+            _comparar_um_dado(nome, d_ant, novo_map[nome], sentido=sentido, prefixo=prefixo, ctx=ctx)
+        )
 
     if sentido == "entrada":
-        for nome, d_novo in sorted(novo_map.items()):
-            if nome not in ant_map and not bool(d_novo.get("pode_faltar")):
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"novo campo obrigatório '{nome}' acrescentado na entrada de {prefixo}",
-                    )
-                )
+        achados.extend(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"novo campo obrigatório '{nome}' acrescentado na entrada de {prefixo}",
+            )
+            for nome, d_novo in sorted(novo_map.items())
+            if nome not in ant_map and not bool(d_novo.get("pode_faltar"))
+        )
     return achados
 
 
@@ -725,7 +763,10 @@ def _comparar_operacao(
     flags_ant = _flags_da_operacao_oferta(op_ant, {})
     flags_novo_brutas = _flags_da_operacao_oferta(op_novo, {})
     for flag in sorted(flags_ant - flags_novo_brutas):
-        coberta = flag in variantes_flag_novo and _canonizar_nome(flag, variantes_flag_novo) in flags_novo_brutas
+        coberta = (
+            flag in variantes_flag_novo
+            and _canonizar_nome(flag, variantes_flag_novo) in flags_novo_brutas
+        )
         if not coberta:
             achados.append(
                 _apontar_interface(
@@ -808,133 +849,166 @@ def _comparar_codigos(
                 )
             continue
         c_novo = novo_map[cod]
-        for campo in ("saida", "classe_saida", "classe", "status_http"):
-            if campo in c_ant and c_ant.get(campo) != c_novo.get(campo):
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"código '{cod}' mudou {campo} de {c_ant.get(campo)!r} para {c_novo.get(campo)!r}",
-                    )
-                )
+        achados.extend(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"código '{cod}' mudou {campo} de {c_ant.get(campo)!r} para {c_novo.get(campo)!r}",
+            )
+            for campo in ("saida", "classe_saida", "classe", "status_http")
+            if campo in c_ant and c_ant.get(campo) != c_novo.get(campo)
+        )
     return achados
 
 
-def _comparar_regras_tipo(
+def _comparar_regras_api(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    achados = [
+        _apontar_interface(
+            ctx.arquivo,
+            ctx.item,
+            PREDICADO_OFERTA_COMPAT,
+            f"API mudou '{campo}' de {ant.get(campo)!r} para {novo.get(campo)!r}",
+        )
+        for campo in ("metodo", "caminho", "operation_id", "tipo_midia_entrada", "tipo_midia_saida")
+        if ant.get(campo) != novo.get(campo)
+    ]
+    st_ant = set(ant.get("status_sucesso") or ())
+    st_novo = set(novo.get("status_sucesso") or ())
+    if st_ant != st_novo:
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"API mudou status_sucesso de {sorted(st_ant)} para {sorted(st_novo)}",
+            )
+        )
+    return achados
+
+
+def _comparar_regras_recepcao(
     ant: Mapping[str, Any],
     novo: Mapping[str, Any],
     ctx: _ContextoCompat,
 ) -> list[Apontamento]:
     achados: list[Apontamento] = []
-    if ctx.tipo_interface == "api":
-        for campo in ("metodo", "caminho", "operation_id", "tipo_midia_entrada", "tipo_midia_saida"):
-            if ant.get(campo) != novo.get(campo):
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"API mudou '{campo}' de {ant.get(campo)!r} para {novo.get(campo)!r}",
-                    )
-                )
-        st_ant = set(ant.get("status_sucesso") or ())
-        st_novo = set(novo.get("status_sucesso") or ())
-        if st_ant != st_novo:
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"API mudou status_sucesso de {sorted(st_ant)} para {sorted(st_novo)}",
-                )
+    if ant.get("nome") != novo.get("nome"):
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo, ctx.item, PREDICADO_OFERTA_COMPAT, "recepção mudou nome publicado"
             )
-    elif ctx.tipo_interface == "recepcao":
-        if ant.get("nome") != novo.get("nome"):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo, ctx.item, PREDICADO_OFERTA_COMPAT, "recepção mudou nome da tool"
-                )
+        )
+    est_ant = (ant.get("estado") or {}).get("regime") if isinstance(ant.get("estado"), Mapping) else None
+    est_novo = (novo.get("estado") or {}).get("regime") if isinstance(novo.get("estado"), Mapping) else None
+    if est_ant != "sempre" and est_novo == "sempre":
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                "recepção passou sessao_id de opcional para obrigatório",
             )
-        est_ant = (ant.get("estado") or {}).get("regime") if isinstance(ant.get("estado"), Mapping) else None
-        est_novo = (novo.get("estado") or {}).get("regime") if isinstance(novo.get("estado"), Mapping) else None
-        if est_ant != "sempre" and est_novo == "sempre":
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    "recepção passou sessao_id de opcional para obrigatório",
-                )
+        )
+    if ant.get("matriz_is_error") != novo.get("matriz_is_error"):
+        achados.append(
+            _apontar_interface(
+                ctx.arquivo, ctx.item, PREDICADO_OFERTA_COMPAT, "recepção alterou matriz_is_error"
             )
-        if ant.get("matriz_is_error") != novo.get("matriz_is_error"):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    "recepção alterou matriz_is_error",
-                )
+        )
+    anot_novo = novo.get("anotacoes")
+    if isinstance(anot_novo, Mapping):
+        achados.extend(
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"recepção afastou anotação '{chave}' do perfil uniforme da porta",
             )
-        anot_novo = novo.get("anotacoes")
-        if isinstance(anot_novo, Mapping):
-            for chave, esperado in _ANOTACOES_UNIFORMES_PORTA.items():
-                if chave in anot_novo and anot_novo.get(chave) is not esperado:
-                    achados.append(
-                        _apontar_interface(
-                            ctx.arquivo,
-                            ctx.item,
-                            PREDICADO_OFERTA_COMPAT,
-                            f"recepção afastou anotação '{chave}' do perfil uniforme da porta",
-                        )
-                    )
-    elif ctx.tipo_interface == "biblioteca":
-        sim_ant = {
-            str(s.get("nome") or "").strip()
-            for s in (ant.get("simbolos") or ())
-            if isinstance(s, Mapping) and str(s.get("nome") or "").strip()
-        }
-        sim_novo = {
-            str(s.get("nome") or "").strip()
-            for s in (novo.get("simbolos") or ())
-            if isinstance(s, Mapping) and str(s.get("nome") or "").strip()
-        }
-        for removido in sorted(sim_ant - sim_novo):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"símbolo público '{removido}' removido da biblioteca",
-                )
-            )
-    elif ctx.tipo_interface == "vista":
-        ret_ant = ant.get("retencao") if isinstance(ant.get("retencao"), Mapping) else {}
-        ret_novo = novo.get("retencao") if isinstance(novo.get("retencao"), Mapping) else {}
-        seg_ant = _duracao_iso_segundos(ret_ant.get("prazo"))
-        seg_novo = _duracao_iso_segundos(ret_novo.get("prazo"))
-        if seg_ant is not None and seg_novo is not None and seg_novo < seg_ant:
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"prazo de retenção da vista encurtado ({ret_ant.get('prazo')} -> {ret_novo.get('prazo')})",
-                )
-            )
-    elif ctx.tipo_interface == "verbo":
-        if ant.get("leitura_do_que_entra") == "ignora-o-desconhecido" and novo.get(
-            "leitura_do_que_entra"
-        ) == "recusa-o-desconhecido":
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    "leitura_do_que_entra endurecida para recusa-o-desconhecido",
-                )
-            )
+            for chave, esperado in _ANOTACOES_UNIFORMES_PORTA.items()
+            if chave in anot_novo and anot_novo.get(chave) is not esperado
+        )
     return achados
+
+
+def _comparar_regras_biblioteca(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    sim_ant = {
+        str(s.get("nome") or "").strip()
+        for s in (ant.get("simbolos") or ())
+        if isinstance(s, Mapping) and str(s.get("nome") or "").strip()
+    }
+    sim_novo = {
+        str(s.get("nome") or "").strip()
+        for s in (novo.get("simbolos") or ())
+        if isinstance(s, Mapping) and str(s.get("nome") or "").strip()
+    }
+    return [
+        _apontar_interface(
+            ctx.arquivo,
+            ctx.item,
+            PREDICADO_OFERTA_COMPAT,
+            f"símbolo público '{removido}' removido da biblioteca",
+        )
+        for removido in sorted(sim_ant - sim_novo)
+    ]
+
+
+def _comparar_regras_vista(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    ret_ant = ant.get("retencao") if isinstance(ant.get("retencao"), Mapping) else {}
+    ret_novo = novo.get("retencao") if isinstance(novo.get("retencao"), Mapping) else {}
+    seg_ant = _duracao_iso_segundos(ret_ant.get("prazo"))
+    seg_novo = _duracao_iso_segundos(ret_novo.get("prazo"))
+    if seg_ant is not None and seg_novo is not None and seg_novo < seg_ant:
+        return [
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"prazo de retenção da vista encurtado ({ret_ant.get('prazo')} -> {ret_novo.get('prazo')})",
+            )
+        ]
+    return []
+
+
+def _comparar_regras_verbo(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    if (
+        ant.get("leitura_do_que_entra") == "ignora-o-desconhecido"
+        and novo.get("leitura_do_que_entra") == "recusa-o-desconhecido"
+    ):
+        return [
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                "leitura_do_que_entra endurecida para recusa-o-desconhecido",
+            )
+        ]
+    return []
+
+
+_COMPARADORES_TIPO = {
+    "api": _comparar_regras_api,
+    "recepcao": _comparar_regras_recepcao,
+    "biblioteca": _comparar_regras_biblioteca,
+    "vista": _comparar_regras_vista,
+    "verbo": _comparar_regras_verbo,
+}
 
 
 def _comparar_oferta_yaml(
@@ -979,12 +1053,17 @@ def _comparar_oferta_yaml(
             )
         )
 
-    # Ofertas de operação única no topo (api, recepcao) também têm obrigacao/contrapartida na raiz.
     if not ops_ant and ("obrigacao" in ant or "contrapartida" in ant):
-        achados.extend(_comparar_operacao(str(ant.get("nome") or ctx.tipo_interface), ant, novo, variantes_flag_novo, ctx))
+        achados.extend(
+            _comparar_operacao(
+                str(ant.get("nome") or ctx.tipo_interface), ant, novo, variantes_flag_novo, ctx
+            )
+        )
 
     achados.extend(_comparar_codigos(ant, novo, ctx))
-    achados.extend(_comparar_regras_tipo(ant, novo, ctx))
+    fn_tipo = _COMPARADORES_TIPO.get(ctx.tipo_interface)
+    if fn_tipo is not None:
+        achados.extend(fn_tipo(ant, novo, ctx))
     return achados
 
 
@@ -1004,7 +1083,7 @@ def _tipos_schema(no: Mapping[str, Any]) -> set[str]:
     return set()
 
 
-def _comparar_json_schema(
+def _comparar_tipos_e_enums_schema(
     ant: Mapping[str, Any],
     novo: Mapping[str, Any],
     *,
@@ -1013,18 +1092,6 @@ def _comparar_json_schema(
     ctx: _ContextoCompat,
 ) -> list[Apontamento]:
     achados: list[Apontamento] = []
-    for comb in _COMBINADORES_NAO_MONOTONICOS:
-        if ant.get(comb) != novo.get(comb):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"combinador '{comb}' alterado em '{caminho}' — candidata, confirme lendo",
-                    bloco="leia",
-                )
-            )
-
     t_ant, t_novo = _tipos_schema(ant), _tipos_schema(novo)
     if t_ant and t_novo and t_ant != t_novo:
         if sentido == "entrada" and (t_ant - t_novo):
@@ -1045,7 +1112,6 @@ def _comparar_json_schema(
                     f"tipo alargado na saída em '{caminho}' ({sorted(t_ant)} -> {sorted(t_novo)})",
                 )
             )
-
     if "enum" in ant and "enum" in novo:
         e_ant = {json.dumps(v, sort_keys=True) for v in (ant.get("enum") or ())}
         e_novo = {json.dumps(v, sort_keys=True) for v in (novo.get("enum") or ())}
@@ -1067,41 +1133,76 @@ def _comparar_json_schema(
                     f"enum fechado alargado na saída em '{caminho}'",
                 )
             )
+    return achados
 
-    if sentido == "saida":
-        for fechamento in ("additionalProperties", "unevaluatedProperties"):
-            if ant.get(fechamento) is not False and novo.get(fechamento) is False:
-                achados.append(
-                    _apontar_interface(
-                        ctx.arquivo,
-                        ctx.item,
-                        PREDICADO_OFERTA_COMPAT,
-                        f"esquema de saída fechado com '{fechamento}: false' em '{caminho}'",
-                    )
-                )
 
+def _comparar_obrigatorios_schema(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    *,
+    sentido: str,
+    caminho: str,
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
     req_ant = {str(r) for r in (ant.get("required") or ())}
     req_novo = {str(r) for r in (novo.get("required") or ())}
     if sentido == "entrada":
-        for novo_req in sorted(req_novo - req_ant):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{caminho}/{novo_req}' passou a ser obrigatório na entrada",
-                )
+        return [
+            _apontar_interface(
+                ctx.arquivo,
+                ctx.item,
+                PREDICADO_OFERTA_COMPAT,
+                f"campo '{caminho}/{novo_req}' passou a ser obrigatório na entrada",
             )
-    else:
-        for rem_req in sorted(req_ant - req_novo):
-            achados.append(
-                _apontar_interface(
-                    ctx.arquivo,
-                    ctx.item,
-                    PREDICADO_OFERTA_COMPAT,
-                    f"campo '{caminho}/{rem_req}' deixou de ser obrigatório na saída",
-                )
-            )
+            for novo_req in sorted(req_novo - req_ant)
+        ]
+    achados = [
+        _apontar_interface(
+            ctx.arquivo,
+            ctx.item,
+            PREDICADO_OFERTA_COMPAT,
+            f"campo '{caminho}/{rem_req}' deixou de ser obrigatório na saída",
+        )
+        for rem_req in sorted(req_ant - req_novo)
+    ]
+    achados.extend(
+        _apontar_interface(
+            ctx.arquivo,
+            ctx.item,
+            PREDICADO_OFERTA_COMPAT,
+            f"esquema de saída fechado com '{fechamento}: false' em '{caminho}'",
+        )
+        for fechamento in ("additionalProperties", "unevaluatedProperties")
+        if ant.get(fechamento) is not False and novo.get(fechamento) is False
+    )
+    return achados
+
+
+def _comparar_json_schema(
+    ant: Mapping[str, Any],
+    novo: Mapping[str, Any],
+    *,
+    sentido: str,
+    caminho: str,
+    ctx: _ContextoCompat,
+) -> list[Apontamento]:
+    achados = [
+        _apontar_interface(
+            ctx.arquivo,
+            ctx.item,
+            PREDICADO_OFERTA_COMPAT,
+            f"combinador '{comb}' alterado em '{caminho}' — candidata, confirme lendo",
+            bloco="leia",
+        )
+        for comb in _COMBINADORES_NAO_MONOTONICOS
+        if ant.get(comb) != novo.get(comb)
+    ]
+    achados.extend(
+        _comparar_tipos_e_enums_schema(ant, novo, sentido=sentido, caminho=caminho, ctx=ctx)
+    )
+    achados.extend(
+        _comparar_obrigatorios_schema(ant, novo, sentido=sentido, caminho=caminho, ctx=ctx)
+    )
 
     props_ant = ant.get("properties") if isinstance(ant.get("properties"), Mapping) else {}
     props_novo = novo.get("properties") if isinstance(novo.get("properties"), Mapping) else {}
@@ -1134,21 +1235,17 @@ def _comparar_json_schema(
 
 
 def _rodar_compatibilidade(
-    raiz: Path,
+    pedido: PedidoInterface,
     item: Mapping[str, Any],
-    *,
-    diff: DiffCodigo | None,
-    git: Any,
-    sha_base: str,
 ) -> tuple[list[Apontamento], list[tuple[str, str]]]:
     cid = str(item.get("id") or "A7").strip()
-    if diff is None or not diff.tem_base or git is None or not sha_base:
+    if pedido.diff is None or not pedido.diff.tem_base or pedido.git is None or not pedido.sha_base:
         return [], [(cid, "sem base git para comparar oferta contra a main")]
 
     tocados = [
         rel
-        for rel in sorted(diff.linhas_por_arquivo)
-        if _tipo_interface_do_caminho(rel) is not None and (raiz / rel).is_file()
+        for rel in sorted(pedido.diff.linhas_por_arquivo)
+        if _tipo_interface_do_caminho(rel) is not None and (pedido.raiz / rel).is_file()
     ]
     if not tocados:
         return [], []
@@ -1159,12 +1256,12 @@ def _rodar_compatibilidade(
         tipo = _tipo_interface_do_caminho(rel)
         if tipo is None:
             continue
-        conteudo_ant = git.conteudo(sha_base, rel)
+        conteudo_ant = pedido.git.conteudo(pedido.sha_base, rel)
         if conteudo_ant is None:
             nao_conferidos.append((f"{cid} ({rel})", "oferta nova sem versão anterior na main"))
             continue
         try:
-            conteudo_novo = (raiz / rel).read_text(encoding="utf-8")
+            conteudo_novo = (pedido.raiz / rel).read_text(encoding="utf-8")
         except OSError as exc:
             nao_conferidos.append((f"{cid} ({rel})", f"não foi possível ler a versão nova: {exc}"))
             continue
@@ -1196,16 +1293,7 @@ def _rodar_compatibilidade(
     return achados, nao_conferidos
 
 
-def verificar_contrato_interface(
-    raiz: Path,
-    *,
-    predicados_ativos: Mapping[str, Mapping[str, Any]],
-    diff: DiffCodigo | None = None,
-    git: Any = None,
-    sha_base: str = "",
-    caminho_alvo: str | None = None,
-    raiz_porta: Path | None = None,
-) -> ResultadoInterface:
+def verificar_contrato_interface(pedido: PedidoInterface) -> ResultadoInterface:
     """Executa os detectores determinísticos de contrato de interface ativos na régua.
 
     Compara ofertas contra registros e recepções (`OFERTA_DIVERGENTE_DO_SERVIDO`) e
@@ -1214,24 +1302,18 @@ def verificar_contrato_interface(
     apontamentos: list[Apontamento] = []
     nao_conferidos: list[tuple[str, str]] = []
 
-    if PREDICADO_OFERTA_SERVIDO in predicados_ativos:
+    if PREDICADO_OFERTA_SERVIDO in pedido.predicados_ativos:
         ach_s, nc_s = _rodar_oferta_contra_servido(
-            raiz,
-            predicados_ativos[PREDICADO_OFERTA_SERVIDO],
-            diff=diff,
-            caminho_alvo=caminho_alvo,
-            raiz_porta=raiz_porta,
+            pedido,
+            pedido.predicados_ativos[PREDICADO_OFERTA_SERVIDO],
         )
         apontamentos.extend(ach_s)
         nao_conferidos.extend(nc_s)
 
-    if PREDICADO_OFERTA_COMPAT in predicados_ativos:
+    if PREDICADO_OFERTA_COMPAT in pedido.predicados_ativos:
         ach_c, nc_c = _rodar_compatibilidade(
-            raiz,
-            predicados_ativos[PREDICADO_OFERTA_COMPAT],
-            diff=diff,
-            git=git,
-            sha_base=sha_base,
+            pedido,
+            pedido.predicados_ativos[PREDICADO_OFERTA_COMPAT],
         )
         apontamentos.extend(ach_c)
         nao_conferidos.extend(nc_c)

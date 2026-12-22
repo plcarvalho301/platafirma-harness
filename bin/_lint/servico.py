@@ -2011,28 +2011,11 @@ def _executar_detectores_lote_codigo(
 
 
 def _executar_detectores_interface(
-    raiz_res: Path,
-    regua_comb: _codigo.Regua,
-    diff: _recorte_codigo.DiffCodigo | None,
-    git: Any,
-    sha_base: str,
-    caminho_alvo: str | None,
+    pedido: _contrato_interface.PedidoInterface,
 ) -> _contrato_interface.ResultadoInterface:
-    ativos = {
-        k: v
-        for k, v in regua_comb.predicados.items()
-        if k in _contrato_interface.PREDICADOS_INTERFACE
-    }
-    if not ativos:
+    if not pedido.predicados_ativos:
         return _contrato_interface.ResultadoInterface(apontamentos=(), nao_conferidos=())
-    return _contrato_interface.verificar_contrato_interface(
-        raiz_res,
-        predicados_ativos=ativos,
-        diff=diff,
-        git=git,
-        sha_base=sha_base,
-        caminho_alvo=caminho_alvo,
-    )
+    return _contrato_interface.verificar_contrato_interface(pedido)
 
 
 def _adicionar_nao_conferido(
@@ -2092,13 +2075,20 @@ def _julgar_lote_codigo(
         regua_comb,
         ctx.resolvidas[0].slug,
     )
+    ativos_iface = {
+        k: v
+        for k, v in regua_comb.predicados.items()
+        if k in _contrato_interface.PREDICADOS_INTERFACE
+    }
     res_iface = _executar_detectores_interface(
-        raiz_res,
-        regua_comb,
-        diff,
-        git_diff,
-        sha_base,
-        alvo.caminho,
+        _contrato_interface.PedidoInterface(
+            raiz=raiz_res,
+            predicados_ativos=ativos_iface,
+            diff=diff,
+            git=git_diff,
+            sha_base=sha_base,
+            caminho_alvo=alvo.caminho,
+        )
     )
     for nm in nao_medidos:
         _adicionar_nao_conferido(
