@@ -534,7 +534,18 @@ class _CliPedido:
     max_bytes: int | None = None
     inteiro: bool = True
     numerar: bool = False
+    erro_json: bool = False
     rotulo: str = "ler"
+
+
+_FLAGS_SEM_VALOR = {
+    "--stdin": "usar_stdin",
+    "--validar-opcoes": "validar_opcoes",
+    "--inteiro": "inteiro",
+    "--numerar": "numerar",
+    "-n": "numerar",
+    "--erro-json": "erro_json",
+}
 
 
 def _parse_int_nao_negativo(valor: str, flag: str, rotulo: str, *, minimo: int = 0) -> int | tuple[int, str]:
@@ -602,20 +613,8 @@ def _interpretar_argv(args: list[str]) -> _CliPedido | tuple[int, str]:
     )
     while i < len(args):
         tok = args[i]
-        if tok == "--stdin":
-            ped.usar_stdin = True
-            i += 1
-            continue
-        if tok == "--validar-opcoes":
-            ped.validar_opcoes = True
-            i += 1
-            continue
-        if tok == "--inteiro":
-            ped.inteiro = True
-            i += 1
-            continue
-        if tok in ("--numerar", "-n"):
-            ped.numerar = True
+        if tok in _FLAGS_SEM_VALOR:
+            setattr(ped, _FLAGS_SEM_VALOR[tok], True)
             i += 1
             continue
         valor = args[i + 1] if (i + 1 < len(args) and tok in flags_valor) else None
@@ -626,11 +625,26 @@ def _interpretar_argv(args: list[str]) -> _CliPedido | tuple[int, str]:
     return ped
 
 
+def _emitir_erro_cli(msg: str, res: dict[str, Any], *, em_json: bool) -> None:
+    """Escreve a falha em stderr: a linha de texto ou, com `--erro-json`, os fatos dela em JSON."""
+    if not em_json:
+        sys.stderr.write(msg)
+        return
+    linha = msg.strip()
+    fatos: dict[str, Any] = {
+        "classe_erro": str(res.get("classe_erro") or ""),
+        "detalhe": linha.partition(": ")[2] or linha,
+    }
+    fatos.update({campo: res[campo] for campo in ("linhas_total", "bytes_total") if campo in res})
+    sys.stderr.write(json.dumps(fatos, ensure_ascii=False) + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI `python -m cliente_io.fatiar` invocada por `release`, `repo` e `tarefas`."""
-    parsed = _interpretar_argv(list(sys.argv[1:] if argv is None else argv))
+    args = list(sys.argv[1:] if argv is None else argv)
+    parsed = _interpretar_argv(args)
     if isinstance(parsed, tuple):
-        sys.stderr.write(parsed[1])
+        _emitir_erro_cli(parsed[1], {"classe_erro": "gramatica"}, em_json="--erro-json" in args)
         return parsed[0]
     if parsed.checar_vedado is not None:
         if eh_segredo(parsed.checar_vedado):
@@ -650,11 +664,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if err_op is not None:
             msg = str(err_op.get("erro") or err_op.get("falta") or "opções inválidas")
-            sys.stderr.write(f"{parsed.rotulo}: {msg}\n")
+            _emitir_erro_cli(f"{parsed.rotulo}: {msg}\n", err_op, em_json=parsed.erro_json)
             return int(err_op.get("exit_code") or 2)
         return 0
     dados = sys.stdin.buffer.read() if parsed.usar_stdin else None
-    rc, corpo_b, err_s, _ = ler_conteudo_verbo(
+    rc, corpo_b, err_s, meta = ler_conteudo_verbo(
         caminho=parsed.caminho,
         caminho_logico=parsed.caminho_logico,
         dados=dados,
@@ -666,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
         rotulo_erro=parsed.rotulo,
     )
     if err_s:
-        sys.stderr.write(err_s)
+        _emitir_erro_cli(err_s, meta, em_json=parsed.erro_json)
     if rc == 0 and corpo_b:
         sys.stdout.buffer.write(corpo_b)
         sys.stdout.buffer.flush()

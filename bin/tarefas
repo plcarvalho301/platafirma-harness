@@ -98,14 +98,15 @@ _apipath() {
 }
 QUEM="${PF_SUJEITO:-}"
 CADEIRA_HDR="${PF_CADEIRA:-}"
-# Corte 1 (#4777 / #4832): em subsessão delegada, compõe autoria no campo autor atual.
+# Em subsessão delegada, compõe a autoria no campo autor. O valor viaja em cabeçalho HTTP, que o
+# rastreador lê em latin-1: o texto fixo fica em ASCII, porque acento ou sinal chega quebrado.
 AUTOR_HDR="$QUEM"
 if [ -n "${PF_AGENTE:-}" ]; then
   _PF_EM_NOME="${PF_EM_NOME_DE:-$CADEIRA_HDR}"
   if [ -n "$QUEM" ]; then
-    AUTOR_HDR="${QUEM} [${PF_AGENTE}${_PF_EM_NOME:+ · por ${_PF_EM_NOME}}]"
+    AUTOR_HDR="${QUEM} [${PF_AGENTE}${_PF_EM_NOME:+, por ${_PF_EM_NOME}}]"
   else
-    AUTOR_HDR="${PF_AGENTE}${_PF_EM_NOME:+ · por ${_PF_EM_NOME}}"
+    AUTOR_HDR="${PF_AGENTE}${_PF_EM_NOME:+, por ${_PF_EM_NOME}}"
   fi
 fi
 
@@ -1646,11 +1647,33 @@ mapa_de() { # mapa_de <id>
   printf '%s' "$m"
 }
 
+# A leitura fatiada sai pelo núcleo `cliente_io.fatiar`. A faixa recusada volta em fatos
+# (`--erro-json`) e vira desfecho do verbo: recusa sem desfecho chega à porta como resultado incerto.
+_fatiar() { # _fatiar <ato> <card> --stdin|--validar-opcoes [opções de leitura...]
+  local ato="$1" card="$2" modo="$3"; shift 3
+  local lib err_arq fatos rc=0
+  lib="$(dirname "$(readlink -f "$0")")/../lib"
+  err_arq=$(mktemp)
+  PYTHONPATH="$lib${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar \
+    --rotulo "tarefas $ato" --erro-json "$modo" "$@" 2>"$err_arq" || rc=$?
+  if [ "$rc" -eq 2 ] && fatos=$(jq -ce --arg card "$card" --arg faixa "$*" '
+      select(.classe_erro == "faixa" or .classe_erro == "gramatica")
+      | {card: $card, faixa: $faixa}
+        + (if .linhas_total != null then {total: .linhas_total, unidade: "linhas"}
+           elif .bytes_total != null then {total: .bytes_total, unidade: "bytes"}
+           else {detalhe: .detalhe} end)' "$err_arq" 2>/dev/null); then
+    rm -f "$err_arq"
+    _tarefas_recusar 2 "faixa-invalida" "tarefas $ato" "$*" "$fatos" "nenhum" "" || return $?
+    return 2
+  fi
+  cat "$err_arq" >&2
+  rm -f "$err_arq"
+  return "$rc"
+}
+
 ler() {
   local ref_bruta="" id="" so_cabecalho=0 todas_filhas=0 como_json=0
   local -a leitura_args=()
-  local lib_harness
-  lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
   while [ $# -gt 0 ]; do
     case "$1" in
       --cabecalho) so_cabecalho=1; shift ;;
@@ -1676,7 +1699,7 @@ ler() {
   done
   [ -n "$ref_bruta" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ler" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
-    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
+    _fatiar ler "${ref_bruta#\#}" --validar-opcoes "${leitura_args[@]}" || exit $?
   fi
   local res origem troca_linha
   res=$(_resolver_ref "$ref_bruta") || return $?
@@ -1691,7 +1714,7 @@ ler() {
       return 0
     fi
     _dt_formatar_leitura "$jb" \
-      | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+      | _fatiar ler "${ref_bruta#\#}" --stdin "${leitura_args[@]}"
     return 0
   fi
   id=$(printf '%s' "$res" | jq -r '.chave // empty')
@@ -1736,7 +1759,7 @@ ler() {
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
          then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))' | para_texto
     } \
-      | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+      | _fatiar ler "${ref_bruta#\#}" --stdin "${leitura_args[@]}"
     return 0
   fi
   {
@@ -1819,7 +1842,7 @@ ler() {
     # Sem filha aberta o `[ -n ]` acima devolve 1 e, sendo o ultimo comando do bloco sob
     # `set -e`, sairia com exit 1 DEPOIS de imprimir o card inteiro.
     true
-  } | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+  } | _fatiar ler "${ref_bruta#\#}" --stdin "${leitura_args[@]}"
 }
 
 # Filhas DIRETAS ainda abertas, uma por linha (id · estado · cadeira · título), lidas do campo
@@ -2806,8 +2829,6 @@ comentarios() {
   local id='' ids='[]' desde=0 ultimos=0 indice=false arvore=false historico=false busca_termo='' como_json=false
   local pagina=1 por_pagina=10 pagina_explicita=false inteiro_pedido=false
   local -a leitura_args=()
-  local lib_harness
-  lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
   local numero='^[0-9]+$'
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2851,7 +2872,7 @@ comentarios() {
   [ -n "$id" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
   local ref_cmd; ref_cmd=$(_ref_comando "$id")
   if [ "${#leitura_args[@]}" -gt 0 ]; then
-    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas comentarios" "${leitura_args[@]}" || exit $?
+    _fatiar comentarios "$ref_cmd" --validar-opcoes "${leitura_args[@]}" || exit $?
   fi
   # Portão do funil: o card terminal sai recusado aqui, limpo, antes dos encadeamentos abaixo
   # (que, recusados no meio do pipe, imprimiam o traceback do conversor junto da recusa).
@@ -3052,7 +3073,7 @@ else:
     fi
   fi
   printf '%s\n' "$saida" \
-    | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas comentarios" "${leitura_args[@]}"
+    | _fatiar comentarios "$ref_cmd" --stdin "${leitura_args[@]}"
 }
 
 # --- insumo -----------------------------------------------------------------

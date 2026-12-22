@@ -181,6 +181,7 @@ operacoes:
       - card-terminal
       - card-apagado
       - argumento-invalido
+      - faixa-invalida
       - rastreador-indisponivel
 
   - nome: verificar
@@ -429,6 +430,7 @@ operacoes:
       - card-inexistente
       - card-terminal
       - argumento-invalido
+      - faixa-invalida
       - rastreador-indisponivel
 
   - nome: insumo
@@ -1155,6 +1157,14 @@ codigos:
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A combinação de opções enviada não é permitida em tarefas {ato}."
     cura: "Remova a opção conflitante conforme a ajuda do ato."
+    proximo: "tarefas {ato} --help"
+  - codigo: faixa-invalida
+    classe_saida: erro
+    saida: 2
+    atos: [ler, comentarios]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A faixa pedida não cabe na leitura do card ou está fora do formato aceito."
+    cura: "Repita com uma faixa que caiba na leitura do card."
     proximo: "tarefas {ato} --help"
   - codigo: trecho-invalido
     classe_saida: erro

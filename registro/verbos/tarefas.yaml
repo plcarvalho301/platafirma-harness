@@ -809,6 +809,48 @@ codigos:
     diagnostico: "O card {card} não tem rodada de aceite aberta ou a linha {linha} está fora do intervalo."
     cura: "Leia o aceite do card para conferir a rodada e os números de linha."
     proximo: "tarefas aceite ler {card}"
+  - codigo: faixa-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [ler, comentarios]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A faixa pedida não cabe na leitura do card ou está fora do formato aceito."
+    cura: "Repita com uma faixa que caiba na leitura do card."
+    proximo: "tarefas {ato} --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card lido."
+      faixa:
+        obrigatorio: false
+        significado: "Opções de leitura recebidas na chamada."
+      total:
+        obrigatorio: false
+        significado: "Tamanho da leitura inteira, na unidade da faixa pedida."
+      unidade:
+        obrigatorio: false
+        significado: "Unidade do total: linhas ou bytes."
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo da recusa quando a faixa está fora do formato."
+    moldes:
+      - id: faixa-invalida-alem-do-fim
+        atos: [ler, comentarios]
+        exige_fatos: [card, faixa, total, unidade]
+        cura: "A leitura de {card} tem {total} {unidade}, e a faixa {faixa} começa depois do fim. Repita com uma faixa dentro desse total."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: "{ato}"
+          args: ["{card}"]
+      - id: faixa-invalida-formato
+        atos: [ler, comentarios]
+        exige_fatos: [card, detalhe]
+        cura: "A faixa pedida na leitura de {card} foi recusada: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: trecho-invalido
     situacao: nao-cumpre-a-regra
     atos: [editar]
