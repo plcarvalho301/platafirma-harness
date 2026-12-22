@@ -1095,7 +1095,7 @@ codigos:
     atos: [verificar]
     regra: "verbo:casa#o-que-trava"
     diagnostico: "O alvo e a régua informados em casa verificar não são compatíveis."
-    cura: "Confira os alvos e réguas aceitos na ajuda de casa verificar."
+    cura: "Confira os alvos e réguas na ajuda; com --laudo vai uma só: gabarito:ontologia-integridade, gabarito:ontologia-percurso, gabarito:ontologia-fidelidade ou gabarito:processos."
     proximo: "casa verificar --help"
   - codigo: flag-invalida
     situacao: nao-cumpre-a-regra
