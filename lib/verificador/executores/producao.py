@@ -2236,7 +2236,7 @@ def _verificar_release_unica(
 
 def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem]:
     ficha_rel = ctx.fichas_release.get(chave_alvo)
-    if ficha_rel is not None and not ficha_rel.saida.get("release-de", ()) and (
+    if ficha_rel is not None and (
         chave_alvo == _RELEASE_UNICA_CHAVE or _fixas_da_release(ficha_rel)
     ):
         return _verificar_release_unica(chave_alvo, ficha_rel, ctx)
@@ -2244,24 +2244,12 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
     resto = chave_alvo.removeprefix("release:")
     slug_stack, _, sha_pedido = resto.partition(":")
     digests_release: list[str] = []
-    if ficha_rel is not None:
-        stacks_rel = ficha_rel.saida.get("release-de", ())
-        if stacks_rel:
-            slug_stack = stacks_rel[0].removeprefix("stack:")
-        for img_chave in ficha_rel.saida.get("mapeia", ()):
-            f_img = ctx.fichas_imagem.get(img_chave)
-            dig = _digest_da_ficha_imagem(f_img) if f_img is not None else ""
-            if not dig:
-                m = _RE_SUFIXO_HEX.search(img_chave)
-                dig = m.group(1).lower() if m else ""
-            if dig:
-                digests_release.append(dig)
 
     linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
     if linha_fixa is not None:
         if not sha_pedido and linha_fixa[0]:
             sha_pedido = linha_fixa[0]
-        if not digests_release and linha_fixa[1]:
+        if linha_fixa[1]:
             digests_release = list(linha_fixa[1])
 
     releases = ctx.retrato_host.get("releases") or {}
