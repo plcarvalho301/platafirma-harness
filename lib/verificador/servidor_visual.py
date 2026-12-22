@@ -221,6 +221,30 @@ def cabecalhos_para_caminho(
     return tuple(filtrados)
 
 
+def cabecalhos_da_tela_de_figuras(
+    caminho: str,
+    cabecalhos_base: Sequence[tuple[str, str]],
+    url_base: str,
+) -> tuple[tuple[str, str], ...]:
+    """Libera em `/figuras` a moldura de `/api/figuras/` da própria origem, e nenhuma outra.
+
+    Espelha a borda de produção (`platafirma-core@deploy/casa/nginx.conf`, `location ^~ /figuras`),
+    que soma esse `frame-src` à política comum. As demais rotas seguem sem moldura.
+    """
+    if not caminho.startswith("/figuras"):
+        return tuple(cabecalhos_base)
+    moldura = f"frame-src {url_base}/api/figuras/"
+    return tuple(
+        (
+            nome,
+            f"{valor.rstrip('; ')}; {moldura}"
+            if nome.lower() == "content-security-policy" and "frame-src" not in valor
+            else valor,
+        )
+        for nome, valor in cabecalhos_base
+    )
+
+
 def _tem_segmento_oculto(rel_limpo: str) -> bool:
     for parte in rel_limpo.split("/"):
         if parte.startswith(".") and parte not in ("", "."):
@@ -591,6 +615,7 @@ class _BordaLocalASGI:
         dir_taipa: Path,
         arq_hub_html: Path | None,
         cabecalhos_base: Sequence[tuple[str, str]],
+        url_base: str,
         token_local: str,
         trilha: ColetorTrilhaServidor,
     ) -> None:
@@ -599,6 +624,7 @@ class _BordaLocalASGI:
         self._raiz_taipa = dir_taipa.resolve()
         self._arq_hub = arq_hub_html.resolve() if arq_hub_html is not None else None
         self._cabecalhos_base = tuple(cabecalhos_base)
+        self._url_base = url_base
         self._token_local = token_local.encode("ascii")
         self._trilha = trilha
 
@@ -715,13 +741,14 @@ class _BordaLocalASGI:
         escopo_adj["headers"] = headers_in
 
         status_resp = {"codigo": 200}
+        cabs_rota = cabecalhos_da_tela_de_figuras(caminho, self._cabecalhos_base, self._url_base)
 
         async def _send_com_cabecalhos(msg: dict[str, Any]) -> None:
             if msg.get("type") == "http.response.start":
                 status_resp["codigo"] = int(msg.get("status") or 200)
                 atuais = list(msg.get("headers") or ())
                 nomes_atuais = {k.lower() for k, _ in atuais}
-                for nome, valor in self._cabecalhos_base:
+                for nome, valor in cabs_rota:
                     chave_b = nome.lower().encode("latin-1")
                     if chave_b not in nomes_atuais:
                         atuais.append((chave_b, valor.encode("latin-1")))
@@ -825,6 +852,7 @@ def abrir_servidor_das_telas(
         dir_taipa=pacote.dir_taipa,
         arq_hub_html=pacote.arq_hub_html,
         cabecalhos_base=cabecalhos,
+        url_base=url_base,
         token_local=f"pf-visual-local-{sujeito}",
         trilha=trilha,
     )
