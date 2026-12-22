@@ -660,7 +660,9 @@ def _formatar_nivel(nivel: Mapping[str, Any], *, verboso: bool) -> list[str]:
     linhas.extend(f"  {linha}" for linha in passos)
     lados = nivel.get("lados")
     if isinstance(lados, Mapping):
-        for nome, lado in lados.items():
+        # O laudo guardado volta do banco com as chaves em outra ordem; a classe vem sempre antes da ficha.
+        for nome in sorted(lados, key=str):
+            lado = lados[nome]
             if isinstance(lado, Mapping):
                 linhas.extend(_formatar_lado(str(nome), lado, verboso=verboso))
     return linhas
