@@ -33,7 +33,14 @@ CAMPOS_DELEGACAO = (
     "em_nome_de",
     "gasto",
     "parada",
+    "feita_na_hora",
+    "instrucao_dita",
+    "instrucao_digest",
+    "limites",
 )
+PAPEIS = ("ler", "escrever", "julgar")
+SENIORIDADES = ("junior", "pleno")
+VEZES_PARA_CANDIDATA = 2
 
 
 def _normalizar_fase(bruta: Mapping[str, Any]) -> dict[str, Any]:
@@ -188,6 +195,49 @@ def ler_execucao(
         resultado_dir=resultado_dir,
     )
     return resultado
+
+
+def ler_feitas_na_hora(
+    verbo_entrada: str,
+    *,
+    papel: str = "",
+    senioridade: str = "",
+    diretorio_oplog: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Cadeirinhas feitas na hora que o registro ainda guarda, juntas pela instrução.
+
+    O andamento e o final da mesma execução contam uma vez só. A instrução repetida no mesmo papel
+    e senioridade é candidata a cadeirinha pronta.
+    """
+    grupos: dict[tuple[str, str, str], dict[str, Any]] = {}
+    vistas: set[str] = set()
+    for dia in reversed(list(oplog.dias_no_disco(diretorio_oplog))):
+        for reg in reversed(list(oplog.ler(dia, diretorio_=diretorio_oplog))):
+            chave = str(reg.get("execucao_id") or "")
+            if reg.get("evento") != "execucao" or not reg.get("feita_na_hora") or chave in vistas:
+                continue
+            if verbo_entrada and reg.get("verbo_entrada") not in (None, "", verbo_entrada):
+                continue
+            par = (str(reg.get("papel") or ""), str(reg.get("senioridade") or ""))
+            if (papel and par[0] != papel) or (senioridade and par[1] != senioridade):
+                continue
+            vistas.add(chave)
+            # Do mais novo ao mais velho: o primeiro do grupo é a última execução.
+            grupo = grupos.setdefault(
+                (*par, str(reg.get("instrucao_digest") or chave)),
+                {
+                    "papel": par[0],
+                    "senioridade": par[1],
+                    "vezes": 0,
+                    "ultima_execucao": chave,
+                    "ultima_em": str(reg.get("ts") or ""),
+                    "instrucao": str(reg.get("instrucao_dita") or ""),
+                },
+            )
+            grupo["vezes"] += 1
+    for grupo in grupos.values():
+        grupo["candidata_a_pronta"] = grupo["vezes"] >= VEZES_PARA_CANDIDATA
+    return sorted(grupos.values(), key=lambda g: -g["vezes"])
 
 
 def _anexar_conteudo_publicado(

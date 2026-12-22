@@ -42,18 +42,35 @@ def _fmt_parametros(item):
     return ", ".join(item.get("parametros_obrigatorios") or ["tarefa"])
 
 
+def _fmt_alcance(superficie):
+    return ", ".join(superficie["verbos"]) or "nenhum verbo"
+
+
+def _fmt_grava(superficie):
+    return "sim" if {"escrever", "apagar"} & set(superficie["atos_catalogo"]) else "não"
+
+
+def _fmt_teto(teto):
+    return f"{teto['turnos']} turnos, {teto['chamadas']} chamadas, {teto['tempo_maximo']} s"
+
+
 delegacoes = dados["delegacoes"]
 prontas = [d for d in delegacoes if d["forma"] == "cadeirinha"]
 
 print(f"cadeirinhas ({len(prontas)}):")
-print("CADEIRINHA\tPAPEL\tSENIORIDADE\tPARAMETROS\tMODELOS\tFRASE")
+print("CADEIRINHA\tFORMA\tPAPEL\tSENIORIDADE\tPARAMETROS\tMODELOS\tALCANCE\tGRAVA\tFRASE")
 for item in prontas:
     senioridade = SENIORIDADES.get(item["senioridade"], item["senioridade"])
-    print(
-        "\t".join(
-            [item["slug"], item["papel"], senioridade, _fmt_parametros(item), _fmt_modelos(item), item["frase"]]
-        )
-    )
+    colunas = [item["slug"], "pronta", item["papel"], senioridade, _fmt_parametros(item), _fmt_modelos(item)]
+    print("\t".join([*colunas, _fmt_alcance(item), _fmt_grava(item), item["frase"]]))
+
+print("\nfeita na hora, sem chave, com papel, senioridade e instrucao (alvo quando grava), até estes máximos:")
+print("PAPEL\tSENIORIDADE\tMODELOS\tALCANCE\tGRAVA\tTETO\tRESUMO")
+for par in dados["maximos"]:
+    alcance, grava = _fmt_alcance(par["superficie"]), _fmt_grava(par["superficie"])
+    colunas = [par["papel"], SENIORIDADES.get(par["senioridade"], par["senioridade"])]
+    modelos = _fmt_modelos({"modelos": par["modelos_aceitos"]})
+    print("\t".join([*colunas, modelos, alcance, grava, _fmt_teto(par["teto"]), par["resumo"]]))
 
 for item in delegacoes:
     if item["forma"] == "cadeira":

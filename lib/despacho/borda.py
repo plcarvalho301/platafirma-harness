@@ -31,7 +31,7 @@ from .cliente import (
     RespostaClienteDespacho,
     despachar_pelo_core,
 )
-from .execucao import ler_execucao
+from .execucao import PAPEIS, SENIORIDADES, ler_execucao, ler_feitas_na_hora
 
 SAIDA_OK = 0
 SAIDA_USO = 2
@@ -74,6 +74,9 @@ class PedidoBordaLerExecucao:
     verbo: str
     chave_execucao: str
     como_json: bool = False
+    feitas_na_hora: bool = False
+    papel: str = ""
+    senioridade: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,7 +525,55 @@ def converter_chamada_despachar(
     )
 
 
+_FILTROS_FEITAS_NA_HORA = {"--papel": PAPEIS, "--senioridade": SENIORIDADES}
+
+
+def _converter_chamada_feitas_na_hora(verbo: str, argv: Sequence[str]) -> PedidoBordaLerExecucao:
+    """`ler execucao --feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]`."""
+    onde = f"{verbo} ler execucao"
+    filtros: dict[str, str] = {}
+    como_json = False
+    # O pedido direto à borda repete a palavra «execucao» na frente.
+    restantes = [tok for tok in argv if tok not in ("execucao", "--feitas-na-hora")]
+    while restantes:
+        tok = restantes.pop(0)
+        if tok == "--json":
+            como_json = True
+            continue
+        flag, igual, valor = tok.partition("=")
+        validos = _FILTROS_FEITAS_NA_HORA.get(flag)
+        if validos is None:
+            fatos: dict[str, Any] = {"flag": flag, "aceitas": ["--feitas-na-hora", *_FILTROS_FEITAS_NA_HORA, "--json"]}
+            codigo = "flag-desconhecida"
+            if not tok.startswith("-"):
+                fatos = {"excedente": tok, "aceitos": "--feitas-na-hora, sem chave de execução"}
+                codigo = "argumento-excedente"
+            raise Recusa(SAIDA_USO, codigo, onde=onde, recebido=tok, fatos=fatos, args=tuple(argv))
+        if not igual:
+            valor = restantes.pop(0) if restantes else ""
+        if valor not in validos:
+            raise Recusa(
+                SAIDA_USO,
+                "valor-fora-da-lista",
+                onde=f"{onde}/{flag}",
+                recebido=valor,
+                fatos={"campo": flag, "valor": valor or "(ausente)", "validos": list(validos)},
+                args=tuple(argv),
+            )
+        filtros[flag] = valor
+    return PedidoBordaLerExecucao(
+        verbo=verbo,
+        chave_execucao="",
+        como_json=como_json,
+        feitas_na_hora=True,
+        papel=filtros.get("--papel", ""),
+        senioridade=filtros.get("--senioridade", ""),
+    )
+
+
 def _converter_chamada_ler_execucao(verbo: str, argv: Sequence[str]) -> PedidoBordaLerExecucao:
+    if "--feitas-na-hora" in argv:
+        return _converter_chamada_feitas_na_hora(verbo, argv)
     posicionais: list[str] = []
     como_json = False
     somente_pos = False
@@ -539,7 +590,7 @@ def _converter_chamada_ler_execucao(verbo: str, argv: Sequence[str]) -> PedidoBo
                 "flag-desconhecida",
                 onde=f"{verbo} ler execucao",
                 recebido=tok,
-                fatos={"flag": tok.split("=", 1)[0], "aceitas": ["--json"]},
+                fatos={"flag": tok.split("=", 1)[0], "aceitas": ["--feitas-na-hora", "--json"]},
                 args=tuple(argv),
             )
         posicionais.append(tok)
@@ -832,6 +883,11 @@ def _linhas_de_gasto(gasto: Mapping[str, Any]) -> list[str]:
 
 def _linhas_de_delegacao(dados: Mapping[str, Any]) -> list[str]:
     linhas = [f"{nome}: {dados[campo]}" for campo, nome in _CAMPOS_DELEGACAO if dados.get(campo)]
+    if dados.get("feita_na_hora"):
+        linhas.append("feita na hora: sim")
+        linhas.append(f"instrução: {dados.get('instrucao_dita') or 'não registrada'}")
+    if isinstance(dados.get("limites"), Mapping):
+        linhas.extend(_linhas_de_limites(dados["limites"]))
     if isinstance(dados.get("gasto"), Mapping):
         linhas.extend(_linhas_de_gasto(dados["gasto"]))
     parada = dados.get("parada")
@@ -843,6 +899,31 @@ def _linhas_de_delegacao(dados: Mapping[str, Any]) -> list[str]:
         if parada.get("canal"):
             destino = f" para {parada['destinatario']}" if parada.get("destinatario") else ""
             linhas.append(f"caminho da pergunta: {parada['canal']}{destino}")
+    return linhas
+
+
+def _formatar_texto_feitas_na_hora(grupos: Sequence[Mapping[str, Any]]) -> str:
+    if not grupos:
+        return "nenhuma cadeirinha feita na hora no registro para este filtro\n"
+    linhas = ["VEZES\tPAPEL\tSENIORIDADE\tCANDIDATA A PRONTA\tULTIMA EXECUCAO\tINSTRUCAO"]
+    for g in grupos:
+        candidata = "sim" if g["candidata_a_pronta"] else "não"
+        instrucao = " ".join(g["instrucao"].split())
+        campos = (g["vezes"], g["papel"], g["senioridade"], candidata, g["ultima_execucao"], instrucao)
+        linhas.append("\t".join(str(c) for c in campos))
+    return "\n".join(linhas) + "\n"
+
+
+def _linhas_de_limites(limites: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
+    teto = limites.get("teto")
+    if isinstance(teto, Mapping):
+        nomes = (("turnos", "turnos"), ("chamadas", "chamadas"), ("tempo_maximo", "segundos"))
+        linhas.append("teto: " + ", ".join(f"{teto[c]} {nome}" for c, nome in nomes if c in teto))
+    atos, alvos = limites.get("atos_por_verbo") or {}, limites.get("alvos_por_verbo") or {}
+    for verbo, lista in atos.items():
+        ditos = [f"{ato} em {', '.join(a)}" if (a := (alvos.get(verbo) or {}).get(ato)) else ato for ato in lista]
+        linhas.append(f"alcance em {verbo}: {'; '.join(ditos)}")
     return linhas
 
 
@@ -894,6 +975,14 @@ def executar_ler_execucao(
             env_oplog = (os.environ.get("PF_OPLOG_DIR") or "").strip()
             if env_oplog:
                 dir_oplog = Path(env_oplog)
+        if pedido.feitas_na_hora:
+            grupos = ler_feitas_na_hora(
+                verbo_limpo, papel=pedido.papel, senioridade=pedido.senioridade, diretorio_oplog=dir_oplog
+            )
+            texto = json.dumps({"feitas_na_hora": grupos}, ensure_ascii=False) + "\n"
+            out.write(texto if pedido.como_json else _formatar_texto_feitas_na_hora(grupos))
+            out.flush()
+            return SAIDA_OK
         dados = ler_execucao(
             verbo_limpo,
             pedido.chave_execucao,
