@@ -27,6 +27,11 @@ services:
     image: postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
     container_name: harness-sessao-db
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_DB: ${SESSAO_PG_DB:-sessao}
       POSTGRES_USER: ${SESSAO_PG_USER:-sessao}
