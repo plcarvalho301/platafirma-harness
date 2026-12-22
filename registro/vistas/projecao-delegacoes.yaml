@@ -11,6 +11,8 @@ forma_canonica:
 leitor:
   - "porta-delegacao"
   - "verbo:ops"
+  - "verbo:busca"
+  - "tela:fichario"
 procedencia:
   campos:
     - fornada
@@ -22,6 +24,7 @@ procedencia:
   frescor: Recompilada na promoção da casa.
 forma:
   - "Leitura direta somente leitura de projecoes/current/delegacoes/<delegacao>.yaml."
+  - "busca ler projecao:delegacoes [--json]"
 exemplo: "ops listar fichario delegacao"
 obrigacao:
   manda: []
@@ -38,6 +41,10 @@ contrapartida:
       tipo: object
       significado: Papel, senioridade, frase, modelos, superfície com alvos, teto, parâmetros obrigatórios, instrução montada e tamanho em tokens.
       pode_faltar: false
+    - nome: detalhes
+      tipo: object
+      significado: Só na leitura pela busca, que devolve o índice e, nesta chave, o conteúdo do arquivo de cada delegação pelo slug.
+      pode_faltar: true
   muda: nada
   repeticao: so-le
 recusas:
