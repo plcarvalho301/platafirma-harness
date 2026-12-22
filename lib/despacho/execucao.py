@@ -21,6 +21,19 @@ SAIDA_INEXISTENTE = 1
 SAIDA_NEGADA = 4
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 _RE_LOG_PORTA = re.compile(r"^log:porta/([A-Za-z0-9][A-Za-z0-9._@-]*\.json)$")
+ESTADO_EM_ANDAMENTO = "em_andamento"
+# O que a execução delegada guarda além do comum; evento antigo não traz e a leitura omite.
+CAMPOS_DELEGACAO = (
+    "forma",
+    "encargo",
+    "papel",
+    "senioridade",
+    "modelo",
+    "conta_pagadora",
+    "em_nome_de",
+    "gasto",
+    "parada",
+)
 
 
 def _normalizar_fase(bruta: Mapping[str, Any]) -> dict[str, Any]:
@@ -78,15 +91,27 @@ def _buscar_ultimo_evento_execucao(
     chave_execucao: str,
     diretorio_oplog: Path | None,
 ) -> dict[str, Any] | None:
+    """Último evento que encerra a execução; sem ele, o último «em andamento».
+
+    O aviso de andamento pode ser gravado depois do evento final, até no dia seguinte: achado só o
+    aviso, a procura confere mais um dia para trás.
+    """
     dias = list(oplog.dias_no_disco(diretorio_oplog))
+    andamento: dict[str, Any] | None = None
     for dia in reversed(dias):
-        ultimo_do_dia: dict[str, Any] | None = None
+        final: dict[str, Any] | None = None
+        conferindo_vespera = andamento is not None
         for reg in oplog.ler(dia, diretorio_=diretorio_oplog):
             if reg.get("evento") == "execucao" and reg.get("execucao_id") == chave_execucao:
-                ultimo_do_dia = reg
-        if ultimo_do_dia is not None:
-            return ultimo_do_dia
-    return None
+                if reg.get("estado") != ESTADO_EM_ANDAMENTO:
+                    final = reg
+                elif not conferindo_vespera:
+                    andamento = reg
+        if final is not None:
+            return final
+        if conferindo_vespera:
+            break
+    return andamento
 
 
 def ler_execucao(
@@ -154,6 +179,8 @@ def ler_execucao(
         resultado["release"] = str(reg["release"])
     if reg.get("desfecho"):
         resultado["desfecho"] = str(reg["desfecho"])
+    if resultado["alvo_classe"] == "delegacao":
+        resultado.update({campo: reg[campo] for campo in CAMPOS_DELEGACAO if reg.get(campo)})
     _anexar_conteudo_publicado(
         resultado,
         reg,

@@ -782,12 +782,65 @@ def _validar_delegacao_compilada(verbo: str, slug: str, amb: AmbienteBordaDespac
         )
 
 
+_CAMPOS_DELEGACAO: tuple[tuple[str, str], ...] = (
+    ("forma", "forma"),
+    ("encargo", "encargo"),
+    ("papel", "papel"),
+    ("senioridade", "senioridade"),
+    ("modelo", "modelo"),
+    ("conta_pagadora", "conta pagadora"),
+    ("em_nome_de", "quem chamou"),
+)
+
+
+def _texto_da_cota(valor: Any) -> str:
+    if not isinstance(valor, (int, float)):
+        return "?"
+    return f"{valor:.1%}" if valor <= 1 else f"{valor:g}"
+
+
+def _linhas_de_gasto(gasto: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
+    contagens = (("entrada", "entrada"), ("saida", "saída"))
+    tokens = [f"{gasto[c]} de {nome}" for c, nome in contagens if gasto.get(c) is not None]
+    linhas.append(f"tokens: {', '.join(tokens) or 'não medidos'}")
+    if gasto.get("turnos") is not None:
+        linhas.append(f"turnos: {gasto['turnos']}")
+    custo = gasto.get("custo_usd")
+    linhas.append("custo não estimado" if custo is None else f"custo estimado: US$ {custo:.6f}")
+    variacao = gasto.get("variacao_uso")
+    if isinstance(variacao, Mapping):
+        antes, depois = variacao.get("antes") or {}, variacao.get("depois") or {}
+        janelas = [f"{j} {_texto_da_cota(v)} → {_texto_da_cota(depois.get(j))}" for j, v in antes.items()]
+        linhas.append(f"cota restante da assinatura ({variacao.get('grupo')}): {', '.join(janelas)}")
+    elif gasto.get("regime") == "plano":
+        linhas.append("cota restante da assinatura: não medida")
+    return linhas
+
+
+def _linhas_de_delegacao(dados: Mapping[str, Any]) -> list[str]:
+    linhas = [f"{nome}: {dados[campo]}" for campo, nome in _CAMPOS_DELEGACAO if dados.get(campo)]
+    if isinstance(dados.get("gasto"), Mapping):
+        linhas.extend(_linhas_de_gasto(dados["gasto"]))
+    parada = dados.get("parada")
+    if isinstance(parada, Mapping):
+        if parada.get("tipos"):
+            linhas.append(f"parada: {', '.join(parada['tipos'])}")
+        if parada.get("motivo"):
+            linhas.append(f"motivo da parada: {parada['motivo']}")
+        if parada.get("canal"):
+            destino = f" para {parada['destinatario']}" if parada.get("destinatario") else ""
+            linhas.append(f"caminho da pergunta: {parada['canal']}{destino}")
+    return linhas
+
+
 def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
-    desfecho = str(dados.get("desfecho") or "").strip()
+    desfecho = str(dados.get("desfecho") or "").strip().replace("sem-desfecho-declarado", "sem desfecho declarado")
     cabecalho = f"{dados['execucao_id']}\testado={dados['estado']}\texit={dados.get('exit_code')}"
     if desfecho:
         cabecalho += f"\tdesfecho={desfecho}"
     linhas = [cabecalho]
+    linhas.extend(_linhas_de_delegacao(dados))
     for f in dados.get("fases") or ():
         if isinstance(f, Mapping):
             linhas.append(
