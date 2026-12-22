@@ -1,9 +1,8 @@
 """Projeção da pauta da sessão nas quatro partes declaradas para `bin/expediente` (shape:pauta; #5024).
 
-Espelha o contrato canônico de `platafirma-porta@lib/abertura/pauta.py` sobre os tipos locais
-de `lib/cliente_io/lousa.py`, para que `expediente ler` (e o fallback de `expediente abrir`)
-devolva apenas foco do turno, processo engatado, nome do chapéu e ponteiros e notas do item
-em foco, sem depender de import cruzado com `platafirma-porta`.
+Leitura de reserva (#5268): quem monta a pauta é `platafirma-porta@lib/abertura/pauta.py`. Este
+módulo serve a `expediente ler` e à abertura degradada só quando a porta não responde, com aviso,
+e por isso não traz a missão do expediente nem o texto do processo.
 """
 
 from __future__ import annotations

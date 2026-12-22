@@ -8,14 +8,14 @@
 # atos: abrir (escrita, sessao), ler (leitura, sessao), anotar (escrita, lousa), riscar (escrita, lousa), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · anotar -> expediente/lousa · riscar -> expediente/lousa · descansar -> expediente/encerramento
 # escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga essas chaves, o registro de chamadas sessao:{<id>}:giros e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
-# consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso, bin/_expediente/lousa.py (anotar, riscar e ler item)
+# consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura: abrir e pauta), descanso, bin/_expediente/lousa.py (anotar, riscar e ler item)
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador
 """Verbo `expediente`: ciclo de sessão da cadeira na casa nova (#4622, #4637) e escrita na lousa (#4997).
 
 Expõe cinco atos na borda de linha de comando:
   - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio, grava roteiro, sessao e sessao:{<id>}:chapeu (48 h)
-  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com a chave de um item, devolve o item com ponteiros e notas; com --giro, devolve em JSON o registro de controle daquela chamada
+  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com `pauta`, devolve só a pauta; com a chave de um item, devolve o item com ponteiros e notas; com --giro, devolve em JSON o registro de controle daquela chamada
   - anotar: grava ponteiros e notas do dono na lousa da cadeira da sessão, sem tocar o ciclo da sessão
   - riscar: encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão
   - descansar: valida observacoes JSON em stdin, apaga estado da sessão (inclusive sessao:{<id>}:chapeu) e rascunhos da fita preservando trabalho
@@ -249,6 +249,45 @@ def _projetar_pauta_trabalho(  # noqa: PLR0913 — projeta as quatro partes da p
     )
 
 
+def _pedir_pauta_a_porta(
+    *,
+    cadeira: str,
+    chapeu: str | None,
+    estado_sessao: Mapping[str, Any] | None,
+    avisos: list[str],
+) -> tuple[dict[str, Any] | None, str]:
+    """Pede à porta a pauta da sessão: `(pauta, "")`, ou `(None, motivo)` quando ela não a monta."""
+    estado = estado_sessao if isinstance(estado_sessao, Mapping) else {}
+    foco = estado.get("foco") if isinstance(estado.get("foco"), Mapping) else {}
+    entrada: dict[str, object] = {
+        "casa_raiz": str(_casa_dir()),
+        "cadeira": cadeira,
+        "chapeu": chapeu,
+        "estado_sessao": {
+            "foco": dict(foco),
+            "pilha": list(estado.get("pilha_processos") or ()),
+            "ponteiros": list(estado.get("ponteiros") or ()),
+            "empate": estado.get("empate"),
+        },
+    }
+    card = str(foco.get("card") or "").strip().lstrip("#")
+    if card:
+        try:
+            item = lousa_do_ambiente().ler_trabalho(cadeira, f"card:{card}")
+        except LousaFora as exc:
+            entrada["lousa_erro"] = str(exc)
+            avisos.append(f"pauta indisponível na lousa: {exc}")
+        else:
+            if item is not None:
+                entrada["itens_lousa"] = [item.como_dict()]
+    saida, rc = chamar_abertura_json("pauta", entrada)
+    pauta = saida.get("pauta")
+    if rc != 0 or not saida.get("ok") or not isinstance(pauta, Mapping) or not pauta.get("conteudo"):
+        return None, str(saida.get("erro") or f"exit {rc}")
+    avisos.extend(av for av in saida.get("avisos") or () if isinstance(av, str) and av not in avisos)
+    return dict(pauta), ""
+
+
 def _montar_contexto_sessao(  # noqa: PLR0913 — núcleo único compartilhado por abrir e ler
     *,
     cadeira: str,
@@ -267,14 +306,23 @@ def _montar_contexto_sessao(  # noqa: PLR0913 — núcleo único compartilhado p
     avisos: list[str] = []
 
     if modo_leitura and roteiro_salvo is not None:
-        pauta = _projetar_pauta_trabalho(
-            cadeira,
-            avisos,
-            chapeu=chapeu,
-            chapeu_pedido=chapeu_pedido,
-            pergunta=pergunta,
-            estado_sessao=estado_sessao,
+        pauta_montada, motivo_pauta = _pedir_pauta_a_porta(
+            cadeira=cadeira, chapeu=chapeu, estado_sessao=estado_sessao, avisos=avisos
         )
+        if pauta_montada is not None:
+            pauta = pauta_montada
+        else:
+            avisos.append(
+                f"a porta não montou a pauta ({motivo_pauta}); segue a leitura de reserva, sem a missão do expediente"
+            )
+            pauta = _projetar_pauta_trabalho(
+                cadeira,
+                avisos,
+                chapeu=chapeu,
+                chapeu_pedido=chapeu_pedido,
+                pergunta=pergunta,
+                estado_sessao=estado_sessao,
+            )
         conteudo_salvo = str(roteiro_salvo.get("conteudo") or "")
         rev_atual = int(roteiro_salvo.get("revisao") or 1)
         sha_salvo = _sha_curto(conteudo_salvo) if conteudo_salvo else None
@@ -566,19 +614,57 @@ def ato_abrir(
     return _emitir_saida(payload, linhas, como_json=como_json)
 
 
-def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -> int:
-    """Lê e remonta roteiro e pauta de uma sessão já aberta sem alterar a lousa."""
+def _registro_da_sessao(sessao_arg: str | None) -> tuple[str, dict[str, Any]] | int:
+    """Devolve `(sessao_id, registro)` da sessão aberta, ou a saída da recusa de `ler`."""
     sessao_id = _sessao_do_pedido(sessao_arg)
     if not sessao_id:
         return _recusar_sem_sessao("ler", sessao_arg or "")
-
-    mem = memoria_do_ambiente()
     try:
-        reg = mem.ler_sessao(sessao_id)
+        reg = memoria_do_ambiente().ler_sessao(sessao_id)
     except (TipoIncompativel, MemoriaFora) as exc:
         return _recusar_erro_memoria("ler", exc)
     if reg is None:
         return _recusar_chave_inexistente("ler", sessao_id)
+    return sessao_id, reg
+
+
+def ato_ler_pauta(*, sessao_arg: str | None, como_json: bool) -> int:
+    """Devolve só o texto da pauta da sessão aberta, sem o roteiro nem os dados da sessão."""
+    sessao = _registro_da_sessao(sessao_arg)
+    if isinstance(sessao, int):
+        return sessao
+    _, reg = sessao
+    avisos: list[str] = []
+    pauta, motivo = _pedir_pauta_a_porta(
+        cadeira=str(reg.get("cadeira") or ""),
+        chapeu=reg.get("chapeu"),
+        estado_sessao=reg.get("sessao"),
+        avisos=avisos,
+    )
+    if pauta is None:
+        return _emitir_recusa_saida(
+            saida=_SAIDA_MORADA_FORA,
+            codigo="dependencia-indisponivel",
+            onde="expediente ler pauta",
+            recebido=motivo,
+            regra="A porta monta a pauta com a missão do expediente; sem ela, a leitura não devolve pauta incompleta.",
+            cura="Confira a release da porta antes de repetir a leitura.",
+            proximo="ops listar instancia",
+            fatos={"dependencia": "platafirma-porta"},
+            ato="ler",
+        )
+    for aviso in avisos:
+        print(aviso, file=sys.stderr)
+    conteudo = str(pauta["conteudo"])
+    return _emitir_saida({"pauta": conteudo}, [conteudo], como_json=como_json)
+
+
+def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -> int:
+    """Lê e remonta roteiro e pauta de uma sessão já aberta sem alterar a lousa."""
+    sessao = _registro_da_sessao(sessao_arg)
+    if isinstance(sessao, int):
+        return sessao
+    sessao_id, reg = sessao
 
     cadeira = str(reg.get("cadeira") or "")
     chapeu = reg.get("chapeu")
@@ -609,6 +695,8 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -
         f"roteiro: {ponteiro_rot} ({estado_rot})",
         f"pauta: {pauta.get('conteudo', '')}",
     ]
+    if avisos:
+        linhas.append("avisos: " + "; ".join(avisos))
     return _emitir_saida(payload, linhas, como_json=como_json)
 
 
@@ -963,6 +1051,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if primeiro == "ler":
         if ns.giro is not None:
             return ato_ler_giro(sessao_arg=ns.sessao_id, giro=ns.giro)
+        if ns.alvo == "pauta":
+            excedente = ns.item_alvo or ns.card or ns.turno or ns.chave
+            if excedente:
+                return recusar_uso(
+                    "expediente",
+                    "ler",
+                    DetalheRecusaUso(
+                        codigo="argumento-excedente",
+                        recebido=excedente,
+                        fatos={"excedente": excedente},
+                    ),
+                )
+            return ato_ler_pauta(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
         if ns.alvo == "lousa" or ns.cadeira:
             return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
         if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):

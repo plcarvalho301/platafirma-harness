@@ -1148,6 +1148,8 @@ def _consolidar_sessao(
         if not sec_mapa.get(campo) and campo in mapa_base:
             sec_mapa[campo] = mapa_base[campo]
     sec = SecaoSessao.de_dict(sec_mapa)
+    # O empate do engate é escrito só pela porta; aqui ele apenas segue para quem lê a pauta.
+    empate = sec_mapa.get("empate")
 
     return {
         "sessao_id": sessao_id,
@@ -1155,7 +1157,10 @@ def _consolidar_sessao(
         "chapeu": rot.chapeu,
         "revisao_roteiro": rot.revisao,
         "roteiro": rot.como_dict(),
-        "sessao": sec.como_dict(),
+        "sessao": {
+            **sec.como_dict(),
+            **({"empate": dict(empate)} if isinstance(empate, Mapping) else {}),
+        },
     }
 
 

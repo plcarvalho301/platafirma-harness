@@ -47,9 +47,10 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     exige_sessao: false
-    resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com `lousa` ou `--cadeira`, devolve a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta.
+    resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com `pauta`, devolve só a pauta; com `lousa` ou `--cadeira`, devolve a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta.
     forma:
       - "expediente ler --sessao-id <uuid>"
+      - "expediente ler pauta --sessao-id <uuid>"
       - "expediente ler lousa --cadeira <slug> [--json]"
       - "expediente ler <chave> --sessao-id <uuid>"
       - "expediente ler --giro <n> --sessao-id <uuid>"
@@ -63,7 +64,7 @@ operacoes:
           pode_faltar: true
         - nome: args
           tipo: array
-          significado: Subcomando `lousa` com `--cadeira <slug>` ou chave do item da lousa a abrir; sem argumentos, ler remonta a pauta da sessão.
+          significado: Subcomando `pauta`, que devolve só a pauta da sessão; subcomando `lousa` com `--cadeira <slug>`; ou chave do item da lousa a abrir; sem argumentos, ler remonta a pauta da sessão.
           pode_faltar: true
       credencial: "Sujeito autenticado na borda da porta (sessão ativa só para remontar pauta)."
       antes: []
@@ -72,7 +73,11 @@ operacoes:
         - nome: roteiro
           tipo: object
           significado: Roteiro da cadeira e pauta vigente, ou o item pedido da lousa.
-          pode_faltar: false
+          pode_faltar: true
+        - nome: pauta
+          tipo: string
+          significado: Texto da pauta da sessão, único campo devolvido por `expediente ler pauta`.
+          pode_faltar: true
       muda: "nada"
       repeticao: so-le
     recusas:
