@@ -539,6 +539,14 @@ def _recorte_somente_leitura(superficie: Mapping[str, Any]) -> bool:
     return bool(atos) and all(a not in ATOS_QUE_GRAVAM and a != "despachar" for a in atos)
 
 
+def _modelos_das_formas(ins: _Insumos) -> tuple[Mapping[str, Any], ...]:
+    """Catálogo de modelos declarados em formas.yaml (cadeira e cadeirinha)."""
+    return (
+        *(ins.formas[FORMA_CADEIRA].get("modelos") or ()),
+        *(ins.formas[FORMA_CADEIRINHA].get("modelos") or ()),
+    )
+
+
 def _compilar_modelos(
     slug: str,
     declarados: Sequence[Mapping[str, Any]],
@@ -551,7 +559,7 @@ def _compilar_modelos(
     vistos: set[str] = set()
     precos = {
         (str(m["modelo"]), str(m["modelo_execucao"])): m["preco"]
-        for m in ins.formas[FORMA_CADEIRA]["modelos"]
+        for m in _modelos_das_formas(ins)
         if m.get("preco")
     }
     for item in declarados:
@@ -905,16 +913,16 @@ def _superficie_do_maximo(
 def _modelos_do_maximo(
     onde: str, slugs: Sequence[str], superficie: Mapping[str, Any], ins: _Insumos
 ) -> tuple[list[dict[str, Any]], dict[str, int], list[ErroDelegacaoItem]]:
-    """Modelos do papel com o executor e a conta da cadeira; o primeiro da ordem é o padrão."""
-    da_cadeira = {str(m["modelo"]): m for m in ins.formas[FORMA_CADEIRA]["modelos"]}
+    """Modelos do papel com o executor e a conta declarados em formas.yaml; o primeiro da ordem é o padrão."""
+    catalogo = {str(m["modelo"]): m for m in _modelos_das_formas(ins)}
     erros = [
         ErroDelegacaoItem(onde, f"modelos/{slug}", REGRA_FONTE, f"sem executor em {_CAMINHO_FONTES}/{FONTE_FORMAS}.yaml")
         for slug in slugs
-        if slug not in da_cadeira
+        if slug not in catalogo
     ]
     if erros:
         return [], {}, erros
-    declarados = [{**da_cadeira[slug], "padrao": ordem == 0} for ordem, slug in enumerate(slugs)]
+    declarados = [{**catalogo[slug], "padrao": ordem == 0} for ordem, slug in enumerate(slugs)]
     linhas, erros = _compilar_modelos(
         onde, declarados, ins, ferramentas_local=_recorte_somente_leitura(superficie)
     )

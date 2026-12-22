@@ -1866,8 +1866,8 @@ def _colher_respostas_do_dono(rc: object, persona: str) -> None:
         _salva_cursor(rc, persona, ev_id)
 
 
-def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: str) -> None:
-    """Entrega a carta na PEL do grupo e a confirma (XACK+XDEL) se nao ha aviso a dar ou se ele saiu; sem aviso, fica pendurada."""
+def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: str) -> bool:
+    """Entrega a carta na PEL do grupo e a confirma (XACK+XDEL) se nao ha aviso a dar ou se ele saiu; devolve True se removeu da malha."""
     garante_grupo(rc, DONO)
     chave = stream_key(DONO)
     rc.xreadgroup(GRUPO, DONO, {chave: ">"}, count=500)
@@ -1878,13 +1878,14 @@ def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: 
             _notifica(rc, carta["de"], carta["tipo"], carta["assunto"], destinatarios, msgid=carta.get("msgid", ""))
         except _NotificacaoFalhou as exc:
             sys.stderr.write(f"aviso: a notificacao nao saiu ({exc}); a carta ficou pendurada na caixa do dono (`fila status dono`).\n")
-            return
+            return False
     rc.xack(chave, GRUPO, tecnico)
     _apaga_carta(
         rc, chave, tecnico,
         de=carta.get("de", ""), msgid=carta.get("msgid", ""),
         tipo=carta.get("tipo", ""), assunto=carta.get("assunto", ""),
     )
+    return True
 
 
 def _assunto_do_corpo(corpo: str, limite: int = 120) -> str:
@@ -1946,6 +1947,23 @@ def _valida_responde(rc, responde: str, eu: str = None):
     _sair_recusa(1, "carta-inexistente", "fila enviar", responde, ato="enviar", fatos={"msgid": responde})
 
 
+def _imprimir_enviados(
+    enviados: list[tuple[str, str]],
+    *,
+    copia_dono_automatica: bool,
+    dono_apagada: bool,
+) -> None:
+    for dest, msgid in enviados:
+        if dest == DONO and dono_apagada:
+            if not copia_dono_automatica:
+                print(f"{msgid} (notificada ao dono; confirmada na entrega)")
+            continue
+        if dest == DONO and copia_dono_automatica:
+            print(f"{msgid} (cópia pendurada na caixa do dono)")
+            continue
+        print(msgid)
+
+
 def cmd_enviar(rc, eu: str, args):
     de = args.de or eu
     if de != eu:
@@ -1967,7 +1985,8 @@ def cmd_enviar(rc, eu: str, args):
     destinatarios = list(dict.fromkeys(canoniza_persona(d) for d in destinatarios))
     de = canoniza_persona(de)
     # Todo handoff leva o dono, em copia unica, mesmo quando quem envia nao o nomeia (4521.r1).
-    if tipo == "handoff" and DONO not in destinatarios:
+    copia_dono_automatica = tipo == "handoff" and DONO not in destinatarios
+    if copia_dono_automatica:
         destinatarios.append(DONO)
     if args.responde:
         _valida_responde(rc, args.responde, eu)
@@ -1980,6 +1999,7 @@ def cmd_enviar(rc, eu: str, args):
 
     tecnico_do_dono = None
     msgid_do_dono = ""
+    enviados: list[tuple[str, str]] = []
     for dest in destinatarios:
         stream = stream_key(dest)
         existentes = {m["msgid"] for m in frias(rc, dest)}
@@ -1994,11 +2014,19 @@ def cmd_enviar(rc, eu: str, args):
         if dest == DONO:
             tecnico_do_dono = tecnico
             msgid_do_dono = msgid
-        print(msgid)
+        enviados.append((dest, msgid))
 
     # A notificacao roda depois de gravar nas caixas (4521.r5): falha dela nao falha o envio.
+    dono_apagada = False
     if tecnico_do_dono is not None:
-        _fecha_carta_do_dono(rc, {"de": de, "tipo": tipo, "assunto": assunto, "msgid": msgid_do_dono}, destinatarios, tecnico_do_dono)
+        dono_apagada = _fecha_carta_do_dono(
+            rc,
+            {"de": de, "tipo": tipo, "assunto": assunto, "msgid": msgid_do_dono},
+            destinatarios,
+            tecnico_do_dono,
+        )
+
+    _imprimir_enviados(enviados, copia_dono_automatica=copia_dono_automatica, dono_apagada=dono_apagada)
 
     # responder uma carta da propria caixa ja a da por tratada (at-least-once: ack apos XADD).
     if args.responde:

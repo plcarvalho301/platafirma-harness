@@ -47,6 +47,7 @@
           "additionalProperties": false,
           "required": ["teto"],
           "properties": {
+            "modelos": {"$ref": "#/$defs/modelos"},
             "teto": {"$ref": "#/$defs/teto"}
           }
         },
