@@ -1002,6 +1002,61 @@ codigos:
     diagnostico: "A versão informada não é mais a vigente."
     cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
     proximo: "busca ler {chave}"
+  - codigo: hunk-nao-casa
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "Um hunk do patch não casa com o documento vigente na linha declarada."
+    cura: "Leia o documento vigente e gere o patch de novo sobre ele: o hunk precisa casar na linha exata do cabeçalho."
+    proximo: "busca ler {chave}"
+  - codigo: patch-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "O patch não é um diff unificado válido."
+    cura: "Envie os cabeçalhos --- e +++ e hunks @@ com a contagem de linhas igual à do corpo."
+    proximo: "casa gravar --help"
+  - codigo: patch-multi-alvo
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "Os cabeçalhos do patch não nomeiam só o documento da chamada."
+    cura: "Ponha nos cabeçalhos --- e +++ o caminho do documento da chave, e envie um patch por documento."
+    proximo: "casa gravar --help"
+  - codigo: patch-sem-efeito
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "O patch deixa o documento igual ao que já está gravado."
+    cura: "Confira se a mudança já está gravada; se não estiver, envie um patch que altere o texto."
+    proximo: "busca ler {chave}"
+  - codigo: trecho-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "A entrada do formato trecho não é o JSON esperado."
+    cura: "Envie um objeto JSON com os campos antes e depois, em texto."
+    proximo: "casa gravar --help"
+  - codigo: trecho-nao-encontrado
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "O texto do campo antes não aparece no documento vigente."
+    cura: "Leia o documento vigente e copie dele o texto do campo antes, sem mudar nada."
+    proximo: "busca ler {chave}"
+  - codigo: trecho-ambiguo
+    situacao: nao-cumpre-a-regra
+    atos: [gravar]
+    regra: "verbo:casa#forma-canonica-e-oferta"
+    diagnostico: "O texto do campo antes aparece mais de uma vez no documento."
+    cura: "Aumente o texto do campo antes até ele aparecer uma vez só, ou envie todos: true para trocar todas as ocorrências."
+    proximo: "casa gravar --help"
+  - codigo: resposta-perdida
+    situacao: resultado-incerto
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A gravação foi enviada, e a resposta não voltou."
+    cura: "Leia o alvo com busca ler para ver se a mudança entrou. Se não entrou, repita a chamada com o mesmo --pedido."
+    proximo: "busca ler {chave}"
   - codigo: regua-inexistente
     situacao: nao-existe
     atos: [verificar]
