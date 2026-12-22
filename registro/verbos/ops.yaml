@@ -13,13 +13,8 @@ operacoes:
       - "ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]"
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
       - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
-      - "ops ler execucao <chave>|--feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]"
-      - "ops ler execucao --desfechos [--papel <p>] [--senioridade <s>] [--desde <d>] [--ate <d>] [--json]"
+      - "ops ler execucao <chave>|--feitas-na-hora|--desfechos [<args>...]"
     flags:
-      - flag: "--feitas-na-hora"
-        resumo: cadeirinhas feitas na hora, por instrução
-      - flag: "--desfechos"
-        resumo: parcelas dos desfechos por papel e senioridade
       - flag: "--termo <padrao>"
         resumo: filtra texto na árvore ou log
       - flag: "--literal"
@@ -102,6 +97,28 @@ operacoes:
           - flag: "--json"
             resumo: saída em JSON
         exemplo: "ops ler telemetria tateio 2026-12-11 --json"
+      - nome: execucao
+        resumo: lê uma execução ou junta as cadeirinhas já despachadas
+        uso:
+          - "ops ler execucao <chave> [--json]"
+          - "ops ler execucao --feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]"
+          - "ops ler execucao --desfechos [--papel <p>] [--senioridade <s>] [--desde <d>] [--ate <d>] [--json]"
+        flags:
+          - flag: "--feitas-na-hora"
+            resumo: cadeirinhas feitas na hora, por instrução
+          - flag: "--desfechos"
+            resumo: parcelas de cada desfecho das cadeirinhas, por papel e senioridade
+          - flag: "--papel <ler|escrever|julgar>"
+            resumo: filtra pelo papel da cadeirinha
+          - flag: "--senioridade <junior|pleno>"
+            resumo: filtra pela senioridade da cadeirinha
+          - flag: "--desde <data>"
+            resumo: início da janela dos desfechos (AAAA-MM-DD)
+          - flag: "--ate <data>"
+            resumo: fim da janela dos desfechos (AAAA-MM-DD)
+          - flag: "--json"
+            resumo: saída em JSON
+        exemplo: "ops ler execucao --desfechos --papel julgar"
     exemplo: "ops ler telemetria verbos --resumo"
 
   - nome: listar
