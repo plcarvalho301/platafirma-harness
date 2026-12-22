@@ -633,8 +633,8 @@ codigos:
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-ficha"
     diagnostico: "A ficha {chave} não pode alterar campos do critério de identidade."
-    cura: "Crie uma ficha nova para o novo indivíduo e apague a antiga."
-    proximo: "casa criar --help"
+    cura: "Deixe como estão os campos que o critério da classe usa para identificar a ficha, ou crie uma ficha nova e apague a antiga."
+    proximo: "busca consultar shape:{classe}"
   - codigo: ficha-sem-chave-humana
     situacao: falta-algo
     regra: "servico:olaria:olaria#erros-de-ficha"

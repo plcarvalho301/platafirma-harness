@@ -328,7 +328,8 @@ def _aplicar_patch_local(atual: str, patch: PatchEstrito) -> str:
     resultado: list[str] = []
     cursor = 0
     for hunk in patch.hunks:
-        inicio = max(0, hunk.old_start - 1)
+        # `@@ -N,0 +M,k @@` insere depois da linha N do original, e N = 0 é o topo do arquivo.
+        inicio = hunk.old_start if hunk.old_count == 0 else max(0, hunk.old_start - 1)
         if inicio < cursor or inicio > len(linhas):
             raise ErroDev(2, "patch-invalido", DetalheErro(onde="dev gravar", recebido=f"@@ -{hunk.old_start}", regra="Hunk fora de ordem ou além do fim do arquivo."))
         resultado.extend(linhas[cursor:inicio])
