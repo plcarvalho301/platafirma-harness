@@ -7,7 +7,7 @@ arquivo local.
 
 O que a ficha guarda (referencias/classes/{motor,servico,instrumento}.md na casa):
 - motor: `enderecos`, `bancos`, `ajustes` e `nao-e-ajuste` (a instância inteira, um valor por atributo);
-- servico HTTP local: `conteiner`, `endereco-http` e `token-em`, mais a ligação `faz-parte-de` da stack;
+- servico HTTP local: `conteiner`, `endereco-http` e `token-em`; a stack é a que o declara (ligação `declara` da stack);
 - instrumento: `padrao-s`, a cadência padrão da sonda; a ligação `faz-parte-de` aponta o serviço ou a stack.
 
 Em testes, o leitor se injeta por `abrir_leitor` (monkeypatch) ou por `PF_LEITOR_SOCKET` apontando a um soquete falso.
@@ -31,6 +31,8 @@ LEITOR = "leitor único (soquete /run/platafirma/leitor/leitor.sock)"
 CLASSE_MOTOR = "motor"
 CLASSE_AJUSTE = "ajuste"
 CLASSE_SERVICO = "servico"
+CLASSE_STACK = "stack"
+CHAVE_MARCACAO = "servico:marcacao:marcacao-api"
 CLASSE_INSTRUMENTO = "instrumento"
 # Três ajustes vivem na geração servindo do motor (rag-api GET/PUT /motor/geracoes/servindo/ajustes).
 AJUSTES_DA_GERACAO: dict[str, str] = {
@@ -497,16 +499,21 @@ def instancia_do_motor(
     return inst
 
 
-def instancia_do_servico_http(ficha: Mapping[str, Any]) -> dict[str, Any]:
-    """O serviço HTTP local (a marcação-api) como entrada de instância, sem ajustes."""
+def _instancia_da_marcacao(cli: Any) -> dict[str, Any] | None:
+    """O serviço HTTP local da marcação como entrada de instância, sem ajustes, com a stack que o declara."""
+    from stack_declara import stack_por_servico
+
+    ficha = _ler_ficha_por_chave_lote_primeiro(CHAVE_MARCACAO, CLASSE_SERVICO, cli)
+    if ficha is None:
+        return None
     d = _dados(ficha)
-    slug = _slug(str(ficha.get("chave") or ""))
-    stacks = [_slug(s) for s in _saida(ficha, "faz-parte-de")]
+    slug = _slug(CHAVE_MARCACAO)
+    declarante = stack_por_servico(fichas_da_classe(CLASSE_STACK, cli))
     return {
         "estado": "ativa",
         "tipo": slug.rsplit(":", 1)[-1],
         "container": _um(d, "conteiner"),
-        "stack": stacks[0] if stacks else "",
+        "stack": _slug(declarante.get(CHAVE_MARCACAO, "")),
         "endpoint": _um(d, "endereco-http"),
         "token_em": _um(d, "token-em"),
         "ajustes": [],
@@ -532,10 +539,7 @@ def ler_instancia(
     """Lê apenas a instância pedida (`motor:<nome>` ou `marcacao`) sem varrer classes alheias (DT 1869)."""
     cli = leitor if leitor is not None else abrir_leitor()
     if nome == "marcacao":
-        ficha_marcacao = _ler_ficha_por_chave_lote_primeiro(
-            "servico:marcacao:marcacao-api", CLASSE_SERVICO, cli
-        )
-        return instancia_do_servico_http(ficha_marcacao) if ficha_marcacao is not None else None
+        return _instancia_da_marcacao(cli)
     chave = f"{CLASSE_MOTOR}:{nome}"
     ficha = _ler_ficha_por_chave_lote_primeiro(chave, CLASSE_MOTOR, cli)
     if ficha is None:
@@ -561,11 +565,9 @@ def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> d
         inst = instancia_do_motor(ficha, ajustes=fichas_ajuste, leitor=cli, release=release)
         servicos_do_motor.add(str(inst.get("container") or ""))
         reg[_slug(str(ficha.get("chave") or ""))] = inst
-    ficha_marcacao = _ler_ficha_por_chave_lote_primeiro(
-        "servico:marcacao:marcacao-api", CLASSE_SERVICO, cli
-    )
-    if ficha_marcacao is not None:
-        reg["marcacao"] = instancia_do_servico_http(ficha_marcacao)
+    marcacao = _instancia_da_marcacao(cli)
+    if marcacao is not None:
+        reg["marcacao"] = marcacao
     return dict(sorted(reg.items()))
 
 

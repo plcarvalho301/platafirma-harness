@@ -2,7 +2,7 @@
 
 Resolve arquivos alterados pelo `caminho` mais interno do componente (ou da biblioteca),
 sobe o aninhamento de componentes (`faz-parte-de` entre componentes), alcança os serviços
-por `compoe`, as stacks pela ligação `faz-parte-de` do serviço (nunca pelo prefixo da chave)
+por `compoe`, as stacks pela ligação `declara` da stack (nunca pelo prefixo da chave)
 e as stacks que importam bibliotecas (`importa` lido ao contrário).
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from stack_declara import servicos_declarados
 from suite.vinculo import normalizar_componente
 
 ARQUIVOS_RAIO_TOTAL = frozenset(
@@ -222,22 +223,9 @@ def _indexar_componentes_mapa(
 
 
 def _indexar_servicos_e_stacks(
-    fichas_srv: Sequence[Mapping[str, Any]],
     fichas_stack: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     stacks_por_srv: dict[str, set[str]] = {}
-    conhecidos: set[str] = set()
-    for ficha_srv in fichas_srv:
-        if not isinstance(ficha_srv, Mapping):
-            continue
-        chave_srv = str(ficha_srv.get("chave") or "").strip()
-        if not chave_srv:
-            continue
-        conhecidos.add(chave_srv)
-        stacks = [a for a in extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)) if a.startswith("stack:")]
-        if stacks:
-            stacks_por_srv.setdefault(chave_srv, set()).update(stacks)
-
     stacks_por_bib: dict[str, set[str]] = {}
     for ficha_st in fichas_stack:
         if not isinstance(ficha_st, Mapping):
@@ -248,9 +236,8 @@ def _indexar_servicos_e_stacks(
         for bib in extrair_ligacoes_saida(ficha_st, ("importa",)):
             if bib.startswith("biblioteca:"):
                 stacks_por_bib.setdefault(bib, set()).add(chave_st)
-        for origem in extrair_ligacoes_chegada(ficha_st, ("faz-parte-de",)):
-            if origem in conhecidos or origem.startswith("servico:"):
-                stacks_por_srv.setdefault(origem, set()).add(chave_st)
+        for declarado in servicos_declarados(ficha_st):
+            stacks_por_srv.setdefault(declarado, set()).add(chave_st)
     return stacks_por_srv, stacks_por_bib
 
 
@@ -284,14 +271,13 @@ def _indexar_bibliotecas(
 
 def _indexar_mapa_alcance(
     fichas_comp: Sequence[Mapping[str, Any]],
-    fichas_srv: Sequence[Mapping[str, Any]],
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_bib: Sequence[Mapping[str, Any]],
     *,
     repositorio: str = "",
 ) -> _IndiceMapa:
     prefixos_comp, compoe_comp, pais_comp = _indexar_componentes_mapa(fichas_comp, repositorio)
-    stacks_srv, stacks_bib = _indexar_servicos_e_stacks(fichas_srv, fichas_stack)
+    stacks_srv, stacks_bib = _indexar_servicos_e_stacks(fichas_stack)
     bibs_comp, bibs_srv, prefixos_bib = _indexar_bibliotecas(fichas_bib, repositorio, stacks_bib)
     return _IndiceMapa(
         prefixos_por_comp=prefixos_comp,
@@ -359,7 +345,6 @@ def _mapear_arquivos_no_indice(
 def calcular_alcance_mapa(
     arquivos_mudados: Sequence[str],
     fichas_comp: Sequence[Mapping[str, Any]],
-    fichas_srv: Sequence[Mapping[str, Any]],
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_bib: Sequence[Mapping[str, Any]],
     *,
@@ -370,7 +355,6 @@ def calcular_alcance_mapa(
     """Calcula componentes, serviços, stacks e bibliotecas alcançados pelos arquivos mudados."""
     indice = _indexar_mapa_alcance(
         fichas_comp,
-        fichas_srv,
         fichas_stack,
         fichas_bib,
         repositorio=repositorio,

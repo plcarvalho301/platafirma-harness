@@ -15,10 +15,10 @@ from typing import Any
 
 import yaml
 
+from stack_declara import servicos_declarados
 from suite.admissao import SERVICOS_CONHECIDOS_PREFIXO, OlariaIndisponivelErro
 from suite.alcance import (
     cadeia_componentes_pai,
-    extrair_ligacoes_chegada,
     extrair_ligacoes_saida,
 )
 from suite.selecao import descobrir_arquivos_teste
@@ -854,7 +854,6 @@ def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -
         if garantidores & (chaves_comp | servicos_do_comp):
             return "fornece"
 
-    stacks_do_comp: set[str] = set()
     for srv_chave in servicos_do_comp:
         ficha_srv = leitor.ler_ficha("servico", srv_chave)
         if not isinstance(ficha_srv, dict):
@@ -863,14 +862,12 @@ def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -
             return "fornece"
         if alvo in extrair_ligacoes_saida(ficha_srv, ("consome", "chama")):
             return "consome"
-        stacks_do_comp.update(
-            a for a in extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)) if a.startswith("stack:")
-        )
 
     if alvo.startswith("biblioteca:"):
-        for st_chave in stacks_do_comp:
-            ficha_st = leitor.ler_ficha("stack", st_chave)
-            if isinstance(ficha_st, dict) and alvo in extrair_ligacoes_saida(ficha_st, ("importa",)):
+        for ficha_st in _ler_fichas_consulta(leitor, "stack"):
+            if alvo not in extrair_ligacoes_saida(ficha_st, ("importa",)):
+                continue
+            if servicos_do_comp.intersection(servicos_declarados(ficha_st)):
                 return "consome"
 
     ficha_comp = leitor.ler_ficha("componente", componente)
@@ -950,23 +947,15 @@ def _coletar_vinculos_com_componente(raiz: Path) -> list[VinculoArquivo]:
     return vinculos
 
 
-def _componentes_da_stack(leitor: Any, chave_stack: str, slug_stack: str) -> set[str]:
-    alvos_stack = {chave_stack, slug_stack}
+def _componentes_da_stack(leitor: Any, chave_stack: str) -> set[str]:
     servicos_stack: set[str] = set()
-    for f_srv in _ler_fichas_consulta(leitor, "servico"):
-        ch_srv = str(f_srv.get("chave") or "").strip()
-        if ch_srv and (set(extrair_ligacoes_saida(f_srv, ("faz-parte-de",))) & alvos_stack):
-            servicos_stack.add(ch_srv)
-
     ficha_st = leitor.ler_ficha("stack", chave_stack)
     bibs_importadas: set[str] = set()
     if isinstance(ficha_st, Mapping):
         bibs_importadas.update(
             a for a in extrair_ligacoes_saida(ficha_st, ("importa",)) if a.startswith("biblioteca:")
         )
-        for orig in extrair_ligacoes_chegada(ficha_st, ("faz-parte-de",)):
-            if orig.startswith("servico:"):
-                servicos_stack.add(orig)
+        servicos_stack.update(servicos_declarados(ficha_st))
 
     comps_de_bib: set[str] = set()
     if bibs_importadas:
@@ -1036,7 +1025,7 @@ def consultar_stack(
     olaria = _resolver_leitor(raiz, leitor)
     encerradas = _chaves_encerradas_por_desfecho(olaria)
 
-    comps_stack = _componentes_da_stack(olaria, chave_stack, slug_stack)
+    comps_stack = _componentes_da_stack(olaria, chave_stack)
     verificacoes = [
         _construir_verificacao(raiz, v, olaria, encerradas)
         for v in _coletar_vinculos_com_componente(raiz)

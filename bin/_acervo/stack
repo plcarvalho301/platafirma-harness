@@ -19,6 +19,7 @@ if str(_LIB) not in sys.path:
 
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 from projecoes import ErroProjecao, ler_projecao_json  # noqa: E402
+from stack_declara import stack_por_servico  # noqa: E402
 
 USO = """uso:
   acervo stack ver [<repo>] [--json]     lê a topologia da projeção de stacks (política 0012)
@@ -65,23 +66,6 @@ def _lista_texto(valor: Any) -> list[str]:
     return []
 
 
-def _extrair_stack_da_ficha(ficha: Mapping[str, Any], chave: str) -> str:
-    ligs = ficha.get("ligacoes")
-    if isinstance(ligs, Mapping):
-        for bloco in (ligs.get("saida"), ligs):
-            if not isinstance(bloco, Mapping):
-                continue
-            alvos = _lista_texto(bloco.get("faz-parte-de"))
-            if alvos:
-                return alvos[0].removeprefix("stack:")
-    sem_prefixo = chave.removeprefix("servico:")
-    if ":" in sem_prefixo:
-        return sem_prefixo.split(":", 1)[0]
-    if "/" in sem_prefixo:
-        return sem_prefixo.split("/", 1)[0]
-    return ""
-
-
 def _extrair_units_da_ficha(ficha: Mapping[str, Any]) -> list[str]:
     dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
     for campo in ("unidade", "unidades", "unit", "units"):
@@ -94,11 +78,11 @@ def _extrair_units_da_ficha(ficha: Mapping[str, Any]) -> list[str]:
     return []
 
 
-def _normalizar_ficha_servico(ficha: Mapping[str, Any]) -> dict[str, Any] | None:
+def _normalizar_ficha_servico(ficha: Mapping[str, Any], declarante: Mapping[str, str]) -> dict[str, Any] | None:
     chave = str(ficha.get("chave") or ficha.get("slug") or "").strip()
     if not chave:
         return None
-    stack_slug = _extrair_stack_da_ficha(ficha, chave)
+    stack_slug = declarante.get(chave, "").removeprefix("stack:")
     sem_prefixo = chave.removeprefix("servico:")
     servico_slug = sem_prefixo.split(":")[-1].split("/")[-1]
     chave_curta = f"{stack_slug}/{servico_slug}" if stack_slug else servico_slug
@@ -109,11 +93,11 @@ def _normalizar_ficha_servico(ficha: Mapping[str, Any]) -> dict[str, Any] | None
     }
 
 
-def _carregar_servicos() -> list[dict[str, Any]]:
+def _ler_fichas(classe: str) -> list[Mapping[str, Any]]:
     busca = _bin_busca()
     try:
         proc = subprocess.run(
-            [str(busca), "ler", "shape:servico", "--fichas", "--json"],
+            [str(busca), "ler", f"shape:{classe}", "--fichas", "--json"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -123,14 +107,14 @@ def _carregar_servicos() -> list[dict[str, Any]]:
         morre(f"acervo stack: leitor único indisponível: {exc}", 3)
     if proc.returncode != 0:
         detalhe = (proc.stderr or proc.stdout or "").strip()
-        morre(f"acervo stack: leitor único recusou leitura de servicos: {detalhe}", 3)
+        morre(f"acervo stack: leitor único recusou a leitura das fichas de {classe}: {detalhe}", 3)
     try:
         envelope = json.loads(proc.stdout)
     except ValueError as exc:
         morre(f"acervo stack: resposta ilegível do leitor único: {exc}", 3)
     conteudo = envelope.get("conteudo") if isinstance(envelope, Mapping) else None
     if not isinstance(conteudo, str):
-        morre("acervo stack: payload de fichas de servico ausente.", 3)
+        morre(f"acervo stack: payload de fichas de {classe} ausente.", 3)
     try:
         lote = json.loads(conteudo)
     except ValueError:
@@ -139,15 +123,18 @@ def _carregar_servicos() -> list[dict[str, Any]]:
         try:
             lote = yaml.safe_load(conteudo) or {}
         except yaml.YAMLError as exc:
-            morre(f"acervo stack: YAML de fichas de servico ilegível: {exc}", 3)
+            morre(f"acervo stack: YAML de fichas de {classe} ilegível: {exc}", 3)
     bruto = lote.get("fichas") if isinstance(lote, Mapping) else lote
     if not isinstance(bruto, list):
         return []
+    return [ficha for ficha in bruto if isinstance(ficha, Mapping)]
+
+
+def _carregar_servicos() -> list[dict[str, Any]]:
+    declarante = stack_por_servico(_ler_fichas("stack"))
     itens: list[dict[str, Any]] = []
-    for ficha in bruto:
-        if not isinstance(ficha, Mapping):
-            continue
-        norm = _normalizar_ficha_servico(ficha)
+    for ficha in _ler_fichas("servico"):
+        norm = _normalizar_ficha_servico(ficha, declarante)
         if norm is not None:
             itens.append(norm)
     itens.sort(key=lambda item: item["servico"])

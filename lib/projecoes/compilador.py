@@ -357,22 +357,17 @@ def _repo_de_compose(compose_val: Any) -> str:
 
 
 def _indexar_repos_por_stack(
-    fichas_servico: Sequence[Mapping[str, Any]],
+    fichas_stack: Sequence[Mapping[str, Any]],
     fichas_componente: Sequence[Mapping[str, Any]],
 ) -> dict[str, str]:
-    """Deriva o repositório de cada stack pelos componentes que compõem seus serviços."""
+    """Deriva o repositório de cada stack pelos componentes que compõem os serviços que ela declara."""
     stacks_por_servico: dict[str, list[str]] = {}
-    for ficha_srv in fichas_servico:
-        chave_srv = str(ficha_srv.get("chave") or "").strip()
-        if not chave_srv:
+    for ficha in fichas_stack:
+        slug = _slug_da_ficha(ficha, "stack")
+        if not slug:
             continue
-        stacks = [
-            alvo.removeprefix("stack:").strip()
-            for alvo in _alvos_ligacao(ficha_srv, "faz-parte-de")
-            if alvo.startswith("stack:") and alvo.removeprefix("stack:").strip()
-        ]
-        if stacks:
-            stacks_por_servico[chave_srv] = stacks
+        for servico in _alvos_ligacao(ficha, "declara"):
+            stacks_por_servico.setdefault(servico, []).append(slug)
 
     contagem: dict[str, dict[str, int]] = {}
     for ficha_comp in fichas_componente:
@@ -450,11 +445,10 @@ def _compilar_uma_stack(
 
 def compilar_stacks(
     fichas_stack: Sequence[Mapping[str, Any]],
-    fichas_servico: Sequence[Mapping[str, Any]] = (),
     fichas_componente: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Compila a projeção operacional de stacks a partir das fichas de `stack`."""
-    repo_por_stack = _indexar_repos_por_stack(fichas_servico, fichas_componente)
+    repo_por_stack = _indexar_repos_por_stack(fichas_stack, fichas_componente)
     itens: list[dict[str, Any]] = []
     for ficha in fichas_stack:
         slug = _slug_da_ficha(ficha, "stack")
@@ -1772,10 +1766,9 @@ def _montar_pacotes_json(
         (
             "stacks",
             "stacks.json",
-            ["classe:stack", "classe:servico", "classe:componente"],
+            ["classe:stack", "classe:componente"],
             compilar_stacks(
                 por_classe.get("stack", ()),
-                por_classe.get("servico", ()),
                 por_classe.get("componente", ()),
             ),
         ),

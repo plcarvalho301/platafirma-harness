@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import fichas_operacionais  # noqa: E402
 import topologia  # noqa: E402
 from projecoes import ErroProjecao  # noqa: E402
+from stack_declara import stack_por_servico  # noqa: E402
 
 SCHEMA_V = 1
 EIXOS = ("rede", "ram", "vram", "cpu")
@@ -515,23 +516,6 @@ def _lista_texto(valor: Any) -> list[str]:
     return []
 
 
-def _extrair_stack_ficha(ficha: Mapping[str, Any], chave: str) -> str:
-    ligs = ficha.get("ligacoes")
-    if isinstance(ligs, Mapping):
-        for bloco in (ligs.get("saida"), ligs):
-            if not isinstance(bloco, Mapping):
-                continue
-            alvos = _lista_texto(bloco.get("faz-parte-de"))
-            if alvos:
-                return alvos[0].removeprefix("stack:")
-    sem_prefixo = chave.removeprefix("servico:")
-    if ":" in sem_prefixo:
-        return sem_prefixo.split(":", 1)[0]
-    if "/" in sem_prefixo:
-        return sem_prefixo.split("/", 1)[0]
-    return ""
-
-
 def _extrair_units_ficha(ficha: Mapping[str, Any]) -> list[str]:
     dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
     for campo in ("unidade", "unidades", "unit", "units"):
@@ -559,8 +543,10 @@ def _casa_unit(padrao: str, unit: str) -> tuple[int, int] | None:
 def _carregar_regras_de_units() -> list[tuple[str, str]]:
     try:
         fichas = fichas_operacionais.fichas_do_lote(fichas_operacionais.CLASSE_SERVICO)
+        fichas_stack = fichas_operacionais.fichas_do_lote(fichas_operacionais.CLASSE_STACK)
     except fichas_operacionais.LeitorIndisponivel:
-        raise ErroDeLeitura("registro_de_stack_indisponivel", "leitor unico (servico)") from None
+        raise ErroDeLeitura("registro_de_stack_indisponivel", "leitor unico (servico e stack)") from None
+    declarante = stack_por_servico(fichas_stack)
     regras: list[tuple[str, str]] = []
     for ficha in fichas:
         if not isinstance(ficha, Mapping):
@@ -568,7 +554,7 @@ def _carregar_regras_de_units() -> list[tuple[str, str]]:
         chave = str(ficha.get("chave") or ficha.get("slug") or "").strip()
         if not chave:
             continue
-        stack_slug = _extrair_stack_ficha(ficha, chave)
+        stack_slug = declarante.get(chave, "").removeprefix("stack:")
         sem_prefixo = chave.removeprefix("servico:")
         servico_slug = sem_prefixo.split(":")[-1].split("/")[-1]
         chave_curta = f"{stack_slug}/{servico_slug}" if stack_slug else servico_slug

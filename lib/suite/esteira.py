@@ -778,7 +778,6 @@ def _mapear_alcance_diff(
     alcance = calcular_alcance_mapa(
         arquivos_mudados,
         fichas_comp,
-        fichas_srv,
         fichas_stack,
         fichas_bib,
         repositorio=repositorio,

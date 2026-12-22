@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from stack_declara import servicos_declarados
+
 from .esteira import (
     AchadoEsteira,
     ContextoGuarda,
@@ -264,39 +266,11 @@ def verbo_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
 
 
 def _servicos_da_stack(fichario: LeitorFicharioEsteira, stack_chave: str) -> list[str]:
-    servicos: list[str] = []
-    leitor_classe = getattr(fichario, "fichas_da_classe", None)
-    if callable(leitor_classe):
-        for ficha_srv in leitor_classe("servico", ""):
-            if not isinstance(ficha_srv, Mapping):
-                continue
-            chave_srv = str(ficha_srv.get("chave") or "").strip()
-            ligs_s = ficha_srv.get("ligacoes") if isinstance(ficha_srv.get("ligacoes"), Mapping) else {}
-            saida_s = ligs_s.get("saida") if isinstance(ligs_s.get("saida"), Mapping) else ligs_s
-            alvos_st = saida_s.get("faz-parte-de") or []
-            if isinstance(alvos_st, str):
-                alvos_st = [alvos_st]
-            if chave_srv and stack_chave in alvos_st and chave_srv not in servicos:
-                servicos.append(chave_srv)
-
+    """Os serviços que a stack declara, sem os motores, que têm cobertura própria."""
     ficha_stack = fichario.ficha(stack_chave)
     if not isinstance(ficha_stack, Mapping):
-        return servicos
-    ligs = ficha_stack.get("ligacoes") if isinstance(ficha_stack.get("ligacoes"), Mapping) else {}
-    cheg = ligs.get("chegada") if isinstance(ligs.get("chegada"), Mapping) else {}
-    saida = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else {}
-    candidatos = list(cheg.get("faz-parte-de") or []) + list(saida.get("contem") or []) + list(ficha_stack.get("servicos") or [])
-    for ch in candidatos:
-        chave = str(ch).strip()
-        if not chave or chave in servicos or chave.startswith("componente:"):
-            continue
-        if chave.startswith("servico:"):
-            servicos.append(chave)
-            continue
-        f_item = fichario.ficha(chave)
-        if isinstance(f_item, Mapping) and str(f_item.get("classe") or "") == "servico":
-            servicos.append(chave)
-    return servicos
+        return []
+    return [chave for chave in servicos_declarados(ficha_stack) if not chave.startswith("motor:")]
 
 
 def servico_sem_teste_promocao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:

@@ -126,7 +126,6 @@ class FichaProducao:
     classe: str
     dados: Mapping[str, Any]
     saida: Mapping[str, tuple[str, ...]]
-    chegada: Mapping[str, tuple[str, ...]]
     estado: str = ""
     saida_atributos: Mapping[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
 
@@ -258,7 +257,6 @@ def _converter_ficha_crua(
     dados = dict(dados_brutos) if isinstance(dados_brutos, Mapping) else {}
     ligs = bruto.get("ligacoes") if isinstance(bruto.get("ligacoes"), Mapping) else {}
     saida_raw = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else {}
-    cheg_raw = ligs.get("chegada") if isinstance(ligs.get("chegada"), Mapping) else {}
     saida: dict[str, tuple[str, ...]] = {}
     saida_attrs: dict[str, tuple[dict[str, Any], ...]] = {}
     for k, v in saida_raw.items():
@@ -270,7 +268,6 @@ def _converter_ficha_crua(
         for k, v in saida_atributos_extra.items():
             if v:
                 saida_attrs[str(k)] = v
-    chegada = {str(k): _lista_str(v) for k, v in cheg_raw.items()}
     estado_norm = (
         estado or str(bruto.get("estado") or "").strip() or _primeiro_str(dados, "estado")
     ).strip()
@@ -279,7 +276,6 @@ def _converter_ficha_crua(
         classe=str(bruto.get("classe") or classe),
         dados=dados,
         saida=saida,
-        chegada=chegada,
         estado=estado_norm,
         saida_atributos=saida_attrs,
     )
@@ -890,11 +886,9 @@ def _stack_do_servico(
     ficha_svc: FichaProducao,
     fichas_stack: Mapping[str, FichaProducao],
 ) -> tuple[str, FichaProducao | None]:
-    for alvo in ficha_svc.saida.get("faz-parte-de", ()):
-        if alvo.startswith("stack:"):
-            slug = alvo.removeprefix("stack:").strip()
-            if slug:
-                return slug, fichas_stack.get(alvo)
+    for chave_stack, ficha_stack in fichas_stack.items():
+        if ficha_svc.chave in ficha_stack.saida.get("declara", ()):
+            return chave_stack.removeprefix("stack:"), ficha_stack
     st, _ = normalizar_chave_servico(ficha_svc.chave)
     return st, (fichas_stack.get(f"stack:{st}") if st else None)
 
@@ -953,27 +947,11 @@ def _linha_fixa_para_stack(
 
 
 def _servicos_da_stack(
-    slug_stack: str,
-    ficha_stack: FichaProducao | None,
+    ficha_stack: FichaProducao,
     fichas_servico: Mapping[str, FichaProducao],
 ) -> list[FichaProducao]:
-    chave_stack = f"stack:{slug_stack}"
-    encontrados: dict[str, FichaProducao] = {}
-    if ficha_stack is not None:
-        for ch in ficha_stack.chegada.get("faz-parte-de", ()):
-            if ch in fichas_servico:
-                encontrados[ch] = fichas_servico[ch]
-    for chave, ficha in fichas_servico.items():
-        stacks_decl = [a for a in ficha.saida.get("faz-parte-de", ()) if a.startswith("stack:")]
-        if chave_stack in stacks_decl:
-            encontrados[chave] = ficha
-            continue
-        if stacks_decl:
-            continue
-        st, _ = normalizar_chave_servico(chave)
-        if st == slug_stack:
-            encontrados[chave] = ficha
-    return [encontrados[k] for k in sorted(encontrados)]
+    declarados = sorted(set(ficha_stack.saida.get("declara", ())))
+    return [fichas_servico[ch] for ch in declarados if ch in fichas_servico]
 
 
 def _digest_declarado_para_servico(
@@ -1009,16 +987,9 @@ def _casar_conteiner_do_servico(
     return None
 
 
-def _slug_stack_servico(
-    ficha_svc: FichaProducao,
-    ficha_stack: FichaProducao | None,
-    fallback: str,
-) -> str:
+def _slug_stack_servico(ficha_stack: FichaProducao | None, fallback: str) -> str:
     if ficha_stack is not None and ficha_stack.chave.startswith("stack:"):
         return ficha_stack.chave.removeprefix("stack:")
-    for alvo in ficha_svc.saida.get("faz-parte-de", ()):
-        if alvo.startswith("stack:"):
-            return alvo.removeprefix("stack:")
     return fallback
 
 
@@ -1029,7 +1000,7 @@ def _verificar_servico_host(
     ctx: ContextoProducao,
 ) -> VereditoItem:
     st, nome = normalizar_chave_servico(ficha_svc.chave)
-    slug_stack = _slug_stack_servico(ficha_svc, ficha_stack, st)
+    slug_stack = _slug_stack_servico(ficha_stack, st)
     unidade_decl = _primeiro_str(ficha_svc.dados, "unidade")
     soquete = _primeiro_str(ficha_svc.dados, "soquete")
     if not unidade_decl and not soquete:
@@ -1171,7 +1142,7 @@ def _verificar_servico_conteiner(
     st_chave, nome = normalizar_chave_servico(ficha_svc.chave)
     st_lig, f_stack_lig = _stack_do_servico(ficha_svc, ctx.fichas_stack)
     f_stack = ficha_stack if ficha_stack is not None else f_stack_lig
-    st = _slug_stack_servico(ficha_svc, f_stack, st_lig or st_chave)
+    st = _slug_stack_servico(f_stack, st_lig or st_chave)
     quando_vive = _primeiro_str(ficha_svc.dados, "quando-vive").strip().lower()
     sob_demanda = _stack_sob_demanda(st, f_stack, ctx) or quando_vive == "sob-demanda"
     declarado = _servico_declarado(ficha_svc)
@@ -1959,7 +1930,7 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
         linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
         if linha_fixa is not None:
             digests_release = tuple(linha_fixa[1])
-    servicos = _servicos_da_stack(slug_stack, ficha_stack, ctx.fichas_servico)
+    servicos = _servicos_da_stack(ficha_stack, ctx.fichas_servico)
     itens: list[VereditoItem] = []
     casados: set[str] = set()
     for ficha_svc in servicos:

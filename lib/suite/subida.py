@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from stack_declara import servicos_declarados
 from suite.admissao import OlariaIndisponivelErro
 from suite.alcance import (
     ARQUIVOS_RAIO_TOTAL,
@@ -460,15 +461,14 @@ def _consumidores_pelo_mapa(
         if chave_srv in servicos_alcancados:
             alvos_expostos.update(_extrair_ligacoes_saida(ficha_srv, _LIGACOES_EXPOSICAO))
 
-    stacks_importadoras: set[str] = set()
+    servicos_de_importadoras: set[str] = set()
     if bibliotecas_alcancadas:
         for ficha_st in dados.fichas_stack:
             if not isinstance(ficha_st, Mapping):
                 continue
-            chave_st = str(ficha_st.get("chave") or "").strip()
             importadas = set(_extrair_ligacoes_saida(ficha_st, ("importa",)))
-            if chave_st and (importadas & bibliotecas_alcancadas):
-                stacks_importadoras.add(chave_st)
+            if importadas & bibliotecas_alcancadas:
+                servicos_de_importadoras.update(servicos_declarados(ficha_st))
 
     servicos_consumidores: set[str] = set()
     for ficha_srv in dados.fichas_srv:
@@ -478,8 +478,7 @@ def _consumidores_pelo_mapa(
         if not chave_srv:
             continue
         cons_srv = set(_extrair_ligacoes_saida(ficha_srv, ("consome", "chama")))
-        stacks_srv = set(_extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)))
-        if (cons_srv & alvos_expostos) or (stacks_srv & stacks_importadoras):
+        if (cons_srv & alvos_expostos) or chave_srv in servicos_de_importadoras:
             servicos_consumidores.add(chave_srv)
 
     dependentes: set[str] = {
@@ -573,7 +572,6 @@ def calcular_raio_subida(
     alcance = calcular_alcance_mapa(
         arquivos_norm,
         fichas_comp,
-        fichas_srv,
         fichas_stack,
         fichas_bib,
         repositorio=repositorio,
