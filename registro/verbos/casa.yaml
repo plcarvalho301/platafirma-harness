@@ -103,7 +103,7 @@ operacoes:
       - flag: "--documento golden|referencia|html"
         resumo: escolhe qual documento gravar (golden, referencia ou html irmão de figura)
       - flag: "--formato inteiro|trecho|patch"
-        resumo: formato da entrada (inteiro, trecho em JSON ou patch em unified diff)
+        resumo: 'formato da entrada: inteiro, patch (unified diff) ou trecho, um JSON {"antes": "<texto atual>", "depois": "<texto novo>"}, com "todos": true para trocar todas as ocorrências'
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da gravação
       - flag: "--json"
