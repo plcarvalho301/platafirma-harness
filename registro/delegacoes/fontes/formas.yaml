@@ -36,5 +36,5 @@ cadeira:
     silencio_segundos: 180
   pre_voo:
     skills: [prosa]
-    pecas: ["procedimento:dar-parecer"]
+    pecas: ["instrucao:dar-parecer"]
     parametros_obrigatorios: [cadeira, tarefa]
