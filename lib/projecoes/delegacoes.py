@@ -514,10 +514,18 @@ def _superficie_da_cadeira(ins: _Insumos) -> dict[str, Any]:
 # --- modelos, teto e máximos ------------------------------------------------------------------
 
 
+def _recorte_somente_leitura(superficie: Mapping[str, Any]) -> bool:
+    """Verdadeiro quando o recorte tem atos declarados e nenhum grava, apaga ou despacha."""
+    atos = superficie.get("atos_catalogo") or ()
+    return bool(atos) and all(a not in ATOS_QUE_GRAVAM and a != "despachar" for a in atos)
+
+
 def _compilar_modelos(
     slug: str,
     declarados: Sequence[Mapping[str, Any]],
     ins: _Insumos,
+    *,
+    ferramentas_local: bool = False,
 ) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
     erros: list[ErroDelegacaoItem] = []
     linhas: list[dict[str, Any]] = []
@@ -546,7 +554,7 @@ def _compilar_modelos(
             "executor": str(item["executor"]),
             "modelo_execucao": str(item["modelo_execucao"]),
             "conta_pagadora": dict(item["conta_pagadora"]),
-            "ferramentas": not local,
+            "ferramentas": ferramentas_local if local else True,
         }
         if item.get("padrao"):
             linha["padrao"] = True
@@ -713,11 +721,13 @@ def _compilar_cadeirinha(
     if set(aceitos) != set(na_fonte):
         so_ficha, so_fonte = sorted(set(aceitos) - set(na_fonte)), sorted(set(na_fonte) - set(aceitos))
         erros.append(ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}"))
-    modelos, err_mod = _compilar_modelos(slug, fonte["modelos"], ins)
     linhas_teto = _linhas(ficha, "teto")
     teto, err_teto = _ler_teto(slug, "teto", linhas_teto)
     chave_inst, texto_inst, parametros, err_inst = _ler_encargo(slug, ficha, ins)
     superficie, err_sup = superficie_do_recorte(slug, recorte, parametros, ins)
+    modelos, err_mod = _compilar_modelos(
+        slug, fonte["modelos"], ins, ferramentas_local=_recorte_somente_leitura(superficie)
+    )
     erros.extend([*err_mod, *err_sup, *err_teto, *err_inst])
 
     papeis = _alvos_da_classe(ficha, "veste", "perfil")
@@ -777,7 +787,7 @@ def _compilar_cadeirinha(
 
 def _compilar_cadeira(ins: _Insumos) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
     bloco = ins.formas[FORMA_CADEIRA]
-    modelos, erros = _compilar_modelos(FONTE_FORMAS, bloco["modelos"], ins)
+    modelos, erros = _compilar_modelos(FONTE_FORMAS, bloco["modelos"], ins, ferramentas_local=False)
     if erros:
         return None, erros
     modelo, conta = _modelo_padrao(modelos)
