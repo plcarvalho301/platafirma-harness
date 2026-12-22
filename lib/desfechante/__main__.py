@@ -1,5 +1,6 @@
 """Linha de comando para verbos em shell: `python3 -m desfechante`, com os fatos em JSON na entrada."""
 
+# homologação do 5231: mudança descartável para ler o alcance
 import json
 import os
 import sys
