@@ -13,23 +13,18 @@ operacoes:
       - "ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]"
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
       - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
-      - "ops ler execucao <chave> [--json]"
-      - "ops ler execucao --feitas-na-hora [--papel <ler|escrever|julgar>] [--senioridade <junior|pleno>] [--json]"
+      - "ops ler execucao <chave>|--feitas-na-hora [--papel <p>] [--senioridade <s>] [--json]"
     flags:
       - flag: "--feitas-na-hora"
-        resumo: junta por instrução as cadeirinhas feitas na hora e marca como candidata a pronta a que se repete
-      - flag: "--papel <slug>"
-        resumo: filtra --feitas-na-hora por ler, escrever ou julgar
-      - flag: "--senioridade <slug>"
-        resumo: filtra --feitas-na-hora por junior ou pleno
+        resumo: cadeirinhas feitas na hora, por instrução
       - flag: "--termo <padrao>"
         resumo: filtra texto na árvore ou log
       - flag: "--literal"
-        resumo: trata --termo como literal
+        resumo: --termo literal
       - flag: "--ignore-case"
-        resumo: ignora caixa no --termo
+        resumo: --termo sem caixa
       - flag: "--linhas <faixa>"
-        resumo: fatia linhas de arquivo ou log
+        resumo: fatia linhas
       - flag: "--offset <bytes>"
         resumo: desloca leitura em bytes
       - flag: "--max-bytes <n>"
@@ -43,9 +38,9 @@ operacoes:
       - flag: "--ate <data>"
         resumo: fim da janela (AAAA-MM-DD)
       - flag: "--resumo"
-        resumo: resumo textual de telemetria
+        resumo: telemetria em texto
       - flag: "--csv"
-        resumo: saída CSV de telemetria
+        resumo: telemetria em CSV
       - flag: "--cadeira <slug>"
         resumo: filtra por cadeira
       - flag: "--fonte <particao|bruto>"
@@ -61,7 +56,7 @@ operacoes:
       - flag: "--incidente <id>"
         resumo: incidente aberto em investigar
       - flag: "--limites"
-        resumo: memória, processos, capacidades e rotação de log efetivos de cada contêiner de pé
+        resumo: limites efetivos de cada contêiner de pé
       - flag: "--json"
         resumo: saída em JSON
     subcomandos:
