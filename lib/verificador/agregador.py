@@ -254,6 +254,53 @@ def montar_chave_veredito(
     return f"{alvo_ref}|{servico_ref}|{regua_ref}|{ambiente.ambiente_chave}"
 
 
+def _coletar_agregados_itens(
+    itens: Sequence[VereditoItem],
+) -> tuple[
+    list[Apontamento],
+    list[str | NaoJulgado],
+    list[MarcaCatraca],
+    list[str],
+    int,
+    str,
+    bool,
+]:
+    apontamentos: list[Apontamento] = []
+    nao_julgados: list[str | NaoJulgado] = []
+    vistos_nj: set[str] = set()
+    marcas: list[MarcaCatraca] = []
+    gabaritos_exec: list[str] = []
+    avisos_antigos_fora = 0
+    aviso_recorte = ""
+    formato_blocos = False
+    for item in itens:
+        apontamentos.extend(item.apontamentos)
+        for nj in item.nao_julgados:
+            chave_nj = nj.item if isinstance(nj, NaoJulgado) else str(nj)
+            if chave_nj not in vistos_nj:
+                vistos_nj.add(chave_nj)
+                nao_julgados.append(nj)
+        if item.marca_catraca is not None:
+            marcas.append(item.marca_catraca)
+        for gab in item.gabaritos_executados:
+            if gab not in gabaritos_exec:
+                gabaritos_exec.append(gab)
+        avisos_antigos_fora += item.avisos_antigos_fora
+        if item.aviso_recorte and not aviso_recorte:
+            aviso_recorte = item.aviso_recorte
+        if item.formato_blocos:
+            formato_blocos = True
+    return (
+        apontamentos,
+        nao_julgados,
+        marcas,
+        gabaritos_exec,
+        avisos_antigos_fora,
+        aviso_recorte,
+        formato_blocos,
+    )
+
+
 def _combinar_constatacoes(itens: Sequence[VereditoItem]) -> tuple[str, str]:
     if not itens:
         return "nao-sei", "inconclusivo"
@@ -323,31 +370,15 @@ def agregar_vereditos(
             ambiente,
         )
 
-    apontamentos: list[Apontamento] = []
-    nao_julgados: list[str | NaoJulgado] = []
-    vistos_nj: set[str] = set()
-    marcas: list[MarcaCatraca] = []
-    gabaritos_exec: list[str] = []
-    avisos_antigos_fora = 0
-    aviso_recorte = ""
-    formato_blocos = False
-    for item in itens:
-        apontamentos.extend(item.apontamentos)
-        for nj in item.nao_julgados:
-            chave_nj = nj.item if isinstance(nj, NaoJulgado) else str(nj)
-            if chave_nj not in vistos_nj:
-                vistos_nj.add(chave_nj)
-                nao_julgados.append(nj)
-        if item.marca_catraca is not None:
-            marcas.append(item.marca_catraca)
-        for gab in item.gabaritos_executados:
-            if gab not in gabaritos_exec:
-                gabaritos_exec.append(gab)
-        avisos_antigos_fora += item.avisos_antigos_fora
-        if item.aviso_recorte and not aviso_recorte:
-            aviso_recorte = item.aviso_recorte
-        if item.formato_blocos:
-            formato_blocos = True
+    (
+        apontamentos,
+        nao_julgados,
+        marcas,
+        gabaritos_exec,
+        avisos_antigos_fora,
+        aviso_recorte,
+        formato_blocos,
+    ) = _coletar_agregados_itens(itens)
 
     marca_agregada: MarcaCatraca | None = None
     if resultado == "nao-sei" and marcas:
@@ -459,48 +490,8 @@ def _agrupar_nao_julgados_por_motivo(
     return [(m, por_motivo[m]) for m in ordem_motivos]
 
 
-def _formatar_texto_blocos(veredito: VereditoEmitido) -> str:
-    quesito_txt = (
-        ", ".join(veredito.quesito)
-        if isinstance(veredito.quesito, tuple)
-        else veredito.quesito
-    )
-    constatacao_txt = veredito.constatacao if veredito.constatacao is not None else "regra-direta"
-    linhas = [
-        f"veredito: {veredito.resultado} ({constatacao_txt}) · motor: {veredito.motor} · quesito: {quesito_txt}",
-        f"chave: {veredito.chave}",
-    ]
-    if not veredito.evento_publicado and veredito.motivo_nao_publicacao:
-        linhas.append(f"evento-nao-publicado: {veredito.motivo_nao_publicacao}")
-
-    corrija: list[Apontamento] = []
-    leia: list[Apontamento] = []
-    refinamento: list[Apontamento] = []
-    for ap in veredito.apontamentos:
-        if ap.bloco == "refinamento":
-            refinamento.append(ap)
-        elif ap.bloco == "leia":
-            leia.append(ap)
-        else:
-            corrija.append(ap)
-
-    for titulo, grupo in (
-        ("Corrija", _ordenar_apontamentos(corrija)),
-        ("Leia", _ordenar_apontamentos(leia)),
-        ("Volte ao refinamento", _ordenar_apontamentos(refinamento)),
-    ):
-        linhas.append("")
-        linhas.append(f"## {titulo}")
-        if not grupo:
-            linhas.append("- (nenhum)")
-            continue
-        for ap in grupo:
-            linhas.append(
-                f"- [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
-            )
-
-    linhas.append("")
-    linhas.append("## Rodapé")
+def _linhas_rodape_blocos(veredito: VereditoEmitido) -> list[str]:
+    linhas = ["", "## Rodapé"]
     gabaritos = (
         veredito.gabaritos_executados
         or (veredito.quesito if isinstance(veredito.quesito, tuple) else (veredito.quesito,))
@@ -515,10 +506,47 @@ def _formatar_texto_blocos(veredito: VereditoEmitido) -> str:
     grupos_nc = _agrupar_nao_julgados_por_motivo(veredito.nao_julgados)
     if not grupos_nc:
         linhas.append("- não conferidos: (nenhum)")
-    else:
-        linhas.append("- não conferidos:")
-        for motivo, ids in grupos_nc:
-            linhas.append(f"  - {motivo}: {', '.join(ids)}")
+        return linhas
+    linhas.append("- não conferidos:")
+    linhas.extend(f"  - {motivo}: {', '.join(ids)}" for motivo, ids in grupos_nc)
+    return linhas
+
+
+def _formatar_texto_blocos(veredito: VereditoEmitido) -> str:
+    quesito_txt = (
+        ", ".join(veredito.quesito)
+        if isinstance(veredito.quesito, tuple)
+        else veredito.quesito
+    )
+    constatacao_txt = veredito.constatacao if veredito.constatacao is not None else "regra-direta"
+    linhas = [
+        f"veredito: {veredito.resultado} ({constatacao_txt}) · motor: {veredito.motor} · quesito: {quesito_txt}",
+        f"chave: {veredito.chave}",
+    ]
+    if not veredito.evento_publicado and veredito.motivo_nao_publicacao:
+        linhas.append(f"evento-nao-publicado: {veredito.motivo_nao_publicacao}")
+
+    por_bloco: dict[str, list[Apontamento]] = {"corrija": [], "leia": [], "refinamento": []}
+    for ap in veredito.apontamentos:
+        destino = ap.bloco if ap.bloco in por_bloco else "corrija"
+        por_bloco[destino].append(ap)
+
+    for chave_b, titulo in (
+        ("corrija", "Corrija"),
+        ("leia", "Leia"),
+        ("refinamento", "Volte ao refinamento"),
+    ):
+        grupo = _ordenar_apontamentos(por_bloco[chave_b])
+        linhas.extend(["", f"## {titulo}"])
+        if not grupo:
+            linhas.append("- (nenhum)")
+            continue
+        linhas.extend(
+            f"- [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
+            for ap in grupo
+        )
+
+    linhas.extend(_linhas_rodape_blocos(veredito))
     return "\n".join(linhas)
 
 

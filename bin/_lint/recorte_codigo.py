@@ -80,9 +80,37 @@ def _limpar_caminho_git(bruto: str) -> str:
     caminho = bruto.strip()
     if caminho.startswith('"') and caminho.endswith('"'):
         caminho = caminho[1:-1]
-    if caminho.startswith("b/"):
-        caminho = caminho[2:]
-    return Path(caminho).as_posix()
+    return Path(caminho.removeprefix("b/")).as_posix()
+
+
+def _registrar_hunk_diff(m_hunk: re.Match[str], linhas_arq: set[int]) -> int:
+    b_ini = int(m_hunk.group(1))
+    b_qtd = 1 if m_hunk.group(2) is None else int(m_hunk.group(2))
+    if b_qtd > 0:
+        linhas_arq.update(range(b_ini, b_ini + b_qtd))
+    else:
+        linhas_arq.add(max(1, b_ini))
+    return b_ini
+
+
+def _abrir_arquivo_diff(
+    alvo: str,
+    origem_nula: bool,
+    linhas_map: dict[str, set[int]],
+    trechos_map: dict[str, list[tuple[int, str]]],
+    ordem_arquivos: list[str],
+    novos: set[str],
+) -> str | None:
+    if alvo == "/dev/null":
+        return None
+    rel = _limpar_caminho_git(alvo)
+    if rel not in linhas_map:
+        linhas_map[rel] = set()
+        trechos_map[rel] = []
+        ordem_arquivos.append(rel)
+    if origem_nula:
+        novos.add(rel)
+    return rel
 
 
 def parsear_diff_u0(texto_diff: str, raiz: Path) -> DiffCodigo:
@@ -100,44 +128,22 @@ def parsear_diff_u0(texto_diff: str, raiz: Path) -> DiffCodigo:
 
     for linha in texto_diff.splitlines():
         if linha.startswith("diff --git "):
-            rel_atual = None
-            origem_nula = False
-            em_hunk = False
-            continue
-        if linha.startswith("--- "):
+            rel_atual, origem_nula, em_hunk = None, False, False
+        elif linha.startswith("--- "):
             origem_nula = linha[4:].strip() == "/dev/null"
-            continue
-        if linha.startswith("+++ "):
-            alvo = linha[4:].strip()
-            if alvo == "/dev/null":
-                rel_atual = None
-                em_hunk = False
-                continue
-            rel_atual = _limpar_caminho_git(alvo)
-            if rel_atual not in linhas_map:
-                linhas_map[rel_atual] = set()
-                trechos_map[rel_atual] = []
-                ordem_arquivos.append(rel_atual)
-            if origem_nula:
-                novos.add(rel_atual)
+        elif linha.startswith("+++ "):
+            rel_atual = _abrir_arquivo_diff(
+                linha[4:].strip(), origem_nula, linhas_map, trechos_map, ordem_arquivos, novos
+            )
             em_hunk = False
-            continue
-        if rel_atual is None:
-            continue
-        m_hunk = _RE_HUNK.match(linha)
-        if m_hunk:
-            b_ini = int(m_hunk.group(1))
-            b_qtd = 1 if m_hunk.group(2) is None else int(m_hunk.group(2))
-            if b_qtd > 0:
-                linhas_map[rel_atual].update(range(b_ini, b_ini + b_qtd))
-            else:
-                linhas_map[rel_atual].add(max(1, b_ini))
-            linha_cursor = b_ini
-            em_hunk = True
-            continue
-        if em_hunk and linha.startswith("+") and not linha.startswith("+++"):
-            trechos_map[rel_atual].append((linha_cursor, linha[1:]))
-            linha_cursor += 1
+        elif rel_atual is not None:
+            m_hunk = _RE_HUNK.match(linha)
+            if m_hunk:
+                linha_cursor = _registrar_hunk_diff(m_hunk, linhas_map[rel_atual])
+                em_hunk = True
+            elif em_hunk and linha.startswith("+") and not linha.startswith("+++"):
+                trechos_map[rel_atual].append((linha_cursor, linha[1:]))
+                linha_cursor += 1
 
     arquivos_existentes = tuple(
         raiz_res / rel for rel in ordem_arquivos if (raiz_res / rel).is_file()
@@ -353,24 +359,23 @@ def classificar_e_recortar_apontamentos(
         bloco = ap.bloco or _bloco_apontamento(ap, slug_regua)
         funcoes_arq = _funcoes(ap.arquivo)
 
-        if diff is not None and diff.tem_base:
-            if not _esta_no_recorte(ap, diff, funcoes_arq):
-                if _eh_criterio_seguranca(ap, slug_regua):
-                    mantidos.append(
-                        Apontamento(
-                            arquivo=ap.arquivo,
-                            linha=ap.linha,
-                            o_que_fere=f"{ap.o_que_fere} (aviso antigo · segurança)",
-                            cura=ap.cura,
-                            severidade=ap.severidade,
-                            id=ap.id,
-                            na_catraca=ap.na_catraca,
-                            bloco=bloco,
-                        )
+        if diff is not None and diff.tem_base and not _esta_no_recorte(ap, diff, funcoes_arq):
+            if _eh_criterio_seguranca(ap, slug_regua):
+                mantidos.append(
+                    Apontamento(
+                        arquivo=ap.arquivo,
+                        linha=ap.linha,
+                        o_que_fere=f"{ap.o_que_fere} (aviso antigo · segurança)",
+                        cura=ap.cura,
+                        severidade=ap.severidade,
+                        id=ap.id,
+                        na_catraca=ap.na_catraca,
+                        bloco=bloco,
                     )
-                else:
-                    avisos_antigos_fora += 1
-                continue
+                )
+            else:
+                avisos_antigos_fora += 1
+            continue
 
         mantidos.append(
             Apontamento(
@@ -444,6 +449,73 @@ def _casar_sinal_no_arquivo(
     return None
 
 
+def _motivo_sem_sinal(item: Mapping[str, Any]) -> str:
+    det = str(item.get("detector") or "").strip()
+    if _RE_LEITURA_COM_NOME.match(det):
+        return "leitura assistida fora do modo determinístico"
+    return "sem detector mecânico nem sinal de filtro"
+
+
+def _avaliar_item_sinal(
+    item: Mapping[str, Any],
+    alvos_texto: Sequence[tuple[str, tuple[tuple[int, str], ...]]],
+) -> tuple[list[Apontamento], tuple[str, str] | None]:
+    cid = str(item.get("id") or "").strip()
+    if not cid:
+        return [], None
+    if str(item.get("_regua_slug") or "").strip() == _SLUG_DESENHO:
+        return [], (cid, "leitura de desenho (confere-se no plano do refinamento)")
+
+    sinal_raw = str(item.get("sinal") or "").strip()
+    sinal_norm = _normalizar_ascii(sinal_raw)
+    if sinal_norm in _SINAIS_VAZIOS:
+        return [], (cid, _motivo_sem_sinal(item))
+
+    o_que_fere = str(item.get("o_que_fere") or cid).strip()
+    cura = str(item.get("cura") or "confira lendo o trecho alterado").strip()
+    if any(sinal_norm.startswith(pref) for pref in _PREFIXOS_SINAL_SEMPRE):
+        if not alvos_texto:
+            return [], None
+        rel0, trechos0 = alvos_texto[0]
+        linha0 = trechos0[0][0] if trechos0 else 1
+        return (
+            [
+                Apontamento(
+                    arquivo=rel0,
+                    linha=linha0,
+                    o_que_fere=f"{cid} {o_que_fere} [sinal: sempre]",
+                    cura=cura,
+                    severidade="aviso",
+                    id=cid,
+                    bloco="leia",
+                )
+            ],
+            None,
+        )
+
+    padroes = _extrair_padroes_sinal(sinal_raw)
+    if not padroes:
+        return [], (cid, "sinal sem padrão legível")
+    compilados = [(p, _compilar_padrao_sinal(p)) for p in padroes]
+    achados: list[Apontamento] = []
+    for rel, trechos in alvos_texto:
+        casou = _casar_sinal_no_arquivo(rel, trechos, compilados)
+        if casou is not None:
+            linha_hit, padrao_hit = casou
+            achados.append(
+                Apontamento(
+                    arquivo=rel,
+                    linha=linha_hit,
+                    o_que_fere=f"{cid} {o_que_fere} [sinal: {padrao_hit}]",
+                    cura=cura,
+                    severidade="aviso",
+                    id=cid,
+                    bloco="leia",
+                )
+            )
+    return achados, None
+
+
 def avaliar_sinais_leitura(
     itens_leitura: Sequence[Mapping[str, Any]],
     raiz: Path,
@@ -458,80 +530,13 @@ def avaliar_sinais_leitura(
     vistos_nc: set[str] = set()
 
     for item in itens_leitura:
-        cid = str(item.get("id") or "").strip()
-        if not cid:
-            continue
-        slug_regua = str(item.get("_regua_slug") or "").strip()
-        if slug_regua == _SLUG_DESENHO:
-            if cid not in vistos_nc:
-                vistos_nc.add(cid)
-                nao_conferidos.append((cid, "leitura de desenho (confere-se no plano do refinamento)"))
-            continue
-
-        sinal_raw = str(item.get("sinal") or "").strip()
-        sinal_norm = _normalizar_ascii(sinal_raw)
-        if sinal_norm in _SINAIS_VAZIOS:
-            if cid not in vistos_nc:
-                vistos_nc.add(cid)
-                det = str(item.get("detector") or "").strip()
-                motivo = (
-                    "leitura assistida fora do modo determinístico"
-                    if _RE_LEITURA_COM_NOME.match(det)
-                    else "sem detector mecânico nem sinal de filtro"
-                )
-                nao_conferidos.append((cid, motivo))
-            continue
-
-        o_que_fere = str(item.get("o_que_fere") or cid).strip()
-        cura = str(item.get("cura") or "confira lendo o trecho alterado").strip()
-
-        if any(sinal_norm.startswith(pref) for pref in _PREFIXOS_SINAL_SEMPRE):
-            if alvos_texto:
-                rel0, trechos0 = alvos_texto[0]
-                linha0 = trechos0[0][0] if trechos0 else 1
-                chave_v = (rel0, cid)
-                if chave_v not in vistos_leia:
-                    vistos_leia.add(chave_v)
-                    apontamentos.append(
-                        Apontamento(
-                            arquivo=rel0,
-                            linha=linha0,
-                            o_que_fere=f"{cid} {o_que_fere} [sinal: sempre]",
-                            cura=cura,
-                            severidade="aviso",
-                            id=cid,
-                            bloco="leia",
-                        )
-                    )
-            continue
-
-        padroes = _extrair_padroes_sinal(sinal_raw)
-        if not padroes:
-            if cid not in vistos_nc:
-                vistos_nc.add(cid)
-                nao_conferidos.append((cid, "sinal sem padrão legível"))
-            continue
-
-        compilados = [(p, _compilar_padrao_sinal(p)) for p in padroes]
-        for rel, trechos in alvos_texto:
-            casou = _casar_sinal_no_arquivo(rel, trechos, compilados)
-            if casou is None:
-                continue
-            linha_hit, padrao_hit = casou
-            chave_v = (rel, cid)
-            if chave_v in vistos_leia:
-                continue
-            vistos_leia.add(chave_v)
-            apontamentos.append(
-                Apontamento(
-                    arquivo=rel,
-                    linha=linha_hit,
-                    o_que_fere=f"{cid} {o_que_fere} [sinal: {padrao_hit}]",
-                    cura=cura,
-                    severidade="aviso",
-                    id=cid,
-                    bloco="leia",
-                )
-            )
-
+        achados, nc = _avaliar_item_sinal(item, alvos_texto)
+        if nc is not None and nc[0] not in vistos_nc:
+            vistos_nc.add(nc[0])
+            nao_conferidos.append(nc)
+        for ap in achados:
+            chave_v = (ap.arquivo, ap.id or "")
+            if chave_v not in vistos_leia:
+                vistos_leia.add(chave_v)
+                apontamentos.append(ap)
     return apontamentos, nao_conferidos
