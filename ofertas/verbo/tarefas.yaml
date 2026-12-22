@@ -1,7 +1,7 @@
 verbo: tarefas
 versao: "2.0.0"
 resumo: Conduz cards (ideia, épico, feature, story, task, incidente e pequena entrega) no rastreador da demanda captada à entrega.
-atendente: servico:harness:tarefas
+atendente: servico:verbos:tarefas
 capacidades:
   - capacidade:tarefas
 forma_de_entrega: servico-na-porta

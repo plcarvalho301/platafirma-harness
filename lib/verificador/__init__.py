@@ -335,7 +335,7 @@ def _executar_visual(
 
 
 class _JulgadorVisualLazy:
-    """Adaptador `JulgadorProtocol` preguiçoso para `servico:harness:visual` (sem importar Playwright no arranque)."""
+    """Adaptador `JulgadorProtocol` preguiçoso para `servico:verbos:visual` (sem importar Playwright no arranque)."""
 
     def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
         self._ambiente = ambiente

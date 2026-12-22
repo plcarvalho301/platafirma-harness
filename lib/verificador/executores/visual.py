@@ -38,7 +38,7 @@ from .visual_suporte import preparar_pasta_capturas, trava_vaga_visual
 from .visual_telas import executar_visual_telas as _executar_visual_telas_mod
 
 _REGRA_VISUAL = "ato:verificar §Contra que régua e como ocorre o casamento?"
-_SERVICO_VISUAL_PADRAO = "servico:harness:visual"
+_SERVICO_VISUAL_PADRAO = "servico:verbos:visual"
 
 LARGURA_MESA = 1440
 LARGURA_CELULAR = 390

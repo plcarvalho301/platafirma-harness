@@ -1,7 +1,7 @@
 verbo: seg
 versao: "1.0.0"
 resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
-atendente: servico:harness:seguranca
+atendente: servico:verbos:seguranca
 capacidades:
   - capacidade:controles
 forma_de_entrega: servico-na-porta

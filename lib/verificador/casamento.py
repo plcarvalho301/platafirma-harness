@@ -293,7 +293,7 @@ def _expandir_regua_prosa_registro(chaves: list[str], pedido: PedidoVerificacao)
 
 
 def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
-    """Reconhece gabarito de construção apoiado em `servico:harness:lint` pelo contrato da ficha (#4939)."""
+    """Reconhece gabarito de construção apoiado em `servico:verbos:lint` pelo contrato da ficha (#4939)."""
     return (
         regua.forma == "gabarito"
         and regua.contra_o_que == "construcao"

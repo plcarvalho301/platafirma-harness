@@ -88,8 +88,8 @@ _ENV_GATE_CHAVES = frozenset(
 _ESTADO_SERVICO_DECLARADO = "declarado"
 _PREFIXO_FAMILIA = "platafirma-"
 _RELEASE_UNICA_CHAVE = "release:casa"
-_MODOS_SUBIDA_SEM_DAEMON = frozenset({"executor-dos-verbos", "cliente-do-agente"})
-_QUANDO_VIVE_TRANSITORIO = frozenset({"durante-a-chamada", "durante-o-evento"})
+_MODOS_SUBIDA_SEM_DAEMON = frozenset({"executor-dos-verbos", "cliente-do-agente", "cron", "posto"})
+_QUANDO_VIVE_TRANSITORIO = frozenset({"durante-a-chamada", "durante-o-evento", "no-horario"})
 
 _SQL_ATRIBUTOS_FIXA = """
 SELECT t.chave_humana AS alvo,

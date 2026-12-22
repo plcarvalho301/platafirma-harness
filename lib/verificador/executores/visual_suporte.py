@@ -1,6 +1,6 @@
 """visual_suporte — trava exclusiva de vaga única e manifesto atômico v1 de capturas (card #5202).
 
-Garante no máximo um navegador Chromium ativo por host em todo uso de `servico:harness:visual`
+Garante no máximo um navegador Chromium ativo por host em todo uso de `servico:verbos:visual`
 (telas e diagramas) via `fcntl.flock` exclusivo com liberação automática pelo kernel, e grava
 capturas PNG acompanhadas de `manifesto.json` v1 compatível com `platafirma-porta@porta/capturas.py`.
 """
@@ -27,7 +27,7 @@ from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
 _REGRA_VISUAL_SUPORTE = "ato:verificar §Contra que régua e como ocorre o casamento?"
-SERVICO_VISUAL_ONDE = "servico:harness:visual"
+SERVICO_VISUAL_ONDE = "servico:verbos:visual"
 
 ESPERA_TRAVA_VISUAL_S = 10.0
 INTERVALO_TRAVA_VISUAL_S = 0.1

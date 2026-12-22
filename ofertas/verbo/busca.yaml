@@ -1,7 +1,7 @@
 verbo: busca
 versao: "1.0.0"
 resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
-atendente: servico:harness:busca
+atendente: servico:verbos:busca
 capacidades:
   - capacidade:busca
   - capacidade:tesauros

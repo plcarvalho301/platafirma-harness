@@ -245,7 +245,7 @@ def _juntar_avisos_desfechos(
 
 
 class JulgadorGabarito:
-    """Adaptador `JulgadorProtocol` para `servico:harness:lint`."""
+    """Adaptador `JulgadorProtocol` para `servico:verbos:lint`."""
 
     def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
         self._ambiente = ambiente or AmbienteVerificacao()

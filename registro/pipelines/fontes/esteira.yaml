@@ -39,7 +39,7 @@ instrucoes:
       - id: guarda-admissao
         verbo: ops
         substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
+        servico: "servico:verbos:lint"
         reguas:
           - "gabarito:admissao"
         args:
@@ -57,7 +57,7 @@ instrucoes:
       - id: guarda-codigo-teste
         verbo: ops
         substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
+        servico: "servico:verbos:lint"
         reguas:
           - "gabarito:codigo-teste"
         args:
@@ -75,7 +75,7 @@ instrucoes:
       - id: guarda-conferir-diagramas
         verbo: ops
         substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
+        servico: "servico:verbos:lint"
         reguas:
           - "gabarito:conferir-diagramas"
         args:
@@ -93,7 +93,7 @@ instrucoes:
       - id: guarda-regua-de-front
         verbo: ops
         substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
+        servico: "servico:verbos:lint"
         reguas:
           - "gabarito:regua-de-front"
         args:

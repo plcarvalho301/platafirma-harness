@@ -320,7 +320,7 @@ class FicharioBanco:
             if str(x).strip()
         )
         apoia = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
-        apoia_se_em = str(apoia[0]).strip().replace("servico:verbos:", "servico:harness:", 1) if apoia else None
+        apoia_se_em = str(apoia[0]).strip() if apoia else None
         contra = _primeiro(campos.get("contra-o-que")) or "construcao"
         versao = (
             _primeiro(campos.get("rev"))

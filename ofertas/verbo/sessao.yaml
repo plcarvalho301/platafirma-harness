@@ -1,7 +1,7 @@
 verbo: sessao
 versao: "1.0.0"
 resumo: Interface de linha de comando para cunhar, consultar, listar, encerrar e limpar sessões de trabalho.
-atendente: servico:harness:seguranca
+atendente: servico:verbos:seguranca
 capacidades:
   - capacidade:acesso
 forma_de_entrega: servico-na-porta

@@ -141,8 +141,6 @@ fi
 # Mesma estrategia de sempre: symlink, nunca copia — copia congela, e a promocao
 # deixa de chegar ao systemd sem ninguem notar. O alvo do link e o caminho ESTAVEL da
 # release (/opt/platafirma/current/harness/...), para a unit acompanhar `current`.
-# Foi assim que o worker do chat viveu como unit TRANSIENT ate 15/08: declarado
-# no repo, nunca convergido, e evaporou junto com quem o parou.
 #
 # Alvo e ~/.local/share/systemd/user, nao ~/.config/systemd/user: no host o
 # segundo e root-owned e recusa escrita nossa. Os dois estao no UnitPath.
@@ -154,7 +152,6 @@ echo
 UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
 echo "== unit de systemd em $UNIT_DIR"
 UNITS=(
-  "chat/systemd/chat-worker.service|habilita"
   "controle/systemd/harness-agregador.service|habilita"
   "deploy-harness/sinal.service|alvo-de-timer"
   "deploy-harness/sinal.timer|habilita"

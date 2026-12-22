@@ -1,7 +1,7 @@
 verbo: persona
 versao: "1.0.0"
 resumo: Interface de linha de comando para consultar e compor persona, chapéu, postura e roteiro de uma cadeira.
-atendente: servico:harness:comportamento
+atendente: servico:verbos:comportamento
 capacidades:
   - capacidade:comportamento
 forma_de_entrega: servico-na-porta

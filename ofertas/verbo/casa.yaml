@@ -1,7 +1,7 @@
 verbo: casa
 versao: "1.0.0"
 resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
-atendente: servico:harness:casa
+atendente: servico:verbos:casa
 capacidades:
   - capacidade:arquitetura
   - capacidade:inteligencia

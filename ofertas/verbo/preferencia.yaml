@@ -1,7 +1,7 @@
 verbo: preferencia
 versao: "1.0.0"
 resumo: Interface de linha de comando para ler e gravar preferências de exibição e canal do usuário.
-atendente: servico:harness:canal
+atendente: servico:verbos:canal
 capacidades:
   - capacidade:canais
 forma_de_entrega: servico-na-porta

@@ -13,7 +13,7 @@ VERSAO_CONTRATO = 1
 PRAZO_PADRAO_S = 60.0
 PRAZO_PADRAO_MS = 60_000
 PRAZO_PADRAO_TESTE_S = 300.0
-SERVICO_LINT = "servico:harness:lint"
+SERVICO_LINT = "servico:verbos:lint"
 SERVICO_OLARIA = "olaria:olaria"
 SERVICO_MOTOR_FRASES = "servico:olaria:motor-frases"
 ALVO_CATALOGO = "catalogo"
@@ -23,12 +23,12 @@ GABARITOS_ONTOLOGIA: tuple[str, ...] = (
     "gabarito:ontologia-percurso",
     "gabarito:ontologia-fidelidade",
 )
-SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
-SERVICO_OPS = "servico:harness:ops"
-SERVICO_SEG = "servico:harness:seguranca"
-SERVICO_ACERVO = "servico:harness:acervo"
-SERVICO_TAREFAS = "servico:harness:tarefas"
-SERVICO_VISUAL = "servico:harness:visual"
+SERVICO_EXECUTOR_TESTES = "servico:verbos:executor-de-testes"
+SERVICO_OPS = "servico:verbos:ops"
+SERVICO_SEG = "servico:verbos:seguranca"
+SERVICO_ACERVO = "servico:verbos:acervo"
+SERVICO_TAREFAS = "servico:verbos:tarefas"
+SERVICO_VISUAL = "servico:verbos:visual"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 REGUA_DECLARADO = "gabarito:declarado"
 REGUA_ALCANCE = "gabarito:alcance"

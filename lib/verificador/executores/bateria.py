@@ -23,7 +23,7 @@ from ..tipos import (
     VereditoEmitido,
 )
 
-SERVICO_BATERIA = "servico:harness:bateria"
+SERVICO_BATERIA = "servico:verbos:bateria"
 
 
 def _extrair_contagens(

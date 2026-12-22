@@ -1,7 +1,7 @@
 verbo: canal
 versao: "1.0.0"
 resumo: Interface de linha de comando para operar atos declarados nas telas servidas pelo servidor de canais.
-atendente: servico:harness:canal
+atendente: servico:verbos:canal
 capacidades:
   - capacidade:canais
 forma_de_entrega: servico-na-porta

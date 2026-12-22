@@ -38,7 +38,7 @@ from suite.padroes import PRAZO_QUARENTENA_DIAS
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import CasoTeste, ler_vinculo
 
-SERVICO_CHAVE = "servico:harness:executor-de-testes"
+SERVICO_CHAVE = "servico:verbos:executor-de-testes"
 METODO_DETERMINISTICO = "deterministico"
 _MAX_SAIDA_CURA = 300
 _EXTENSOES_SCRIPT_CASO_UNICO = frozenset({".mjs", ".js", ".sh"})

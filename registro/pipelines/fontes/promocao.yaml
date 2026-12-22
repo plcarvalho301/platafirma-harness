@@ -40,7 +40,7 @@ instrucoes:
       - id: guarda-release
         verbo: ops
         substrato: "release:{stack}:{montar.sha}"
-        servico: servico:harness:lint
+        servico: servico:verbos:lint
         reguas:
           - gabarito:release
         args:

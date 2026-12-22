@@ -1,7 +1,7 @@
 verbo: dev
 versao: "1.0.0"
 resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
-atendente: servico:harness:dev
+atendente: servico:verbos:dev
 capacidades:
   - capacidade:dev
 forma_de_entrega: servico-na-porta

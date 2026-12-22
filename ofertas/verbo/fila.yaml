@@ -1,7 +1,7 @@
 verbo: fila
 versao: "1.1.0"
 resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
-atendente: servico:harness:dados
+atendente: servico:verbos:dados
 capacidades:
   - capacidade:mensageria
 forma_de_entrega: servico-na-porta

@@ -62,7 +62,7 @@ except ImportError:
     sys.exit("erro: modulo 'redis' nao instalado neste venv (uv pip install redis)")
 
 # Fonte UNICA de quem e destinatario valido: a ARVORE VIVA `abertura/<cadeira>/`
-# (estado vivo), o mesmo que comum/cadeiras.py le. O ledger de
+# (estado vivo). O ledger de
 # vinculo e HISTORICO append-only, para consulta — NENHUM codigo vivo o le para
 # resolver identidade: o slug antigo com prefixo
 # do ledger resolvia como vigente. Antes um roster mantido a mao divergia da fonte
@@ -105,9 +105,7 @@ def _sair_recusa(
 ABERTURA = os.path.join(
     os.environ.get("PF_CASA_RAIZ") or str(release() / "casa"),
     "instancias", "persona")
-# Participantes (DMZ): teriam caixa na malha sem ser cadeira. Vazio desde o card
-# #3117 (27/09/2026). Unificar esta lista com comum/cadeiras.py::_SAO_PARTICIPANTE
-# exige a lib compartilhada (colapso 3->1, adiado pelo dono).
+# Participantes (DMZ): teriam caixa na malha sem ser cadeira. Lista vazia hoje.
 PERSONAS_PARTICIPANTES: tuple = ()
 # O dono (ente:dono) nao e cadeira e nao tem persona na arvore: e destinatario valido com caixa
 # propria, desde que a arvore tenha cadeiras (fonte vazia nao valida ninguem). Pedido e handoff

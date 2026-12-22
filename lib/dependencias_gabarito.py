@@ -325,7 +325,7 @@ def _carregar_chaves_locks_casa() -> list[tuple[str, str, str]]:
         registro = os.path.join(paths["release"], "harness", "registro", "venvs.json")
     dados = json.loads(Path(registro).read_text(encoding="utf-8"))
     locks = _coletar_locks_alvos(dados, None, paths["prod_raiz"])
-    _, _, todas_linhas = _ler_locks_alvos(locks, "servico:harness:ops")
+    _, _, todas_linhas = _ler_locks_alvos(locks, "servico:verbos:ops")
     return [(p.ecossistema, p.pacote, p.versao) for p in todas_linhas]
 
 

@@ -1,7 +1,7 @@
 verbo: motor
 versao: "1.0.0"
 resumo: Interface de linha de comando para operar instâncias, gerações, índices vetoriais e medições de qualidade do motor de busca.
-atendente: servico:harness:motor
+atendente: servico:verbos:motor
 capacidades:
   - capacidade:motores
 forma_de_entrega: servico-na-porta

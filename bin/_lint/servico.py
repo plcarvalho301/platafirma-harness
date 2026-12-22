@@ -85,7 +85,7 @@ from .resultado import Apontamento
 from .superficie import verificar_superficie
 from .vocabulario import verificar_vocabulario
 
-SERVICO_CHAVE = "servico:harness:lint"
+SERVICO_CHAVE = "servico:verbos:lint"
 _EXIT_DETECTOR_DEPENDENCIA = 3
 _EXIT_DETECTOR_SEM_LISTA = 5
 _PRAZO_GIT_S = 30

@@ -1,7 +1,7 @@
 verbo: pesquisar
 versao: "1.0.0"
 resumo: Interface de linha de comando especialista para pesquisa controlada na web aberta com procedência e isolamento na conta pf-coleta.
-atendente: servico:coleta:pesquisa
+atendente: servico:searxng:pesquisa
 capacidades:
   - capacidade:busca
 forma_de_entrega: servico-na-porta

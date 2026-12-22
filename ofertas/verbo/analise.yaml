@@ -1,7 +1,7 @@
 verbo: analise
 versao: "1.0.0"
 resumo: Interface de linha de comando para preparar, rodar, conferir, entregar ou descartar análises e bases reprodutíveis.
-atendente: servico:harness:dados
+atendente: servico:verbos:dados
 capacidades:
   - capacidade:analise
 forma_de_entrega: servico-na-porta

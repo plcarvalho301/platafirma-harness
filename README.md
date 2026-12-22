@@ -51,7 +51,6 @@ lugar do repo (`platafirma-harness@<card>-<slug>`). Suítes com ambiente própri
 | `agente/` | pacote da conta da fábrica: `CLAUDE.md`, `settings.json`, hook de porta e instalador |
 | `controle/` | plano de controle: agregador de estado e tela; [README](controle/README.md) |
 | `recuperacao/` | biblioteca do Recuperador: envelope, adaptadores, disjuntor, PEP, cache; [README](recuperacao/README.md) |
-| `chat/` | superfície de conversa Matrix: stack `chat`, worker e provisionamento; [README](chat/README.md) |
 | `politica-acesso/` | PDP, política e projeção de sujeitos, com a matriz sujeito × fonte |
 | `pesquisa/` | biblioteca do verbo `pesquisar` (SearXNG e extração) |
 | `sessao/` | stack `harness-sessao`: compose e DDL do banco de sessão e mesa |

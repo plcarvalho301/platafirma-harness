@@ -53,7 +53,7 @@ from .visual_suporte import (
 )
 
 _REGRA_VISUAL_TELAS = "ato:verificar §Contra que régua e como ocorre o casamento?"
-_SERVICO_VISUAL_PADRAO = "servico:harness:visual"
+_SERVICO_VISUAL_PADRAO = "servico:verbos:visual"
 
 LARGURA_CELULAR = 390
 ALTURA_VIEWPORT = 900

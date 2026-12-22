@@ -1,7 +1,7 @@
 verbo: expediente
 versao: "1.1.0"
 resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
-atendente: servico:harness:comportamento
+atendente: servico:verbos:comportamento
 capacidades:
   - capacidade:comportamento
 forma_de_entrega: servico-na-porta
