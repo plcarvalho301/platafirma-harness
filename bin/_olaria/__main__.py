@@ -138,6 +138,20 @@ def _codigo_da_recusa(ato: str, err: object) -> str:
     return original if declarado == original else codigo
 
 
+def _fatos_da_recusa(codigo: str, recebido: str) -> dict[str, str]:
+    limpo = recebido.strip()
+    if not limpo:
+        return {}
+    if codigo == "propriedade-com-slug-de-classe":
+        slug = limpo.removeprefix("shape:").strip() if limpo.startswith("shape:") else limpo
+        return {"propriedade": slug} if slug else {}
+    if codigo == "restricao-repetida":
+        return {"propriedade": limpo}
+    if codigo == "ficha-apontada":
+        return {"detalhe": limpo}
+    return {}
+
+
 def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
     import io
 
@@ -145,18 +159,22 @@ def _saida_recusa_escrita(ato: str, exc: object) -> Saida:
     from cliente_io.recusa import Recusa, escrever_lista
 
     erros = getattr(exc, "erros", ())
-    recusas = [
-        Recusa(
-            saida=int(getattr(err, "saida", _SAIDA_USO)),
-            codigo=_codigo_da_recusa(ato, err),
-            onde=str(getattr(err, "onde", f"casa {ato}")),
-            recebido=str(getattr(err, "recebido", "")),
-            regra=str(getattr(err, "regra", "")),
-            cura=str(getattr(err, "cura", "")),
-            proximo=str(getattr(err, "proximo", "")),
+    recusas = []
+    for err in erros:
+        codigo = _codigo_da_recusa(ato, err)
+        recebido = str(getattr(err, "recebido", ""))
+        recusas.append(
+            Recusa(
+                saida=int(getattr(err, "saida", _SAIDA_USO)),
+                codigo=codigo,
+                onde=str(getattr(err, "onde", f"casa {ato}")),
+                recebido=recebido,
+                regra=str(getattr(err, "regra", "")),
+                cura=str(getattr(err, "cura", "")),
+                proximo=str(getattr(err, "proximo", "")),
+                fatos=_fatos_da_recusa(codigo, recebido),
+            )
         )
-        for err in erros
-    ]
     if not recusas:
         return Saida(int(getattr(exc, "saida", _SAIDA_USO)), "", "")
     buf = io.StringIO()
@@ -458,11 +476,13 @@ def _adaptar_argv_ensaiar(
         forma_alvo, sub_pos = "criar", pos
     else:
         return ["ensaiar", *pos, *flags]
+    if forma_alvo == "trocar":
+        return ["ensaiar", "trocar", *sub_pos, *flags]
     if not sub_pos:
         cls0, chv0 = _escanear_alvo_lote(stdin_bytes)
         return ["ensaiar", forma_alvo, cls0, chv0, *flags]
     if len(sub_pos) == 1:
-        if forma_alvo in ("trocar", "recompor") and _parece_uuid(sub_pos[0]):
+        if forma_alvo == "recompor" and _parece_uuid(sub_pos[0]):
             cls0, chv0 = _escanear_alvo_lote(stdin_bytes)
             return ["ensaiar", forma_alvo, cls0, chv0, sub_pos[0], *flags]
         if ":" not in sub_pos[0]:
@@ -493,9 +513,6 @@ def _adaptar_argv_lote(
             cls0, chv0 = _escanear_alvo_lote(stdin_bytes, classe_padrao=pos[0])
             return ["criar", cls0, chv0, *flags]
         return ["criar", *pos, *flags]
-    if not pos and tem_entrada:
-        cls0, chv0 = _escanear_alvo_lote(stdin_bytes)
-        return ["trocar", cls0, chv0, *flags]
     return ["trocar", *pos, *flags]
 
 

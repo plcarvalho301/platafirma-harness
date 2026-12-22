@@ -485,6 +485,22 @@ codigos:
     diagnostico: "A ficha {chave} ainda é apontada por outra ficha fora do conjunto."
     cura: "Inclua a ficha que aponta em --com ou desligue a ligação antes de apagar."
     proximo: "casa apagar --help"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave da ficha recusada no descarte."
+      detalhe:
+        obrigatorio: false
+        significado: "Ficha recusada e lista de quem ainda aponta para ela."
+    moldes:
+      - id: ficha-apontada-com-origens
+        exige_fatos: [detalhe]
+        cura: "{detalhe}. Inclua quem aponta em --com ou remova a referência antes de apagar."
+        proximo:
+          tipo: chama
+          verbo: "casa"
+          ato: "apagar"
+          args: ["--help"]
   - codigo: versao-diferente
     situacao: nao-cumpre-a-regra
     atos: [trocar, recompor, ensaiar]
@@ -787,6 +803,38 @@ codigos:
     diagnostico: "A propriedade {propriedade} colide com o slug de uma classe."
     cura: "Escolha um slug de propriedade distinto de qualquer classe."
     proximo: "busca listar shape"
+    fatos:
+      propriedade:
+        obrigatorio: false
+        significado: "Slug da propriedade reservado por uma classe existente."
+    moldes:
+      - id: propriedade-reservada-por-classe
+        exige_fatos: [propriedade]
+        cura: "O nome {propriedade} está reservado pela classe shape:{propriedade}. Escolha outro slug para a propriedade."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["shape:{propriedade}"]
+  - codigo: restricao-repetida
+    situacao: nao-cumpre-a-regra
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe declara mais de uma restrição para a mesma propriedade {propriedade} no mesmo sentido."
+    cura: "Junte os destinos ou limites numa restrição só para a mesma ligação e sentido, ou use outra ligação."
+    proximo: "busca listar shape"
+    fatos:
+      propriedade:
+        obrigatorio: false
+        significado: "Ligação ou propriedade declarada mais de uma vez na mesma classe e sentido."
+    moldes:
+      - id: restricao-repetida-com-propriedade
+        exige_fatos: [propriedade]
+        cura: "A restrição {propriedade} aparece repetida na classe no mesmo sentido. Junte os destinos numa restrição só ou use outra ligação."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "listar"
+          args: ["shape"]
   - codigo: maquina-de-estados-incompleta
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
