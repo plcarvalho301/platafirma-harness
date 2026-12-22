@@ -342,10 +342,28 @@ _SQL_BLOCO_LIGACOES = """
          'ligacoes', jsonb_build_object(
             'saida', coalesce((
                SELECT jsonb_object_agg(y.slug, y.para)
-                 FROM (SELECT p.slug, jsonb_agg(t.chave_humana ORDER BY l.posicao NULLS LAST, t.chave_humana) AS para
+                 FROM (SELECT p.slug,
+                              jsonb_agg(
+                                  CASE
+                                      WHEN (l.atributos IS NOT NULL AND l.atributos <> '{}'::jsonb)
+                                        OR l.data IS NOT NULL
+                                        OR NULLIF(btrim(l.lastro), '') IS NOT NULL
+                                        OR l.ficha IS NOT NULL
+                                      THEN jsonb_strip_nulls(jsonb_build_object(
+                                               'data', l.data,
+                                               'lastro', NULLIF(btrim(l.lastro), ''),
+                                               'ficha', COALESCE(fref.chave_humana, l.ficha::text)
+                                           ))
+                                           || coalesce(l.atributos, '{}'::jsonb)
+                                           || jsonb_build_object('alvo', t.chave_humana)
+                                      ELSE to_jsonb(t.chave_humana)
+                                  END
+                                  ORDER BY l.posicao NULLS LAST, t.chave_humana
+                              ) AS para
                          FROM casa.ligacao l
                          JOIN casa.propriedade p ON p.id = l.propriedade
                          JOIN casa.ficha t ON t.uuid = l.para
+                         LEFT JOIN casa.ficha fref ON fref.uuid = l.ficha
                         WHERE l."de" = f.uuid
                         GROUP BY p.slug) y), '{}'::jsonb),
             'chegada', coalesce((

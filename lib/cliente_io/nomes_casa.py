@@ -70,8 +70,14 @@ def _lista_valores_ligacao(bruto: Any) -> list[str]:
     if isinstance(bruto, str):
         s = bruto.strip()
         return [s] if s else []
+    if isinstance(bruto, Mapping):
+        alvo = str(bruto.get("alvo") or bruto.get("chave") or "").strip()
+        return [alvo] if alvo else []
     if isinstance(bruto, (list, tuple)):
-        return [str(v).strip() for v in bruto if isinstance(v, str) and v.strip()]
+        saida: list[str] = []
+        for v in bruto:
+            saida.extend(_lista_valores_ligacao(v))
+        return saida
     return []
 
 

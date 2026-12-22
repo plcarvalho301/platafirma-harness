@@ -318,8 +318,14 @@ def _lista_alvos(valor: Any) -> list[str]:
     if isinstance(valor, str):
         texto = valor.strip()
         return [texto] if texto else []
+    if isinstance(valor, Mapping):
+        alvo = str(valor.get("alvo") or valor.get("chave") or "").strip()
+        return [alvo] if alvo else []
     if isinstance(valor, (list, tuple)):
-        return [str(a).strip() for a in valor if str(a).strip()]
+        saida: list[str] = []
+        for item in valor:
+            saida.extend(_lista_alvos(item))
+        return saida
     texto = str(valor).strip()
     return [texto] if texto else []
 
