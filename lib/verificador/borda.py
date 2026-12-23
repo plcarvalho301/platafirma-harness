@@ -259,7 +259,7 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
 
 
 def _normalizar_regua(token: str, *, verbo: str) -> str:
-    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria|suite|regra-direta:<slug>`)."""
+    """Valida e normaliza a chave de uma régua explícita (`gabarito|checklist|teste|bateria|suite|regra-direta:<slug>`)."""
     limpo = token.strip()
     if not limpo or _eh_caminho_solto(limpo) or ".." in limpo:
         raise Recusa(
@@ -268,7 +268,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>), nunca caminho de arquivo",
+            cura="informe uma régua explícita (gabarito:<slug>, checklist:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>), nunca caminho de arquivo",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     if limpo == "declarado":
@@ -290,7 +290,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="use uma chave de régua de verificação: gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>",
+            cura="use uma chave de régua de verificação: gabarito:<slug>, checklist:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     prefixo = limpo.split(":", 1)[0]
@@ -301,7 +301,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="a régua deve nomear uma ficha explícita com prefixo gabarito, teste, bateria, suite ou regra-direta",
+            cura="a régua deve nomear uma ficha explícita com prefixo gabarito, checklist, teste, bateria, suite ou regra-direta",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     return limpo

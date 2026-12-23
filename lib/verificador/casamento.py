@@ -25,14 +25,18 @@ from .tipos import (
     CLASSES_PRODUCAO_SEG_DECLARADO,
     CLASSES_PROSA_ALVO,
     CLASSES_VISUAL,
+    FORMAS_ITENS,
     GABARITOS_ONTOLOGIA,
     MOTOR_SUITE_TESTES,
+    PREFIXOS_REGUA_ITENS,
     REGUA_ACERVO,
     REGUA_ALCANCE,
     REGUA_ANTIPADROES_ACERVO,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
     REGUA_DECLARADO,
+    REGUA_DECLARADO_LEGADA,
+    REGUAS_DECLARADO,
     REGUA_MARCAS_PT_BR,
     REGUA_PDP,
     REGUA_PROSA_REGISTRO,
@@ -170,6 +174,14 @@ _FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
         trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_PRODUCAO_SEG_DECLARADO)),
         contra_o_que="producao",
         apoia_se_em=SERVICO_SEG,
+        forma="checklist",
+    ),
+    REGUA_DECLARADO_LEGADA: _ficha_offline(
+        REGUA_DECLARADO_LEGADA,
+        trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_PRODUCAO_SEG_DECLARADO)),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_SEG,
+        forma="gabarito",
     ),
 }
 
@@ -217,22 +229,32 @@ _FALLBACK_OFFLINE_OPS_DECLARADO = _ficha_offline(
     trata_de=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
     contra_o_que="producao",
     apoia_se_em=SERVICO_OPS,
+    forma="checklist",
+)
+
+_FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO = _ficha_offline(
+    REGUA_DECLARADO_LEGADA,
+    trata_de=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
+    contra_o_que="producao",
+    apoia_se_em=SERVICO_OPS,
+    forma="gabarito",
 )
 
 
 def regua_fallback_lint_extra(chave: str) -> ReguaFicha | None:
     """Fallback de emergência quando `casa-db` está fora para os detectores estáticos de lint."""
-    if not chave.startswith("gabarito:"):
+    if not chave.startswith(PREFIXOS_REGUA_ITENS):
         return None
-    slug = chave.removeprefix("gabarito:").strip()
-    base = slug.removeprefix("checklist-")
-    if base not in SLUGS_LINT_DETECTORES_EXTRA:
+    prefixo, resto = chave.split(":", 1)
+    slug = resto.strip()
+    if slug not in SLUGS_LINT_DETECTORES_EXTRA:
         return None
     return _ficha_offline(
         chave,
         trata_de=("repositorio", "componente"),
         contra_o_que="construcao",
         apoia_se_em=SERVICO_LINT,
+        forma=prefixo,
     )
 
 
@@ -280,10 +302,10 @@ class _FicharioConstrucaoOffline:
 
 
 def eh_chave_regua_prosa(chave: str) -> bool:
-    """Reconhece chaves de gabarito de prosa pelo slug canônico."""
-    if not chave.startswith("gabarito:"):
+    """Reconhece chaves de régua de prosa pelo slug canônico."""
+    if not chave.startswith(PREFIXOS_REGUA_ITENS):
         return False
-    slug = chave.removeprefix("gabarito:").strip()
+    slug = chave.split(":", 1)[1].strip()
     return slug in SLUGS_GABARITO_PROSA_NOMINAIS or slug.startswith("prosa-")
 
 
@@ -293,9 +315,9 @@ def _expandir_regua_prosa_registro(chaves: list[str], pedido: PedidoVerificacao)
 
 
 def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
-    """Reconhece gabarito de construção apoiado em `servico:verbos:lint` pelo contrato da ficha (#4939)."""
+    """Reconhece régua de construção apoiada em `servico:verbos:lint` pelo contrato da ficha (#4939)."""
     return (
-        regua.forma == "gabarito"
+        regua.forma in FORMAS_ITENS
         and regua.contra_o_que == "construcao"
         and regua.apoia_se_em == SERVICO_LINT
     )
@@ -424,11 +446,15 @@ def _resolver_fallback_offline(
         return _FALLBACK_OFFLINE_CASA[chave]
     if chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
         return _FALLBACK_OFFLINE_CASA[REGUA_CONFERIR_DIAGRAMAS]
-    if chave == REGUA_DECLARADO and (
+    if chave in REGUAS_DECLARADO and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
     ):
-        return _FALLBACK_OFFLINE_OPS_DECLARADO
+        return (
+            _FALLBACK_OFFLINE_OPS_DECLARADO
+            if chave == REGUA_DECLARADO
+            else _FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO
+        )
     return regua_fallback_lint_extra(chave)
 
 
@@ -461,10 +487,16 @@ def _carregar_reguas(
                 )
             )
             continue
-        ficha = fichario.ler_regua(chave) or _resolver_fallback_offline(
-            chave, pedido, classe_alvo, eh_seg_prod=eh_seg_prod
-        )
+        ficha = fichario.ler_regua(chave)
+        if ficha is None and chave in REGUAS_DECLARADO:
+            alternativa = REGUA_DECLARADO_LEGADA if chave == REGUA_DECLARADO else REGUA_DECLARADO
+            ficha = fichario.ler_regua(alternativa)
         if ficha is None:
+            ficha = _resolver_fallback_offline(
+                chave, pedido, classe_alvo, eh_seg_prod=eh_seg_prod
+            )
+        if ficha is None:
+            classe_regua = chave.split(":", 1)[0] if ":" in chave else "gabarito"
             raise Recusa(
                 1,
                 "regua-inexistente",
@@ -472,7 +504,7 @@ def _carregar_reguas(
                 recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
                 cura=f"o quesito '{chave}' não existe no fichário",
-                proximo="busca consultar --classe gabarito",
+                proximo=f"busca consultar --classe {classe_regua}",
             )
         reguas.append(_adaptar_ficha_verbo(ficha, pedido, classe_alvo, eh_seg_prod=eh_seg_prod))
     return reguas
@@ -489,7 +521,7 @@ def _normalizar_trata_de(trata_de: Sequence[str]) -> tuple[str, ...]:
 
 def _prosa_inline_compativel(regua: ReguaFicha, fichario: LeitorFichario) -> bool:
     if not (
-        regua.forma == "gabarito"
+        regua.forma in FORMAS_ITENS
         and regua.contra_o_que == "construcao"
         and (regua.apoia_se_em is None or regua.apoia_se_em == SERVICO_LINT)
     ):
@@ -529,11 +561,11 @@ def _regua_compativel_com_alvo(
     if fichario.linhagem_compativel(classe_alvo, classes_alvo_ficha):
         return True
     if regua.contra_o_que == "producao":
-        if classe_alvo in CLASSES_PRODUCAO_SEG_DECLARADO and regua.chave == REGUA_DECLARADO:
+        if classe_alvo in CLASSES_PRODUCAO_SEG_DECLARADO and regua.chave in REGUAS_DECLARADO:
             return True
         return (
             classe_alvo in _CLASSES_PRODUCAO
-            and regua.chave == REGUA_DECLARADO
+            and regua.chave in REGUAS_DECLARADO
             and any(c in _CLASSES_PRODUCAO for c in classes_alvo_ficha)
         )
     if regua.contra_o_que == "externo":
@@ -559,18 +591,18 @@ def _validar_unidade_e_compatibilidade(
     classes_alvos: Sequence[str] = (),
 ) -> tuple[str, str]:
     alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
-    formas = {r.forma for r in reguas}
-    if len(formas) > 1:
+    familias = {"itens" if r.forma in FORMAS_ITENS else r.forma for r in reguas}
+    if len(familias) > 1:
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
             recebido=sanitizar_recebido(", ".join(r.chave for r in reguas)),
             regra=_REGRA_UNIDADE,
-            cura="não misture formas distintas (gabarito, teste, bateria, regra-direta) na mesma chamada",
+            cura="não misture formas de fecho distintas (gabarito/checklist, teste, bateria, regra-direta) na mesma chamada",
             proximo=f"{pedido.verbo} verificar {alvo_ref} --regua {reguas[0].chave}",
         )
-    forma = next(iter(formas))
+    forma = reguas[0].forma
 
     if forma in ("bateria", "suite") and len(reguas) > 1:
         raise Recusa(
@@ -710,9 +742,10 @@ def _casar_seg_producao_offline(
     for chave in chaves:
         ficha = _FALLBACK_OFFLINE_SEG.get(chave)
         if ficha is None:
+            eh_itens = chave.startswith(PREFIXOS_REGUA_ITENS)
             raise Recusa(
-                1 if chave.startswith("gabarito:") else 2,
-                "regua-inexistente" if chave.startswith("gabarito:") else "regua-incompativel",
+                1 if eh_itens else 2,
+                "regua-inexistente" if eh_itens else "regua-incompativel",
                 onde="regua",
                 recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
@@ -732,7 +765,7 @@ def _casar_seg_producao_offline(
             )
         reguas_seg.append(ficha)
     return ReguaCasada(
-        forma="gabarito",
+        forma=reguas_seg[0].forma,
         servico=SERVICO_SEG,
         reguas=tuple(reguas_seg),
         contra_o_que="producao",
@@ -749,9 +782,10 @@ def _casar_acervo_producao_offline(
     for chave in chaves:
         ficha = _FALLBACK_OFFLINE_ACERVO.get(chave)
         if ficha is None or ficha.contra_o_que != "producao":
+            eh_itens = chave.startswith(PREFIXOS_REGUA_ITENS)
             raise Recusa(
-                1 if chave.startswith("gabarito:") else 2,
-                "regua-inexistente" if chave.startswith("gabarito:") else "regua-incompativel",
+                1 if eh_itens else 2,
+                "regua-inexistente" if eh_itens else "regua-incompativel",
                 onde="regua",
                 recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
@@ -770,7 +804,7 @@ def _casar_acervo_producao_offline(
             )
         reguas_acervo.append(ficha)
     return ReguaCasada(
-        forma="gabarito",
+        forma=reguas_acervo[0].forma,
         servico=SERVICO_ACERVO,
         reguas=tuple(reguas_acervo),
         contra_o_que="producao",
@@ -787,31 +821,36 @@ def casar_regua_producao_offline(
     if pedido.verbo == "acervo" and classe_alvo in CLASSES_PRODUCAO_ACERVO:
         return _casar_acervo_producao_offline(pedido, classe_alvo)
     chaves = pedido.reguas or (REGUA_DECLARADO,)
-    if any(ch != REGUA_DECLARADO for ch in chaves):
+    if any(ch not in REGUAS_DECLARADO for ch in chaves):
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
             recebido=sanitizar_recebido(", ".join(chaves)),
             regra=_REGRA_CASAMENTO,
-            cura="com o banco fora, apenas gabarito:declarado possui fallback local de produção",
+            cura=f"com o banco fora, apenas {REGUA_DECLARADO} possui fallback local de produção",
             proximo=f"{pedido.verbo} verificar instancia {pedido.alvo} --regua declarado",
         )
+    ficha = (
+        _FALLBACK_OFFLINE_OPS_DECLARADO
+        if chaves[0] == REGUA_DECLARADO
+        else _FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO
+    )
     if classe_alvo not in _CLASSES_PRODUCAO:
         classes_txt = ", ".join(sorted(_CLASSES_PRODUCAO))
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
-            recebido=sanitizar_recebido(f"{classe_alvo} × {REGUA_DECLARADO}"),
+            recebido=sanitizar_recebido(f"{classe_alvo} × {ficha.chave}"),
             regra=_REGRA_CASAMENTO,
-            cura=f"o quesito '{REGUA_DECLARADO}' se aplica às classes de produção ({classes_txt}), não a '{classe_alvo}'",
-            proximo=f"busca ler {REGUA_DECLARADO}",
+            cura=f"o quesito '{ficha.chave}' se aplica às classes de produção ({classes_txt}), não a '{classe_alvo}'",
+            proximo=f"busca ler {ficha.chave}",
         )
     return ReguaCasada(
-        forma="gabarito",
+        forma=ficha.forma,
         servico=SERVICO_OPS,
-        reguas=(_FALLBACK_OFFLINE_OPS_DECLARADO,),
+        reguas=(ficha,),
         contra_o_que="producao",
     )
 
@@ -874,7 +913,7 @@ def _validar_servicos_deterministicos(
 def _decompor_regua_casada(casada: ReguaCasada) -> tuple[ReguaCasada, ...]:
     return tuple(
         ReguaCasada(
-            forma=casada.forma,
+            forma=r.forma,
             servico=r.apoia_se_em or casada.servico,
             reguas=(r,),
             contra_o_que=casada.contra_o_que,
@@ -949,8 +988,8 @@ def casar_reguas(
     _validar_servicos_deterministicos(reguas, forma, plano, classe_alvo=classe_alvo)
     return tuple(
         ReguaCasada(
-            forma=forma,
-            servico=_resolver_servico_regua(regua, forma, plano, classe_alvo=classe_alvo),
+            forma=regua.forma,
+            servico=_resolver_servico_regua(regua, regua.forma, plano, classe_alvo=classe_alvo),
             reguas=(regua,),
             contra_o_que=plano,
         )
@@ -965,7 +1004,7 @@ def agrupar_reguas_codigo(
     if len(reguas_casadas) <= 1:
         return tuple(reguas_casadas)
     todas_familia = all(
-        rc.forma == "gabarito"
+        rc.forma in FORMAS_ITENS
         and rc.contra_o_que == "construcao"
         and rc.servico == SERVICO_LINT
         and bool(rc.reguas)
@@ -977,7 +1016,7 @@ def agrupar_reguas_codigo(
     fichas = tuple(r for rc in reguas_casadas for r in rc.reguas)
     return (
         ReguaCasada(
-            forma="gabarito",
+            forma=fichas[0].forma,
             servico=SERVICO_LINT,
             reguas=fichas,
             contra_o_que="construcao",

@@ -46,7 +46,7 @@ from verificador.contexto import (
 )
 from verificador.emissao import resolver_versao_servico_real
 from verificador.tipos import Apontamento as ApontamentoLint
-from verificador.tipos import MarcaCatraca, NaoJulgado
+from verificador.tipos import PREFIXOS_REGUA_ITENS, MarcaCatraca, NaoJulgado
 
 from . import codigo as _codigo
 from . import contrato_interface as _contrato_interface
@@ -104,7 +104,6 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "forma-de-card": "card",
     "estado-de-card-contra-commit": "card-commit",
     "antipadroes-de-organizacao-documental": "organizacao",
-    "checklist-antipadroes-organizacao-documental": "organizacao",
     "antipadroes-do-acervo": "acervo",
     "admissao": "esteira",
     "cadeia-de-fornecimento": "esteira",
@@ -114,23 +113,14 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "front": "front",
     "regua-de-front": "regua-de-front",
     "fossil": "fossil",
-    "checklist-fossil": "fossil",
     "repo": "repo",
-    "checklist-repo": "repo",
     "superficie": "superficie",
-    "checklist-superficie": "superficie",
     "arranque": "arranque",
-    "checklist-arranque": "arranque",
     "commit": "commit",
-    "checklist-commit": "commit",
     "vocabulario": "vocabulario",
-    "checklist-vocabulario": "vocabulario",
     "alcance": "alcance",
-    "checklist-alcance": "alcance",
     "chapeu": "chapeu",
-    "checklist-chapeu": "chapeu",
     "testes": "testes",
-    "checklist-testes": "testes",
     "linha-de-lista-de-portao": "testes",
 }
 
@@ -262,13 +252,13 @@ class _ContextoRodada:
 
 
 def normalizar_chave_regua(regua: str) -> str:
-    """Extrai o slug da régua exigindo prefixo explícito `gabarito:<slug>`."""
+    """Extrai o slug da régua exigindo prefixo explícito `gabarito:<slug>` ou `checklist:<slug>`."""
     limpo = regua.strip()
-    if not limpo.startswith("gabarito:"):
+    if not limpo.startswith(PREFIXOS_REGUA_ITENS):
         raise ErroServicoLint(
             2,
             "regua-incompativel",
-            f"a fachada do lint aceita apenas réguas explícitas com prefixo 'gabarito:<slug>', recebido {regua!r}",
+            f"a fachada do lint aceita apenas réguas explícitas com prefixo 'gabarito:<slug>' ou 'checklist:<slug>', recebido {regua!r}",
         )
     slug = limpo.split(":", 1)[1].strip()
     if not slug or slug.endswith(":"):
@@ -305,8 +295,15 @@ def versao_servico() -> str:
     return resolver_versao_servico_real()
 
 
-def _carregar_lista_regua(slug: str, classe: str) -> dict[str, Any] | None:
+def _carregar_lista_regua(
+    slug: str,
+    classe: str,
+    *,
+    prefixo: str = "gabarito",
+) -> dict[str, Any] | None:
     """Resolve a lista da régua uma única vez por chamada, respeitando aliases da classe."""
+    if prefixo == "checklist":
+        return resolver_lista(slug, especies=("checklist",))
     if classe == "prosa":
         return resolver_lista(slug, especies=_ESPECIES_PROSA)
     lista = resolver_lista(slug)
@@ -1764,7 +1761,8 @@ def _obter_lista_injetada(
 ) -> Mapping[str, Any] | None:
     if not listas_reguas:
         return None
-    for chave in (regua, f"gabarito:{slug}", slug):
+    prefixo = regua.strip().split(":", 1)[0]
+    for chave in (regua, f"{prefixo}:{slug}", slug):
         if chave in listas_reguas:
             return listas_reguas[chave]
     return None
@@ -1779,6 +1777,7 @@ def _resolver_reguas(
     resolvidas: list[_ReguaResolvida] = []
     for regua in reguas:
         slug = normalizar_chave_regua(regua)
+        prefixo = regua.strip().split(":", 1)[0]
         classe = _classe_da_regua(slug)
         if classe is None:
             if carregar_listas:
@@ -1792,7 +1791,7 @@ def _resolver_reguas(
         motivo_ilegivel = ""
         if lista is None and carregar_listas:
             try:
-                lista = _carregar_lista_regua(slug, classe)
+                lista = _carregar_lista_regua(slug, classe, prefixo=prefixo)
             except ErroLeituraLista as exc:
                 msg_exc = str(exc)
                 if classe == "codigo" and "transporte do fichário indisponível" not in msg_exc:
@@ -1804,7 +1803,7 @@ def _resolver_reguas(
         catraca = lista.get("catraca") if isinstance(lista, Mapping) else None
         resolvidas.append(
             _ReguaResolvida(
-                chave_canonica=f"gabarito:{slug}",
+                chave_canonica=f"{prefixo}:{slug}",
                 slug=slug,
                 classe=classe,
                 lista=lista,

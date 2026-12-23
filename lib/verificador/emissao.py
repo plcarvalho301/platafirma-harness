@@ -17,6 +17,7 @@ from typing import Any
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    FORMAS_ITENS,
     VERSAO_CONTRATO,
     AlvoColhido,
     AlvoVerificado,
@@ -159,7 +160,7 @@ def fechar_gabarito(
     *,
     orcamento_guarda_ms: int | None = None,
 ) -> tuple[str, str, str]:
-    """Regra de fecho de gabarito: bloqueante divergente > abstenção bloqueante > conforme."""
+    """Regra de fecho de gabarito e checklist: bloqueante divergente > abstenção bloqueante > conforme."""
     limite = _checar_limites_execucao(resultado_julg, orcamento_guarda_ms)
     if limite is not None:
         return limite[0], limite[1] or "inconclusivo", limite[2]
@@ -259,7 +260,7 @@ def fechar_veredito(
     orcamento_guarda_ms: int | None = None,
 ) -> tuple[str, str | None, str]:
     """Despacha o passo 6 para uma das quatro regras fechadas de `ato:verificar`."""
-    if quesito.forma == "gabarito":
+    if quesito.forma in FORMAS_ITENS:
         return fechar_gabarito(resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
     if quesito.forma == "teste":
         return fechar_teste(resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
@@ -273,7 +274,7 @@ def fechar_veredito(
         onde="forma",
         recebido=quesito.forma,
         regra=_REGRA_FECHO,
-        cura="forma de quesito fora das quatro regras fechadas (gabarito, teste, bateria, regra-direta)",
+        cura="forma de quesito fora das quatro regras fechadas (gabarito, checklist, teste, bateria, regra-direta)",
     )
 
 

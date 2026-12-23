@@ -2306,7 +2306,7 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
     rc=0
     PF_PROD_RAIZ="$PROD_RAIZ" PF_BIN_DIR="$arvore/bin" PF_HARNESS_DIR="$arvore" \
       PYTHONPATH="$arvore/lib${PYTHONPATH:+:$PYTHONPATH}" \
-      python3 -m verificador ops verificar instancia "verbo:$v" --regua gabarito:declarado --json >/dev/null || rc=$?
+      python3 -m verificador ops verificar instancia "verbo:$v" --regua declarado --json >/dev/null || rc=$?
     [ "$rc" -eq 0 ] || reprovados+=("$v")
   done
   if [ "${#reprovados[@]}" -gt 0 ]; then

@@ -30,7 +30,9 @@ SERVICO_ACERVO = "servico:verbos:acervo"
 SERVICO_TAREFAS = "servico:verbos:tarefas"
 SERVICO_VISUAL = "servico:verbos:visual"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
-REGUA_DECLARADO = "gabarito:declarado"
+REGUA_DECLARADO = "checklist:declarado"
+REGUA_DECLARADO_LEGADA = "gabarito:declarado"
+REGUAS_DECLARADO = frozenset({REGUA_DECLARADO, REGUA_DECLARADO_LEGADA})
 REGUA_ALCANCE = "gabarito:alcance"
 REGUA_PDP = "gabarito:pdp"
 REGUA_SESSAO_ORFA = "gabarito:sessao-orfa"
@@ -126,14 +128,18 @@ SLUGS_GABARITO_FAMILIA_CODIGO = frozenset(
 )
 
 
+FORMAS_ITENS = frozenset({"gabarito", "checklist"})
+PREFIXOS_REGUA_ITENS: tuple[str, ...] = ("gabarito:", "checklist:")
+
+
 def eh_chave_regua_codigo(chave: str) -> bool:
     """Reconhece réguas da família de código, contrato de interface ou desenho do componente."""
-    if not chave.startswith("gabarito:"):
+    if not chave.startswith(PREFIXOS_REGUA_ITENS):
         return False
-    slug = chave.removeprefix("gabarito:").strip()
+    slug = chave.split(":", 1)[1].strip()
     return slug in SLUGS_GABARITO_FAMILIA_CODIGO or slug.startswith(PREFIXO_GABARITO_CODIGO)
 
-FormaQuesito = Literal["gabarito", "teste", "bateria", "regra-direta"]
+FormaQuesito = Literal["gabarito", "checklist", "teste", "bateria", "regra-direta"]
 PlanoVerificacao = Literal["construcao", "producao", "externo"]
 SeveridadeApontamento = Literal["bloqueante", "aviso"]
 ResultadoVeredito = Literal["sim", "nao", "nao-sei"]
@@ -141,8 +147,8 @@ ConstatacaoVeredito = Literal["conforme", "divergente", "inconclusivo"]
 ModoVeredito = Literal["enquadrou", "ponderou"]
 MetodoVeredito = Literal["deterministico", "probabilistico"]
 
-FORMAS_QUESITO = frozenset({"gabarito", "teste", "bateria", "regra-direta"})
-FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite", "regra-direta"})
+FORMAS_QUESITO = frozenset({"gabarito", "checklist", "teste", "bateria", "regra-direta"})
+FORMAS_VERIFICACAO = frozenset({"gabarito", "checklist", "teste", "bateria", "suite", "regra-direta"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
 PLANOS_VERIFICACAO = frozenset({"construcao", "producao", "externo"})
 SEVERIDADES_APONTAMENTO = frozenset({"bloqueante", "aviso"})
@@ -218,6 +224,7 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
         "fenomeno",
         "ficha",
         "figura",
+        "checklist",
         "fluxo-de-valor",
         "gabarito",
         "habilidade",
@@ -543,7 +550,7 @@ class AlvoVerificado:
 
 @dataclass(frozen=True, slots=True)
 class ReguaFicha:
-    """Metadados normativos de uma ficha de verificação (`gabarito`, `teste` ou `bateria`)."""
+    """Metadados normativos de uma ficha de verificação (`gabarito`, `checklist`, `teste` ou `bateria`)."""
 
     chave: str
     forma: str

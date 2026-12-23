@@ -1,7 +1,6 @@
 """lista_portao — verificação de listas de portão (`VERDES`) contra o gabarito da casa.
 
-A régua é `gabarito:linha-de-lista-de-portao` (com fallback para a chave legada
-`checklist-testes` em fixtures antigas): ela define, por critério, o antipadrão, a
+A régua é `gabarito:linha-de-lista-de-portao`: ela define, por critério, o antipadrão, a
 severidade e a cura. Aqui mora o detector de cada critério (T1 a T5). Critério novo
 na lista sem detector aqui sai listado como «sem detector», nunca calado.
 
@@ -30,7 +29,6 @@ from .lista import resolver_lista
 from .resultado import Apontamento
 
 CHAVE_LISTA = "linha-de-lista-de-portao"
-_CHAVE_LISTA_LEGADA = "checklist-testes"
 BALDE_DEBITO_TECNICO = "debito-tecnico"
 
 # demanda: a prova de tela, que não roda no portão nem na rodada, só sob pedido expresso
@@ -352,7 +350,7 @@ def verificar_testes(
     alvo: str | None = None,
 ) -> tuple[list[Apontamento], str, int | None]:
     raiz = Path(raiz)
-    lista = resolver_lista(CHAVE_LISTA) or resolver_lista(_CHAVE_LISTA_LEGADA)
+    lista = resolver_lista(CHAVE_LISTA)
     if not lista:
         raise ValueError(_EXIT_SEM_LISTA, f"indeterminavel — lista de verificacao '{CHAVE_LISTA}' nao encontrada no acervo")
 

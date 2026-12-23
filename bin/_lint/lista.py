@@ -21,8 +21,7 @@ _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-ESPECIE = "lista-de-verificacao"
-ESPECIES_PADRAO = ("gabarito", "lista-de-verificacao")
+ESPECIES_PADRAO = ("gabarito", "checklist")
 _TIMEOUT_FIXTURE_S = 30
 
 # nome da coluna no cabeçalho da tabela (normalizado) -> campo do item

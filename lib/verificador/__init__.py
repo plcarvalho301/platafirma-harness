@@ -83,10 +83,11 @@ from .tipos import (
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
     CLASSES_VISUAL,
+    FORMAS_ITENS,
     REGUA_ACERVO,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
-    REGUA_DECLARADO,
+    REGUAS_DECLARADO,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
     SERVICO_OPS,
@@ -164,7 +165,7 @@ def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO, *, verbo: str = 
 
 def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
     return (
-        REGUA_DECLARADO in pedido.reguas
+        any(r in REGUAS_DECLARADO for r in pedido.reguas)
         or (not pedido.reguas and classe_alvo in CLASSES_PRODUCAO_HOST)
         or (
             not pedido.reguas
@@ -429,16 +430,16 @@ def _despachar_construcao(
         return executar_promocao_suite(alvos, amb)
     if regua_casada.forma == "suite":
         return executar_suite_repositorio(regua_casada, alvos, amb)
-    if regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
+    if regua_casada.forma in FORMAS_ITENS and regua_casada.servico == SERVICO_OLARIA:
         itens = executar_ontologia(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
-    if regua_casada.forma == "gabarito" and (
+    if regua_casada.forma in FORMAS_ITENS and (
         regua_casada.servico == SERVICO_VISUAL
         or (classe_alvo in CLASSES_VISUAL and REGUA_CONFERIR_DIAGRAMAS in regua_casada.chaves)
     ):
         itens = _executar_visual(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
-    if regua_casada.forma == "gabarito":
+    if regua_casada.forma in FORMAS_ITENS:
         itens = executar_gabarito(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
     if regua_casada.forma == "teste":
@@ -478,7 +479,7 @@ def _sub_pedido_regua(
     )
 
 
-_FORMAS_COM_JULGADOR = frozenset({"suite", "gabarito", "teste"})
+_FORMAS_COM_JULGADOR = FORMAS_ITENS | frozenset({"suite", "teste"})
 
 
 class _FalhaEmRegua(Exception):

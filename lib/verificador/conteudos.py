@@ -50,7 +50,9 @@ from .tipos import (
     CLASSE_PROSA_INLINE,
     CLASSES_VISUAL,
     DENSIDADE_PADRAO_CASA,
+    FORMAS_QUESITO,
     LINGUA_PADRAO_CASA,
+    PREFIXOS_REGUA_ITENS,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_CONFERIR_TELAS_PRODUCAO,
     REGUA_PROSA_REGISTRO,
@@ -294,7 +296,7 @@ class FicharioBanco:
         if dados is None:
             return None
         forma = str(dados.get("classe") or "").strip()
-        if forma not in ("gabarito", "teste", "bateria", "regra-direta"):
+        if forma not in FORMAS_QUESITO:
             return None
         bruto_campos = dados.get("campos") or dados.get("dados")
         campos = bruto_campos if isinstance(bruto_campos, Mapping) else {}
@@ -1291,9 +1293,9 @@ def _eh_chamada_prosa(pedido: PedidoVerificacao, reguas_chaves: Sequence[str]) -
         return True
     todas = (*pedido.reguas, *reguas_chaves)
     for ch in todas:
-        if not ch.startswith("gabarito:"):
+        if not ch.startswith(PREFIXOS_REGUA_ITENS):
             continue
-        slug = ch.removeprefix("gabarito:").strip()
+        slug = ch.split(":", 1)[1].strip()
         if slug in SLUGS_GABARITO_PROSA_NOMINAIS or slug.startswith("prosa-"):
             return True
     return False

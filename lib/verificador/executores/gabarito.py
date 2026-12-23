@@ -11,6 +11,7 @@ from cliente_io.recusa import Recusa
 from ..avisos_desfechos import coletar_apontamentos_desfechos
 from ..emissao import resolver_versao_servico_real
 from ..tipos import (
+    PREFIXOS_REGUA_ITENS,
     SERVICO_LINT,
     AlvoColhido,
     AlvoVerificado,
@@ -47,18 +48,18 @@ def _validar_chamada_explicita(regua_casada: ReguaCasada) -> None:
             onde="regua",
             recebido="",
             regra=_REGRA_GABARITO,
-            cura="informe ao menos uma ficha explícita gabarito:<slug> na chamada",
+            cura="informe ao menos uma ficha explícita gabarito:<slug> ou checklist:<slug> na chamada",
         )
     for chave in regua_casada.chaves:
         limpo = chave.strip()
-        if not limpo.startswith("gabarito:") or limpo.endswith(":") or not limpo.split(":", 1)[1]:
+        if not limpo.startswith(PREFIXOS_REGUA_ITENS) or limpo.endswith(":") or not limpo.split(":", 1)[1]:
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
                 recebido=chave,
                 regra=_REGRA_GABARITO,
-                cura="o adaptador de gabarito aceita apenas fichas explícitas gabarito:<slug>; seletores implícitos são recusados",
+                cura="o adaptador aceita apenas fichas explícitas gabarito:<slug> ou checklist:<slug>; seletores implícitos são recusados",
             )
     servicos_fichas = {r.garantido_por for r in regua_casada.reguas if r.garantido_por}
     if len(servicos_fichas) > 1 or (servicos_fichas and servicos_fichas != {regua_casada.servico}):
