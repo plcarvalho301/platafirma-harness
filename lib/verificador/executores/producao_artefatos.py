@@ -715,8 +715,7 @@ def _extrair_selo_lista_botoes(resp: object) -> tuple[str | None, str | None]:
     if esquema != _ESQUEMA_LISTA_BOTOES:
         return (
             None,
-            f"esquema incompatível em {_CONTRATO_LISTA_BOTOES}: "
-            f"esperado {_ESQUEMA_LISTA_BOTOES}, recebido {esquema!r}",
+            f"esquema incompatível em {_CONTRATO_LISTA_BOTOES}: esperado {_ESQUEMA_LISTA_BOTOES}, recebido {esquema!r}",
         )
     selo = resultado.get("selo")
     if not isinstance(selo, str) or not _RE_SHA256_HEX.fullmatch(selo):
@@ -731,6 +730,7 @@ def _selo_lista_botoes_servido(
     pedido: PedidoVerificacao,
     ambiente: AmbienteVerificacao,
 ) -> tuple[str | None, str | None]:
+    """Consulta o selo de `lista-de-botoes` pelo leitor único, sem recuo para projeções."""
     cfg = ler_config_leitura()
     prazo_ms = _prazo_leitor_ms(cfg, pedido, ambiente)
     ctx = _contexto_leitor_verificador(pedido, ambiente, prazo_ms)
@@ -874,8 +874,10 @@ def _verificar_retrato_ui(
     ap = (
         "R45",
         arq_retrato,
-        f"catálogo de botões gerado do selo {sha_ret[:_PREFIXO_SHA]}; "
-        f"o contrato {_CONTRATO_LISTA_BOTOES} servido está em {servido[:_PREFIXO_SHA]}",
+        (
+            f"catálogo de botões gerado do selo {sha_ret[:_PREFIXO_SHA]}; "
+            f"o contrato {_CONTRATO_LISTA_BOTOES} servido está em {servido[:_PREFIXO_SHA]}"
+        ),
         f"regere {_RETRATO_CAMINHO} a partir do contrato lista-de-botoes e promova {_UI_REPO}",
     )
     serv = {"sha_retrato": sha_ret[:_PREFIXO_SHA], "sha_servido": servido[:_PREFIXO_SHA]}
