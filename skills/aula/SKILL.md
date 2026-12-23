@@ -34,20 +34,20 @@ Avance ao conceito seguinte só quando o dono acertar a checagem. Sem pedido de 
 O dono abre o ramo. Não abra ramo por conta própria, porque o ramo que a cadeira abre sozinha tira a aula do que ele veio aprender.
 
 1. Monte o alvo numa frase: o que o dono quer saber e por que isso se liga ao conceito em curso. Diga no alvo se a curiosidade é específica («vai atrás disso») ou diversiva («quero mais de Y»).
-2. Procure primeiro na casa e na biblioteca, pela exploração de buscar (`busca ler exploracao:busca`). Diga à exploração que o alcance inclui a web, porque sem alcance dito ela fica dentro da casa. O teto é de cinco chamadas por ramo, contando as que dão erro.
+2. Procure primeiro na casa e na biblioteca, pela exploração de buscar (`busca ler exploracao:busca`), até cobrir o alvo ou a paciência dela se esgotar. Diga à exploração que o alcance inclui a web, porque sem alcance dito ela fica dentro da casa.
    - (a) curiosidade específica: busque a resposta pela frase do alvo;
    - (b) curiosidade diversiva: liste as obras do conceito com `acervo listar biblioteca obra --sobre <conceito>` e leia o que o dono escolher. Lista vazia não é negativa: dê a volta seguinte da exploração.
-3. Passe a lacuna que é do mundo de fora à exploração de pesquisar, pela skill `pesquisa`, sem pedir confirmação ao dono. Leve as pistas já juntadas, no tamanho «fato pontual» ou «comparação», em texto direto e sem custódia. Essa passagem conta à parte do teto, no tamanho dela.
+3. Passe a lacuna que é do mundo de fora à exploração de pesquisar, pela skill `pesquisa`, sem pedir confirmação ao dono. Leve as pistas já juntadas, no tamanho «fato pontual» ou «comparação», em texto direto e sem custódia.
 4. Volte pela aula, e não pelo fechamento. Mostre o achado como trecho, com a obra e a seção ou a ficha, e pergunte ao dono o que ele tira dele. No turno seguinte, explique só o que faltou, ligado ao que já foi dado, e cheque.
 5. Guarde o fio. O ramo fica pendurado no conceito em que a aula estava. Quando ele fechar, volte a esse conceito, a menos que o dono queira ficar no ramo.
 
 O que cada desfecho do ramo autoriza:
 
 - achou: o trecho lido vira matéria da aula;
-- não achou até o teto: a negativa vira matéria, com o que se varreu, porque mostra até onde a casa sabe;
+- não achou, com a paciência esgotada: a negativa vira matéria, com o que se varreu, porque mostra até onde a casa sabe;
 - a busca saiu 3 ou 5: o ramo fica aberto, sem achado nem negativa. Siga com o que já foi lido e diga ao dono o que ficou sem olhar.
 
-Curiosidade em cascata abre ramo novo, com teto próprio, em vez de esticar o anterior. Insistir além do teto é da alavanca de paciência, que a aula não mexe.
+Curiosidade em cascata abre ramo novo, em vez de esticar o anterior. Quanto insistir quando nada volta é da alavanca de paciência, que a aula não mexe.
 
 ## A matéria
 
