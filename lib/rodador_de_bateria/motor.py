@@ -32,6 +32,8 @@ from .despacho import aguardar_execucao, despachar_caso, medir_abertura_direta
 from .fontes import ler_documento_casa, ler_fonte
 
 _INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
+# Espaçamento entre submissões paralelas para evitar colisão de segundo na unidade transiente da porta.
+_ESPACAMENTO_DISPARO_S = 1.2
 
 
 def selecionar_casos(
@@ -174,8 +176,11 @@ def executar_rodada(
         lote = pendentes[idx : idx + paralelo]
         idx += len(lote)
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(lote)) as pool:
-            futuros = {
-                pool.submit(
+            futuros: dict[concurrent.futures.Future[RegistroExecucao], tuple[CasoBateria, int]] = {}
+            for pos, (caso, rep) in enumerate(lote):
+                if pos > 0 and _ESPACAMENTO_DISPARO_S > 0:
+                    time.sleep(_ESPACAMENTO_DISPARO_S)
+                fut = pool.submit(
                     despachante,
                     caso,
                     repeticao=rep,
@@ -183,9 +188,8 @@ def executar_rodada(
                     prazo_abs=prazo_abs,
                     cache_fontes=cache_fontes,
                     instrucao_leitor=instrucao_leitor,
-                ): (caso, rep)
-                for caso, rep in lote
-            }
+                )
+                futuros[fut] = (caso, rep)
             for fut in concurrent.futures.as_completed(futuros):
                 caso, rep = futuros[fut]
                 try:
