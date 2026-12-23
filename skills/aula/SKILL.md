@@ -34,7 +34,7 @@ Avance ao conceito seguinte só quando o dono acertar a checagem. Sem pedido de 
 O dono abre o ramo. Não abra ramo por conta própria, porque o ramo que a cadeira abre sozinha tira a aula do que ele veio aprender.
 
 1. Monte o alvo numa frase: o que o dono quer saber e por que isso se liga ao conceito em curso. Diga no alvo se a curiosidade é específica («vai atrás disso») ou diversiva («quero mais de Y»).
-2. Procure primeiro na casa e na biblioteca, pela exploração de buscar (`busca ler exploracao:busca`), até cobrir o alvo ou a paciência dela se esgotar. Diga à exploração que o alcance inclui a web, porque sem alcance dito ela fica dentro da casa.
+2. Procure primeiro na casa e na biblioteca, pela exploração de descobrir (`busca ler exploracao:descobrir`), até cobrir o alvo ou a paciência se esgotar.
    - (a) curiosidade específica: busque a resposta pela frase do alvo;
    - (b) curiosidade diversiva: liste as obras do conceito com `acervo listar biblioteca obra --sobre <conceito>` e leia o que o dono escolher. Lista vazia não é negativa: dê a volta seguinte da exploração.
 3. Passe a lacuna que é do mundo de fora à exploração de pesquisar, pela skill `pesquisa`, sem pedir confirmação ao dono. Leve as pistas já juntadas, no tamanho «fato pontual» ou «comparação», em texto direto e sem custódia.
