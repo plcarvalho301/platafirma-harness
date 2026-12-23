@@ -21,6 +21,9 @@ from .fontes import extrair_linhas
 _SERVICO_MOTOR = "motor:harness:rodador-de-bateria"
 _RE_NADA_RESPONDE = re.compile(r"lida\s*,\s*nada\s+responde", re.IGNORECASE)
 _RE_NAO_ABRIU = re.compile(r"n[aã]o\s+abriu", re.IGNORECASE)
+# Marcas de `mascarar_segredos`, em platafirma-porta@porta/despachar/delegacao.py.
+_RE_MARCA_CREDENCIAL = re.compile(r"<(?:token(?:-delegacao|-oauth|-refresh)?|jwt|chave-anthropic)>")
+_TRECHO_MASCARADO = r".{1,200}?"
 _RE_CITACAO_GABARITO = re.compile(
     r"(?:insumo\s*#?425|insumo:5286:425|bateria:trechos-do-leitor|o\s+leitor\s+traz\s+o\s+trecho\s+certo\?)",
     re.IGNORECASE,
@@ -49,6 +52,35 @@ def _sem_cerca_interna(linhas: Sequence[str]) -> list[str]:
     return list(linhas)
 
 
+def _sem_envoltorio(linhas: Sequence[str]) -> list[str]:
+    """Tira a cerca de cinco crases ou mais posta em volta da entrega, como no modelo da instrução."""
+    saida: list[str] = []
+    envoltorio = ""
+    for pos, linha in enumerate(linhas):
+        limpa = linha.strip()
+        if envoltorio and limpa == envoltorio:
+            envoltorio = ""
+            continue
+        if not envoltorio and limpa.startswith("`````"):
+            seguinte = next((ln.strip().lower() for ln in linhas[pos + 1 :] if ln.strip()), "")
+            if seguinte.startswith("fonte:"):
+                envoltorio = "`" * (len(limpa) - len(limpa.lstrip("`")))
+                continue
+        saida.append(linha)
+    return saida
+
+
+def _existe_na_fonte(norm_copia: str, norm_fonte: str) -> bool:
+    """Acha a cópia na fonte; a marca que a porta põe no lugar de credencial casa com o trecho trocado."""
+    if norm_copia in norm_fonte:
+        return True
+    partes = _RE_MARCA_CREDENCIAL.split(norm_copia)
+    if len(partes) == 1:
+        return False
+    padrao = _TRECHO_MASCARADO.join(re.escape(p) for p in partes)
+    return re.search(padrao, norm_fonte) is not None
+
+
 def extrair_estrutura_entrega(entrega: str) -> tuple[list[str], list[str], list[str]]:
     """Extrai linhas `fonte:`, blocos cercados por 4 crases e eventuais erros de formato."""
     linhas_fonte: list[str] = []
@@ -59,7 +91,7 @@ def extrair_estrutura_entrega(entrega: str) -> tuple[list[str], list[str], list[
     acumulador: list[str] = []
     viu_cerca_tripla_fora = False
 
-    for linha in (entrega or "").splitlines():
+    for linha in _sem_envoltorio((entrega or "").splitlines()):
         limpa = linha.strip()
         if not dentro_bloco:
             if limpa.startswith("````"):
@@ -107,7 +139,7 @@ def _checar_criterio_2(
         if not norm_c:
             erros.append(f"criterio_2: cópia #{idx} vazia")
             continue
-        if not any(norm_c in nf for nf in norm_fontes):
+        if not any(_existe_na_fonte(norm_c, nf) for nf in norm_fontes):
             erros.append(f"criterio_2: cópia #{idx} não existe literalmente na fonte")
     return len(erros) == 0, erros
 
