@@ -82,11 +82,11 @@ verbos:
       use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet»,
       «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado
       (ato api); ler página ou PDF por URL ou chave pesquisa:<trabalho>/<arq>; percorrer site e
-      reter ou coletar achados de forma síncrona ou assíncrona (atos percorrer, reter, coletar e tarefa); listar
+      reter achados de forma síncrona ou assíncrona (atos percorrer, reter e tarefa); listar
       e descartar trabalhos do depósito isolado (ato trabalhos); resolver DOI, ISBN, ORCID ou
       CNPJ; conferir citações; rodar comando de triagem ou teste na bancada isolada (ato bancada);
       publicar lotes assinados na área de troca (ato publicar-lote) ·
-      atos: consultar, api, resolver, ler, percorrer, reter, coletar, historico, manifesto, exportar,
+      atos: consultar, api, resolver, ler, percorrer, reter, historico, manifesto, exportar,
       citacoes, saude, bancada, publicar-lote, trabalhos, tarefa
   preferencia:
     modelo: false

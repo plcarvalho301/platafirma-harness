@@ -3,8 +3,8 @@
 # capacidade: busca
 # dono: busca
 # papel: especialista
-# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site e coletar URLs de forma síncrona ou assíncrona (--async) com acompanhamento pelo ato tarefa; listar e descartar trabalhos do depósito isolado (ato trabalhos); resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada); publicar e puxar lotes assinados da coleta (publicar-lote e puxar-lote)
-# atos: consultar, api, resolver, ler, percorrer, reter, coletar, historico, manifesto, exportar, citacoes, saude, bancada, publicar-lote, puxar-lote, trabalhos, tarefa
+# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site e reter URLs de forma síncrona ou assíncrona (--async) com acompanhamento pelo ato tarefa; listar e descartar trabalhos do depósito isolado (ato trabalhos); resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada); publicar e puxar lotes assinados da coleta (publicar-lote e puxar-lote)
+# atos: consultar, api, resolver, ler, percorrer, reter, historico, manifesto, exportar, citacoes, saude, bancada, publicar-lote, puxar-lote, trabalhos, tarefa
 # poda: cosmetica@consultar
 # ruff: noqa: ERA001
 #
@@ -32,7 +32,7 @@ from ajuda.servir import (
 )
 
 ATOS_NOMES = (
-    "consultar", "api", "resolver", "ler", "percorrer", "reter", "coletar",
+    "consultar", "api", "resolver", "ler", "percorrer", "reter",
     "historico", "manifesto", "exportar", "citacoes", "saude", "bancada",
     "publicar-lote", "puxar-lote", "trabalhos", "tarefa",
 )
@@ -239,7 +239,6 @@ def uso(code: int = 2) -> None:
         "  pesquisar ler <pesquisa:trabalho/arq> [--linhas N-M] [--paginas N-M] [--modo texto|pagina|sumario] [--inteiro]\n"
         "  pesquisar percorrer <semente> [--dominio <host>]... [--profundidade 3] [--teto 100] [--intervalo 0.2] [--async] [--prazo-async S]\n"
         "  pesquisar reter <url> [<url>...] [--imagens] [--async] [--prazo-async S]\n"
-        "  pesquisar coletar <url> [<url>...] [--imagens] [--async] [--prazo-async S]\n"
         "  pesquisar historico <url> [--em AAAA-MM-DD [--foco \"<pergunta>\"] [--max-chars 6000] [--offset N] [--integral]] [--custodia]\n"
         "  pesquisar manifesto [--md]\n"
         "  pesquisar exportar [--para <rotulo>] [--excluir <regex>]... [--juntar \"<título>\"]\n"
@@ -644,18 +643,6 @@ def _ato_percorrer_cli(args: argparse.Namespace, resto: list[str], slug: str) ->
     )
 
 
-def _ato_coletar_cli(args: argparse.Namespace, resto: list[str], slug: str) -> dict:
-    if not resto:
-        uso()
-    return atos.coletar(
-        resto,
-        imagens=args.imagens,
-        assincrono=args.assincrono,
-        prazo_async_s=args.prazo_async,
-        trab=slug,
-    )
-
-
 def _ato_reter_cli(args: argparse.Namespace, resto: list[str], slug: str) -> dict:
     if not resto:
         uso()
@@ -693,7 +680,6 @@ _DESPACHO_PADRAO = {
     "resolver": _ato_resolver_cli,
     "percorrer": _ato_percorrer_cli,
     "reter": _ato_reter_cli,
-    "coletar": _ato_coletar_cli,
     "historico": _ato_historico_cli,
     "manifesto": lambda args, _resto, slug: atos.manifesto(trab=slug, md=args.md),
     "exportar": lambda args, _resto, slug: atos.exportar(

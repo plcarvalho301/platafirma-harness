@@ -296,15 +296,7 @@ def _chamar_retencao(
     return _chamar_servico("POST", rota, payload, base_url=base_url)
 
 
-def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
-    urls: list[str], *, imagens: bool = False, assincrono: bool = False,
-    prazo_async_s: float | None = None, trab: Any = None, base_url: str | None = None,
-) -> dict[str, Any]:
-    opc = {"imagens": imagens, "assincrono": assincrono, "prazo_async_s": prazo_async_s}
-    return _chamar_retencao("/ato/coletar", urls, opcoes=opc, trab=trab, base_url=base_url)
-
-
-def reter(  # noqa: PLR0913 — contrato público alinhado a coletar com opções assíncronas nomeadas
+def reter(  # noqa: PLR0913 — contrato público com opções assíncronas nomeadas
     urls: list[str], *, imagens: bool = False, assincrono: bool = False,
     prazo_async_s: float | None = None, trab: Any = None, base_url: str | None = None,
 ) -> dict[str, Any]:

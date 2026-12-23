@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: achar trecho pelo sentido (buscar), consultar fichas pela condição ou pelo nome (consultar) ou ler pela chave (ler)
-# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise), pesquisar (leitura, busca), coletar (leitura, busca)
+# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise), coletar (leitura, busca)
 # forma: texto
 # cauda: nao
 # poda: cosmetica@buscar
@@ -1382,7 +1382,7 @@ def _validar_subato_coleta(ato_chamado: str, resto: list[str], *, erro: TextIO) 
             regra=REGRA_ATOS,
             cura=(
                 "informe o subato da coleta isolada (consultar, api, resolver, ler, percorrer, "
-                "reter, coletar, historico, manifesto, citacoes, saude, bancada ou publicar-lote)"
+                "reter, historico, manifesto, citacoes, saude, bancada ou publicar-lote)"
             ),
             proximo=f"busca {ato_chamado} --help",
             fatos={"argumento": "<subato>"},
@@ -1445,21 +1445,6 @@ def _executar_coleta_isolada(
     return proc.returncode
 
 
-def ato_pesquisar(  # noqa: PLR0913 — contrato público retrocompatível com opções nomeadas
-    resto: list[str],
-    *,
-    saida: TextIO,
-    erro: TextIO,
-    pesquisar: Path | None = None,
-    prazo: float = _PRAZO_PESQUISAR,
-    env: Mapping[str, str] | None = None,
-    entrada: str | bytes | None = None,
-) -> int:
-    """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
-    opcoes = _OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada)
-    return _executar_coleta_isolada("pesquisar", resto, saida=saida, erro=erro, opcoes=opcoes)
-
-
 def ato_coletar(
     resto: list[str],
     *,
@@ -1483,7 +1468,6 @@ ATOS = {
     "ler": ato_ler,
     "listar": ato_listar,
     "ler-analise": ato_ler_analise,
-    "pesquisar": ato_pesquisar,
     "coletar": ato_coletar,
 }
 
@@ -1644,7 +1628,7 @@ def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) 
 def _atender_ajuda_busca(argv: list[str], *, saida: TextIO, erro: TextIO) -> int | None:
     delegar_ajuda_coleta = (
         len(argv) >= _MIN_ARGS_COM_INSTANCIA
-        and argv[0] in ("pesquisar", "coletar")
+        and argv[0] == "coletar"
         and argv[1] not in ("-h", "--help", "--ajuda")
     )
     if delegar_ajuda_coleta:
@@ -1709,7 +1693,7 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
         return ato_listar(resto, saida=saida, erro=erro, **kw)
     if ato == "ler-analise":
         return ato_ler_analise(resto, saida=saida, erro=erro, **kw)
-    if ato in ("pesquisar", "coletar"):
+    if ato == "coletar":
         return _executar_coleta_isolada(
             ato,
             resto,

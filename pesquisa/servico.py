@@ -76,7 +76,7 @@ _VERSAO_CURTA_LEN = 7
 _VERSAO_DESCONHECIDA = "desconhecida"
 _ATOS_SERVICO = frozenset(
     {
-        "consultar", "resolver", "ler", "percorrer", "reter", "coletar",
+        "consultar", "resolver", "ler", "percorrer", "reter",
         "historico", "manifesto", "exportar", "citacoes", "api",
         "saude", "bancada", "publicar-lote", "trabalhos", "tarefa",
     }
@@ -778,7 +778,7 @@ def _executar_retencao(pedido: _PedidoRetencao, *, ato_nome: str) -> dict[str, A
         else tarefas_async.PRAZO_ASYNC_PADRAO_S
     )
     params_coletar = {"urls": urls, "imagens": imagens}
-    agendar = srv.tarefas.agendar_reter if ato_nome == "reter" else srv.tarefas.agendar_coletar
+    agendar = srv.tarefas.agendar_reter
     if bool(dados.get("assincrono", False)):
         reg = agendar(trab.slug, params_coletar, prazo_async_s=prazo_async_s)
         return envelope(
@@ -842,19 +842,6 @@ def _executar_retencao(pedido: _PedidoRetencao, *, ato_nome: str) -> dict[str, A
         total=len(colhidos),
         manifesto={"arquivo": str(trab.manifesto)},
         conexoes=trab.conexoes(),
-    )
-
-
-def _executar_coletar(
-    srv: ServidorPesquisa,
-    dados: dict[str, Any],
-    trab: M.Trabalho,
-    cota: extrator.CotaNavegador,
-    reg_mem: MEM.RegistroTrabalho,
-) -> dict[str, Any]:
-    return _executar_retencao(
-        _PedidoRetencao(srv=srv, dados=dados, trab=trab, cota=cota, reg_mem=reg_mem),
-        ato_nome="coletar",
     )
 
 
@@ -1155,7 +1142,7 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
     if fn_slug is not None:
         return fn_slug(srv, dados, slug)
 
-    custodia = True if nome in ("coletar", "reter", "percorrer") else bool(dados.get("custodia", False))
+    custodia = True if nome in ("reter", "percorrer") else bool(dados.get("custodia", False))
     trab = M.Trabalho(
         slug,
         raiz=srv.raiz_deposito,
@@ -1169,7 +1156,6 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
         "api": lambda: _executar_api(dados, trab, reg_mem),
         "resolver": lambda: _executar_resolver(dados, trab),
         "ler": lambda: _executar_ler(srv, dados, trab, cota, reg_mem),
-        "coletar": lambda: _executar_coletar(srv, dados, trab, cota, reg_mem),
         "reter": lambda: _executar_retencao(
             _PedidoRetencao(srv=srv, dados=dados, trab=trab, cota=cota, reg_mem=reg_mem),
             ato_nome="reter",

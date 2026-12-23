@@ -37,7 +37,7 @@ O dono abre o ramo. Não abra ramo por conta própria, porque o ramo que a cadei
 2. Procure primeiro na casa e na biblioteca, pela exploração de descobrir (`busca ler exploracao:descobrir`), até cobrir o alvo ou a paciência se esgotar.
    - (a) curiosidade específica: busque a resposta pela frase do alvo;
    - (b) curiosidade diversiva: liste as obras do conceito com `acervo listar biblioteca obra --sobre <conceito>` e leia o que o dono escolher. Lista vazia não é negativa: dê a volta seguinte da exploração.
-3. Passe a lacuna que é do mundo de fora à exploração de pesquisar, pela skill `pesquisa`, sem pedir confirmação ao dono. Leve as pistas já juntadas, no tamanho «fato pontual» ou «comparação», em texto direto e sem custódia.
+3. Passe a lacuna que é do mundo de fora à exploração de pesquisar, pela skill `coleta`, sem pedir confirmação ao dono. Leve as pistas já juntadas, no tamanho «fato pontual» ou «comparação», em texto direto e sem custódia.
 4. Volte pela aula, e não pelo fechamento. Mostre o achado como trecho, com a obra e a seção ou a ficha, e pergunte ao dono o que ele tira dele. No turno seguinte, explique só o que faltou, ligado ao que já foi dado, e cheque.
 5. Guarde o fio. O ramo fica pendurado no conceito em que a aula estava. Quando ele fechar, volte a esse conceito, a menos que o dono queira ficar no ramo.
 
