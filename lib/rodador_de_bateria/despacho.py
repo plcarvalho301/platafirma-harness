@@ -36,6 +36,7 @@ _CODIGOS_DEPENDENCIA = frozenset(
 _SUFIXOS_RACIOCINIO = ("xhigh", "high", "medium", "low")
 _TIMEOUT_DESPACHO_S = 120
 _TIMEOUT_POLL_CHAMADA_S = 30
+_JANELA_RELEITURA_S = 180
 _INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
 _RE_EXEC_ID = re.compile(r"\b(exec-[0-9a-f]+-[0-9a-f]+)\b")
 
@@ -279,6 +280,35 @@ def aguardar_execucao(
         time.sleep(min(intervalo_s, restante))
 
 
+def _reler_antes_de_contar_erro(registro: RegistroExecucao, *, prazo_abs: float) -> RegistroExecucao:
+    """Relê pela chave a execução que o despacho devolveu como erro sem entrega.
+
+    O registro da execução decide o desfecho. Se ele não puder ser lido na janela, a falha sobe
+    como dependência e a repetição não conta como erro do leitor.
+    """
+    if (
+        registro.estado != "erro_delegado"
+        or registro.desfecho != "erro"
+        or registro.entrega
+        or not registro.execucao_id
+    ):
+        return registro
+    limite = min(prazo_abs, time.monotonic() + _JANELA_RELEITURA_S)
+    while True:
+        try:
+            return aguardar_execucao(
+                caso_id=registro.caso_id,
+                repeticao=registro.repeticao,
+                leitor=registro.leitor,
+                execucao_id=registro.execucao_id,
+                prazo_abs=prazo_abs,
+            )
+        except ErroDependencia as exc:
+            if exc.codigo != "execucao-indisponivel" or time.monotonic() + INTERVALO_POLL_S >= limite:
+                raise
+        time.sleep(INTERVALO_POLL_S)
+
+
 def despachar_caso(
     caso: CasoBateria,
     *,
@@ -360,12 +390,13 @@ def despachar_caso(
             prazo_abs=prazo_abs,
         )
 
-    return construir_registro_de_payload(
+    registro = construir_registro_de_payload(
         caso_id=caso.id,
         repeticao=repeticao,
         leitor=leitor,
         dados=dados,
     )
+    return _reler_antes_de_contar_erro(registro, prazo_abs=prazo_abs)
 
 
 def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
@@ -409,11 +440,14 @@ def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
             "dur_ms": reg.dur_ms,
             "medida_em": reg.registrada_em,
         }
-    reg = construir_registro_de_payload(
-        caso_id="__abertura__",
-        repeticao=1,
-        leitor="direta",
-        dados=dados,
+    reg = _reler_antes_de_contar_erro(
+        construir_registro_de_payload(
+            caso_id="__abertura__",
+            repeticao=1,
+            leitor="direta",
+            dados=dados,
+        ),
+        prazo_abs=prazo_abs,
     )
     return {
         "execucao_id": reg.execucao_id,
