@@ -5,7 +5,6 @@ modelos:
     executor: claude-cli
     modelo_execucao: haiku
     conta_pagadora: {id: agente-consultado, regime: federacao}
-    padrao: true
   - modelo: claude-sonnet
     executor: claude-cli
     modelo_execucao: sonnet
@@ -19,3 +18,4 @@ modelos:
     executor: agy
     modelo_execucao: gemini-helium-high
     conta_pagadora: {id: conta-google, regime: plano}
+    padrao: true
