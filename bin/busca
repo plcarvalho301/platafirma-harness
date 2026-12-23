@@ -1445,7 +1445,7 @@ def _executar_coleta_isolada(
     return proc.returncode
 
 
-def ato_pesquisar(
+def ato_pesquisar(  # noqa: PLR0913 — contrato público retrocompatível com opções nomeadas
     resto: list[str],
     *,
     saida: TextIO,
@@ -1456,13 +1456,8 @@ def ato_pesquisar(
     entrada: str | bytes | None = None,
 ) -> int:
     """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
-    return _executar_coleta_isolada(
-        "pesquisar",
-        resto,
-        saida=saida,
-        erro=erro,
-        opcoes=_OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada),
-    )
+    opcoes = _OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada)
+    return _executar_coleta_isolada("pesquisar", resto, saida=saida, erro=erro, opcoes=opcoes)
 
 
 def ato_coletar(
@@ -1470,10 +1465,7 @@ def ato_coletar(
     *,
     saida: TextIO,
     erro: TextIO,
-    pesquisar: Path | None = None,
-    prazo: float = _PRAZO_PESQUISAR,
-    env: Mapping[str, str] | None = None,
-    entrada: str | bytes | None = None,
+    opcoes: _OpcoesColeta | None = None,
 ) -> int:
     """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
     return _executar_coleta_isolada(
@@ -1481,7 +1473,7 @@ def ato_coletar(
         resto,
         saida=saida,
         erro=erro,
-        opcoes=_OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada),
+        opcoes=opcoes or _OpcoesColeta(),
     )
 
 
@@ -1649,6 +1641,46 @@ def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) 
         return escrever(r, como_json=como_json, fluxo=erro)
 
 
+def _atender_ajuda_busca(argv: list[str], *, saida: TextIO, erro: TextIO) -> int | None:
+    delegar_ajuda_coleta = (
+        len(argv) >= _MIN_ARGS_COM_INSTANCIA
+        and argv[0] in ("pesquisar", "coletar")
+        and argv[1] not in ("-h", "--help", "--ajuda")
+    )
+    if delegar_ajuda_coleta:
+        return None
+    resp_ajuda = avaliar_pedido_ajuda("busca", argv)
+    if not resp_ajuda.atendido:
+        return None
+    if resp_ajuda.stderr:
+        erro.write(resp_ajuda.stderr)
+    if resp_ajuda.stdout:
+        saida.write(resp_ajuda.stdout)
+    if resp_ajuda.recusa is not None:
+        escrever_lista([resp_ajuda.recusa], fluxo=erro)
+    return resp_ajuda.saida
+
+
+def _despachar_consultar(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
+    try:
+        return ato_consultar(resto, saida=saida, **kw)
+    except Recusas as exc:
+        return escrever_lista(exc.erros, fluxo=erro, verbo="busca", ato="consultar")
+    except Recusa as r:
+        return escrever_lista([r], fluxo=erro, verbo="busca", ato="consultar")
+    except Exception:  # noqa: BLE001 - fronteira do verbo: qualquer falha não mapeada sai 5 como falha-interna
+        falha = Recusa(
+            5,
+            "falha-interna",
+            onde="busca consultar",
+            recebido=" ".join(resto),
+            regra=REGRA_ATOS,
+            cura="falha inesperada no consultar; veja o log da porta",
+            proximo="busca consultar --classe shape",
+        )
+        return escrever_lista([falha], fluxo=erro, verbo="busca", ato="consultar")
+
+
 def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: TextIO | None = None,
          motor: Path | None = None, **kw: Any) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1656,21 +1688,9 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     erro = sys.stderr if erro is None else erro
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
-    delegar_ajuda_coleta = (
-        len(argv) >= _MIN_ARGS_COM_INSTANCIA
-        and argv[0] in ("pesquisar", "coletar")
-        and argv[1] not in ("-h", "--help", "--ajuda")
-    )
-    if not delegar_ajuda_coleta:
-        resp_ajuda = avaliar_pedido_ajuda("busca", argv)
-        if resp_ajuda.atendido:
-            if resp_ajuda.stderr:
-                erro.write(resp_ajuda.stderr)
-            if resp_ajuda.stdout:
-                saida.write(resp_ajuda.stdout)
-            if resp_ajuda.recusa is not None:
-                escrever_lista([resp_ajuda.recusa], fluxo=erro)
-            return resp_ajuda.saida
+    rc_ajuda = _atender_ajuda_busca(argv, saida=saida, erro=erro)
+    if rc_ajuda is not None:
+        return rc_ajuda
     ato = argv[0] if argv else ""
     resto = argv[1:] if argv else []
     if ato == "buscar":
@@ -1682,23 +1702,7 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
             prazo_motor=float(kw.get("prazo_motor") or _PRAZO_MOTOR),
         )
     if ato == "consultar":
-        try:
-            return ato_consultar(resto, saida=saida, **kw)
-        except Recusas as exc:
-            return escrever_lista(exc.erros, fluxo=erro, verbo="busca", ato="consultar")
-        except Recusa as r:
-            return escrever_lista([r], fluxo=erro, verbo="busca", ato="consultar")
-        except Exception:  # noqa: BLE001 - fronteira do verbo: qualquer falha não mapeada sai 5 como falha-interna
-            falha = Recusa(
-                5,
-                "falha-interna",
-                onde="busca consultar",
-                recebido=" ".join(resto),
-                regra=REGRA_ATOS,
-                cura="falha inesperada no consultar; veja o log da porta",
-                proximo="busca consultar --classe shape",
-            )
-            return escrever_lista([falha], fluxo=erro, verbo="busca", ato="consultar")
+        return _despachar_consultar(resto, saida=saida, erro=erro, **kw)
     if ato == "ler":
         return _despachar_ler(resto, saida=saida, erro=erro, **kw)
     if ato == "listar":

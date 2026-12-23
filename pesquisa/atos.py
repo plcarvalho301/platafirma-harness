@@ -276,63 +276,41 @@ def percorrer(  # noqa: PLR0913 — contrato público retrocompatível com opç�
     return _chamar_servico("POST", "/ato/percorrer", payload, base_url=base_url)
 
 
-def _payload_retencao(
+def _chamar_retencao(
+    rota: str,
     urls: list[str],
     *,
-    imagens: bool,
-    assincrono: bool,
-    prazo_async_s: float | None,
+    opcoes: dict[str, Any],
     trab: Any,
+    base_url: str | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "trabalho": _slug_de(trab),
         "custodia": True,
         "urls": list(urls),
-        "imagens": bool(imagens),
-        "assincrono": bool(assincrono),
+        "imagens": bool(opcoes.get("imagens", False)),
+        "assincrono": bool(opcoes.get("assincrono", False)),
     }
-    if prazo_async_s is not None:
-        payload["prazo_async_s"] = prazo_async_s
-    return payload
+    if opcoes.get("prazo_async_s") is not None:
+        payload["prazo_async_s"] = opcoes["prazo_async_s"]
+    return _chamar_servico("POST", rota, payload, base_url=base_url)
 
 
 def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
-    urls: list[str],
-    *,
-    imagens: bool = False,
-    assincrono: bool = False,
-    prazo_async_s: float | None = None,
-    trab: Any = None,
-    base_url: str | None = None,
+    urls: list[str], *, imagens: bool = False, assincrono: bool = False,
+    prazo_async_s: float | None = None, trab: Any = None, base_url: str | None = None,
 ) -> dict[str, Any]:
-    payload = _payload_retencao(
-        urls,
-        imagens=imagens,
-        assincrono=assincrono,
-        prazo_async_s=prazo_async_s,
-        trab=trab,
-    )
-    return _chamar_servico("POST", "/ato/coletar", payload, base_url=base_url)
+    opc = {"imagens": imagens, "assincrono": assincrono, "prazo_async_s": prazo_async_s}
+    return _chamar_retencao("/ato/coletar", urls, opcoes=opc, trab=trab, base_url=base_url)
 
 
 def reter(  # noqa: PLR0913 — contrato público alinhado a coletar com opções assíncronas nomeadas
-    urls: list[str],
-    *,
-    imagens: bool = False,
-    assincrono: bool = False,
-    prazo_async_s: float | None = None,
-    trab: Any = None,
-    base_url: str | None = None,
+    urls: list[str], *, imagens: bool = False, assincrono: bool = False,
+    prazo_async_s: float | None = None, trab: Any = None, base_url: str | None = None,
 ) -> dict[str, Any]:
     """Envia URLs ao serviço isolado para retenção sob custódia automática no depósito."""
-    payload = _payload_retencao(
-        urls,
-        imagens=imagens,
-        assincrono=assincrono,
-        prazo_async_s=prazo_async_s,
-        trab=trab,
-    )
-    return _chamar_servico("POST", "/ato/reter", payload, base_url=base_url)
+    opc = {"imagens": imagens, "assincrono": assincrono, "prazo_async_s": prazo_async_s}
+    return _chamar_retencao("/ato/reter", urls, opcoes=opc, trab=trab, base_url=base_url)
 
 
 def hist(  # noqa: PLR0913 — contrato público retrocompatível com parâmetros opcionais nomeados

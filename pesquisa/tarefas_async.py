@@ -501,52 +501,45 @@ class GerenciadorTarefasAsync:
             )
         )
 
-    def agendar_coletar(
-        self,
-        trabalho: str,
-        parametros: dict[str, Any],
-        *,
+    def _agendar_retencao(
+        self, tipo: str, trabalho: str, parametros: dict[str, Any], opcoes: dict[str, Any]
+    ) -> dict[str, Any]:
+        params_ok = _validar_parametros_coletar(parametros)
+        urls = params_ok["urls"]
+        return self._agendar(
+            _PedidoAgendamento(
+                tipo=tipo,
+                trabalho=trabalho,
+                alvo=f"{len(urls)} URL(s): {urls[0]}",
+                parametros=params_ok,
+                prazo_async_s=opcoes["prazo_async_s"],
+                checkpoint_inicial=opcoes["checkpoint_inicial"],
+                progresso_inicial=opcoes["progresso_inicial"],
+            )
+        )
+
+    def agendar_coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas
+        self, trabalho: str, parametros: dict[str, Any], *,
         prazo_async_s: float = PRAZO_ASYNC_PADRAO_S,
         checkpoint_inicial: dict[str, Any] | None = None,
         progresso_inicial: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persiste e enfileira uma coleta em lote assíncrona com checkpoint opcional."""
-        params_ok = _validar_parametros_coletar(parametros)
-        urls = params_ok["urls"]
-        return self._agendar(
-            _PedidoAgendamento(
-                tipo="coletar",
-                trabalho=trabalho,
-                alvo=f"{len(urls)} URL(s): {urls[0]}",
-                parametros=params_ok,
-                prazo_async_s=prazo_async_s,
-                checkpoint_inicial=checkpoint_inicial,
-                progresso_inicial=progresso_inicial,
-            )
+        return self._agendar_retencao(
+            "coletar", trabalho, parametros,
+            {"prazo_async_s": prazo_async_s, "checkpoint_inicial": checkpoint_inicial, "progresso_inicial": progresso_inicial},
         )
 
-    def agendar_reter(
-        self,
-        trabalho: str,
-        parametros: dict[str, Any],
-        *,
+    def agendar_reter(  # noqa: PLR0913 — contrato público alinhado a agendar_coletar
+        self, trabalho: str, parametros: dict[str, Any], *,
         prazo_async_s: float = PRAZO_ASYNC_PADRAO_S,
         checkpoint_inicial: dict[str, Any] | None = None,
         progresso_inicial: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persiste e enfileira uma retenção em lote assíncrona com checkpoint opcional."""
-        params_ok = _validar_parametros_coletar(parametros)
-        urls = params_ok["urls"]
-        return self._agendar(
-            _PedidoAgendamento(
-                tipo="reter",
-                trabalho=trabalho,
-                alvo=f"{len(urls)} URL(s): {urls[0]}",
-                parametros=params_ok,
-                prazo_async_s=prazo_async_s,
-                checkpoint_inicial=checkpoint_inicial,
-                progresso_inicial=progresso_inicial,
-            )
+        return self._agendar_retencao(
+            "reter", trabalho, parametros,
+            {"prazo_async_s": prazo_async_s, "checkpoint_inicial": checkpoint_inicial, "progresso_inicial": progresso_inicial},
         )
 
     def status(self, id_tarefa: str) -> dict[str, Any]:
