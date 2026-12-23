@@ -1,0 +1,425 @@
+"""Despacho de casos de bateria por `ops despachar delegacao` e recolhimento de > 45 s."""
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Mapping
+from typing import Any
+
+from . import (
+    INTERVALO_POLL_S,
+    CasoBateria,
+    ErroDependencia,
+    ErroEntrada,
+    RegistroExecucao,
+)
+from .armazenamento import agora_utc_iso
+from .fontes import ler_documento_casa, ler_fonte, rodar_verbo
+
+_MODELO_POR_LEITOR: Mapping[str, str] = {
+    "haiku": "claude-haiku",
+    "helium": "gemini-helium",
+    "direta": "gemini",
+}
+_CODIGOS_DEPENDENCIA = frozenset(
+    {
+        "credito-esgotado",
+        "agy-ausente",
+        "dependencia-sem-resposta",
+        "porta-indisponivel",
+        "portinha-indisponivel",
+        "claude-ausente",
+        "ollama-indisponivel",
+    }
+)
+_SUFIXOS_RACIOCINIO = ("xhigh", "high", "medium", "low")
+_TIMEOUT_DESPACHO_S = 120
+_TIMEOUT_POLL_CHAMADA_S = 30
+_INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
+_RE_EXEC_ID = re.compile(r"\b(exec-[0-9a-f]+-[0-9a-f]+)\b")
+
+
+def extrair_nivel_raciocinio(modelo_execucao: str) -> str:
+    """Infere o nível de raciocínio do sufixo do modelo de execução quando presente."""
+    limpo = (modelo_execucao or "").strip().lower()
+    for sufixo in _SUFIXOS_RACIOCINIO:
+        if limpo.endswith(f"-{sufixo}"):
+            return sufixo
+    return "padrao"
+
+
+def _parsear_json_flexivel(texto: str) -> dict[str, Any] | None:
+    bruto = (texto or "").strip()
+    if not bruto:
+        return None
+    try:
+        obj = json.loads(bruto)
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        pass
+    for linha in reversed(bruto.splitlines()):
+        linha = linha.strip()
+        if not linha.startswith("{"):
+            continue
+        try:
+            obj = json.loads(linha)
+            if isinstance(obj, dict):
+                return obj
+        except ValueError:
+            continue
+    return None
+
+
+def _extrair_execucao_id(dados: Mapping[str, Any] | None, bruto: str) -> str:
+    if dados and isinstance(dados.get("execucao_id"), str) and dados["execucao_id"].strip():
+        return dados["execucao_id"].strip()
+    m = _RE_EXEC_ID.search(bruto or "")
+    return m.group(1) if m else ""
+
+
+def _eh_falha_dependencia(returncode: int, dados: Mapping[str, Any] | None, texto_erro: str) -> bool:
+    if returncode == 3:
+        return True
+    codigo = str((dados or {}).get("codigo") or "").strip().lower()
+    if codigo in _CODIGOS_DEPENDENCIA:
+        return True
+    if dados and dados.get("exit_code") == 3:
+        return True
+    baixo = (texto_erro or "").lower()
+    return any(
+        marca in baixo
+        for marca in (
+            "credito-esgotado",
+            "quota exceeded",
+            "resource_exhausted",
+            "agy-ausente",
+            "dependencia-sem-resposta",
+            "connection refused",
+        )
+    )
+
+
+def _montar_alvo_caso(caso: CasoBateria) -> str:
+    return "; ".join(f.descrever_alvo() for f in caso.fontes)
+
+
+def _montar_tarefa_leitura_direta(
+    caso: CasoBateria,
+    *,
+    instrucao_leitor: str,
+    cache_fontes: dict[str, str],
+) -> str:
+    blocos_fontes: list[str] = []
+    for fonte in caso.fontes:
+        conteudo = ler_fonte(fonte, cache_fontes)
+        blocos_fontes.append(
+            f"### Fonte: {fonte.identificador}\n\n`````\n{conteudo}\n`````"
+        )
+    fontes_txt = "\n\n".join(blocos_fontes)
+    return (
+        "Cumprindo exatamente a instrução abaixo sobre as fontes entregues integralmente "
+        "nesta mensagem, responda à pergunta sem chamar ferramentas externas.\n\n"
+        f"{instrucao_leitor.strip()}\n\n"
+        f"## Alvo\n\n{_montar_alvo_caso(caso)}\n\n"
+        f"## Pergunta\n\n{caso.pergunta}\n\n"
+        f"## Fontes integrais\n\n{fontes_txt}\n"
+    )
+
+
+def _normalizar_modelo(dados: Mapping[str, Any], leitor: str) -> tuple[str, str, str]:
+    modelo_bruto = dados.get("modelo")
+    if isinstance(modelo_bruto, Mapping):
+        slug = str(modelo_bruto.get("slug") or _MODELO_POR_LEITOR.get(leitor, ""))
+        exec_nome = str(modelo_bruto.get("modelo_execucao") or "")
+        executor = str(modelo_bruto.get("executor") or "")
+        return slug, exec_nome, executor
+    if isinstance(modelo_bruto, str) and "/" in modelo_bruto:
+        slug, exec_nome = modelo_bruto.split("/", 1)
+        return slug.strip(), exec_nome.strip(), ""
+    return (
+        str(modelo_bruto or _MODELO_POR_LEITOR.get(leitor, "")),
+        "",
+        "",
+    )
+
+
+def _extrair_conta_pagadora(dados: Mapping[str, Any]) -> str:
+    conta = dados.get("conta_pagadora")
+    if isinstance(conta, Mapping):
+        return str(conta.get("id") or "")
+    return str(conta or "")
+
+
+def _extrair_tokens_e_custo(dados: Mapping[str, Any]) -> tuple[dict[str, Any], float | None]:
+    bloco = dados.get("uso") if isinstance(dados.get("uso"), Mapping) else dados.get("gasto")
+    if not isinstance(bloco, Mapping):
+        return {}, None
+    tokens: dict[str, Any] = {}
+    for chave in (
+        "entrada",
+        "saida",
+        "entrada_nova",
+        "cache_leitura",
+        "cache_criacao",
+        "pensamento",
+        "turnos",
+    ):
+        if chave in bloco and bloco[chave] is not None:
+            tokens[chave] = bloco[chave]
+    custo = bloco.get("custo_usd")
+    return tokens, (float(custo) if custo is not None else None)
+
+
+def _extrair_harness_sha(dados: Mapping[str, Any]) -> str:
+    fases = dados.get("fases")
+    if isinstance(fases, list):
+        for fase in fases:
+            if isinstance(fase, Mapping) and fase.get("harness_sha"):
+                return str(fase["harness_sha"])
+    return ""
+
+
+def construir_registro_de_payload(
+    *,
+    caso_id: str,
+    repeticao: int,
+    leitor: str,
+    dados: Mapping[str, Any],
+    estado_forcado: str | None = None,
+) -> RegistroExecucao:
+    """Converte o JSON devolvido por `ops despachar` ou `ops ler execucao` em RegistroExecucao."""
+    execucao_id = str(dados.get("execucao_id") or "")
+    desfecho = str(dados.get("desfecho") or "")
+    estado_bruto = str(dados.get("estado") or "")
+    if estado_forcado:
+        estado = estado_forcado
+    elif dados.get("em_andamento") is True or estado_bruto == "em_andamento":
+        estado = "em_andamento"
+    elif desfecho == "concluiu" and int(dados.get("exit_code") or 0) == 0:
+        estado = "concluida"
+    else:
+        estado = "erro_delegado"
+
+    slug, exec_nome, executor = _normalizar_modelo(dados, leitor)
+    tokens, custo_usd = _extrair_tokens_e_custo(dados)
+    return RegistroExecucao(
+        caso_id=caso_id,
+        repeticao=repeticao,
+        leitor=leitor,
+        execucao_id=execucao_id,
+        estado=estado,
+        desfecho=desfecho or ("em_andamento" if estado == "em_andamento" else "erro"),
+        modelo_slug=slug,
+        modelo_execucao=exec_nome,
+        nivel_raciocinio=extrair_nivel_raciocinio(exec_nome),
+        executor=executor,
+        conta_pagadora=_extrair_conta_pagadora(dados),
+        harness_sha=_extrair_harness_sha(dados),
+        tokens=tokens,
+        custo_usd=custo_usd,
+        dur_ms=int(dados.get("dur_ms") or 0),
+        entrega=str(dados.get("conteudo") or ""),
+        erro=str(dados.get("erro") or dados.get("motivo_parada") or ""),
+        registrada_em=agora_utc_iso(),
+    )
+
+
+def consultar_execucao(execucao_id: str) -> dict[str, Any]:
+    """Lê o estado atual de uma execução assíncrona via `ops ler execucao <id> --json`."""
+    proc = rodar_verbo(
+        "ops",
+        ["ler", "execucao", execucao_id, "--json"],
+        timeout_s=_TIMEOUT_POLL_CHAMADA_S,
+    )
+    dados = _parsear_json_flexivel(proc.stdout)
+    if proc.returncode != 0 or dados is None:
+        detalhe = (proc.stderr or proc.stdout).strip()[:240]
+        raise ErroDependencia(
+            "execucao-indisponivel",
+            f"ops ler execucao {execucao_id} falhou ({proc.returncode}): {detalhe}",
+        )
+    return dados
+
+
+def aguardar_execucao(
+    *,
+    caso_id: str,
+    repeticao: int,
+    leitor: str,
+    execucao_id: str,
+    prazo_abs: float,
+    intervalo_s: float = INTERVALO_POLL_S,
+) -> RegistroExecucao:
+    """Aguarda conclusão de execução em andamento até o prazo da chamada (540 s)."""
+    while True:
+        dados = consultar_execucao(execucao_id)
+        estado = str(dados.get("estado") or "")
+        if estado != "em_andamento":
+            if _eh_falha_dependencia(int(dados.get("exit_code") or 0), dados, str(dados.get("erro") or "")):
+                raise ErroDependencia(
+                    str(dados.get("codigo") or "despacho-indisponivel"),
+                    f"execução {execucao_id} falhou por dependência: {dados.get('erro') or estado}",
+                )
+            return construir_registro_de_payload(
+                caso_id=caso_id,
+                repeticao=repeticao,
+                leitor=leitor,
+                dados=dados,
+            )
+        restante = prazo_abs - time.monotonic()
+        if restante <= intervalo_s:
+            return construir_registro_de_payload(
+                caso_id=caso_id,
+                repeticao=repeticao,
+                leitor=leitor,
+                dados=dados,
+                estado_forcado="em_andamento",
+            )
+        time.sleep(min(intervalo_s, restante))
+
+
+def despachar_caso(
+    caso: CasoBateria,
+    *,
+    repeticao: int,
+    leitor: str,
+    prazo_abs: float,
+    cache_fontes: dict[str, str],
+    instrucao_leitor: str | None = None,
+) -> RegistroExecucao:
+    """Dispara uma repetição de um caso para o leitor escolhido e recolhe o resultado."""
+    modelo_slug = _MODELO_POR_LEITOR.get(leitor)
+    if not modelo_slug:
+        raise ErroEntrada("leitor-invalido", f"leitor não suportado: {leitor!r}")
+
+    if leitor in ("haiku", "helium"):
+        args = [
+            "despachar",
+            "delegacao",
+            "leitor",
+            "--param",
+            f"modelo={modelo_slug}",
+            "--param",
+            f"alvo={_montar_alvo_caso(caso)}",
+            "--param",
+            f"pergunta={caso.pergunta}",
+            "--json",
+        ]
+        entrada = None
+    else:
+        inst = instrucao_leitor if instrucao_leitor is not None else ler_documento_casa(_INSTRUCAO_LEITOR_CHAVE)
+        tarefa = _montar_tarefa_leitura_direta(caso, instrucao_leitor=inst, cache_fontes=cache_fontes)
+        args = ["despachar", "delegacao", "cadeira", "--json"]
+        entrada = json.dumps(
+            {"cadeira": "ia", "modelo": modelo_slug, "tarefa": tarefa},
+            ensure_ascii=False,
+        )
+
+    proc = rodar_verbo("ops", args, entrada=entrada, timeout_s=_TIMEOUT_DESPACHO_S)
+    dados = _parsear_json_flexivel(proc.stdout) or _parsear_json_flexivel(proc.stderr)
+    texto_bruto = (proc.stdout or "") + "\n" + (proc.stderr or "")
+
+    if _eh_falha_dependencia(proc.returncode, dados, texto_bruto):
+        detalhe = (
+            str((dados or {}).get("erro") or "")
+            or (proc.stderr or proc.stdout).strip()[:240]
+        )
+        raise ErroDependencia(
+            str((dados or {}).get("codigo") or "despacho-sem-resposta"),
+            f"despacho de {caso.id} r{repeticao} ({leitor}) sem resposta: {detalhe}",
+        )
+
+    if dados is None:
+        exec_id = _extrair_execucao_id(None, texto_bruto)
+        if exec_id:
+            return aguardar_execucao(
+                caso_id=caso.id,
+                repeticao=repeticao,
+                leitor=leitor,
+                execucao_id=exec_id,
+                prazo_abs=prazo_abs,
+            )
+        raise ErroDependencia(
+            "retorno-despacho-ilegivel",
+            f"despacho de {caso.id} r{repeticao} devolveu saída {proc.returncode} sem JSON: {texto_bruto.strip()[:240]}",
+        )
+
+    if dados.get("em_andamento") is True or str(dados.get("estado") or "") == "em_andamento":
+        exec_id = _extrair_execucao_id(dados, texto_bruto)
+        if not exec_id:
+            raise ErroDependencia(
+                "execucao-sem-chave",
+                f"despacho de {caso.id} r{repeticao} ficou em andamento sem execucao_id",
+            )
+        return aguardar_execucao(
+            caso_id=caso.id,
+            repeticao=repeticao,
+            leitor=leitor,
+            execucao_id=exec_id,
+            prazo_abs=prazo_abs,
+        )
+
+    return construir_registro_de_payload(
+        caso_id=caso.id,
+        repeticao=repeticao,
+        leitor=leitor,
+        dados=dados,
+    )
+
+
+def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
+    """Mede o gasto fixo de abertura de uma cadeira delegada no Neon sem fonte."""
+    args = [
+        "despachar",
+        "delegacao",
+        "cadeira",
+        "--param",
+        "cadeira=ia",
+        "--param",
+        "modelo=gemini",
+        "--param",
+        "tarefa=Responda apenas com a palavra ok, sem chamar ferramentas.",
+        "--json",
+    ]
+    proc = rodar_verbo("ops", args, timeout_s=_TIMEOUT_DESPACHO_S)
+    dados = _parsear_json_flexivel(proc.stdout) or _parsear_json_flexivel(proc.stderr)
+    texto_bruto = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    if _eh_falha_dependencia(proc.returncode, dados, texto_bruto) or dados is None:
+        raise ErroDependencia(
+            "abertura-direta-indisponivel",
+            f"falha ao medir abertura da leitura direta: {texto_bruto.strip()[:240]}",
+        )
+    if dados.get("em_andamento") is True:
+        exec_id = _extrair_execucao_id(dados, texto_bruto)
+        if not exec_id:
+            raise ErroDependencia("abertura-direta-indisponivel", "abertura direta sem execucao_id")
+        reg = aguardar_execucao(
+            caso_id="__abertura__",
+            repeticao=1,
+            leitor="direta",
+            execucao_id=exec_id,
+            prazo_abs=prazo_abs,
+        )
+        return {
+            "execucao_id": reg.execucao_id,
+            "modelo_execucao": reg.modelo_execucao,
+            "tokens": reg.tokens,
+            "custo_usd": reg.custo_usd,
+            "dur_ms": reg.dur_ms,
+            "medida_em": reg.registrada_em,
+        }
+    reg = construir_registro_de_payload(
+        caso_id="__abertura__",
+        repeticao=1,
+        leitor="direta",
+        dados=dados,
+    )
+    return {
+        "execucao_id": reg.execucao_id,
+        "modelo_execucao": reg.modelo_execucao,
+        "tokens": reg.tokens,
+        "custo_usd": reg.custo_usd,
+        "dur_ms": reg.dur_ms,
+        "medida_em": reg.registrada_em,
+    }

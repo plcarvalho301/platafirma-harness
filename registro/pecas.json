@@ -77,5 +77,16 @@
     "python": "rag",
     "teto_s": 120,
     "motivo": "DT 925: gera e confere os artefatos carimbados do platafirma-posto (python -m gerador gerar|conferir)"
+  },
+  "rodador-de-bateria": {
+    "dono": "ia",
+    "origem": "release",
+    "dir": "harness",
+    "cwd": "lib",
+    "modulo": "rodador_de_bateria",
+    "pythonpath": ["lib"],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5286: motor:harness:rodador-de-bateria — dispara casos de bateria por delegação, guarda execuções em var/bateria e devolve placar e erros"
   }
 }

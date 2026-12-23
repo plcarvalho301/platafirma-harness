@@ -33,7 +33,7 @@ SLUGS_BACKUP = frozenset({"backup", "restaurar-backup"})
 SLUGS_LOUSA = frozenset({"copiar-lousas"})
 SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
 SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
-SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador"})
+SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador", "rodador-de-bateria"})
 SLUGS_OPERACIONAIS = (
     SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PROJECOES | SLUGS_PECA
 )
