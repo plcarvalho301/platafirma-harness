@@ -58,6 +58,14 @@ ROTEADOR_VIAS = ("casou", "fallback")
 MOTIVOS_NEGACAO = ("sem_token", "nao_jwt", "assinatura", "audience", "emissor", "expirado", "outro")
 MOTIVOS_PARADA = ("concluiu", "teto_giros", "orcamento_erro", "interrompida")
 FONTES_TOKENS = ("provedor", "estimado")
+LEITURA_DELEGACAO = (
+    "delegada",
+    "em_andamento",
+    "sem_pergunta",
+    "texto_inteiro",
+    "fallback",
+    "bancada",
+)
 DESVIOS_DESFECHANTE = (
     "promovido-por-efeito",
     "codigo-fora-da-tabela",
@@ -562,6 +570,7 @@ class Extracao:
         self.sem_traducao: Counter = Counter()
         self.por_evento: Counter = Counter()        # o valor de `evento` da linha -> quantas (só contagem)
         self.por_tool_e_tipo: Counter = Counter()   # (tool, tipo da partição) das linhas com `tool`: reconcilia com `metrica`
+        self.por_leitura_delegacao: Counter = Counter()
         self._conteudos: dict[str, dict] = {}
         if dados is not None:
             self._ler(dados)
@@ -589,6 +598,11 @@ class Extracao:
                 self.por_tool_e_tipo[(reg["tool"], item["evento"]["tipo"])] += 1
             self.schema_v.add(item["evento"]["schema_v"])
             if item["evento"]["tipo"] == "giro":
+                ind_leitura = _vocab(
+                    reg.get("leitura_delegacao"), LEITURA_DELEGACAO, "leitura_delegacao", self.invalidos
+                )
+                if ind_leitura is not None:
+                    self.por_leitura_delegacao[ind_leitura] += 1
                 self._conteudos[item["evento"]["evento_id"]] = {
                     "linha": _sem_nul(reg), "linha_sha256": hashlib.sha256(bruta).hexdigest()}
 
@@ -653,6 +667,25 @@ def relatorio_seco(ext: Extracao) -> dict:
                                                for t, _ in giros}).items())),
         "giros_legado_por_tool": legado,
         "por_tool_e_tipo": por_tool,
+        "por_leitura_delegacao": dict(sorted(ext.por_leitura_delegacao.items())),
+        "leituras_grandes": {
+            "acima_32kb": sum(ext.por_leitura_delegacao.values()),
+            "com_pergunta": (
+                ext.por_leitura_delegacao["delegada"]
+                + ext.por_leitura_delegacao["em_andamento"]
+                + ext.por_leitura_delegacao["fallback"]
+            ),
+            "delegadas": (
+                ext.por_leitura_delegacao["delegada"]
+                + ext.por_leitura_delegacao["em_andamento"]
+            ),
+            "concluidas": ext.por_leitura_delegacao["delegada"],
+            "em_andamento": ext.por_leitura_delegacao["em_andamento"],
+            "em_recuo": ext.por_leitura_delegacao["fallback"],
+            "sem_pergunta": ext.por_leitura_delegacao["sem_pergunta"],
+            "texto_inteiro": ext.por_leitura_delegacao["texto_inteiro"],
+            "bancada": ext.por_leitura_delegacao["bancada"],
+        },
     }
 
 
