@@ -2,7 +2,8 @@
 
 Opera em modo somente leitura, sem importar `bin/_release/conferir/` e sem imprimir em stdout.
 Falhas de leitura em `registro/venvs.json`, locks, OSV (com `--avisos`), `platafirma-ui` ou
-projeções levantam `ErroVerificacaoParcial` (saída 5) preservando os itens já coletados.
+no contrato `lista-de-botoes` pelo leitor único levantam `ErroVerificacaoParcial` (saída 5)
+preservando os itens já coletados.
 """
 from __future__ import annotations
 
@@ -18,6 +19,13 @@ from pathlib import Path
 from typing import Any
 
 import tomllib
+from cliente_io.leitor import (
+    PRAZO_LEITOR_PADRAO_MS,
+    ClienteLeitor,
+    ContextoChamada,
+    ErroClienteLeitor,
+    ler_config_leitura,
+)
 from cliente_io.recusa import Recusa
 
 from ..emissao import resolver_versao_servico_real
@@ -61,6 +69,11 @@ _MAX_PROF_FRONT = 3
 _PECAS_DIR = os.path.join("src", "pf")
 _PAGINAS_DIR = "exemplo"
 _RETRATO_CAMINHO = os.path.join("src", "retrato", "atos.json")
+_FORMA_LISTA_BOTOES = "ler_lista_botoes"
+_ESQUEMA_LISTA_BOTOES = "lista-de-botoes/1"
+_CONTRATO_LISTA_BOTOES = "padrao-de-interface:lista-de-botoes"
+_RE_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_PRAZO_MIN_LEITOR_MS = 50
 
 _RE_ENV_FILE = re.compile(r"^[^#\n]*\benv_file\s*:", re.MULTILINE)
 _RE_ENVIRON = re.compile(r"^[^#\n]*\benvironment\s*:", re.MULTILINE)
@@ -645,29 +658,97 @@ def _viola_segredo_ou_api(dir_abs: str) -> tuple[bool, bool, list[str], list[str
     return monta_segredo, serve_api, detalhe, erros_leitura
 
 
-def _sha_do_registro_servido() -> tuple[str | None, str | None]:
+def _prazo_leitor_ms(
+    cfg: Mapping[str, Any],
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao,
+) -> int:
+    prazo_cfg = cfg.get("prazo_ms")
+    base = (
+        prazo_cfg
+        if isinstance(prazo_cfg, int) and not isinstance(prazo_cfg, bool) and prazo_cfg > 0
+        else PRAZO_LEITOR_PADRAO_MS
+    )
+    limites = [base]
+    if ambiente.prazo_s > 0:
+        limites.append(int(ambiente.prazo_s * 1000))
+    if pedido.contexto is not None and pedido.contexto.prazo_restante_ms > 0:
+        limites.append(int(pedido.contexto.prazo_restante_ms))
+    return max(_PRAZO_MIN_LEITOR_MS, min(limites))
+
+
+def _contexto_leitor_verificador(
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao,
+    prazo_ms: int,
+) -> ContextoChamada:
+    ctx_ped = pedido.contexto
+    verbo = (pedido.verbo or "").strip()
+    if not verbo and ctx_ped is not None:
+        verbo = (ctx_ped.verbo or "").strip()
+    return ContextoChamada(
+        sujeito_jwt=ctx_ped.sujeito_jwt if ctx_ped is not None else None,
+        sujeito=ctx_ped.sujeito if ctx_ped is not None else (ambiente.sujeito or ""),
+        sessao_id=ctx_ped.sessao_id if ctx_ped is not None else ambiente.sessao,
+        ordem_id=(ctx_ped.pedido_id or None) if ctx_ped is not None else None,
+        verbo=verbo or "ops",
+        origem_autenticada="verificador",
+        origem_declarada="verificador",
+        prazo_ms=prazo_ms,
+    )
+
+
+def _extrair_selo_lista_botoes(resp: object) -> tuple[str | None, str | None]:
+    if not isinstance(resp, Mapping):
+        return None, f"resposta inválida do leitor único para {_FORMA_LISTA_BOTOES}"
+    exit_code = resp.get("exit_code")
+    if resp.get("ok") is not True or isinstance(exit_code, bool) or exit_code != 0:
+        recusa = resp.get("recusa")
+        codigo = str(recusa.get("codigo") or "").strip() if isinstance(recusa, Mapping) else ""
+        cura = str(recusa.get("cura") or "").strip() if isinstance(recusa, Mapping) else ""
+        detalhe = f"{codigo}: {cura}" if (codigo and cura) else (codigo or cura or f"exit_code={exit_code}")
+        return None, f"leitor único recusou {_CONTRATO_LISTA_BOTOES} (saída {exit_code}, {detalhe})"
+    resultado = resp.get("resultado")
+    if not isinstance(resultado, Mapping):
+        return None, f"envelope de {_FORMA_LISTA_BOTOES} sem bloco resultado"
+    esquema = resultado.get("esquema")
+    if esquema != _ESQUEMA_LISTA_BOTOES:
+        return (
+            None,
+            f"esquema incompatível em {_CONTRATO_LISTA_BOTOES}: "
+            f"esperado {_ESQUEMA_LISTA_BOTOES}, recebido {esquema!r}",
+        )
+    selo = resultado.get("selo")
+    if not isinstance(selo, str) or not _RE_SHA256_HEX.fullmatch(selo):
+        return (
+            None,
+            f"selo ausente ou inválido em {_CONTRATO_LISTA_BOTOES} (esperado SHA-256 em 64 hex minúsculos)",
+        )
+    return selo, None
+
+
+def _selo_lista_botoes_servido(
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao,
+) -> tuple[str | None, str | None]:
+    cfg = ler_config_leitura()
+    prazo_ms = _prazo_leitor_ms(cfg, pedido, ambiente)
+    ctx = _contexto_leitor_verificador(pedido, ambiente, prazo_ms)
+    cliente = (
+        ambiente.cliente_leitor
+        if ambiente.cliente_leitor is not None
+        else ClienteLeitor(socket_path=cfg.get("socket"))
+    )
     try:
-        from projecoes import ErroProjecao, ler_manifesto, ler_projecao_json
-    except ImportError as exc:
-        return None, f"lib/projecoes indisponível: {exc}"
-    try:
-        retrato = ler_projecao_json("retrato-ferramental.json")
-        if isinstance(retrato, Mapping) and retrato.get("esquema") == "retrato-ferramental/1":
-            sha = retrato.get("sha")
-            if isinstance(sha, str) and sha.strip():
-                return sha.strip(), None
-    except ErroProjecao:
-        pass
-    try:
-        manifesto = ler_manifesto()
-    except ErroProjecao as exc:
-        return None, f"projeções ausentes ou ilegíveis: {exc}"
-    projs = manifesto.get("projecoes") if isinstance(manifesto, Mapping) else None
-    ajuda = projs.get("ajuda") if isinstance(projs, Mapping) else None
-    digest = ajuda.get("digest") if isinstance(ajuda, Mapping) else None
-    if isinstance(digest, str) and digest.strip():
-        return digest.strip(), None
-    return None, "manifesto sem digest válido de ajuda"
+        resp = cliente.enviar_pedido(ctx, _FORMA_LISTA_BOTOES, {})
+    except ErroClienteLeitor as exc:
+        rec = exc.recusa
+        detalhe = rec.cura.strip() if rec.cura else ""
+        motivo = f"{rec.codigo}: {detalhe}" if detalhe else rec.codigo
+        return None, f"leitor único indisponível ao consultar {_CONTRATO_LISTA_BOTOES} ({motivo})"
+    except OSError as exc:
+        return None, f"falha de acesso ao soquete do leitor único ({type(exc).__name__}: {exc})"
+    return _extrair_selo_lista_botoes(resp)
 
 
 def _verificar_pecas_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
@@ -749,7 +830,12 @@ def _verificar_consumidores_ui(base: str, motor: str) -> tuple[list[VereditoItem
     return itens, nao_olhado
 
 
-def _verificar_retrato_ui(base: str, motor: str) -> tuple[VereditoItem, bool]:
+def _verificar_retrato_ui(
+    base: str,
+    motor: str,
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao,
+) -> tuple[VereditoItem, bool]:
     arq_retrato = os.path.join(base, _RETRATO_CAMINHO)
     alvo_ret = "front:retrato-atos"
     try:
@@ -757,42 +843,64 @@ def _verificar_retrato_ui(base: str, motor: str) -> tuple[VereditoItem, bool]:
     except (OSError, ValueError):
         retrato = None
     if not isinstance(retrato, Mapping):
-        ap = ("FR0", arq_retrato, f"sem retrato em {_RETRATO_CAMINHO} (gerado no build)", "gere o retrato no build")
+        ap = (
+            "FR0",
+            arq_retrato,
+            f"sem retrato em {_RETRATO_CAMINHO} (gerado no build)",
+            f"regere {_RETRATO_CAMINHO} a partir de {_CONTRATO_LISTA_BOTOES} e promova {_UI_REPO}",
+        )
         return item_veredito(alvo_ret, "nao-sei", motor, apontamento=ap), True
-    if not retrato.get("sha_registro"):
-        ap = ("R45", arq_retrato, "o retrato não grava sha_registro", "regere o retrato gravando sha_registro")
+    sha_bruto = retrato.get("sha_registro")
+    sha_ret = sha_bruto.strip() if isinstance(sha_bruto, str) else ""
+    if not sha_ret:
+        ap = (
+            "R45",
+            arq_retrato,
+            "o catálogo de botões não grava sha_registro",
+            f"regere {_RETRATO_CAMINHO} a partir de {_CONTRATO_LISTA_BOTOES} e promova {_UI_REPO}",
+        )
         return item_veredito(alvo_ret, "nao", motor, apontamento=ap), False
-    servido, erro_reg = _sha_do_registro_servido()
+    servido, erro_reg = _selo_lista_botoes_servido(pedido, ambiente)
     if not servido:
-        ap = ("FR0", "projecoes", erro_reg or "registro não serve sha", "verifique projecoes/current")
+        ap = (
+            "FR0",
+            _CONTRATO_LISTA_BOTOES,
+            erro_reg or f"não foi possível ler o selo servido de {_CONTRATO_LISTA_BOTOES} no leitor único",
+            f"confira leitor.service e a oferta de {_CONTRATO_LISTA_BOTOES} em platafirma-leitor-escritor",
+        )
         return item_veredito(alvo_ret, "nao-sei", motor, apontamento=ap), True
-    sha_ret = str(retrato["sha_registro"]).strip()
     if sha_ret == servido:
         return item_veredito(alvo_ret, "sim", motor, servido={"sha_registro": servido[:_PREFIXO_SHA]}), False
     ap = (
         "R45",
         arq_retrato,
-        f"retrato gerado do registro {sha_ret[:_PREFIXO_SHA]}; o servido está em {servido[:_PREFIXO_SHA]}",
-        "gere o retrato novamente sobre o registro servido",
+        f"catálogo de botões gerado do selo {sha_ret[:_PREFIXO_SHA]}; "
+        f"o contrato {_CONTRATO_LISTA_BOTOES} servido está em {servido[:_PREFIXO_SHA]}",
+        f"regere {_RETRATO_CAMINHO} a partir do contrato lista-de-botoes e promova {_UI_REPO}",
     )
     serv = {"sha_retrato": sha_ret[:_PREFIXO_SHA], "sha_servido": servido[:_PREFIXO_SHA]}
     return item_veredito(alvo_ret, "nao", motor, apontamento=ap, servido=serv), False
 
 
-def _verificar_pacote_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
+def _verificar_pacote_ui(
+    base: str,
+    motor: str,
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao,
+) -> tuple[list[VereditoItem], bool]:
     if not os.path.isdir(base):
         ap = ("FR0", base, f"{_UI_REPO} ausente em {base}", "promova a release de platafirma-ui")
         return [item_veredito(f"front:{_UI_REPO}", "nao-sei", motor, apontamento=ap)], True
     itens_pecas, no_pecas = _verificar_pecas_ui(base, motor)
     itens_cons, no_cons = _verificar_consumidores_ui(base, motor)
-    item_ret, no_ret = _verificar_retrato_ui(base, motor)
+    item_ret, no_ret = _verificar_retrato_ui(base, motor, pedido, ambiente)
     return [*itens_pecas, *itens_cons, item_ret], (no_pecas or no_cons or no_ret)
 
 
 def verificar_front_producao(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
     """Confere o layout de execução de front (telas + pacote `platafirma-ui` na release)."""
     paths = caminhos_operacao()
@@ -876,7 +984,9 @@ def verificar_front_producao(
         base_ui = os.path.join(raiz_release, "ui")
         base_alt = os.path.join(raiz_release, _UI_REPO)
         base_pkg = base_ui if os.path.isdir(base_ui) else base_alt
-        itens_pkg, nao_olhado_pkg = _verificar_pacote_ui(base_pkg, regua_casada.servico)
+        itens_pkg, nao_olhado_pkg = _verificar_pacote_ui(
+            base_pkg, regua_casada.servico, pedido, ambiente
+        )
         itens.extend(itens_pkg)
         houve_nao_olhado = houve_nao_olhado or nao_olhado_pkg
 
