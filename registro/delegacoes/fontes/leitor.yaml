@@ -15,3 +15,7 @@ modelos:
     modelo_execucao: "qwen3.5:9b"
     conta_pagadora: {id: local-ollama, regime: local}
     vram_max_mib: 12288
+  - modelo: gemini-helium
+    executor: agy
+    modelo_execucao: gemini-helium-high
+    conta_pagadora: {id: conta-google, regime: plano}

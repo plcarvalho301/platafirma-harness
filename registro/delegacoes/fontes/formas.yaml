@@ -6,6 +6,11 @@ cadeirinha:
       modelo_execucao: "qwen3.5:9b"
       conta_pagadora: {id: local-ollama, regime: local}
       vram_max_mib: 12288
+    - modelo: gemini-helium
+      executor: agy
+      modelo_execucao: gemini-helium-high
+      preco: {entrada: 1.50, saida: 7.50, cache: 0.075, lido_em: "2026-12-23"}
+      conta_pagadora: {id: conta-google, regime: plano}
   teto:
     turnos: 25
     chamadas: 40
