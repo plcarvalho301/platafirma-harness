@@ -37,6 +37,18 @@ def detectar_citacao_gabarito(entrega: str) -> bool:
     return bool(_RE_CITACAO_GABARITO.search(entrega or ""))
 
 
+def _sem_cerca_interna(linhas: Sequence[str]) -> list[str]:
+    """Tira o par de cercas que envolve a cópia inteira: é formatação do leitor, e não texto da fonte."""
+    corpo = list(linhas)
+    while corpo and not corpo[0].strip():
+        corpo.pop(0)
+    while corpo and not corpo[-1].strip():
+        corpo.pop()
+    if len(corpo) > 2 and corpo[0].strip().startswith("```") and corpo[-1].strip() == "```":
+        return corpo[1:-1]
+    return list(linhas)
+
+
 def extrair_estrutura_entrega(entrega: str) -> tuple[list[str], list[str], list[str]]:
     """Extrai linhas `fonte:`, blocos cercados por 4 crases e eventuais erros de formato."""
     linhas_fonte: list[str] = []
@@ -61,7 +73,7 @@ def extrair_estrutura_entrega(entrega: str) -> tuple[list[str], list[str], list[
                 linhas_fonte.append(limpa)
         else:
             if limpa == cerca_aberta:
-                copias.append("\n".join(acumulador))
+                copias.append("\n".join(_sem_cerca_interna(acumulador)))
                 dentro_bloco = False
                 cerca_aberta = ""
                 acumulador = []
@@ -151,7 +163,9 @@ def julgar_rodada(
 ) -> VereditoRodada:
     """Julga uma execução isolada contra as fontes reais e o gabarito do caso."""
     sem_resp = caso.tipo == "sem-resposta"
-    if registro.estado != "concluida" or registro.desfecho != "concluiu":
+    # «faltou-informacao» com entrega é resposta do leitor: vale o texto que ele devolveu.
+    respondeu = registro.estado == "concluida" and registro.desfecho == "concluiu"
+    if not respondeu and not (registro.desfecho == "faltou-informacao" and registro.entrega):
         detalhe = registro.erro or registro.desfecho or registro.estado
         return VereditoRodada(
             caso_id=caso.id,
