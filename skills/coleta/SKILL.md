@@ -1,6 +1,6 @@
 ---
 name: coleta
-description: Use SEMPRE ANTES de procurar, ler ou coletar qualquer fonte fora da casa e do acervo, mesmo sem pedido expresso: checar página oficial na web, consultar API pública, ler URL ou PDF externo, resolver identificador (DOI, ISBN, ORCID, CNPJ ou domínio), percorrer site, baixar obra ou rodar comando na bancada sem rede sobre arquivos coletados («procura na internet», «acha a página oficial», «baixa essa obra», «roda na bancada da coleta»). NÃO dispare para fichas da casa nem literatura do acervo (use busca).
+description: "Use SEMPRE ANTES de procurar, ler ou coletar qualquer fonte fora da casa e do acervo, mesmo sem pedido expresso: checar página oficial na web, consultar API pública, ler URL ou PDF externo, resolver identificador (DOI, ISBN, ORCID, CNPJ ou domínio), percorrer site, baixar obra ou rodar comando na bancada sem rede sobre arquivos coletados («procura na internet», «acha a página oficial», «baixa essa obra», «roda na bancada da coleta»). NÃO dispare para fichas da casa nem literatura do acervo (use busca)."
 cadeiras: "todas (base comum da coleta fora da casa; dona: busca)"
 compatibility: requer o ato `busca coletar` (cliente fino sobre `pesquisar`) e os serviços isolados em execução nas contas `pf-coleta` e `pf-bancada`. Sem o serviço, `busca coletar saude` indica o que falta.
 ---
