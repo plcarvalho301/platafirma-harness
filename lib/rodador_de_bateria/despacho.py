@@ -38,8 +38,8 @@ _SUFIXOS_RACIOCINIO = ("xhigh", "high", "medium", "low")
 _TIMEOUT_DESPACHO_S = 120
 _TIMEOUT_POLL_CHAMADA_S = 30
 _JANELA_RELEITURA_S = 180
-# Abaixo do corte de retorno do Antigravity (46.080 bytes), com folga para o número de linha e o escape.
-_FATIA_DIRETA_BYTES = 24_000
+# O Antigravity devolve à cadeira só 9.814 bytes de cada retorno de ferramenta e tira o meio do que passa disso.
+_FATIA_DIRETA_BYTES = 9_500
 _INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
 _RE_EXEC_ID = re.compile(r"\b(exec-[0-9a-f]+-[0-9a-f]+)\b")
 
@@ -109,13 +109,16 @@ def _montar_alvo_caso(caso: CasoBateria) -> str:
 
 
 def _faixas_de_linhas(texto: str) -> list[tuple[int, int]]:
-    """Parte o texto em faixas de linhas seguidas, cada uma até `_FATIA_DIRETA_BYTES`."""
+    """Parte o texto em faixas de linhas seguidas, cada uma até `_FATIA_DIRETA_BYTES`.
+
+    A linha pesa o que ocupa no retorno da porta: numerada e escapada em JSON.
+    """
     faixas: list[tuple[int, int]] = []
     inicio = 1
     tamanho = 0
     linhas = texto.splitlines()
     for num, linha in enumerate(linhas, start=1):
-        peso = len(linha.encode("utf-8")) + 1
+        peso = len(json.dumps(f"{num}: {linha}\n", ensure_ascii=False).encode("utf-8")) - 2
         if tamanho and tamanho + peso > _FATIA_DIRETA_BYTES:
             faixas.append((inicio, num - 1))
             inicio, tamanho = num, 0
