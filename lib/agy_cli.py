@@ -159,8 +159,8 @@ def _candidatos_binario(manifesto: Mapping[str, Any]) -> list[Path]:
     versao = str(manifesto["versao"])
     sha12 = str(manifesto["sha256"])[:_SHA12_TAMANHO]
     brutos = [
-        raizes.release() / "ferramentas" / "agy",
         raizes.release_raiz() / "ferramentas" / f"agy-{versao}-{sha12}" / "agy",
+        raizes.release() / "ferramentas" / "agy",
     ]
     vistos: set[Path] = set()
     ordenados: list[Path] = []
