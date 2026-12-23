@@ -759,6 +759,8 @@ def listar_obra_metodos(quero_json):
 
 FORMATOS_OBRA_ALIASES = {
     "pdf": "application/pdf",
+    "djvu": "image/vnd.djvu",
+    "djv": "image/vnd.djvu",
     "md": "text/markdown",
     "markdown": "text/markdown",
     "epub": "application/epub+zip",

@@ -366,6 +366,8 @@ def subir_objeto(caminho: str, sha256: str, colecao: str, headers: dict) -> None
         ct = "text/markdown"
     elif caminho.lower().endswith(".pdf"):
         ct = "application/pdf"
+    elif caminho.lower().endswith((".djvu", ".djv")):
+        ct = "image/vnd.djvu"
     if not ct:
         ct = "application/octet-stream"
 
@@ -861,6 +863,8 @@ def _content_type_arquivo(caminho: str) -> str:
         return "text/markdown"
     if low.endswith(".pdf"):
         return "application/pdf"
+    if low.endswith((".djvu", ".djv")):
+        return "image/vnd.djvu"
     return ct or "application/octet-stream"
 
 

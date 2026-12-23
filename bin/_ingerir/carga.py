@@ -27,7 +27,7 @@ _AUXILIAR_NAMES = {
     "manifest.json", "manifest.yaml", "inventario.csv", "fila-lote.jsonl",
 }
 _FORMATOS_OBRA = (
-    ".pdf", ".epub", ".docx", ".doc", ".md", ".txt",
+    ".pdf", ".djvu", ".djv", ".epub", ".docx", ".doc", ".md", ".txt",
     ".html", ".htm", ".mhtml", ".pptx", ".ppt", ".xlsx", ".xls",
 )
 
