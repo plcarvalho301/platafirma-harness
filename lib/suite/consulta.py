@@ -37,19 +37,19 @@ ARQUIVOS_DUBLE_ARVORE = (".olaria.json", "olaria.json", ".olaria.yaml", "olaria.
 SHAPES_PADRAO: dict[str, dict[str, Any]] = {
     "componente": {
         "slug": "componente",
-        "capacidade": "capacidade:desenvolvimento",
+        "capacidade": "capacidade:dev",
         "estados": [],
         "transicoes": [],
     },
     "interface": {
         "slug": "interface",
-        "capacidade": "capacidade:operacao",
+        "capacidade": "capacidade:interfaces",
         "estados": [],
         "transicoes": [],
     },
     "contrato-da-porta": {
         "slug": "contrato-da-porta",
-        "capacidade": "capacidade:operacao",
+        "capacidade": "capacidade:porta",
         "estados": [],
         "transicoes": [],
     },
@@ -66,19 +66,19 @@ SHAPES_PADRAO: dict[str, dict[str, Any]] = {
     },
     "gabarito": {
         "slug": "gabarito",
-        "capacidade": "capacidade:gestao-de-motores",
+        "capacidade": "capacidade:norma",
         "estados": [],
         "transicoes": [],
     },
     "configuracao": {
         "slug": "configuracao",
-        "capacidade": "capacidade:operacao",
+        "capacidade": "capacidade:dev",
         "estados": [],
         "transicoes": [],
     },
     "servico": {
         "slug": "servico",
-        "capacidade": "capacidade:operacao",
+        "capacidade": "capacidade:dev",
         "estados": ["declarado", "derrubado", "removido", "servindo"],
         "transicoes": [
             {"de": "declarado", "para": "servindo"},
@@ -90,13 +90,13 @@ SHAPES_PADRAO: dict[str, dict[str, Any]] = {
     },
     "modelo": {
         "slug": "modelo",
-        "capacidade": "capacidade:gestao-de-motores",
+        "capacidade": "capacidade:motores",
         "estados": [],
         "transicoes": [],
     },
     "embedder": {
         "slug": "embedder",
-        "capacidade": "capacidade:gestao-de-motores",
+        "capacidade": "capacidade:motores",
         "estados": [],
         "transicoes": [],
     },
@@ -119,33 +119,35 @@ SHAPES_PADRAO: dict[str, dict[str, Any]] = {
 }
 
 AUTORIDADES_PADRAO: dict[str, str] = {
-    "capacidade:acervo": "conhecimento",
+    "capacidade:acervo": "dados",
     "capacidade:acesso": "seguranca",
-    "capacidade:administracao": "direito",
     "capacidade:analise": "gestao-operacional",
-    "capacidade:apostas": "produto",
     "capacidade:arquitetura": "arquiteto",
-    "capacidade:busca": "ia",
-    "capacidade:canais": "engenharia",
+    "capacidade:busca": "busca",
+    "capacidade:canais": "design",
+    "capacidade:competencias": "gestao-operacional",
     "capacidade:comportamento": "produto",
     "capacidade:controles": "seguranca",
-    "capacidade:dados": "dados",
-    "capacidade:desenvolvimento": "engenharia",
+    "capacidade:dev": "engenharia",
     "capacidade:distribuicoes": "dados",
     "capacidade:gatilhos": "produto",
-    "capacidade:gestao-de-motores": "ia",
-    "capacidade:harness": "ti",
     "capacidade:inteligencia": "inteligencia",
+    "capacidade:interfaces": "arquiteto",
+    "capacidade:julgamentos": "ia",
     "capacidade:memoria": "ia",
     "capacidade:mensageria": "dados",
-    "capacidade:modelos-formais": "conhecimento",
+    "capacidade:motores": "ia",
     "capacidade:norma": "arquiteto",
+    "capacidade:observabilidade": "ti",
+    "capacidade:ontologia": "conhecimento",
     "capacidade:operacao": "ti",
+    "capacidade:pipelines": "ti",
+    "capacidade:porta": "ti",
     "capacidade:processos": "gestao-operacional",
-    "capacidade:pesquisa": "inteligencia",
-    "capacidade:producao-do-conhecimento": "inteligencia",
-    "capacidade:propensoes": "ia",
+    "capacidade:produtos": "produto",
     "capacidade:prosa": "produto",
+    "capacidade:qualidade": "engenharia",
+    "capacidade:substratos": "dados",
     "capacidade:tarefas": "gestao-operacional",
     "capacidade:tesauros": "conhecimento",
 }
@@ -445,11 +447,11 @@ class DubleLeitorOlaria:
 
     def _carregar_capacidades_padrao(self) -> None:
         caps = self._por_classe.setdefault("capacidade", {})
-        for cap, persona in self.autoridades.items():
+        for cap, cadeira in self.autoridades.items():
             caps[cap] = {
                 "classe": "capacidade",
                 "chave": cap,
-                "ligacoes": {"sob-autoridade-de": persona},
+                "ligacoes": {"esta-sob-autoridade-de": f"cadeira:{cadeira}"},
             }
 
     def _carregar_item_mapeamento(self, chave: str, val: Any) -> None:
@@ -693,13 +695,13 @@ def _calcular_momentos(v: VinculoArquivo) -> tuple[tuple[str, ...], str]:
 
 def _resolver_responsavel(leitor: Any, classe: str) -> str:
     shape = leitor.ler_shape(classe) or SHAPES_PADRAO.get(classe) or {}
-    cap = str(shape.get("capacidade") or "capacidade:desenvolvimento")
+    cap = str(shape.get("capacidade") or "capacidade:dev")
     ficha_cap = leitor.ler_ficha("capacidade", cap)
     if isinstance(ficha_cap, dict):
         ligs = ficha_cap.get("ligacoes") or {}
         aut = _como_lista_str(ligs.get("esta-sob-autoridade-de") or ligs.get("sob-autoridade-de"))
         if aut:
-            return aut[0].removeprefix("persona:")
+            return aut[0].removeprefix("cadeira:").removeprefix("persona:")
     return AUTORIDADES_PADRAO.get(cap, "engenharia")
 
 
