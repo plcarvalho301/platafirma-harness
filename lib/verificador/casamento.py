@@ -35,8 +35,6 @@ from .tipos import (
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
     REGUA_DECLARADO,
-    REGUA_DECLARADO_LEGADA,
-    REGUAS_DECLARADO,
     REGUA_MARCAS_PT_BR,
     REGUA_PDP,
     REGUA_PROSA_REGISTRO,
@@ -176,13 +174,6 @@ _FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
         apoia_se_em=SERVICO_SEG,
         forma="checklist",
     ),
-    REGUA_DECLARADO_LEGADA: _ficha_offline(
-        REGUA_DECLARADO_LEGADA,
-        trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_PRODUCAO_SEG_DECLARADO)),
-        contra_o_que="producao",
-        apoia_se_em=SERVICO_SEG,
-        forma="gabarito",
-    ),
 }
 
 _FALLBACK_OFFLINE_ACERVO: dict[str, ReguaFicha] = {
@@ -230,14 +221,6 @@ _FALLBACK_OFFLINE_OPS_DECLARADO = _ficha_offline(
     contra_o_que="producao",
     apoia_se_em=SERVICO_OPS,
     forma="checklist",
-)
-
-_FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO = _ficha_offline(
-    REGUA_DECLARADO_LEGADA,
-    trata_de=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
-    contra_o_que="producao",
-    apoia_se_em=SERVICO_OPS,
-    forma="gabarito",
 )
 
 
@@ -446,15 +429,11 @@ def _resolver_fallback_offline(
         return _FALLBACK_OFFLINE_CASA[chave]
     if chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
         return _FALLBACK_OFFLINE_CASA[REGUA_CONFERIR_DIAGRAMAS]
-    if chave in REGUAS_DECLARADO and (
+    if chave == REGUA_DECLARADO and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
     ):
-        return (
-            _FALLBACK_OFFLINE_OPS_DECLARADO
-            if chave == REGUA_DECLARADO
-            else _FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO
-        )
+        return _FALLBACK_OFFLINE_OPS_DECLARADO
     return regua_fallback_lint_extra(chave)
 
 
@@ -487,14 +466,9 @@ def _carregar_reguas(
                 )
             )
             continue
-        ficha = fichario.ler_regua(chave)
-        if ficha is None and chave in REGUAS_DECLARADO:
-            alternativa = REGUA_DECLARADO_LEGADA if chave == REGUA_DECLARADO else REGUA_DECLARADO
-            ficha = fichario.ler_regua(alternativa)
-        if ficha is None:
-            ficha = _resolver_fallback_offline(
-                chave, pedido, classe_alvo, eh_seg_prod=eh_seg_prod
-            )
+        ficha = fichario.ler_regua(chave) or _resolver_fallback_offline(
+            chave, pedido, classe_alvo, eh_seg_prod=eh_seg_prod
+        )
         if ficha is None:
             classe_regua = chave.split(":", 1)[0] if ":" in chave else "gabarito"
             raise Recusa(
@@ -561,11 +535,11 @@ def _regua_compativel_com_alvo(
     if fichario.linhagem_compativel(classe_alvo, classes_alvo_ficha):
         return True
     if regua.contra_o_que == "producao":
-        if classe_alvo in CLASSES_PRODUCAO_SEG_DECLARADO and regua.chave in REGUAS_DECLARADO:
+        if classe_alvo in CLASSES_PRODUCAO_SEG_DECLARADO and regua.chave == REGUA_DECLARADO:
             return True
         return (
             classe_alvo in _CLASSES_PRODUCAO
-            and regua.chave in REGUAS_DECLARADO
+            and regua.chave == REGUA_DECLARADO
             and any(c in _CLASSES_PRODUCAO for c in classes_alvo_ficha)
         )
     if regua.contra_o_que == "externo":
@@ -821,7 +795,7 @@ def casar_regua_producao_offline(
     if pedido.verbo == "acervo" and classe_alvo in CLASSES_PRODUCAO_ACERVO:
         return _casar_acervo_producao_offline(pedido, classe_alvo)
     chaves = pedido.reguas or (REGUA_DECLARADO,)
-    if any(ch not in REGUAS_DECLARADO for ch in chaves):
+    if any(ch != REGUA_DECLARADO for ch in chaves):
         raise Recusa(
             2,
             "regua-incompativel",
@@ -831,11 +805,7 @@ def casar_regua_producao_offline(
             cura=f"com o banco fora, apenas {REGUA_DECLARADO} possui fallback local de produção",
             proximo=f"{pedido.verbo} verificar instancia {pedido.alvo} --regua declarado",
         )
-    ficha = (
-        _FALLBACK_OFFLINE_OPS_DECLARADO
-        if chaves[0] == REGUA_DECLARADO
-        else _FALLBACK_OFFLINE_OPS_DECLARADO_LEGADO
-    )
+    ficha = _FALLBACK_OFFLINE_OPS_DECLARADO
     if classe_alvo not in _CLASSES_PRODUCAO:
         classes_txt = ", ".join(sorted(_CLASSES_PRODUCAO))
         raise Recusa(

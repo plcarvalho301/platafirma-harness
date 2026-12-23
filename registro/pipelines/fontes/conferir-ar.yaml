@@ -33,7 +33,7 @@ instrucoes:
       - instancia
       - "servico:{familia}"
       - --regua
-      - gabarito:declarado
+      - checklist:declarado
     tempo_maximo: 30
     em_saida:
       "0": segue

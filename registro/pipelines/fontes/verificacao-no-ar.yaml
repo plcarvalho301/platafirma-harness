@@ -21,7 +21,7 @@ instrucoes:
       - instancia
       - "servico:{repositorio}"
       - --regua
-      - gabarito:declarado
+      - checklist:declarado
       - --json
     tempo_maximo: 600
     em_saida:

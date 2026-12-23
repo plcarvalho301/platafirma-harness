@@ -2166,7 +2166,7 @@ def _itens_da_stack_nao_olhada(
         "PR0",
         alvo_stack,
         str(parcial.recusa.cura),
-        f"repita com `ops verificar instancia {alvo_stack} --regua gabarito:declarado`",
+        f"repita com `ops verificar instancia {alvo_stack} --regua checklist:declarado`",
     )
     return [*itens, item_veredito(alvo_stack, "nao-sei", ctx.regua.servico, apontamento=ap)]
 

@@ -87,7 +87,7 @@ from .tipos import (
     REGUA_ACERVO,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
-    REGUAS_DECLARADO,
+    REGUA_DECLARADO,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
     SERVICO_OPS,
@@ -165,7 +165,7 @@ def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO, *, verbo: str = 
 
 def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
     return (
-        any(r in REGUAS_DECLARADO for r in pedido.reguas)
+        REGUA_DECLARADO in pedido.reguas
         or (not pedido.reguas and classe_alvo in CLASSES_PRODUCAO_HOST)
         or (
             not pedido.reguas
