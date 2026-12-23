@@ -646,13 +646,27 @@ def _processar_passo_stream(
         _tratar_passo_resposta(passo, estado, turnos=turnos)
 
 
+def _eh_corte_pre_invocation(ev: Mapping[str, Any]) -> bool:
+    """Diz se o gancho cortou no teto; a marca dentro do material lido ou da resposta não conta."""
+    alvo: Any = ev
+    if ev.get("event") == "result":
+        res = ev.get("result")
+        alvo = [res.get("error"), res.get("status")] if isinstance(res, Mapping) else None
+    else:
+        lido = ev.get("step_update")
+        passo = lido if isinstance(lido, Mapping) else {}
+        if _eh_evento_ferramenta(ev, passo) or passo.get("step_type") == "agent_response":
+            return False
+    return MARCA_CORTE_PRE_INVOCATION in json.dumps(alvo, ensure_ascii=False)
+
+
 def _processar_evento_stream(
     ev: Mapping[str, Any],
     estado: _EstadoStreamAgy,
     *,
     turnos: int,
 ) -> None:
-    if MARCA_CORTE_PRE_INVOCATION in json.dumps(ev, ensure_ascii=False):
+    if _eh_corte_pre_invocation(ev):
         estado.corte_pre_invocation = True
         estado.cortado_motivo = estado.cortado_motivo or f"turnos={turnos}"
 
