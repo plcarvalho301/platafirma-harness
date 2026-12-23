@@ -518,7 +518,7 @@ class GerenciadorTarefasAsync:
             )
         )
 
-    def agendar_coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas
+    def agendar_coletar(
         self, trabalho: str, parametros: dict[str, Any], *,
         prazo_async_s: float = PRAZO_ASYNC_PADRAO_S,
         checkpoint_inicial: dict[str, Any] | None = None,
@@ -530,7 +530,7 @@ class GerenciadorTarefasAsync:
             {"prazo_async_s": prazo_async_s, "checkpoint_inicial": checkpoint_inicial, "progresso_inicial": progresso_inicial},
         )
 
-    def agendar_reter(  # noqa: PLR0913 — contrato público alinhado a agendar_coletar
+    def agendar_reter(
         self, trabalho: str, parametros: dict[str, Any], *,
         prazo_async_s: float = PRAZO_ASYNC_PADRAO_S,
         checkpoint_inicial: dict[str, Any] | None = None,
