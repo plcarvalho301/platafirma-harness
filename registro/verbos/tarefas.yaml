@@ -326,7 +326,7 @@ operacoes:
             resumo: destino onde o insumo foi integrado (obrigatório)
           - flag: "--task <id>"
             resumo: task associada à integração
-        exemplo: "tarefas insumo integrar 4485 12 --em \"referencias/classes/verbo.md\""
+        exemplo: "tarefas insumo integrar 4485 12 --em \"referencia:verbo\""
       - nome: descartar
         resumo: marca o insumo como descartado com justificativa
         uso:
