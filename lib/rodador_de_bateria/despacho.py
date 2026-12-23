@@ -163,7 +163,9 @@ def _montar_tarefa_leitura_direta(
     return (
         "Leia você mesma a fonte inteira pelas chamadas da lista de leitura, todas elas e uma vez "
         "cada, e só depois responda à pergunta cumprindo exatamente a instrução abaixo. Não procure "
-        "por termo, não delegue e não abra outra fonte.\n\n"
+        "por termo, não delegue e não abra outra fonte. Faça cada chamada da lista sozinha, sem lote: "
+        "a superfície corta o meio do retorno que passa de 9,8 KB, e o lote junta as fatias num só. "
+        "Pode disparar várias no mesmo turno.\n\n"
         f"{instrucao_leitor.strip()}\n\n"
         f"## Alvo\n\n{_montar_alvo_caso(caso)}\n\n"
         f"## Pergunta\n\n{caso.pergunta}\n\n"
