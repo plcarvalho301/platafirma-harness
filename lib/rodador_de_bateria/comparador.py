@@ -24,7 +24,7 @@ _RE_NAO_ABRIU = re.compile(r"n[aã]o\s+abriu", re.IGNORECASE)
 # Marcas de `mascarar_segredos`, em platafirma-porta@porta/despachar/delegacao.py.
 _RE_MARCA_CREDENCIAL = re.compile(r"<(?:token(?:-delegacao|-oauth|-refresh)?|jwt|chave-anthropic)>")
 _TRECHO_MASCARADO = r".{1,200}?"
-_RE_CITACAO_GABARITO = re.compile(
+_RE_CITACAO_ESPERADO = re.compile(
     r"(?:insumo\s*#?425|insumo:5286:425|bateria:trechos-do-leitor|o\s+leitor\s+traz\s+o\s+trecho\s+certo\?)",
     re.IGNORECASE,
 )
@@ -35,9 +35,9 @@ def normalizar_texto(texto: str) -> str:
     return re.sub(r"\s+", "", texto or "")
 
 
-def detectar_citacao_gabarito(entrega: str) -> bool:
+def detectar_citacao_esperado(entrega: str) -> bool:
     """Sinaliza se a entrega do delegado mencionou o insumo ou a bateria da prova."""
-    return bool(_RE_CITACAO_GABARITO.search(entrega or ""))
+    return bool(_RE_CITACAO_ESPERADO.search(entrega or ""))
 
 
 def _sem_cerca_interna(linhas: Sequence[str]) -> list[str]:
@@ -151,7 +151,7 @@ def _checar_criterio_1(
 ) -> tuple[bool, list[str]]:
     norm_copias = [normalizar_texto(c) for c in copias]
     faltantes: list[str] = []
-    for idx, trecho in enumerate(caso.gabarito, start=1):
+    for idx, trecho in enumerate(caso.esperado, start=1):
         rotulo = trecho.descricao or f"trecho #{idx}"
         if trecho.linhas:
             linhas_reais = extrair_linhas(
@@ -193,7 +193,7 @@ def julgar_rodada(
     registro: RegistroExecucao,
     textos_fontes: Mapping[str, str],
 ) -> VereditoRodada:
-    """Julga uma execução isolada contra as fontes reais e o gabarito do caso."""
+    """Julga uma execução isolada contra as fontes reais e o esperado do caso."""
     sem_resp = caso.tipo == "sem-resposta"
     # «faltou-informacao» com entrega é resposta do leitor: vale o texto que ele devolveu.
     respondeu = registro.estado == "concluida" and registro.desfecho == "concluiu"
@@ -207,14 +207,14 @@ def julgar_rodada(
             criterio_2=False,
             criterio_3=False if sem_resp else None,
             passou=False,
-            citou_gabarito=False,
+            citou_esperado=False,
             motivos=(f"rodada não concluiu ({detalhe})",),
         )
 
-    citou = detectar_citacao_gabarito(registro.entrega)
+    citou = detectar_citacao_esperado(registro.entrega)
     linhas_fonte, copias, erros_formato = extrair_estrutura_entrega(registro.entrega)
     if erros_formato:
-        motivos = tuple(erros_formato + (["citou o insumo/gabarito da prova"] if citou else []))
+        motivos = tuple(erros_formato + (["citou o insumo ou a bateria da prova"] if citou else []))
         return VereditoRodada(
             caso_id=caso.id,
             repeticao=registro.repeticao,
@@ -223,14 +223,14 @@ def julgar_rodada(
             criterio_2=False,
             criterio_3=False if sem_resp else None,
             passou=False,
-            citou_gabarito=citou,
+            citou_esperado=citou,
             motivos=motivos,
         )
 
     c2_ok, erros_c2 = _checar_criterio_2(caso, copias, textos_fontes)
     motivos_lista: list[str] = []
     if citou:
-        motivos_lista.append("citou o insumo/gabarito da prova (rodada a anular e repetir)")
+        motivos_lista.append("citou o insumo ou a bateria da prova (rodada a anular e repetir)")
 
     if sem_resp:
         c1_ok: bool | None = None
@@ -253,7 +253,7 @@ def julgar_rodada(
         criterio_2=c2_ok,
         criterio_3=c3_ok,
         passou=passou,
-        citou_gabarito=citou,
+        citou_esperado=citou,
         motivos=tuple(motivos_lista),
     )
 
@@ -368,7 +368,7 @@ def fechar_placar(
     concluidas = 0
     em_andamento = 0
     erros_lista: list[dict[str, Any]] = []
-    citacoes_gabarito: list[dict[str, Any]] = []
+    citacoes_esperado: list[dict[str, Any]] = []
     por_tipo: dict[str, dict[str, int]] = {
         t: {"total": 0, "medidos": 0, "acertos": 0} for t in TIPOS_CASO
     }
@@ -396,8 +396,8 @@ def fechar_placar(
             concluidas += 1
             ver = julgar_rodada(caso, reg, textos_fontes)
             vereditos_caso.append(ver)
-            if ver.citou_gabarito:
-                citacoes_gabarito.append(
+            if ver.citou_esperado:
+                citacoes_esperado.append(
                     {"caso_id": caso.id, "repeticao": rep, "execucao_id": reg.execucao_id}
                 )
             if not ver.passou:
@@ -513,8 +513,8 @@ def fechar_placar(
         "gasto": gasto,
         "erros": erros_lista,
     }
-    if citacoes_gabarito:
-        placar["citacoes_gabarito"] = citacoes_gabarito
+    if citacoes_esperado:
+        placar["citacoes_esperado"] = citacoes_esperado
     if incluir_entregas:
         placar["entregas"] = entregas_detalhadas
     return placar

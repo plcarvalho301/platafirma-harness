@@ -225,7 +225,7 @@ def extrair_linhas(texto: str, linhas_num: Sequence[int], *, contexto: str) -> l
     for num in linhas_num:
         if num < 1 or num > total:
             raise ErroEntrada(
-                "linha-gabarito-fora-da-fonte",
+                "linha-esperada-fora-da-fonte",
                 f"{contexto}: linha {num} fora do intervalo 1..{total}",
             )
         saida.append(linhas[num - 1])

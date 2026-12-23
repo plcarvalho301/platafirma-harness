@@ -1,7 +1,7 @@
 """Motor rodador de bateria (motor:harness:rodador-de-bateria, componente:rodador-de-bateria).
 
 Dispara casos de uma bateria pelo despacho de delegação, guarda os fatos brutos de
-cada execução em var/bateria da instância, compara entregas por texto contra o gabarito
+cada execução em var/bateria da instância, compara entregas por texto contra o esperado
 e fecha o placar por critério usando fechar_bateria.
 """
 from __future__ import annotations
@@ -70,8 +70,8 @@ class FonteCaso:
 
 
 @dataclass(frozen=True, slots=True)
-class TrechoGabarito:
-    """Um trecho obrigatório do gabarito de um caso com resposta."""
+class TrechoEsperado:
+    """Um trecho obrigatório do esperado de um caso com resposta."""
 
     fonte: str
     linhas: tuple[int, ...] = ()
@@ -81,14 +81,14 @@ class TrechoGabarito:
 
 @dataclass(frozen=True, slots=True)
 class CasoBateria:
-    """Um caso individual da bateria com pergunta, fontes e gabarito."""
+    """Um caso individual da bateria com pergunta, fontes e esperado."""
 
     id: str
     tipo: str
     embolado: bool
     pergunta: str
     fontes: tuple[FonteCaso, ...]
-    gabarito: tuple[TrechoGabarito, ...]
+    esperado: tuple[TrechoEsperado, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,5 +198,5 @@ class VereditoRodada:
     criterio_2: bool
     criterio_3: bool | None
     passou: bool
-    citou_gabarito: bool
+    citou_esperado: bool
     motivos: tuple[str, ...] = ()

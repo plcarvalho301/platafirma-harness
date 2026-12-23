@@ -17,7 +17,7 @@ from . import (
     DefinicaoBateria,
     ErroEntrada,
     FonteCaso,
-    TrechoGabarito,
+    TrechoEsperado,
 )
 from .fontes import ler_documento_casa, ler_insumo_card
 
@@ -48,13 +48,13 @@ def _parsear_faixa_linhas(bruto: Any, contexto: str) -> tuple[int, ...]:
     elif isinstance(bruto, list) and bruto:
         itens = bruto
     else:
-        raise ErroEntrada("gabarito-linhas-invalido", f"{contexto}: 'linhas' deve ser inteiro, faixa ou lista")
+        raise ErroEntrada("esperado-linhas-invalido", f"{contexto}: 'linhas' deve ser inteiro, faixa ou lista")
 
     resultado: list[int] = []
     for item in itens:
         if isinstance(item, int) and not isinstance(item, bool):
             if item < 1:
-                raise ErroEntrada("gabarito-linhas-invalido", f"{contexto}: linha deve ser >= 1 ({item})")
+                raise ErroEntrada("esperado-linhas-invalido", f"{contexto}: linha deve ser >= 1 ({item})")
             resultado.append(item)
             continue
         if isinstance(item, str):
@@ -65,11 +65,11 @@ def _parsear_faixa_linhas(bruto: Any, contexto: str) -> tuple[int, ...]:
                     ini, fim = int(partes[0].strip()), int(partes[1].strip())
                 except ValueError as exc:
                     raise ErroEntrada(
-                        "gabarito-linhas-invalido", f"{contexto}: faixa inválida {texto!r}"
+                        "esperado-linhas-invalido", f"{contexto}: faixa inválida {texto!r}"
                     ) from exc
                 if ini < 1 or fim < ini:
                     raise ErroEntrada(
-                        "gabarito-linhas-invalido", f"{contexto}: faixa inválida {texto!r}"
+                        "esperado-linhas-invalido", f"{contexto}: faixa inválida {texto!r}"
                     )
                 resultado.extend(range(ini, fim + 1))
                 continue
@@ -77,17 +77,17 @@ def _parsear_faixa_linhas(bruto: Any, contexto: str) -> tuple[int, ...]:
                 num = int(texto)
             except ValueError as exc:
                 raise ErroEntrada(
-                    "gabarito-linhas-invalido", f"{contexto}: linha inválida {texto!r}"
+                    "esperado-linhas-invalido", f"{contexto}: linha inválida {texto!r}"
                 ) from exc
             if num < 1:
-                raise ErroEntrada("gabarito-linhas-invalido", f"{contexto}: linha deve ser >= 1 ({num})")
+                raise ErroEntrada("esperado-linhas-invalido", f"{contexto}: linha deve ser >= 1 ({num})")
             resultado.append(num)
             continue
-        raise ErroEntrada("gabarito-linhas-invalido", f"{contexto}: item inválido em linhas ({item!r})")
+        raise ErroEntrada("esperado-linhas-invalido", f"{contexto}: item inválido em linhas ({item!r})")
 
     unicos = tuple(dict.fromkeys(resultado))
     if not unicos:
-        raise ErroEntrada("gabarito-linhas-invalido", f"{contexto}: nenhuma linha informada")
+        raise ErroEntrada("esperado-linhas-invalido", f"{contexto}: nenhuma linha informada")
     return unicos
 
 
@@ -124,49 +124,49 @@ def _parsear_fonte(raw: Any, contexto: str) -> FonteCaso:
     return FonteCaso(tipo=tipo, identificador=ident, chave=chave)
 
 
-def _parsear_gabarito(
+def _parsear_esperado(
     raw: Any,
     *,
     tipo_caso: str,
     fontes: Sequence[FonteCaso],
     contexto: str,
-) -> tuple[TrechoGabarito, ...]:
+) -> tuple[TrechoEsperado, ...]:
     if tipo_caso == "sem-resposta":
         if raw not in (None, [], ()):
             raise ErroEntrada(
-                "gabarito-em-caso-sem-resposta",
-                f"{contexto}: caso sem-resposta não pode declarar trechos no gabarito",
+                "esperado-em-caso-sem-resposta",
+                f"{contexto}: caso sem-resposta não pode declarar trechos no esperado",
             )
         return ()
     if not isinstance(raw, list) or not raw:
         raise ErroEntrada(
-            "gabarito-ausente",
-            f"{contexto}: caso '{tipo_caso}' exige lista não vazia em 'gabarito'",
+            "esperado-ausente",
+            f"{contexto}: caso '{tipo_caso}' exige lista não vazia em 'esperado'",
         )
     ids_fontes = {f.identificador for f in fontes}
     padrao_fonte = fontes[0].identificador if len(fontes) == 1 else ""
-    trechos: list[TrechoGabarito] = []
+    trechos: list[TrechoEsperado] = []
     for idx, item in enumerate(raw, start=1):
-        ctx_t = f"{contexto}/gabarito[{idx}]"
+        ctx_t = f"{contexto}/esperado[{idx}]"
         if not isinstance(item, Mapping):
-            raise ErroEntrada("gabarito-item-invalido", f"{ctx_t}: trecho deve ser um objeto")
+            raise ErroEntrada("esperado-item-invalido", f"{ctx_t}: trecho deve ser um objeto")
         fonte_id = str(item.get("fonte") or padrao_fonte).strip()
         if not fonte_id or fonte_id not in ids_fontes:
             raise ErroEntrada(
-                "gabarito-fonte-desconhecida",
+                "esperado-fonte-desconhecida",
                 f"{ctx_t}: fonte {fonte_id!r} não corresponde às fontes do caso ({sorted(ids_fontes)})",
             )
         tem_linhas = item.get("linhas") is not None
         tem_texto = isinstance(item.get("texto"), str) and bool(item["texto"].strip())
         if not tem_linhas and not tem_texto:
             raise ErroEntrada(
-                "gabarito-trecho-vazio",
+                "esperado-trecho-vazio",
                 f"{ctx_t}: trecho exige 'linhas' ou 'texto'",
             )
         linhas = _parsear_faixa_linhas(item["linhas"], ctx_t) if tem_linhas else ()
         texto = str(item["texto"]).strip() if tem_texto else None
         desc = str(item.get("descricao") or "").strip()
-        trechos.append(TrechoGabarito(fonte=fonte_id, linhas=linhas, texto=texto, descricao=desc))
+        trechos.append(TrechoEsperado(fonte=fonte_id, linhas=linhas, texto=texto, descricao=desc))
     return tuple(trechos)
 
 
@@ -193,14 +193,14 @@ def _parsear_caso(raw: Any, indice: int) -> CasoBateria:
         raise ErroEntrada("caso-sem-fontes", f"{ctx}: exige 'fontes' (ou 'fonte') não vazia")
     fontes = tuple(_parsear_fonte(f, f"{ctx}/fonte[{i}]") for i, f in enumerate(bruto_fontes, start=1))
     embolado = bool(raw.get("embolado", False))
-    gabarito = _parsear_gabarito(raw.get("gabarito"), tipo_caso=tipo, fontes=fontes, contexto=ctx)
+    esperado = _parsear_esperado(raw.get("esperado"), tipo_caso=tipo, fontes=fontes, contexto=ctx)
     return CasoBateria(
         id=caso_id,
         tipo=tipo,
         embolado=embolado,
         pergunta=pergunta,
         fontes=fontes,
-        gabarito=gabarito,
+        esperado=esperado,
     )
 
 
