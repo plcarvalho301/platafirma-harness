@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: achar trecho pelo sentido (buscar), consultar fichas pela condição ou pelo nome (consultar) ou ler pela chave (ler)
-# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise), pesquisar (leitura, busca)
+# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise), pesquisar (leitura, busca), coletar (leitura, busca)
 # forma: texto
 # cauda: nao
 # poda: cosmetica@buscar
@@ -1364,6 +1364,87 @@ def _ler_stdin_pesquisar(resto: list[str], entrada: str | bytes | None) -> bytes
         return None
 
 
+@dataclasses.dataclass(frozen=True)
+class _OpcoesColeta:
+    pesquisar: Path | None = None
+    prazo: float = _PRAZO_PESQUISAR
+    env: Mapping[str, str] | None = None
+    entrada: str | bytes | None = None
+
+
+def _validar_subato_coleta(ato_chamado: str, resto: list[str], *, erro: TextIO) -> int | None:
+    if not resto:
+        rec = Recusa(
+            2,
+            "argumento-ausente",
+            onde=f"busca {ato_chamado}",
+            recebido="",
+            regra=REGRA_ATOS,
+            cura=(
+                "informe o subato da coleta isolada (consultar, api, resolver, ler, percorrer, "
+                "reter, coletar, historico, manifesto, citacoes, saude, bancada ou publicar-lote)"
+            ),
+            proximo=f"busca {ato_chamado} --help",
+            fatos={"argumento": "<subato>"},
+        )
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato=ato_chamado)
+    subato = resto[0].strip()
+    if subato in _SUBATOS_PESQUISAR_RESERVADOS:
+        rec = Recusa(
+            2,
+            "ato-reservado-ao-dono",
+            onde=f"busca {ato_chamado}",
+            recebido=subato,
+            regra="politica:0007-isolamento-por-conta",
+            cura=(
+                "puxar-lote é exclusivo do dono no terminal via pf osint; a cadeira coleta na conta "
+                f"isolada e posiciona o lote na saída com busca {ato_chamado} publicar-lote"
+            ),
+            proximo=f"busca {ato_chamado} publicar-lote --trabalho <slug>",
+        )
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato=ato_chamado)
+    return None
+
+
+def _executar_coleta_isolada(
+    ato_chamado: str,
+    resto: list[str],
+    *,
+    saida: TextIO,
+    erro: TextIO,
+    opcoes: _OpcoesColeta,
+) -> int:
+    rc_recusa = _validar_subato_coleta(ato_chamado, resto, erro=erro)
+    if rc_recusa is not None:
+        return rc_recusa
+    exe = _caminho_pesquisar(opcoes.pesquisar)
+    cmd = [str(exe), *resto] if os.access(exe, os.X_OK) else [sys.executable, str(exe), *resto]
+    stdin_bytes = _ler_stdin_pesquisar(resto, opcoes.entrada)
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=stdin_bytes,
+            capture_output=True,
+            timeout=opcoes.prazo,
+            env=opcoes.env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        rec = Recusa(
+            5,
+            "prazo-estourado",
+            onde=f"busca {ato_chamado}",
+            recebido=" ".join(resto),
+            regra=REGRA_ATOS,
+            cura="a chamada à coleta isolada excedeu o prazo de espera",
+            proximo=f"busca {ato_chamado} saude",
+        )
+        return escrever_lista([rec], fluxo=erro, verbo="busca", ato=ato_chamado)
+    _escrever_fluxo(saida, proc.stdout)
+    _escrever_fluxo(erro, proc.stderr)
+    return proc.returncode
+
+
 def ato_pesquisar(
     resto: list[str],
     *,
@@ -1375,49 +1456,33 @@ def ato_pesquisar(
     entrada: str | bytes | None = None,
 ) -> int:
     """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
-    if not resto:
-        rec = Recusa(
-            2,
-            "argumento-ausente",
-            onde="busca pesquisar",
-            recebido="",
-            regra=REGRA_ATOS,
-            cura="informe o subato da coleta isolada (consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, citacoes, saude, bancada ou publicar-lote)",
-            proximo="busca pesquisar --help",
-            fatos={"argumento": "<subato>"},
-        )
-        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
-    subato = resto[0].strip()
-    if subato in _SUBATOS_PESQUISAR_RESERVADOS:
-        rec = Recusa(
-            2,
-            "ato-reservado-ao-dono",
-            onde="busca pesquisar",
-            recebido=subato,
-            regra="politica:0007-isolamento-por-conta",
-            cura="puxar-lote é exclusivo do dono no terminal via pf osint; a cadeira coleta na conta isolada e posiciona o lote na saída com busca pesquisar publicar-lote",
-            proximo="busca pesquisar publicar-lote --trabalho <slug>",
-        )
-        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
-    exe = _caminho_pesquisar(pesquisar)
-    cmd = [str(exe), *resto] if os.access(exe, os.X_OK) else [sys.executable, str(exe), *resto]
-    stdin_bytes = _ler_stdin_pesquisar(resto, entrada)
-    try:
-        proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=prazo, env=env, check=False)
-    except subprocess.TimeoutExpired:
-        rec = Recusa(
-            5,
-            "prazo-estourado",
-            onde="busca pesquisar",
-            recebido=" ".join(resto),
-            regra=REGRA_ATOS,
-            cura="a chamada à coleta isolada excedeu o prazo de espera",
-            proximo="busca pesquisar saude",
-        )
-        return escrever_lista([rec], fluxo=erro, verbo="busca", ato="pesquisar")
-    _escrever_fluxo(saida, proc.stdout)
-    _escrever_fluxo(erro, proc.stderr)
-    return proc.returncode
+    return _executar_coleta_isolada(
+        "pesquisar",
+        resto,
+        saida=saida,
+        erro=erro,
+        opcoes=_OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada),
+    )
+
+
+def ato_coletar(
+    resto: list[str],
+    *,
+    saida: TextIO,
+    erro: TextIO,
+    pesquisar: Path | None = None,
+    prazo: float = _PRAZO_PESQUISAR,
+    env: Mapping[str, str] | None = None,
+    entrada: str | bytes | None = None,
+) -> int:
+    """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
+    return _executar_coleta_isolada(
+        "coletar",
+        resto,
+        saida=saida,
+        erro=erro,
+        opcoes=_OpcoesColeta(pesquisar=pesquisar, prazo=prazo, env=env, entrada=entrada),
+    )
 
 
 ATOS = {
@@ -1427,6 +1492,7 @@ ATOS = {
     "listar": ato_listar,
     "ler-analise": ato_ler_analise,
     "pesquisar": ato_pesquisar,
+    "coletar": ato_coletar,
 }
 
 
@@ -1590,8 +1656,12 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     erro = sys.stderr if erro is None else erro
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
-    delegar_ajuda_pesquisar = len(argv) >= 2 and argv[0] == "pesquisar" and argv[1] not in ("-h", "--help", "--ajuda")
-    if not delegar_ajuda_pesquisar:
+    delegar_ajuda_coleta = (
+        len(argv) >= _MIN_ARGS_COM_INSTANCIA
+        and argv[0] in ("pesquisar", "coletar")
+        and argv[1] not in ("-h", "--help", "--ajuda")
+    )
+    if not delegar_ajuda_coleta:
         resp_ajuda = avaliar_pedido_ajuda("busca", argv)
         if resp_ajuda.atendido:
             if resp_ajuda.stderr:
@@ -1635,15 +1705,18 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
         return ato_listar(resto, saida=saida, erro=erro, **kw)
     if ato == "ler-analise":
         return ato_ler_analise(resto, saida=saida, erro=erro, **kw)
-    if ato == "pesquisar":
-        return ato_pesquisar(
+    if ato in ("pesquisar", "coletar"):
+        return _executar_coleta_isolada(
+            ato,
             resto,
             saida=saida,
             erro=erro,
-            pesquisar=kw.get("pesquisar"),
-            prazo=float(kw.get("prazo_pesquisar") or _PRAZO_PESQUISAR),
-            env=kw.get("env"),
-            entrada=kw.get("entrada"),
+            opcoes=_OpcoesColeta(
+                pesquisar=kw.get("pesquisar"),
+                prazo=float(kw.get("prazo_pesquisar") or _PRAZO_PESQUISAR),
+                env=kw.get("env"),
+                entrada=kw.get("entrada"),
+            ),
         )
     return escrever_lista([_recusa_ato_desconhecido(ato, resto)], fluxo=erro)
 

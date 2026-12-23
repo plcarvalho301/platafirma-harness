@@ -76,7 +76,7 @@ _VERSAO_CURTA_LEN = 7
 _VERSAO_DESCONHECIDA = "desconhecida"
 _ATOS_SERVICO = frozenset(
     {
-        "consultar", "resolver", "ler", "percorrer", "coletar",
+        "consultar", "resolver", "ler", "percorrer", "reter", "coletar",
         "historico", "manifesto", "exportar", "citacoes", "api",
         "saude", "bancada", "publicar-lote", "trabalhos", "tarefa",
     }
@@ -754,13 +754,17 @@ def _executar_coletar_janela(ctx: _ContextoColetaSync, urls: list[str]) -> tuple
     return concluidas, tem_pendencias
 
 
-def _executar_coletar(
-    srv: ServidorPesquisa,
-    dados: dict[str, Any],
-    trab: M.Trabalho,
-    cota: extrator.CotaNavegador,
-    reg_mem: MEM.RegistroTrabalho,
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _PedidoRetencao:
+    srv: ServidorPesquisa
+    dados: dict[str, Any]
+    trab: M.Trabalho
+    cota: extrator.CotaNavegador
+    reg_mem: MEM.RegistroTrabalho
+
+
+def _executar_retencao(pedido: _PedidoRetencao, *, ato_nome: str) -> dict[str, Any]:
+    srv, dados, trab, cota, reg_mem = pedido.srv, pedido.dados, pedido.trab, pedido.cota, pedido.reg_mem
     urls_raw = dados.get("urls")
     if not isinstance(urls_raw, list) or not urls_raw:
         raise UsoInvalido("urls-ausentes")
@@ -774,10 +778,11 @@ def _executar_coletar(
         else tarefas_async.PRAZO_ASYNC_PADRAO_S
     )
     params_coletar = {"urls": urls, "imagens": imagens}
+    agendar = srv.tarefas.agendar_reter if ato_nome == "reter" else srv.tarefas.agendar_coletar
     if bool(dados.get("assincrono", False)):
-        reg = srv.tarefas.agendar_coletar(trab.slug, params_coletar, prazo_async_s=prazo_async_s)
+        reg = agendar(trab.slug, params_coletar, prazo_async_s=prazo_async_s)
         return envelope(
-            "coletar",
+            ato_nome,
             trab.slug,
             custodia=True,
             assincrono=True,
@@ -795,7 +800,7 @@ def _executar_coletar(
         falhas_n = sum(1 for item in colhidos if not item.get("ok"))
         ckpt_inicial = {
             "versao": tarefas_async.VERSAO_CHECKPOINT_COLETAR,
-            "tipo": "coletar",
+            "tipo": ato_nome,
             "concluidas": concluidas,
             "indice": len(colhidos),
         }
@@ -806,7 +811,7 @@ def _executar_coletar(
             "falhas": falhas_n,
             "puladas": 0,
         }
-        reg = srv.tarefas.agendar_coletar(
+        reg = agendar(
             trab.slug,
             params_coletar,
             prazo_async_s=prazo_async_s,
@@ -814,7 +819,7 @@ def _executar_coletar(
             progresso_inicial=prog_inicial,
         )
         return envelope(
-            "coletar",
+            ato_nome,
             trab.slug,
             custodia=True,
             assincrono=True,
@@ -830,13 +835,26 @@ def _executar_coletar(
         )
 
     return envelope(
-        "coletar",
+        ato_nome,
         trab.slug,
         custodia=True,
         coletados=colhidos,
         total=len(colhidos),
         manifesto={"arquivo": str(trab.manifesto)},
         conexoes=trab.conexoes(),
+    )
+
+
+def _executar_coletar(
+    srv: ServidorPesquisa,
+    dados: dict[str, Any],
+    trab: M.Trabalho,
+    cota: extrator.CotaNavegador,
+    reg_mem: MEM.RegistroTrabalho,
+) -> dict[str, Any]:
+    return _executar_retencao(
+        _PedidoRetencao(srv=srv, dados=dados, trab=trab, cota=cota, reg_mem=reg_mem),
+        ato_nome="coletar",
     )
 
 
@@ -1137,7 +1155,7 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
     if fn_slug is not None:
         return fn_slug(srv, dados, slug)
 
-    custodia = True if nome in ("coletar", "percorrer") else bool(dados.get("custodia", False))
+    custodia = True if nome in ("coletar", "reter", "percorrer") else bool(dados.get("custodia", False))
     trab = M.Trabalho(
         slug,
         raiz=srv.raiz_deposito,
@@ -1152,6 +1170,10 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
         "resolver": lambda: _executar_resolver(dados, trab),
         "ler": lambda: _executar_ler(srv, dados, trab, cota, reg_mem),
         "coletar": lambda: _executar_coletar(srv, dados, trab, cota, reg_mem),
+        "reter": lambda: _executar_retencao(
+            _PedidoRetencao(srv=srv, dados=dados, trab=trab, cota=cota, reg_mem=reg_mem),
+            ato_nome="reter",
+        ),
         "percorrer": lambda: _executar_percorrer(srv, dados, trab, cota, reg_mem),
         "historico": lambda: _executar_historico(srv, dados, trab, cota, reg_mem),
     }

@@ -145,6 +145,23 @@ operacoes:
         resumo: nome do trabalho no depósito da conta isolada
     exemplo: "pesquisar percorrer https://docs.python.org/3/ --profundidade 2 --teto 50 --async"
 
+  - nome: reter
+    ato_catalogo: escrever
+    escrita: true
+    resumo: baixa e custodia bruto íntegro de uma ou mais URLs no depósito da conta isolada, com suporte a execução assíncrona durável
+    uso:
+      - "pesquisar reter <url>... [--imagens] [--async] [--prazo-async <s>] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--imagens"
+        resumo: coleta também ativos de imagem referenciados
+      - flag: "--async"
+        resumo: agenda a retenção em lote imediatamente em segundo plano na fila durável
+      - flag: "--prazo-async <s>"
+        resumo: orçamento máximo em segundos para execução assíncrona (1 a 7200, padrão 1800)
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho no depósito isolado
+    exemplo: "pesquisar reter https://example.org/relatorio.pdf --async"
+
   - nome: coletar
     ato_catalogo: escrever
     escrita: true

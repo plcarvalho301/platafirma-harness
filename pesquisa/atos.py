@@ -276,14 +276,13 @@ def percorrer(  # noqa: PLR0913 — contrato público retrocompatível com opç�
     return _chamar_servico("POST", "/ato/percorrer", payload, base_url=base_url)
 
 
-def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
+def _payload_retencao(
     urls: list[str],
     *,
-    imagens: bool = False,
-    assincrono: bool = False,
-    prazo_async_s: float | None = None,
-    trab: Any = None,
-    base_url: str | None = None,
+    imagens: bool,
+    assincrono: bool,
+    prazo_async_s: float | None,
+    trab: Any,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "trabalho": _slug_de(trab),
@@ -294,7 +293,46 @@ def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opçõe
     }
     if prazo_async_s is not None:
         payload["prazo_async_s"] = prazo_async_s
+    return payload
+
+
+def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
+    urls: list[str],
+    *,
+    imagens: bool = False,
+    assincrono: bool = False,
+    prazo_async_s: float | None = None,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = _payload_retencao(
+        urls,
+        imagens=imagens,
+        assincrono=assincrono,
+        prazo_async_s=prazo_async_s,
+        trab=trab,
+    )
     return _chamar_servico("POST", "/ato/coletar", payload, base_url=base_url)
+
+
+def reter(  # noqa: PLR0913 — contrato público alinhado a coletar com opções assíncronas nomeadas
+    urls: list[str],
+    *,
+    imagens: bool = False,
+    assincrono: bool = False,
+    prazo_async_s: float | None = None,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Envia URLs ao serviço isolado para retenção sob custódia automática no depósito."""
+    payload = _payload_retencao(
+        urls,
+        imagens=imagens,
+        assincrono=assincrono,
+        prazo_async_s=prazo_async_s,
+        trab=trab,
+    )
+    return _chamar_servico("POST", "/ato/reter", payload, base_url=base_url)
 
 
 def hist(  # noqa: PLR0913 — contrato público retrocompatível com parâmetros opcionais nomeados

@@ -54,7 +54,8 @@ ESTADOS_VALIDOS = frozenset(
     {"enfileirada", "em-execucao", "concluida", "interrompida", "cancelada", "falhou"}
 )
 ESTADOS_ATIVOS = frozenset({"enfileirada", "em-execucao"})
-TIPOS_VALIDOS = frozenset({"percorrer", "coletar"})
+TIPOS_VALIDOS = frozenset({"percorrer", "coletar", "reter"})
+_TIPOS_RETENCAO = frozenset({"coletar", "reter"})
 _RE_ID_TAREFA = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _MODO_DIR_TAREFAS = 0o700
 _MODO_ARQ_TAREFA = 0o600
@@ -103,6 +104,15 @@ class _ContextoColetaUrl:
 
 
 @dataclass(frozen=True)
+class _ProgressoColeta:
+    urls: list[str]
+    concluidas: dict[str, dict[str, Any]]
+    puladas: int
+    indice: int
+    tipo: str = "coletar"
+
+
+@dataclass(frozen=True)
 class _FechoColeta:
     trab: M.Trabalho
     urls: list[str]
@@ -110,6 +120,7 @@ class _FechoColeta:
     puladas: int
     interrompida_causa: str | None
     cancelada: bool
+    tipo: str = "coletar"
 
 
 def _validar_id_tarefa(id_tarefa: str | None) -> str:
@@ -185,7 +196,7 @@ def _indexar_custodiadas_manifesto(trab: M.Trabalho) -> dict[str, dict[str, Any]
     for ln in trab.linhas():
         if ln.get("nao_achado") or ln.get("falha"):
             continue
-        if ln.get("ato") not in ("ler", "coletar") or not isinstance(ln.get("n"), int):
+        if ln.get("ato") not in ("ler", "coletar", "reter") or not isinstance(ln.get("n"), int):
             continue
         item = {
             "url": str(ln.get("url") or ""),
@@ -206,8 +217,12 @@ def _indexar_custodiadas_manifesto(trab: M.Trabalho) -> dict[str, dict[str, Any]
 def _validar_checkpoint_coletar(dados: Any) -> dict[str, dict[str, Any]]:
     if dados is None:
         return {}
-    if not isinstance(dados, dict) or dados.get("versao") != VERSAO_CHECKPOINT_COLETAR or dados.get("tipo") != "coletar":
-        raise FalhaFonte("checkpoint-invalido", detalhe="checkpoint de coletar incompatível")
+    if (
+        not isinstance(dados, dict)
+        or dados.get("versao") != VERSAO_CHECKPOINT_COLETAR
+        or dados.get("tipo") not in _TIPOS_RETENCAO
+    ):
+        raise FalhaFonte("checkpoint-invalido", detalhe="checkpoint de coleta ou retenção incompatível")
     concluidas = dados.get("concluidas")
     if not isinstance(concluidas, dict) or not all(
         isinstance(k, str) and isinstance(v, dict) for k, v in concluidas.items()
@@ -510,6 +525,30 @@ class GerenciadorTarefasAsync:
             )
         )
 
+    def agendar_reter(
+        self,
+        trabalho: str,
+        parametros: dict[str, Any],
+        *,
+        prazo_async_s: float = PRAZO_ASYNC_PADRAO_S,
+        checkpoint_inicial: dict[str, Any] | None = None,
+        progresso_inicial: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persiste e enfileira uma retenção em lote assíncrona com checkpoint opcional."""
+        params_ok = _validar_parametros_coletar(parametros)
+        urls = params_ok["urls"]
+        return self._agendar(
+            _PedidoAgendamento(
+                tipo="reter",
+                trabalho=trabalho,
+                alvo=f"{len(urls)} URL(s): {urls[0]}",
+                parametros=params_ok,
+                prazo_async_s=prazo_async_s,
+                checkpoint_inicial=checkpoint_inicial,
+                progresso_inicial=progresso_inicial,
+            )
+        )
+
     def status(self, id_tarefa: str) -> dict[str, Any]:
         """Consulta o estado de uma tarefa diretamente do arquivo em disco."""
         id_limpo = _validar_id_tarefa(id_tarefa)
@@ -685,7 +724,7 @@ class GerenciadorTarefasAsync:
             tipo = str(dado.get("tipo") or "")
             if tipo == "percorrer":
                 self._rodar_percorrer(id_tarefa, dado, handle)
-            elif tipo == "coletar":
+            elif tipo in _TIPOS_RETENCAO:
                 self._rodar_coletar(id_tarefa, dado, handle)
             else:
                 raise UsoInvalido(f"tipo-tarefa-desconhecido:{tipo}")
@@ -793,6 +832,9 @@ class GerenciadorTarefasAsync:
         self._fechar_resultado_percorrer(id_tarefa, cfg, res, handle)
 
     def _rodar_coletar(self, id_tarefa: str, dado: dict[str, Any], handle: _HandleTarefa) -> None:
+        tipo_tarefa = str(dado.get("tipo") or "coletar")
+        if tipo_tarefa not in _TIPOS_RETENCAO:
+            tipo_tarefa = "coletar"
         slug = str(dado["trabalho"])
         params = dict(dado.get("parametros") or {})
         urls: list[str] = [str(u) for u in params.get("urls") or []]
@@ -845,7 +887,16 @@ class GerenciadorTarefasAsync:
             ):
                 ultima_gravacao_n = len(concluidas)
                 ultima_gravacao_t = agora_m
-                self._gravar_progresso_coletar(id_tarefa, urls, concluidas, puladas, indice + 1)
+                self._gravar_progresso_coletar(
+                    id_tarefa,
+                    _ProgressoColeta(
+                        urls=urls,
+                        concluidas=concluidas,
+                        puladas=puladas,
+                        indice=indice + 1,
+                        tipo=tipo_tarefa,
+                    ),
+                )
 
         self._finalizar_coletar(
             id_tarefa,
@@ -856,32 +907,26 @@ class GerenciadorTarefasAsync:
                 puladas=puladas,
                 interrompida_causa=interrompida_causa,
                 cancelada=handle.cancelar.is_set(),
+                tipo=tipo_tarefa,
             ),
         )
 
-    def _gravar_progresso_coletar(
-        self,
-        id_tarefa: str,
-        urls: list[str],
-        concluidas: dict[str, dict[str, Any]],
-        puladas: int,
-        indice: int,
-    ) -> None:
+    def _gravar_progresso_coletar(self, id_tarefa: str, progresso: _ProgressoColeta) -> None:
         ckpt = {
             "versao": VERSAO_CHECKPOINT_COLETAR,
-            "tipo": "coletar",
-            "concluidas": concluidas,
-            "indice": indice,
+            "tipo": progresso.tipo,
+            "concluidas": progresso.concluidas,
+            "indice": progresso.indice,
         }
         self._salvar_checkpoint(id_tarefa, ckpt)
-        ok_n = sum(1 for v in concluidas.values() if v.get("ok"))
-        falhas_n = sum(1 for v in concluidas.values() if not v.get("ok"))
+        ok_n = sum(1 for v in progresso.concluidas.values() if v.get("ok"))
+        falhas_n = sum(1 for v in progresso.concluidas.values() if not v.get("ok"))
         prog = {
-            "processadas": len(concluidas),
-            "total": len(urls),
+            "processadas": len(progresso.concluidas),
+            "total": len(progresso.urls),
             "ok": ok_n,
             "falhas": falhas_n,
-            "puladas": puladas,
+            "puladas": progresso.puladas,
         }
         self._persistir_atualizacao(id_tarefa, progresso=prog, tem_checkpoint=True)
 
@@ -906,7 +951,7 @@ class GerenciadorTarefasAsync:
         if fecho.interrompida_causa is not None:
             ckpt = {
                 "versao": VERSAO_CHECKPOINT_COLETAR,
-                "tipo": "coletar",
+                "tipo": fecho.tipo,
                 "concluidas": fecho.concluidas,
                 "indice": len(colhidos),
             }

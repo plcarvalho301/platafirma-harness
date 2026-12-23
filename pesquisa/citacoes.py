@@ -73,7 +73,7 @@ def citacoes_texto(texto: str, trab: "M.Trabalho") -> dict[str, Any]:
     linhas = trab.linhas()
     por_n = _indexa(linhas)
     # linhas que produziram artefato (candidatas a "não citado")
-    com_artefato = {n for n, ln in por_n.items() if ln.get("ato") in ("ler", "coletar", "resolver", "historico")}
+    com_artefato = {n for n, ln in por_n.items() if ln.get("ato") in ("ler", "coletar", "reter", "resolver", "historico")}
 
     afirmacoes: list[dict[str, Any]] = []
     sem_ancora: list[int] = []
