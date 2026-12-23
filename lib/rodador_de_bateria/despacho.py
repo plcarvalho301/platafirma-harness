@@ -12,6 +12,7 @@ from . import (
     CasoBateria,
     ErroDependencia,
     ErroEntrada,
+    FonteCaso,
     RegistroExecucao,
 )
 from .armazenamento import agora_utc_iso
@@ -37,6 +38,8 @@ _SUFIXOS_RACIOCINIO = ("xhigh", "high", "medium", "low")
 _TIMEOUT_DESPACHO_S = 120
 _TIMEOUT_POLL_CHAMADA_S = 30
 _JANELA_RELEITURA_S = 180
+# Abaixo do corte de retorno do Antigravity (46.080 bytes), com folga para o número de linha e o escape.
+_FATIA_DIRETA_BYTES = 24_000
 _INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
 _RE_EXEC_ID = re.compile(r"\b(exec-[0-9a-f]+-[0-9a-f]+)\b")
 
@@ -105,26 +108,63 @@ def _montar_alvo_caso(caso: CasoBateria) -> str:
     return "; ".join(f.descrever_alvo() for f in caso.fontes)
 
 
+def _faixas_de_linhas(texto: str) -> list[tuple[int, int]]:
+    """Parte o texto em faixas de linhas seguidas, cada uma até `_FATIA_DIRETA_BYTES`."""
+    faixas: list[tuple[int, int]] = []
+    inicio = 1
+    tamanho = 0
+    linhas = texto.splitlines()
+    for num, linha in enumerate(linhas, start=1):
+        peso = len(linha.encode("utf-8")) + 1
+        if tamanho and tamanho + peso > _FATIA_DIRETA_BYTES:
+            faixas.append((inicio, num - 1))
+            inicio, tamanho = num, 0
+        tamanho += peso
+    if linhas:
+        faixas.append((inicio, len(linhas)))
+    return faixas
+
+
+def _chamadas_de_leitura(fonte: FonteCaso, texto: str) -> list[str]:
+    """As chamadas que, juntas, abrem a fonte inteira uma vez só."""
+    if fonte.tipo == "codigo":
+        base = (
+            f"dev ler repositorio:{fonte.repositorio} {fonte.caminho} "
+            f"--versao {fonte.revisao} --numerar"
+        )
+    elif fonte.tipo == "casa":
+        base = f"busca ler {fonte.chave}"
+    elif fonte.tipo == "card":
+        base = f"tarefas ler {fonte.chave}"
+    else:
+        return [f"acervo ler biblioteca secao {fonte.chave} --inteiro"]
+    return [f"{base} --linhas {ini}-{fim}" for ini, fim in _faixas_de_linhas(texto)]
+
+
 def _montar_tarefa_leitura_direta(
     caso: CasoBateria,
     *,
     instrucao_leitor: str,
     cache_fontes: dict[str, str],
 ) -> str:
-    blocos_fontes: list[str] = []
-    for fonte in caso.fontes:
-        conteudo = ler_fonte(fonte, cache_fontes)
-        blocos_fontes.append(
-            f"### Fonte: {fonte.identificador}\n\n`````\n{conteudo}\n`````"
-        )
-    fontes_txt = "\n\n".join(blocos_fontes)
+    """Encargo da cadeira que lê a fonte inteira ela mesma.
+
+    A fonte vai por chamada, e não colada na mensagem, porque o Antigravity corta a mensagem longa.
+    """
+    chamadas = [
+        f"- `{chamada}`"
+        for fonte in caso.fontes
+        for chamada in _chamadas_de_leitura(fonte, ler_fonte(fonte, cache_fontes))
+    ]
+    chamadas_txt = "\n".join(chamadas)
     return (
-        "Cumprindo exatamente a instrução abaixo sobre as fontes entregues integralmente "
-        "nesta mensagem, responda à pergunta sem chamar ferramentas externas.\n\n"
+        "Leia você mesma a fonte inteira pelas chamadas da lista de leitura, todas elas e uma vez "
+        "cada, e só depois responda à pergunta cumprindo exatamente a instrução abaixo. Não procure "
+        "por termo, não delegue e não abra outra fonte.\n\n"
         f"{instrucao_leitor.strip()}\n\n"
         f"## Alvo\n\n{_montar_alvo_caso(caso)}\n\n"
         f"## Pergunta\n\n{caso.pergunta}\n\n"
-        f"## Fontes integrais\n\n{fontes_txt}\n"
+        f"## Lista de leitura\n\n{chamadas_txt}\n"
     )
 
 

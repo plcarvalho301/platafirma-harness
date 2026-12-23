@@ -8,8 +8,8 @@ from pathlib import Path
 
 from . import (
     LEITORES_VALIDOS,
-    MAX_PARALELO,
     ORCAMENTO_PADRAO_S,
+    PARALELO_PADRAO,
     REPETICOES_PADRAO,
     SAIDA_OK,
     SAIDA_USO,
@@ -33,7 +33,7 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_rodar.add_argument("--nova", action="store_true", help="Abre uma nova rodada sem aproveitar entregas anteriores")
     p_rodar.add_argument("--casos", default="", help="Lista de ids de casos separados por vírgula")
     p_rodar.add_argument("--repeticoes", type=int, default=REPETICOES_PADRAO)
-    p_rodar.add_argument("--paralelo", type=int, default=MAX_PARALELO)
+    p_rodar.add_argument("--paralelo", type=int, default=PARALELO_PADRAO)
     p_rodar.add_argument("--orcamento-s", type=int, default=ORCAMENTO_PADRAO_S)
     p_rodar.add_argument("--base-dir", type=Path, default=None)
     p_rodar.add_argument("--json", action="store_true", dest="como_json")

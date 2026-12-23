@@ -487,6 +487,15 @@ def fechar_placar(
         ),
     }
 
+    bytes_por_caso = {
+        c.id: sum(len(textos_fontes.get(f.identificador, "").encode("utf-8")) for f in c.fontes)
+        for c in casos_alvo
+    }
+    bytes_fonte = sum(bytes_por_caso[r.caso_id] for r in regs_da_selecao if r.estado != "em_andamento")
+    gasto = _somar_gasto(regs_da_selecao, abertura_direta)
+    gasto["bytes_fonte"] = bytes_fonte
+    gasto["tokens_fonte_estimados"] = round(bytes_fonte / 4)
+
     placar: dict[str, Any] = {
         "bateria": definicao.slug,
         "origem": definicao.origem,
@@ -501,7 +510,7 @@ def fechar_placar(
         "criterios": criterios,
         "por_tipo": por_tipo,
         "embolados": embolados,
-        "gasto": _somar_gasto(regs_da_selecao, abertura_direta),
+        "gasto": gasto,
         "erros": erros_lista,
     }
     if citacoes_gabarito:

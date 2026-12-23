@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import time
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from . import (
     LEITORES_VALIDOS,
     MAX_PARALELO,
     ORCAMENTO_PADRAO_S,
+    PARALELO_PADRAO,
     REPETICOES_PADRAO,
     CasoBateria,
     DefinicaoBateria,
@@ -68,32 +70,45 @@ def _carregar_fontes_dos_casos(
             ler_fonte(fonte, cache_fontes)
 
 
-def _recolher_em_andamento(
-    dir_rodada: Path,
-    registros: dict[tuple[str, int], RegistroExecucao],
+def _correr_fila(
+    trabalhos: Sequence[Callable[[], RegistroExecucao]],
     *,
-    casos_ids: set[str],
-    leitor: str,
+    paralelo: int,
     prazo_abs: float,
-    recolhedor: Callable[..., RegistroExecucao] = aguardar_execucao,
-) -> None:
-    pendentes = [
-        (chave, reg)
-        for chave, reg in registros.items()
-        if chave[0] in casos_ids and reg.estado == "em_andamento" and reg.execucao_id
-    ]
-    for chave, reg in pendentes:
-        if time.monotonic() >= prazo_abs:
-            break
-        atualizado = recolhedor(
-            caso_id=reg.caso_id,
-            repeticao=reg.repeticao,
-            leitor=leitor,
-            execucao_id=reg.execucao_id,
-            prazo_abs=prazo_abs,
-        )
-        salvar_execucao(dir_rodada, atualizado)
-        registros[chave] = atualizado
+    ao_concluir: Callable[[RegistroExecucao], None],
+) -> ErroDependencia | None:
+    """Mantém até `paralelo` trabalhos em voo: a vaga que abre recebe logo o próximo.
+
+    Para de abrir trabalho no fim do orçamento ou na primeira falha de dependência, recolhe
+    o que já estava em voo e devolve essa falha.
+    """
+    erro_dep: ErroDependencia | None = None
+    proximo = 0
+    em_voo: set[concurrent.futures.Future[RegistroExecucao]] = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=paralelo) as pool:
+        while True:
+            while (
+                erro_dep is None
+                and proximo < len(trabalhos)
+                and len(em_voo) < paralelo
+                and prazo_abs - time.monotonic() > FOLGA_DISPARO_S
+            ):
+                if proximo > 0:
+                    time.sleep(_ESPACAMENTO_DISPARO_S)
+                em_voo.add(pool.submit(trabalhos[proximo]))
+                proximo += 1
+            if not em_voo:
+                return erro_dep
+            prontos, em_voo = concurrent.futures.wait(
+                em_voo, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for fut in prontos:
+                try:
+                    registro = fut.result()
+                except ErroDependencia as exc:
+                    erro_dep = erro_dep or exc
+                else:
+                    ao_concluir(registro)
 
 
 def executar_rodada(
@@ -105,7 +120,7 @@ def executar_rodada(
     nova: bool = False,
     casos_filtro: Sequence[str] | None = None,
     repeticoes: int = REPETICOES_PADRAO,
-    paralelo: int = MAX_PARALELO,
+    paralelo: int = PARALELO_PADRAO,
     orcamento_s: int = ORCAMENTO_PADRAO_S,
     base_dir: Path | None = None,
     despachante: Callable[..., RegistroExecucao] = despachar_caso,
@@ -146,14 +161,19 @@ def executar_rodada(
         meta["abertura_direta"] = medidor_abertura(prazo_abs)
         salvar_meta(dir_rodada, meta)
 
-    _recolher_em_andamento(
-        dir_rodada,
-        registros,
-        casos_ids=casos_ids,
-        leitor=leitor,
-        prazo_abs=prazo_abs,
-        recolhedor=recolhedor,
-    )
+    # O que ficou em voo na chamada anterior vai primeiro na fila.
+    trabalhos: list[Callable[[], RegistroExecucao]] = [
+        partial(
+            recolhedor,
+            caso_id=reg.caso_id,
+            repeticao=reg.repeticao,
+            leitor=leitor,
+            execucao_id=reg.execucao_id,
+            prazo_abs=prazo_abs,
+        )
+        for (caso_id, _), reg in registros.items()
+        if caso_id in casos_ids and reg.estado == "em_andamento" and reg.execucao_id
+    ]
 
     pendentes: list[tuple[CasoBateria, int]] = []
     for caso in casos_alvo:
@@ -167,40 +187,26 @@ def executar_rodada(
         instrucao_leitor = ler_documento_casa(_INSTRUCAO_LEITOR_CHAVE)
         _carregar_fontes_dos_casos([c for c, _ in pendentes], cache_fontes)
 
-    erro_dep: ErroDependencia | None = None
-    idx = 0
-    while idx < len(pendentes) and erro_dep is None:
-        restante = prazo_abs - time.monotonic()
-        if restante <= FOLGA_DISPARO_S:
-            break
-        lote = pendentes[idx : idx + paralelo]
-        idx += len(lote)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(lote)) as pool:
-            futuros: dict[concurrent.futures.Future[RegistroExecucao], tuple[CasoBateria, int]] = {}
-            for pos, (caso, rep) in enumerate(lote):
-                if pos > 0 and _ESPACAMENTO_DISPARO_S > 0:
-                    time.sleep(_ESPACAMENTO_DISPARO_S)
-                fut = pool.submit(
-                    despachante,
-                    caso,
-                    repeticao=rep,
-                    leitor=leitor,
-                    prazo_abs=prazo_abs,
-                    cache_fontes=cache_fontes,
-                    instrucao_leitor=instrucao_leitor,
-                )
-                futuros[fut] = (caso, rep)
-            for fut in concurrent.futures.as_completed(futuros):
-                caso, rep = futuros[fut]
-                try:
-                    reg = fut.result()
-                except ErroDependencia as exc:
-                    if erro_dep is None:
-                        erro_dep = exc
-                else:
-                    salvar_execucao(dir_rodada, reg)
-                    registros[(caso.id, rep)] = reg
+    trabalhos.extend(
+        partial(
+            despachante,
+            caso,
+            repeticao=rep,
+            leitor=leitor,
+            prazo_abs=prazo_abs,
+            cache_fontes=cache_fontes,
+            instrucao_leitor=instrucao_leitor,
+        )
+        for caso, rep in pendentes
+    )
 
+    def _guardar(registro: RegistroExecucao) -> None:
+        salvar_execucao(dir_rodada, registro)
+        registros[(registro.caso_id, registro.repeticao)] = registro
+
+    erro_dep = _correr_fila(
+        trabalhos, paralelo=paralelo, prazo_abs=prazo_abs, ao_concluir=_guardar
+    )
     if erro_dep is not None:
         raise erro_dep
 
@@ -313,6 +319,10 @@ def formatar_placar_texto(placar: dict[str, Any]) -> str:
         f"gasto: entrada={g['tokens_entrada']} · saida={g['tokens_saida']} · "
         f"entrega≈{g['tokens_entrega_estimados']} tok ({g['bytes_entrega']} B) · "
         f"custo={custo} · dur_media={g['dur_ms_media']} ms"
+    )
+    linhas.append(
+        f"fonte lida: {g['tokens_fonte_estimados']} tok estimados ({g['bytes_fonte']} B), "
+        "somada uma vez por execução"
     )
     if g.get("custo_usd_liquido") is not None:
         linhas.append(
