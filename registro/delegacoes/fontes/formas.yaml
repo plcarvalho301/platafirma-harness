@@ -36,7 +36,7 @@ cadeira:
       conta_pagadora: {id: agente-consultado, regime: federacao}
   teto:
     turnos: 20
-    chamadas: 40
+    chamadas: 150
     tempo_maximo: 600
     silencio_segundos: 180
   pre_voo:
