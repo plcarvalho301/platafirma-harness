@@ -96,8 +96,11 @@ def preparar(argv: list[str], conteudo: bytes, env: Mapping[str, str]) -> Desenh
         if opcao not in opcoes and aberto.get(campo):
             argv = [*argv, opcao, str(aberto[campo])]
     mudancas = _comparar(antes, mxfile.decode()) if era_drawio else {}
-    cores = tuple(sorted({nome.decode() for nome in _RE_NOME_DE_COR.findall(imagem.svg)}))
-    return DesenhoPreparado(argv, imagem.svg, imagem.setas_soltas, mudancas, cores)
+    return DesenhoPreparado(argv, imagem.svg, imagem.setas_soltas, mudancas, _cores_sem_troca(imagem.svg))
+
+
+def _cores_sem_troca(svg: bytes) -> tuple[str, ...]:
+    return tuple(sorted({nome.decode() for nome in _RE_NOME_DE_COR.findall(svg)}))
 
 
 def _invalido(motivo: str) -> Recusa:
