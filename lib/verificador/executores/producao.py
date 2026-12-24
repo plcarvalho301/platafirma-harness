@@ -2170,6 +2170,33 @@ def _itens_da_stack_nao_olhada(
     return [*itens, item_veredito(alvo_stack, "nao-sei", ctx.regua.servico, apontamento=ap)]
 
 
+def _juntar_itens_da_stack(
+    slug_stack: str,
+    chave_alvo: str,
+    digests_release: Sequence[str],
+    itens: list[VereditoItem],
+    ctx: ContextoProducao,
+) -> None:
+    """Acrescenta a `itens` a conferência da stack; a que não pôde ser lida entra inconclusiva.
+
+    Assim uma stack sem resposta não esconde o veredito das outras da mesma release.
+    """
+    try:
+        itens.extend(
+            _verificar_stack(
+                slug_stack,
+                ctx,
+                digests_release=tuple(digests_release),
+                profundidade=1,
+                visitados={chave_alvo},
+            )
+        )
+    except ErroVerificacaoParcial as exc:
+        itens.extend(_itens_da_stack_nao_olhada(f"stack:{slug_stack}", exc, ctx))
+        if exc.recusa.codigo != "parte-nao-olhada":
+            raise ErroVerificacaoParcial(exc.recusa, itens) from exc
+
+
 def _verificar_release_unica(
     chave_alvo: str,
     ficha_rel: FichaProducao,
@@ -2187,21 +2214,7 @@ def _verificar_release_unica(
             itens.extend(
                 _checar_sha_release_servido(f"release:{st_slug}:{sha}", repo, sha, servida, ctx)
             )
-        digests_linha = _digests_da_linha(attrs, ctx)
-        try:
-            itens.extend(
-                _verificar_stack(
-                    st_slug,
-                    ctx,
-                    digests_release=tuple(digests_linha),
-                    profundidade=1,
-                    visitados={chave_alvo},
-                )
-            )
-        except ErroVerificacaoParcial as exc:
-            itens.extend(_itens_da_stack_nao_olhada(alvo_stack, exc, ctx))
-            if exc.recusa.codigo != "parte-nao-olhada":
-                raise ErroVerificacaoParcial(exc.recusa, itens) from exc
+        _juntar_itens_da_stack(st_slug, chave_alvo, _digests_da_linha(attrs, ctx), itens, ctx)
     if not itens:
         itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido={"stacks": 0}))
     return itens
@@ -2243,16 +2256,7 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
         ]
         if stacks_da_familia:
             for st_slug in stacks_da_familia:
-                itens.extend(
-                    _verificar_stack(
-                        st_slug,
-                        ctx,
-                        digests_release=tuple(digests_release),
-                        profundidade=1,
-                        visitados={chave_alvo},
-                        itens_acumulados=itens,
-                    )
-                )
+                _juntar_itens_da_stack(st_slug, chave_alvo, digests_release, itens, ctx)
             return itens
         if not itens:
             serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
