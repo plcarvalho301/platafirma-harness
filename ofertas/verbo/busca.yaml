@@ -184,6 +184,15 @@ codigos:
     regra: "verbo:busca"
     diagnostico: "O retrato compilado falta, está ilegível ou não bate com o próprio digest."
     cura: "Registre o defeito e confira a última promoção do harness."
+  - codigo: membro-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+    regra: "verbo:busca#leitura-e-listagem-de-desenhos"
+    diagnostico: "O objeto não tem a parte pedida depois do !; desenho em HTML não tem imagem."
+    cura: "Leia o objeto sem o ! e use o que ele traz."
+    proximo: "busca ler --help"
   - codigo: continuacao-ilegivel
     classe_saida: erro
     saida: 2

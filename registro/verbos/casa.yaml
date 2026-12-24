@@ -404,6 +404,20 @@ codigos:
     diagnostico: "A Olaria recusou o conteúdo YAML ou uma pré-condição da ficha."
     cura: "Ajuste os campos ou ligações apontados na recusa da Olaria."
     proximo: ""
+    fatos:
+      detalhe:
+        obrigatorio: false
+        significado: "O que a Olaria achou no desenho enviado."
+    moldes:
+      - id: desenho-recusado
+        atos: [publicar]
+        exige_fatos: [detalhe]
+        cura: "A Olaria achou no desenho: {detalhe}. Em draw.io, exporte SVG com o diagrama incluído; em HTML, envie só o corpo, sem recurso externo."
+        proximo:
+          tipo: chama
+          verbo: "casa"
+          ato: "publicar"
+          args: ["--help"]
   - codigo: uso-invalido
     situacao: nao-cumpre-a-regra
     regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
@@ -1060,6 +1074,22 @@ codigos:
     diagnostico: "A versão enviada não é a última gravada para o desenho."
     cura: "Releia o desenho com busca ler para obter o número da versão atual e repita o salvamento sobre ela."
     proximo: "busca ler {chave}"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave do desenho sobre o qual se tentou salvar."
+      detalhe:
+        obrigatorio: false
+        significado: "Versão enviada e número da versão atual."
+    moldes:
+      - id: versao-atual-do-desenho
+        exige_fatos: [chave, detalhe]
+        cura: "A chamada trouxe a {detalhe}. Releia o desenho, refaça a mudança sobre a versão atual e salve com o número dela."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["{chave}"]
   - codigo: hunk-nao-casa
     situacao: nao-cumpre-a-regra
     atos: [gravar]

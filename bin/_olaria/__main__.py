@@ -250,6 +250,16 @@ def _fatos_da_recusa(
     return {nome: valor for nome, valor in fatos.items() if valor}
 
 
+def _fatos_do_desenho(codigo: str, recebido: str, argv: list[str]) -> dict[str, str]:
+    """Chave do desenho aberto e o que a Olaria achou, como o número da versão atual."""
+    fatos: dict[str, str] = {}
+    if "--id" in argv[:-1]:
+        fatos["chave"] = f"desenho:{argv[argv.index('--id') + 1]}"
+    if codigo in ("versao-divergente", "conteudo-recusado") and recebido:
+        fatos["detalhe"] = recebido
+    return fatos
+
+
 def _recusa_traduzida(
     ato: str, err: object, argv: list[str], envelope: dict[str, object]
 ) -> object:
@@ -260,6 +270,8 @@ def _recusa_traduzida(
     fatos = _fatos_do_codigo(codigo, str(getattr(err, "recebido", "")))
     if ato in _ATOS_COM_ALVO:
         fatos = {**_fatos_da_recusa(err, codigo, argv, envelope), **fatos}
+    elif ato == "publicar":
+        fatos = {**_fatos_do_desenho(codigo, str(getattr(err, "recebido", "")), argv), **fatos}
     return Recusa(
         saida=int(getattr(err, "saida", _SAIDA_USO)),
         codigo=codigo,

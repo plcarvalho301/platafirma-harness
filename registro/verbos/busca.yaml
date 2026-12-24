@@ -271,6 +271,13 @@ codigos:
     diagnostico: "O cursor informado não pertence a esta consulta ou sujeito."
     cura: "Repita a listagem com os mesmos filtros e sujeito ou reinicie sem --cursor."
     proximo: "busca listar --help"
+  - codigo: membro-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:busca#leitura-e-listagem-de-desenhos"
+    diagnostico: "O objeto não tem a parte pedida depois do !; desenho em HTML não tem imagem."
+    cura: "Leia o objeto sem o ! e use o que ele traz."
+    proximo: "busca ler --help"
   - codigo: flag-invalida
     situacao: nao-cumpre-a-regra
     regra: "interface-de-verbo:busca#codigos-de-saida"
