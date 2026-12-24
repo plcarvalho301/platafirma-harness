@@ -3,7 +3,8 @@
 Consome o envelope exportado por `platafirma-ui@src/base/exportar-diagrama.mjs`
 (bloco `:root`, folha comum da gramática e script de setas) e envolve o corpo
 enxuto da figura em HTML completo para conferência visual ou prévia, mantendo
-compatibilidade com HTML completo já montado.
+compatibilidade com HTML completo já montado. Do mesmo envelope sai `modelo.drawio`,
+o arquivo de que a cadeira parte para criar um diagrama no draw.io.
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ _RE_STYLE_BLOCO = re.compile(r"<style\b[^>]*>[\s\S]*?</style\s*>", re.IGNORECASE
 _RE_TITULO_H1 = re.compile(r"<h1\b[^>]*>([\s\S]*?)</h1\s*>", re.IGNORECASE)
 _RE_TAGS = re.compile(r"<[^>]+>")
 _RE_BLOCO_ROOT = re.compile(r":root\s*\{[^}]*\}", flags=re.DOTALL)
+_RE_VERSAO_NO_ARQUIVO = re.compile(r' modelo="[^"]*"')
 
 
 class ErroMolde(Exception):
@@ -45,9 +47,10 @@ class ErroMolde(Exception):
 
 @dataclass(frozen=True, slots=True)
 class ResultadoMolde:
-    """Resumo da conferência do modelo da skill contra o envelope vigente da Taipa."""
+    """Resumo da conferência dos modelos da skill; `alterado` diz se `modelo.drawio` diferia da Taipa."""
 
     caminho: Path
+    arquivo_inicial: Path
     total_tokens: int
     primitivos: int
     semanticos: int
@@ -270,6 +273,30 @@ def montar_html_com_envelope(
     )
 
 
+def _regravar_arquivo_inicial(envelope: dict[str, Any], alvo: Path, *, checar: bool) -> bool:
+    """Iguala `alvo` ao arquivo inicial da Taipa e devolve se ele diferia; com `checar`, nada grava.
+
+    A versão da Taipa fica anotada no arquivo e não conta como diferença, porque muda também
+    quando o modelo visual continua o mesmo.
+    """
+    texto, versao = envelope.get("arquivo_inicial_drawio"), envelope.get("versao_taipa")
+    if not (isinstance(texto, str) and texto.startswith("<mxfile ") and isinstance(versao, str)):
+        raise ErroMolde(
+            _SAIDA_DEPENDENCIA,
+            "o envelope da Taipa não traz o arquivo inicial do draw.io; promova platafirma-ui",
+        )
+    try:
+        atual = alvo.read_text(encoding="utf-8") if alvo.is_file() else ""
+        if _RE_VERSAO_NO_ARQUIVO.sub("", atual, count=1) == texto:
+            return False
+        if not checar:
+            anotado = texto.replace("<mxfile ", f'<mxfile modelo="taipa-{versao}" ', 1)
+            alvo.write_text(anotado, encoding="utf-8")
+    except OSError as err:
+        raise ErroMolde(_SAIDA_ERRO, f"arquivo inicial inacessível em {alvo}: {err}") from err
+    return True
+
+
 def atualizar_molde(
     *,
     caminho_envelope: str | Path | None = None,
@@ -277,7 +304,10 @@ def atualizar_molde(
     caminho_molde: str | Path | None = None,
     checar: bool = False,
 ) -> ResultadoMolde:
-    """Confere o modelo da skill (corpo enxuto sem :root congelado) contra o envelope da Taipa."""
+    """Confere `modelo.html` contra o envelope da Taipa e regrava `modelo.drawio`, na mesma pasta.
+
+    Com `checar`, só diz se o arquivo do draw.io está igual ao da Taipa, sem gravar.
+    """
     alvo = Path(caminho_molde) if caminho_molde is not None else caminho_molde_padrao()
     try:
         corpo = alvo.read_text(encoding="utf-8")
@@ -297,14 +327,16 @@ def atualizar_molde(
     n_sem = len(tokens_info.get("semanticos") or ())
     n_tem = len(tokens_info.get("tematicos") or ())
     total = int(envelope.get("total_tokens") or (n_prim + n_sem + n_tem))
-    _ = checar
+    inicial = alvo.with_name("modelo.drawio")
+    diferia = _regravar_arquivo_inicial(envelope, inicial, checar=checar)
     return ResultadoMolde(
         caminho=alvo,
+        arquivo_inicial=inicial,
         total_tokens=total,
         primitivos=n_prim,
         semanticos=n_sem,
         tematicos=n_tem,
-        alterado=False,
+        alterado=diferia,
     )
 
 
@@ -318,7 +350,7 @@ def _construir_parser() -> argparse.ArgumentParser:
     parser.add_argument("--molde", dest="molde", default=None, help="caminho de modelo.html a conferir")
     parser.add_argument("--montar", action="store_true", help="lê corpo enxuto do stdin e grava HTML no stdout")
     parser.add_argument("--titulo", default=None, help="título usado no <title> ao montar")
-    parser.add_argument("--checar", action="store_true", help="confere o modelo enxuto contra o envelope da Taipa")
+    parser.add_argument("--checar", action="store_true", help="diz se os modelos estão iguais aos da Taipa, sem gravar")
     return parser
 
 
@@ -358,7 +390,14 @@ def main(argv: list[str] | None = None) -> int:
         f"{res.caminho}: conforme ({res.total_tokens} tokens no envelope da Taipa: "
         f"{res.primitivos} primitivos, {res.semanticos} semânticos, {res.tematicos} temáticos)\n"
     )
-    return _SAIDA_OK
+    if not res.alterado:
+        estado = "igual ao da Taipa"
+    elif args.checar:
+        estado = "diferente do da Taipa; rode sem --checar para regravar"
+    else:
+        estado = "regravado a partir da Taipa"
+    sys.stdout.write(f"{res.arquivo_inicial}: {estado}\n")
+    return _SAIDA_ERRO if res.alterado and args.checar else _SAIDA_OK
 
 
 if __name__ == "__main__":

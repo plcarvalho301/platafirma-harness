@@ -19,9 +19,10 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
 - **Seta presa às caixas.** Toda seta (`edge="1"`) declara `source` e `target` com o identificador das caixas ligadas, porque o editor recalcula o trajeto quando o dono arrasta uma caixa. Nunca ancore ponta em coordenada solta; o comando grava a seta solta com aviso no recibo, e a cadeira deve corrigi-la antes de entregar.
 - **Conferência depois de salvar.** O editor não desvia setas de caixas sozinho. Depois de cada gravação, leia a imagem redesenhada (`busca ler desenho:<id>!imagem`) e corrija qualquer seta que cruze caixa antes de entregar.
 - **Nomes do fichário e clareza visual.** Consulte no fichário as peças do recorte e use nas caixas os nomes exatos das fichas. Disponha a leitura da esquerda para a direita (de quem pede para quem entrega), prefira setas em ângulo reto (`edgeStyle=orthogonalEdgeStyle;html=1;`), use duas pontas apenas quando o dado anda nos dois sentidos e reserve o tracejado para o que corre fora do caminho principal.
-- **Formas e estilo coerentes.** Em desenho existente, siga o estilo visual das caixas que já estão no arquivo. Em desenho novo, use retângulo arredondado (`rounded=1;whiteSpace=wrap;html=1;`) para peça, serviço ou passo, cilindro (`shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;`) para persistência, losango (`rhombus;whiteSpace=wrap;html=1;`) para decisão e pílula (`rounded=1;arcSize=50;whiteSpace=wrap;html=1;`) apenas para início e fim de fluxo.
+- **Formas do modelo da casa.** Em desenho novo, copie o `style` inteiro das células de `modelo.drawio`, nesta pasta: `tela` ou `servico` para peça, serviço ou passo; `banco` para persistência; `decisao` para o losango; `inicio` só para início e fim; `nota`, `raia-<n>` e as setas `s1` a `s5`. Em desenho existente, siga o estilo das caixas que já estão no arquivo.
+- **Cor só pelo nome.** Escreva cada cor como está no modelo, `var(--platafirma-<nome>)`, no `style` da célula. O serviço grava no lugar o par claro e escuro da paleta, e o desenho se lê nos dois temas. Nunca escreva hexadecimal nem copie a cor já gravada em outro desenho.
 - **Limite e higiene do arquivo.** A entrada tem teto de 1.048.576 bytes (1 MiB) e não leva declaração `<!DOCTYPE` nem recurso externo.
-- **Seção, nota e rodapé.** Para agrupar caixas, use um contêiner (`swimlane;html=1;whiteSpace=wrap;startSize=60;collapsible=0;`) e escreva o identificador dele no `parent` de cada caixa de dentro, com `x` e `y` contados a partir do canto do contêiner, porque assim a seção anda inteira quando o dono a arrasta. Nota e rodapé são texto sem borda (`text;html=1;whiteSpace=wrap;`).
+- **Raia por camada.** A cor diz a camada e fica na raia; a caixa é sempre neutra. Use até quatro raias por figura e troque o número da família nas quatro cores do `style` da raia: 1 persistência, 2 serviço e processo, 3 superfície, 4 porta e integração, 5 conhecimento, 6 infraestrutura, 7 mensageria, 8 identidade, política e externo. Escreva o identificador da raia no `parent` de cada caixa de dentro, com `x` e `y` contados a partir do canto da raia, porque assim a seção anda inteira quando o dono a arrasta.
 
 ## Como continuar um desenho existente
 
@@ -33,8 +34,9 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
    - Em desenho com mais de uma página ou ainda em HTML, células soltas e `--tirar` são recusados: envie o `<mxfile>` inteiro preservando o que não mudou.
 3. **Salvar sobre a versão aberta.** Envie as células (ou o `<mxfile>` inteiro, ou a imagem `<svg>` do draw.io) na entrada padrão para `casa publicar --id <id> --formato drawio --versao <n> [--tirar <id>]... [--titulo "<título>"] [--pergunta "<pergunta>"] [--frase-leitura "<frase>"]`:
    - Ao mandar células soltas ou `<mxfile>`, `--titulo`, `--pergunta` e `--frase-leitura` omitidos ficam iguais aos gravados. Ao mandar `<svg>`, informe os campos que deseja manter.
-   - Confira o recibo devolvido: ele mostra o endereço permanente, a nova versão, o que entrou, o que saiu, o que mudou de lugar e qualquer `aviso: a seta <id> tem ponta sem caixa`.
-   - Se `mudaram de lugar` listar uma caixa que o dono não pediu para mover, ou se houver aviso de seta com ponta sem caixa, corrija numa nova versão antes de entregar.
+   - Confira o recibo devolvido: ele mostra o endereço permanente, a nova versão, o que entrou, o que saiu, o que mudou de lugar e os avisos.
+   - `aviso: a seta <id> tem ponta sem caixa` pede a ponta presa a uma caixa. `aviso: a cor <nome> não existe na paleta da casa e ficou sem troca` pede o nome certo, copiado de `modelo.drawio`. O desenho foi gravado nos dois casos: corrija numa nova versão.
+   - Se `mudaram de lugar` listar uma caixa que o dono não pediu para mover, corrija numa nova versão antes de entregar.
 4. **Olhar a imagem e corrigir cruzamentos.** Rode `busca ler desenho:<id>!imagem`. O comando devolve o SVG redesenhado pelo editor, com cada caixa em `<g data-cell-id="<id>">` e o caminho traçado de cada seta em `<path d="...">`.
    - O SVG vem numa linha só e, em desenho com muitas caixas, passa do que a tela mostra. Leia-o em partes, com `--offset <bytes> --max-bytes 25000`, até o fim. Desenho ainda em HTML não tem `!imagem`: ela nasce na primeira gravação em `drawio`.
    - Confira o texto pelos `<tspan>` de cada caixa, que trazem as linhas já quebradas e a altura (`y`) de cada uma: todas devem cair dentro da caixa.
@@ -45,47 +47,35 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
 Exemplo de entrada com células soltas para acrescentar uma caixa e ligá-la a uma caixa existente:
 
 ```xml
-<mxCell id="cadeira" value="Cadeira da casa" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1">
+<mxCell id="cadeira" value="Cadeira da casa" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;spacing=6;fontSize=14;fillColor=var(--platafirma-bg-surface);strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1.5;fontColor=var(--platafirma-fg-body);" vertex="1">
   <mxGeometry x="20" y="190" width="160" height="60" as="geometry"/>
 </mxCell>
-<mxCell id="l3" value="só o que muda" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" source="cadeira" target="olaria">
+<mxCell id="l3" value="só o que muda" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;labelPadding=0 4;endArrow=block;endFill=1;strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1.5;fontColor=var(--platafirma-fg-body);fontSize=14;" edge="1" source="cadeira" target="olaria">
   <mxGeometry relative="1" as="geometry"/>
 </mxCell>
 ```
 
+## Como pôr um diagrama antigo no tom de hoje
+
+O desenho gravado conserva as cores com que foi salvo, mesmo depois que a paleta muda. Troque-as só quando o dono pedir:
+
+1. Leia `busca ler desenho:<id>` e separe as células que têm cor no `style`.
+2. Para cada uma, monte a célula solta com `id` e `style`, sem `mxGeometry`: copie o `style` gravado e troque só `fillColor`, `swimlaneFillColor`, `strokeColor` e `fontColor` pelos nomes que a célula equivalente usa em `modelo.drawio`.
+3. Salve sobre a versão aberta. O recibo não pode listar caixa em `mudaram de lugar`, `entraram` nem `saíram`.
+
 ## Como criar um diagrama novo
 
 1. **Firmar o recorte.** Escreva numa frase a pergunta que o desenho responde, com as palavras de quem pediu. Consulte no fichário as fichas e ligações do recorte e use nas caixas os nomes exatos das fichas.
-2. **Montar o `<mxfile>` inteiro.** Escreva o documento com `<mxfile host="casa.platafirma.org">`, uma página `<diagram id="p1" name="...">`, `<mxGraphModel>`, `<root>` e as duas células estruturais (`<mxCell id="0"/>` e `<mxCell id="1" parent="0"/>`). Escolha posições em grade de 10 px, com corredores livres para as setas e folga para os rótulos. Toda seta leva `source` e `target` com os identificadores das caixas.
+2. **Partir de `modelo.drawio`.** Copie o arquivo inteiro desta pasta (sem acesso a ela, leia-o por `ops ler arvore-da-release platafirma-harness skills/diagrama/modelo.drawio`) e troque o conteúdo pelo do recorte:
+   - Escolha as raias pelas camadas que o recorte tem, da esquerda para a direita, de quem pede para quem entrega. Tire a raia que sobra e estreite `pageWidth`.
+   - Ponha cada caixa na raia da camada dela, com o nome da ficha em negrito e uma linha do que ela faz. Dê a cada célula um `id` que diga o que ela é.
+   - Trabalhe em grade de 10 px. Deixe 100 px entre raias, onde cabe o rótulo da seta, e alinhe pelo centro as caixas ligadas, para a seta sair reta.
+   - Toda seta leva `source` e `target` com os identificadores das caixas. Escreva no rodapé só a legenda que o desenho usa e retire a nota e as caixas de exemplo que não serviram.
 3. **Publicar fora do Git.** Envie o `<mxfile>` inteiro (ou o `<svg>` exportado pelo draw.io) na entrada padrão:
    - Figura datada: `casa publicar --tipo figura --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha figura:<slug>` quando houver ficha canônica).
    - Diagrama vivo: `casa publicar --tipo diagrama --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha diagrama:<slug>` quando houver ficha canônica).
    - Nunca grave HTML, XML nem SVG do desenho no repositório Git de `platafirma-casa` nem abra card-depósito. Na ficha ou no documento Markdown da casa ficam apenas o recorte, as ligações e o endereço permanente.
-4. **Conferir a imagem e entregar.** Confira o recibo (sem aviso de seta solta), rode `busca ler desenho:<id>!imagem` e corrija qualquer seta que cruze caixa salvando nova versão sobre `--id` e `--versao` devolvidos. Entregue ao dono a pergunta, a frase de leitura e o endereço permanente em bloco de código.
-
-Estrutura mínima de um `<mxfile>` novo:
-
-```xml
-<mxfile host="casa.platafirma.org">
-  <diagram id="p1" name="Fluxo">
-    <mxGraphModel dx="1164" dy="646" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="800" pageHeight="400" math="0" shadow="0">
-      <root>
-        <mxCell id="0"/>
-        <mxCell id="1" parent="0"/>
-        <mxCell id="a" value="Origem" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="20" y="40" width="160" height="60" as="geometry"/>
-        </mxCell>
-        <mxCell id="b" value="Destino" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="300" y="40" width="160" height="60" as="geometry"/>
-        </mxCell>
-        <mxCell id="s1" value="chamada" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="a" target="b">
-          <mxGeometry relative="1" as="geometry"/>
-        </mxCell>
-      </root>
-    </mxGraphModel>
-  </diagram>
-</mxfile>
-```
+4. **Conferir a imagem e entregar.** Confira o recibo (sem aviso), rode `busca ler desenho:<id>!imagem` e corrija qualquer seta que cruze caixa salvando nova versão sobre `--id` e `--versao` devolvidos. Entregue ao dono a pergunta, a frase de leitura e o endereço permanente em bloco de código.
 
 ## Recusas de casa publicar e como agir
 

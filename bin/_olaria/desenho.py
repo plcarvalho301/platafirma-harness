@@ -38,6 +38,8 @@ _COMPLETADAS = (("--titulo", "titulo"), ("--pergunta", "pergunta"), ("--frase-le
 _RE_PRIMEIRO_ELEMENTO = re.compile(r"\s*(?:<\?.*?\?>\s*|<!--.*?-->\s*)*<([A-Za-z][\w:.-]*)", re.DOTALL)
 _RE_DECLARACAO_XML = re.compile(r"^\s*<\?xml.*?\?>", re.DOTALL)
 _RE_MARCACAO = re.compile(r"<[^>]*>")
+# O redesenho troca pela cor o nome que a paleta da Taipa declara; o que sobra na imagem não existe nela.
+_RE_NOME_DE_COR = re.compile(rb"var\((--platafirma-[\w-]+)\)")
 
 
 @dataclass(slots=True)
@@ -48,11 +50,13 @@ class DesenhoPreparado:
     conteudo: bytes
     setas_soltas: tuple[str, ...] = ()
     mudancas: dict[str, list[str]] = field(default_factory=dict)
+    cores_sem_troca: tuple[str, ...] = ()
 
     def linhas_do_recibo(self) -> str:
-        """Uma linha por mudança havida e uma por seta solta."""
+        """Uma linha por mudança havida, uma por seta solta e uma por nome de cor fora da paleta."""
         linhas = [f"{nome}: {_resumir(itens)}\n" for nome, itens in self.mudancas.items() if itens]
         linhas += [f"aviso: a seta {ident} tem ponta sem caixa\n" for ident in self.setas_soltas]
+        linhas += [f"aviso: a cor {nome} não existe na paleta da casa e ficou sem troca\n" for nome in self.cores_sem_troca]
         return "".join(linhas)
 
 
@@ -92,7 +96,8 @@ def preparar(argv: list[str], conteudo: bytes, env: Mapping[str, str]) -> Desenh
         if opcao not in opcoes and aberto.get(campo):
             argv = [*argv, opcao, str(aberto[campo])]
     mudancas = _comparar(antes, mxfile.decode()) if era_drawio else {}
-    return DesenhoPreparado(argv, imagem.svg, imagem.setas_soltas, mudancas)
+    cores = tuple(sorted({nome.decode() for nome in _RE_NOME_DE_COR.findall(imagem.svg)}))
+    return DesenhoPreparado(argv, imagem.svg, imagem.setas_soltas, mudancas, cores)
 
 
 def _invalido(motivo: str) -> Recusa:

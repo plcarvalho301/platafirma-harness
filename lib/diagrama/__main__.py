@@ -12,7 +12,7 @@ USO = """uso:
   diagrama conferir-figura <plano> <svg> <png>
   diagrama embutir <svg> <fonte> [<plano>]
   diagrama receita <svg> [--saida <dir>]
-  diagrama atualizar-molde [--tokens <arquivo>] [--raiz-taipa <dir>] [--molde <arquivo>] [--checar]
+  diagrama atualizar-molde [--envelope <arquivo>] [--raiz-taipa <dir>] [--molde <arquivo>] [--checar]
 
 Atos da peça diagrama:
   lint              valida o plano contra o esquema e as regras estruturais
@@ -22,7 +22,7 @@ Atos da peça diagrama:
   conferir-figura   executa checagem estrutural e crítico de figura
   embutir           guarda o plano e a fonte dentro do SVG da figura entregue
   receita           devolve o plano e a fonte guardados no SVG, para redesenhar
-  atualizar-molde   regenera o bloco :root de skills/diagrama/modelo.html a partir de pf-ui.tokens.json
+  atualizar-molde   confere modelo.html e regrava modelo.drawio, em skills/diagrama, a partir da Taipa
 """
 
 _ATOS: dict[str, tuple[str, str]] = {
