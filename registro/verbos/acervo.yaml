@@ -362,16 +362,16 @@ operacoes:
     uso:
       - "acervo promover <alvo> [<args>...]"
       - "acervo promover lote <lote_id> [--fechar] [--json]"
-    exemplo: "acervo promover biblioteca impressao <id>"
+    exemplo: "acervo promover biblioteca obra <obra> --impressao <id>"
 
   - nome: julgar
     ato_catalogo: escrever
     escrita: true
     operacao: o julgamento da transcrição da obra
-    resumo: julga qualidade de transcrição de uma obra
+    resumo: julga pela régua vigente as transcrições do acervo, sem reconverter
     uso:
-      - "acervo julgar <alvo> [<args>...]"
-    exemplo: "acervo julgar biblioteca impressao <id>"
+      - "acervo julgar biblioteca lote [--apply]"
+    exemplo: "acervo julgar biblioteca lote"
 
   - nome: converter
     ato_catalogo: escrever
