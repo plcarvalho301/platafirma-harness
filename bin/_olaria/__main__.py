@@ -899,6 +899,18 @@ def _texto_resultado(res: ResultadoEscrita) -> str:
     return f"{linha}proximo: {_PROXIMO_PUBLICAR_CASA}\n" if _falta_publicar(res) else linha
 
 
+def _recibo_json(res: ResultadoEscrita, preparado: DesenhoPreparado | None) -> str:
+    """Recibo de `--json`, com o que ainda falta para o documento chegar ao ar."""
+    import json
+
+    dados = res.como_dict()
+    if preparado is not None:
+        dados |= preparado.campos_do_recibo()
+    if _falta_publicar(res):
+        dados["proximo"] = _PROXIMO_PUBLICAR_CASA
+    return json.dumps(dados, ensure_ascii=False) + "\n"
+
+
 def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Saida:
     _garantir_lib_no_path()
     from cliente_io.escritor import OpcoesRepasse, repassar_escrita
@@ -956,14 +968,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         return _saida_recusa_escrita(ato, exc, argv_escritor, stdin_bytes)
 
     if "--json" in argv_escritor:
-        import json
-
-        dados = res.como_dict()
-        if preparado is not None:
-            dados |= preparado.campos_do_recibo()
-        if _falta_publicar(res):
-            dados["proximo"] = _PROXIMO_PUBLICAR_CASA
-        return Saida(0, json.dumps(dados, ensure_ascii=False) + "\n", "")
+        return Saida(0, _recibo_json(res, preparado), "")
     if res.forma == "gerar":
         fornada_id = res.fornada or "?"
         modelo = res.modelo or ""
