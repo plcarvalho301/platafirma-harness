@@ -1,0 +1,31 @@
+# De que cada stack é feita, no que as fichas não dizem (configuracao:composicao-das-stacks).
+# A fonte principal sai do arquivo de composição e dos componentes que a stack alcança no fichário.
+# Aqui ficam só a fonte que o fichário não alcança e o destino do arquivo de terceiro na árvore.
+# O endereço e o hash do arquivo moram na ficha da dependência externa.
+# Lido pelo compilador de projeções, que leva o conteúdo a stacks.json e terceiros.json.
+stacks:
+  porta:
+    fontes:
+      # tabela de harnesses e manifesto do posto gerado, lidos na autenticação e na abertura
+      - platafirma-posto
+  rag:
+    terceiros:
+      "dependencia-externa:libreoffice-dictionaries:de_DE-aff": platafirma-conhecimento@conversor/conversor/lexico/de_DE.aff
+      "dependencia-externa:libreoffice-dictionaries:de_DE-dic": platafirma-conhecimento@conversor/conversor/lexico/de_DE.dic
+      "dependencia-externa:libreoffice-dictionaries:de_DE-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_de_DE.txt
+      "dependencia-externa:libreoffice-dictionaries:en_US-aff": platafirma-conhecimento@conversor/conversor/lexico/en_US.aff
+      "dependencia-externa:libreoffice-dictionaries:en_US-dic": platafirma-conhecimento@conversor/conversor/lexico/en_US.dic
+      "dependencia-externa:libreoffice-dictionaries:en_US-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_en_US.txt
+      "dependencia-externa:libreoffice-dictionaries:fr_FR-aff": platafirma-conhecimento@conversor/conversor/lexico/fr_FR.aff
+      "dependencia-externa:libreoffice-dictionaries:fr_FR-dic": platafirma-conhecimento@conversor/conversor/lexico/fr_FR.dic
+      "dependencia-externa:libreoffice-dictionaries:fr_FR-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_fr_FR.txt
+      "dependencia-externa:libreoffice-dictionaries:pt_BR-aff": platafirma-conhecimento@conversor/conversor/lexico/pt_BR.aff
+      "dependencia-externa:libreoffice-dictionaries:pt_BR-dic": platafirma-conhecimento@conversor/conversor/lexico/pt_BR.dic
+      "dependencia-externa:libreoffice-dictionaries:pt_BR-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_pt_BR.txt
+  searxng:
+    fontes:
+      # módulos do conversor, no PYTHONPATH do serviço de pesquisa
+      - platafirma-conhecimento
+  verbos:
+    terceiros:
+      "dependencia-externa:huggingface.co:qwen2.5-tokenizer": platafirma-harness@terceiros/tokenizers/qwen2.5.json

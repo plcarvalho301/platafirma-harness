@@ -3,7 +3,7 @@ versao: "1.0.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada projecoes/current/terceiros.json (Política 0012, versao_formato = 1) com a lista de dependências externas derivada das fichas de stack.
+resumo: Projeção compilada projecoes/current/terceiros.json (Política 0012, versao_formato = 1) com os arquivos de terceiro que a promoção baixa. O endereço e o hash vêm da ficha da dependência externa, e o destino, de registro/composicao-das-stacks.yaml.
 lugar: "projecoes/current/terceiros.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/compilador.py"
@@ -36,7 +36,7 @@ contrapartida:
       pode_faltar: false
     - nome: terceiros
       tipo: array
-      significado: Lista de dependências externas declaradas nas fichas de stack.
+      significado: Lista dos arquivos de terceiro, cada um com nome, repositório da árvore, destino, hash e endereço.
       pode_faltar: false
   muda: nada
   repeticao: so-le

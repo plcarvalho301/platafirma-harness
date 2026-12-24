@@ -35,6 +35,7 @@ from stack_declara import stack_por_servico, stacks_por_componente, stacks_por_s
 
 VERSAO_FORMATO: int = 1
 TETO_GATILHO_CHARS: int = 1024
+COMPOSICAO_DAS_STACKS = "registro/composicao-das-stacks.yaml"
 VERBOS_COM_GATILHO: frozenset[str] = frozenset(
     {"acervo", "busca", "casa", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
 )
@@ -58,6 +59,7 @@ _CLASSES_BASE = (
     "servico",
     "substrato",
     "componente",
+    "dependencia-externa",
     "tela",
     "gatilho",
     "recepcao",
@@ -350,11 +352,24 @@ def _repo_de_compose(compose_val: Any) -> str:
     return ""
 
 
-def _indexar_repos_por_stack(
+def carregar_composicao_das_stacks(arvore: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Lê `registro/composicao-das-stacks.yaml` da árvore do harness, por slug de stack."""
+    arquivo = (arvore or Path(__file__).resolve().parents[2]) / COMPOSICAO_DAS_STACKS
+    try:
+        documento = _carregar_yaml(arquivo.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ErroCompilacaoProjecao(f"composição das stacks ilegível em {arquivo}: {exc}") from exc
+    stacks = documento.get("stacks") if isinstance(documento, Mapping) else None
+    if not isinstance(stacks, Mapping):
+        raise ErroCompilacaoProjecao(f"{arquivo}: falta o mapa `stacks`")
+    return {str(slug): dict(item) for slug, item in stacks.items() if isinstance(item, Mapping)}
+
+
+def _contar_repos_por_stack(
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_componente: Sequence[Mapping[str, Any]],
-) -> dict[str, str]:
-    """Deriva o repositório de cada stack pelos componentes que ela alcança.
+) -> dict[str, dict[str, int]]:
+    """Conta, por stack, quantos componentes que ela alcança moram em cada repositório.
 
     A stack alcança o componente que compõe um serviço dela e o que ela declara direto.
     """
@@ -377,7 +392,11 @@ def _indexar_repos_por_stack(
         for chave_stack in alcancadas:
             mapa = contagem.setdefault(chave_stack.removeprefix("stack:"), {})
             mapa[repo] = mapa.get(repo, 0) + 1
+    return contagem
 
+
+def _indexar_repos_por_stack(contagem: Mapping[str, Mapping[str, int]]) -> dict[str, str]:
+    """Escolhe o repositório que guarda a maioria dos componentes; o empate fica sem repositório."""
     resolvidos: dict[str, str] = {}
     for stack_slug, mapa in contagem.items():
         ordenados = sorted(mapa.items(), key=lambda par: (-par[1], par[0]))
@@ -404,8 +423,10 @@ def _compilar_uma_stack(
     ficha: Mapping[str, Any],
     slug: str,
     repo_por_stack: Mapping[str, str],
+    outras_fontes: Collection[str],
 ) -> dict[str, Any]:
     compose_val = _normalizar_compose(_primeiro_campo(ficha, "compose", padrao=""))
+    repo = _resolver_repo_stack(slug, compose_val, repo_por_stack)
     rotas_bruto = _primeiro_campo(ficha, "rotas", padrao=None)
     rotas = (
         _escalar(rotas_bruto, None)
@@ -415,7 +436,8 @@ def _compilar_uma_stack(
     return {
         "slug": slug,
         "forma": str(_escalar(_primeiro_campo(ficha, "forma", padrao="conteiner"))).strip() or "conteiner",
-        "repo": _resolver_repo_stack(slug, compose_val, repo_por_stack),
+        "repo": repo,
+        "fontes": [r for r in (repo, *sorted(set(outras_fontes) - {repo})) if r],
         "hosts": _hosts_da_stack(ficha),
         "bibliotecas": _bibliotecas_da_stack(ficha),
         "papel": str(_escalar(_primeiro_campo(ficha, "papel", "resumo", padrao=""))).strip(),
@@ -440,15 +462,22 @@ def _compilar_uma_stack(
 def compilar_stacks(
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_componente: Sequence[Mapping[str, Any]] = (),
+    composicao: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compila a projeção operacional de stacks a partir das fichas de `stack`."""
-    repo_por_stack = _indexar_repos_por_stack(fichas_stack, fichas_componente)
+    """Compila a projeção operacional de stacks a partir das fichas de `stack`.
+
+    `repo` é o repositório em que a stack mora; `fontes` são todos de que ela é feita.
+    """
+    contagem = _contar_repos_por_stack(fichas_stack, fichas_componente)
+    repo_por_stack = _indexar_repos_por_stack(contagem)
     itens: list[dict[str, Any]] = []
     for ficha in fichas_stack:
         slug = _slug_da_ficha(ficha, "stack")
         if not slug:
             continue
-        itens.append(_compilar_uma_stack(ficha, slug, repo_por_stack))
+        declaradas = _lista_texto((composicao or {}).get(slug, {}).get("fontes"))
+        outras_fontes = {*contagem.get(slug, {}), *declaradas}
+        itens.append(_compilar_uma_stack(ficha, slug, repo_por_stack, outras_fontes))
     itens.sort(key=lambda item: item["slug"])
     return itens
 
@@ -611,38 +640,44 @@ def compilar_capacidades(
     return itens
 
 
-def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
-    """Compila a lista de artefatos de terceiros das ligações `depende-de` de `stack`."""
+def compilar_terceiros(
+    fichas_stack: Sequence[Mapping[str, Any]],
+    fichas_dependencia: Sequence[Mapping[str, Any]],
+    composicao: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    """Compila os arquivos de terceiro que a promoção baixa para a árvore.
+
+    A stack aponta a dependência por `depende-de`, a ficha da dependência dá o endereço e o
+    hash, e a composição das stacks dá o destino, na forma `<repositório>@<caminho>`.
+    """
+    por_chave = {
+        f"dependencia-externa:{_slug_da_ficha(f, 'dependencia-externa')}": f for f in fichas_dependencia
+    }
     itens: list[dict[str, str]] = []
     for ficha in fichas_stack:
-        ligs = ficha.get("ligacoes")
-        if not isinstance(ligs, Mapping):
+        slug = _slug_da_ficha(ficha, "stack")
+        destinos = composicao.get(slug, {}).get("terceiros")
+        if not isinstance(destinos, Mapping):
             continue
-        brutos = ligs.get("depende-de")
-        if brutos is None and isinstance(ligs.get("saida"), Mapping):
-            brutos = ligs["saida"].get("depende-de")
-        if brutos is None:
-            continue
-        lista = brutos if isinstance(brutos, list) else [brutos]
-        for dep in lista:
-            if not isinstance(dep, Mapping):
+        apontadas = set(_alvos_ligacao(ficha, "depende-de"))
+        for chave, lugar in destinos.items():
+            dependencia = por_chave.get(chave, {}) if chave in apontadas else {}
+            pino = str(_escalar(_primeiro_campo(dependencia, "pino"))).strip()
+            endereco = str(_escalar(_primeiro_campo(dependencia, "endereco"))).strip()
+            familia, _, destino = str(lugar or "").strip().partition("@")
+            if not (pino and endereco and familia and destino):
+                sys.stderr.write(
+                    f"terceiros: aviso [stack:{slug}] {chave} sem ligação, endereço, hash ou destino; "
+                    "o arquivo não será baixado\n"
+                )
                 continue
-            destino = str(dep.get("destino") or "").strip()
-            pino = str(dep.get("pino") or "").strip()
-            familia = str(dep.get("familia") or "").strip()
-            if not destino or not pino or not familia:
-                continue
-            sha256 = pino.removeprefix("sha256:")
-            alvo = str(dep.get("alvo") or "")
-            nome = str(dep.get("nome") or (alvo.rsplit(":", 1)[-1] if alvo else "")).strip()
-            url = str(dep.get("url") or "").strip()
             itens.append(
                 {
-                    "nome": nome,
+                    "nome": chave.rsplit(":", 1)[-1],
                     "familia": familia,
                     "destino": destino,
-                    "sha256": sha256,
-                    "url": url,
+                    "sha256": pino.removeprefix("sha256:"),
+                    "url": endereco,
                 }
             )
     itens.sort(key=lambda item: (item["familia"], item["destino"], item["nome"]))
@@ -1029,6 +1064,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/vista-alcance.yaml",
         "registro/porta.yaml",
         "registro/atos.yaml",
+        COMPOSICAO_DAS_STACKS,
         "registro/esquemas/atos.schema.json",
         "registro/esquemas/desfechante/molde/v1.schema.json",
         "registro/esquemas/projecao-desfechos.schema.json",
@@ -1730,6 +1766,7 @@ def _herdar_current_ou_falhar(
 def _montar_pacotes_json(
     por_classe: Mapping[str, list[dict[str, Any]]],
     *,
+    composicao: Mapping[str, Mapping[str, Any]],
     fornada: str,
     revisao: str,
     ts: str,
@@ -1742,6 +1779,7 @@ def _montar_pacotes_json(
             compilar_stacks(
                 por_classe.get("stack", ()),
                 por_classe.get("componente", ()),
+                composicao,
             ),
         ),
         ("familias", "familias.json", ["classe:repositorio"], compilar_familias(por_classe.get("repositorio", ()))),
@@ -1752,7 +1790,16 @@ def _montar_pacotes_json(
             ["classe:tela", "classe:stack"],
             compilar_telas(por_classe.get("tela", ()), por_classe.get("stack", ())),
         ),
-        ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
+        (
+            "terceiros",
+            "terceiros.json",
+            ["classe:stack", "classe:dependencia-externa"],
+            compilar_terceiros(
+                por_classe.get("stack", ()),
+                por_classe.get("dependencia-externa", ()),
+                composicao,
+            ),
+        ),
         (
             "gatilhos",
             "gatilhos.json",
@@ -1949,7 +1996,13 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc, digest_fluxos_atual=digest_fluxos)
 
-    pacotes_json = _montar_pacotes_json(por_classe, fornada=fornada, revisao=revisao, ts=ts)
+    pacotes_json = _montar_pacotes_json(
+        por_classe,
+        composicao=carregar_composicao_das_stacks(arvore_path),
+        fornada=fornada,
+        revisao=revisao,
+        ts=ts,
+    )
     indice_projecoes: dict[str, dict[str, Any]] = {
         nome: {
             "arquivo": arq,
