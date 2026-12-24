@@ -392,7 +392,7 @@ codigos:
     atos: [enviar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "Faltam campos obrigatórios declarados no schema do balde."
-    cura: "Informe cada campo obrigatório via --dado chave=valor."
+    cura: "Repita com --dado <campo>=<valor> para cada campo que falta: {faltam}."
     proximo: "fila enviar balde --help"
   - codigo: schema-recusado
     situacao: nao-cumpre-a-regra

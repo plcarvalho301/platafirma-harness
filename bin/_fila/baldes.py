@@ -1198,6 +1198,7 @@ def _validar_dados_contra_schema(
                 regra=f"2026.4898.r5 · campos obrigatórios ausentes no balde {schema.get('balde')!r}: {', '.join(faltantes)}",
                 cura=f"Informe --dado {faltantes[0]}=<valor> para os campos obrigatórios: {', '.join(faltantes)}.",
                 proximo=f"{onde} --help",
+                fatos={"faltam": faltantes},
             )
     saida: dict[str, Any] = {}
     for campo, valor in dados.items():
