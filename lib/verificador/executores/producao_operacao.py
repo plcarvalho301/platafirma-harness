@@ -1135,13 +1135,20 @@ def verificar_jobs(
 
     timers, erro_timers = _listar_timers_usuario()
     if timers is None:
-        raise parcial_nao_olhado(
-            "systemd",
-            ",".join(pedido.alvos),
-            erro_timers or "systemd --user indisponível",
-            [],
-            proximo="ops verificar instancia jobs",
-        )
+        alvo_jobs = pedido.alvos[0] if pedido.alvos else "jobs:*"
+        return [
+            item_veredito(
+                alvo_jobs,
+                "nao-sei",
+                regua_casada.servico,
+                apontamento=(
+                    "JB0",
+                    "systemd-user",
+                    erro_timers or "systemd --user indisponível",
+                    "verifique o systemd --user desta conta e repita ops verificar instancia jobs",
+                ),
+            )
+        ]
 
     ctx = _CtxJobs(decl, release, paths["raiz"], _fichas_ativas, regua_casada.servico)
     itens: list[VereditoItem] = [
@@ -1153,7 +1160,6 @@ def verificar_jobs(
         )
         for falta in faltas
     ]
-    houve_nao_olhado = bool(faltas)
 
     vistos_timers: set[str] = set()
     for timer in timers:
@@ -1161,9 +1167,8 @@ def verificar_jobs(
             continue
         vistos_timers.add(timer)
         vistos_timers.add(timer.removesuffix(".timer"))
-        item, nao_olhado = _avaliar_timer_job(timer, ctx)
+        item, _ = _avaliar_timer_job(timer, ctx)
         itens.append(item)
-        houve_nao_olhado = houve_nao_olhado or nao_olhado
 
     if alvos_slugs:
         for slug_req in alvos_slugs:
@@ -1184,18 +1189,9 @@ def verificar_jobs(
             itens.append(item_veredito(f"jobs:{nome_timer}", "nao", ctx.motor, apontamento=ap))
 
     if not alvos_slugs:
-        itens_esp, no_esp = _checar_esperados_jobs(timers, esperados, ctx)
+        itens_esp, _ = _checar_esperados_jobs(timers, esperados, ctx)
         itens.extend(itens_esp)
-        houve_nao_olhado = houve_nao_olhado or no_esp
 
-    if houve_nao_olhado:
-        raise parcial_nao_olhado(
-            "systemd",
-            ",".join(pedido.alvos),
-            "uma ou mais fontes de jobs não puderam ser lidas",
-            itens,
-            proximo="ops verificar instancia jobs",
-        )
     return itens
 
 

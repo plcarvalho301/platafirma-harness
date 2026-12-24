@@ -6,7 +6,7 @@ sem criar controle novo e sem importar `bin/_release/conferir/`:
 - `pdp`: sonda independente dos PEPs via `sondas_host.sondar_pdp_servidores`;
 - `sessao-orfa`: sonda via `psycopg` somente-leitura em loopback (sem `docker exec`);
 - `politica`: validação de `core/acesso/politica.yaml` via `pdp.Politica.de_arquivo`;
-- `identidade`: varredura de órfãos de `bin/_acesso/desligar.py orfaos` (saída 5 se realm/registro fora);
+- `identidade`: varredura de órfãos de `bin/_acesso/desligar.py orfaos`;
 - `casco`: avaliação OpenSCAP sobre o datastream derivado para o perfil pedido;
 - `isolacao`: medição de isolação de contas via `lib/isolacao/medir_isolacao.py`;
 - `segredo`: comparação apenas de nomes exigidos em `stacks.json` × existência no cofre,
@@ -46,7 +46,7 @@ from ..tipos import (
     ResultadoJulgamento,
     VereditoItem,
 )
-from .producao_operacao import item_veredito, parcial_nao_olhado
+from .producao_operacao import item_veredito
 
 _REGRA_SEG = "ato:verificar §Como o veredito se forma?"
 _SAIDA_INCOMPLETA = 5
@@ -234,12 +234,10 @@ def _verificar_pdp(
     tag = sonda.get("tag_current") or "(sem tag)"
 
     itens: list[VereditoItem] = []
-    nao_olhados: list[str] = []
     for entry in sonda.get("servidores") or ():
         chave = f"pdp:{entry['nome']}"
         if entry.get("nao_olhado") or not esperado:
             motivo = str(entry.get("erro") or sonda.get("erro_current") or "resumo indisponivel")
-            nao_olhados.append(f"{entry['nome']}: {motivo}")
             ap = ("PDP0", entry["nome"], f"não consegui ler o resumo do PDP: {motivo}", "verifique /health e a release current")
             itens.append(item_veredito(chave, "nao-sei", regua.servico, apontamento=ap))
             continue
@@ -256,15 +254,6 @@ def _verificar_pdp(
             itens.append(item_veredito(chave, "nao", regua.servico, apontamento=ap, servido=servido))
         else:
             itens.append(item_veredito(chave, "sim", regua.servico, servido=servido))
-
-    if nao_olhados:
-        raise parcial_nao_olhado(
-            "pdp",
-            ",".join(pedido.alvos),
-            f"sonda de PDP incompleta: {'; '.join(nao_olhados)}",
-            itens,
-            proximo="seg verificar pdp",
-        )
     return itens
 
 
@@ -326,16 +315,6 @@ def _verificar_sessao_orfa(
         chave = f"sessao-orfa:{nome_tab}"
         ap = ("SO0", nome_tab, f"não foi possível consultar {nome_tab}: {motivo}", "confira conexão loopback e permissão de leitura")
         itens.append(item_veredito(chave, "nao-sei", regua.servico, apontamento=ap))
-
-    if erros:
-        resumo_erros = "; ".join(f"{t}: {m}" for t, m in erros)
-        raise parcial_nao_olhado(
-            "sessao-orfa",
-            ",".join(pedido.alvos),
-            f"consulta de sessão órfã incompleta: {resumo_erros}",
-            itens,
-            proximo="seg verificar sessao-orfa",
-        )
     return itens
 
 
@@ -448,7 +427,7 @@ def _verificar_identidade(
             regua.servico,
             apontamento=("ID0", "provedor-de-identidade", f"checagem de identidade não olhada: {exc}", "verifique Keycloak e o banco de identidade"),
         )
-        raise parcial_nao_olhado("identidade", alvo, f"provedor de identidade não respondeu ({exc}); checagem não olhada", [item], proximo="seg verificar identidade") from exc
+        return [item]
 
     saida = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     aponts, nao_medidos = _parsear_achados_identidade(alvo, saida)
@@ -462,14 +441,7 @@ def _verificar_identidade(
             severidade="bloqueante",
             cura="restabeleça o provedor de identidade (Keycloak) e o registro de concessões e repita seg verificar identidade",
         )
-        item = _construir_item(alvo, "nao-sei", regua.servico, [*aponts, ap_incomp])
-        raise parcial_nao_olhado(
-            "identidade",
-            alvo,
-            f"provedor de identidade ou registro não olhado: {detalhe}",
-            [item],
-            proximo="seg verificar identidade",
-        )
+        return [_construir_item(alvo, "nao-sei", regua.servico, [*aponts, ap_incomp])]
 
     if proc.returncode == 1 or aponts:
         return [_construir_item(alvo, "nao", regua.servico, aponts)]
@@ -523,7 +495,6 @@ def _verificar_casco(
         )
 
     itens: list[VereditoItem] = []
-    incompletos: list[str] = []
     eh_root = os.geteuid() == 0
     limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
 
@@ -541,7 +512,6 @@ def _verificar_casco(
             )
         restante = limite_mono - time.monotonic()
         if restante <= 0.0:
-            incompletos.append(f"{perfil}: prazo esgotado")
             itens.append(
                 item_veredito(chave, "nao-sei", regua.servico, apontamento=("CASCO0", perfil, "prazo monotônico esgotado antes de rodar oscap", "repita a avaliação"))
             )
@@ -556,7 +526,6 @@ def _verificar_casco(
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            incompletos.append(f"{perfil}: {exc}")
             itens.append(
                 item_veredito(chave, "nao-sei", regua.servico, apontamento=("CASCO0", perfil, f"oscap não concluiu: {exc}", "repita a avaliação"))
             )
@@ -582,7 +551,6 @@ def _verificar_casco(
                 if not eh_root
                 else (f"{nao_avaliadas} regra(s) não avaliada(s)" if nao_avaliadas > 0 else "nenhuma regra avaliada pelo perfil")
             )
-            incompletos.append(f"{perfil}: {motivo}")
             aponts.append(
                 Apontamento(
                     item="CASCO0",
@@ -598,15 +566,6 @@ def _verificar_casco(
             itens.append(_construir_item(chave, "nao", regua.servico, aponts, servido=servido))
         else:
             itens.append(_construir_item(chave, "sim", regua.servico, servido=servido))
-
-    if incompletos:
-        raise parcial_nao_olhado(
-            "casco",
-            ",".join(pedido.alvos),
-            f"avaliação do casco incompleta: {'; '.join(incompletos)}",
-            itens,
-            proximo=f"seg verificar {pedido.alvos[0]}",
-        )
     return itens
 
 
@@ -688,13 +647,7 @@ def _verificar_isolacao(
             ),
             servido={"contas": [], "nota": "nenhuma conta segregada ativa configurada"},
         )
-        raise parcial_nao_olhado(
-            "isolacao",
-            ",".join(pedido.alvos),
-            "nenhuma conta segregada informada e SEG_CONTAS_ISOLADAS vazia (medição não realizada)",
-            [item],
-            proximo="seg verificar isolacao:<conta>",
-        )
+        return [item]
 
     res = medir_isolacao.medir(contas_unicas)
     por_conta: dict[str, list[tuple[str, str, str]]] = {c: [] for c in contas_unicas}
@@ -702,21 +655,9 @@ def _verificar_isolacao(
         por_conta.setdefault(conta, []).append((estado, verif, detalhe))
 
     itens: list[VereditoItem] = []
-    incompletas: list[str] = []
     for conta, checagens in por_conta.items():
-        item, incompleta = _avaliar_conta_isolacao(conta, checagens, regua.servico, medir_isolacao)
+        item, _ = _avaliar_conta_isolacao(conta, checagens, regua.servico, medir_isolacao)
         itens.append(item)
-        if incompleta:
-            incompletas.append(conta)
-
-    if incompletas:
-        raise parcial_nao_olhado(
-            "isolacao",
-            ",".join(pedido.alvos),
-            f"medição de isolação incompleta para conta(s): {', '.join(incompletas)}",
-            itens,
-            proximo="seg verificar isolacao",
-        )
     return itens
 
 
@@ -895,22 +836,11 @@ def _verificar_segredo(
             slugs_alvo.append(slug)
 
     itens: list[VereditoItem] = []
-    nao_comprovados: list[str] = []
     for slug in slugs_alvo:
         bruto_seg = por_slug[slug].get("segredos") or []
         exigidos = list(bruto_seg) if isinstance(bruto_seg, list) else [bruto_seg]
-        item, teve_isolado = _avaliar_segredos_stack(slug, exigidos, cofre / slug, regua.servico)
+        item, _ = _avaliar_segredos_stack(slug, exigidos, cofre / slug, regua.servico)
         itens.append(item)
-        if teve_isolado:
-            nao_comprovados.append(slug)
-    if nao_comprovados:
-        raise parcial_nao_olhado(
-            "segredo",
-            ",".join(pedido.alvos),
-            f"presença de segredo não comprovada por falta de permissão em: {', '.join(nao_comprovados)}",
-            itens,
-            proximo=f"seg verificar {pedido.alvos[0]}",
-        )
     return itens
 
 

@@ -1317,3 +1317,9 @@ codigos:
     diagnostico: "O verificador sofreu falha inesperada antes de concluir."
     cura: "Repita a verificação; se persistir, inspecione a saúde da stack."
     proximo: "casa verificar --help"
+  - codigo: segredo-recusado
+    situacao: politica-negou
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A ficha da classe segredo não pode ser gravada pelo verbo casa."
+    cura: "Use seg segredo fichar criar, trocar ou ensaiar para gravar fichas de segredo na Olaria, ou seg segredo gravar para o valor no cofre."
+    proximo: "seg segredo fichar --help"

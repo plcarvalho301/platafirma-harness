@@ -584,6 +584,50 @@ def latencia_da_particao(api, desde: str, ate: str, transporte: tuple, cadeira: 
             "transporte": ordem({t: d for t, d in tools.items() if t in transporte})}
 
 
+def _balde_de_ms(dur_ms: float | int) -> str:
+    for teto in BALDES_MS:
+        if dur_ms <= teto:
+            return str(teto)
+    return "acima"
+
+
+def latencia_do_bruto(giros: list[dict], transporte: tuple) -> dict:
+    """Calcula a tabela de latência (mesmos baldes de D5.7) sobre os giros do bruto."""
+    soma_tool: dict = defaultdict(Counter)
+    soma_ato: dict = defaultdict(Counter)
+    sem_tool, sem_ato = Counter(), Counter()
+    for g in giros:
+        tool = g.get("tool")
+        ato = g.get("ato") or "-"
+        dur = g.get("dur_ms")
+        if dur is None:
+            sem_tool[tool] += 1
+            sem_ato[(tool, ato)] += 1
+        else:
+            balde = _balde_de_ms(dur)
+            soma_tool[tool][balde] += 1
+            soma_ato[(tool, ato)][balde] += 1
+
+    def ordem(d: dict) -> dict:
+        return dict(sorted(d.items(), key=lambda kv: (-kv[1]["tempo_estimado_ms"], -kv[1]["n"], kv[0])))
+
+    todas_tools = set(soma_tool) | set(sem_tool)
+    todos_atos = set(soma_ato) | set(sem_ato)
+    tools = {t or "-": _linha_latencia(soma_tool[t], sem_tool[t]) for t in todas_tools}
+    atos = {
+        f"{t or '-'}:{a}": _linha_latencia(soma_ato[(t, a)], sem_ato[(t, a)])
+        for (t, a) in todos_atos
+        if t not in transporte
+    }
+    return {
+        "medida": "latencia",
+        "regra": REGRA_LATENCIA,
+        "por_verbo": ordem({t: d for t, d in tools.items() if t not in transporte}),
+        "por_ato": ordem(atos),
+        "transporte": ordem({t: d for t, d in tools.items() if t in transporte}),
+    }
+
+
 def _ms(v: int | None) -> str:
     if v is None:
         return "…"
@@ -613,7 +657,7 @@ def latencia_csv(r: dict) -> list[str]:
 
 
 def latencia_texto(r: dict, top_atos: int = 20) -> list[str]:
-    linhas = [_cabecalho("verbos --latencia", r), *_cobertura_texto(r["cobertura"])]
+    linhas = [_cabecalho("verbos --latencia", r), *_cobertura_texto(r.get("cobertura") or [])]
     if r.get("resultado") == "ausente":
         linhas.append("ausente: nenhum dia da janela está na partição")
         return linhas
@@ -676,11 +720,15 @@ def turnos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ause
 # --- o texto (--resumo) --------------------------------------------------------------------------------
 
 def _cabecalho(ato: str, r: dict) -> str:
+    if r.get("fonte") == BRUTO:
+        return f"== metrica {ato} — {r['dia']} · fonte: {r['fonte']} =="
     versao = r.get("versao_extrator") or ", ".join(r.get("versoes_extrator") or []) or "-"
     return f"== metrica {ato} — {r['dia']} · fonte: {r['fonte']} · extrator {versao} =="
 
 
 def _cobertura_texto(cob: list[dict]) -> list[str]:
+    if not cob:
+        return []
     if len(cob) == 1:
         c = cob[0]
         return [f"cobertura: {c['cobertura']}" + (f" ({c['motivo']})" if c.get("motivo") else "")]

@@ -1407,7 +1407,7 @@ exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a pa
     return codigo
 
 
-def erro_gracioso(oque, correcoes, codigo, *, ato=""):
+def erro_gracioso(oque, correcoes, codigo, *, ato="", codigo_recusa="forma-invalida", fatos=None):
     if codigo == 2:
         ato_cand = ato or _ATO_ATUAL
         if not ato_cand:
@@ -1419,11 +1419,12 @@ def erro_gracioso(oque, correcoes, codigo, *, ato=""):
             VERBO_AJUDA,
             ATO_AJUDA,
             DetalheRecusaUso(
-                codigo="forma-invalida",
+                codigo=codigo_recusa,
                 onde=f"ops ler telemetria {ato_ref}",
                 recebido=str(oque),
                 cura="; ".join(str(c) for c in correcoes) if correcoes else str(oque),
                 proximo="ops ler --help",
+                fatos=dict(fatos) if fatos else {},
             ),
         )
         _escrever_recusa_lista([rec])
@@ -1688,31 +1689,62 @@ def main(argv):
             ["a medida de turnos so existe na particao (D5.8)",
              f"para o dia de hoje, ainda aberto: {VERBO} eventos --sessao <prefixo>"], 2)
     if args.latencia and ato != "verbos":
-        return erro_gracioso(f"{VERBO} {ato}: --latencia so vale em `verbos`",
-                             [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --latencia --resumo"], 2)
-    if args.latencia and fonte_pedida == "bruto":
-        return erro_gracioso(f"{VERBO} verbos: --latencia le a particao (D5.7), nao o bruto",
-                             ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)",
-                              f"o dur_ms de cada giro de hoje: {VERBO} eventos --tipo giro"], 2)
+        return erro_gracioso(
+            f"{VERBO} {ato}: --latencia so vale em `verbos`",
+            [f"{VERBO} verbos --latencia --resumo"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": f"{ato} --latencia", "motivo_conflito": "--latencia vale apenas no recorte verbos"},
+        )
     if args.bytes and ato != "verbos":
-        return erro_gracioso(f"{VERBO} {ato}: --bytes so vale em `verbos`",
-                             [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --resumo"], 2)
+        return erro_gracioso(
+            f"{VERBO} {ato}: --bytes so vale em `verbos`",
+            [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --resumo"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": f"{ato} --bytes", "motivo_conflito": "--bytes vale apenas no recorte verbos"},
+        )
     if args.bytes and fonte_pedida == "bruto":
-        return erro_gracioso(f"{VERBO} verbos: --bytes le a particao (D5.7), nao o bruto",
-                             ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"], 2)
+        return erro_gracioso(
+            f"{VERBO} verbos: --bytes le a particao (D5.7), nao o bruto",
+            ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": "--bytes --fonte bruto", "motivo_conflito": "--bytes lê apenas dias fechados na partição"},
+        )
     if args.bytes and args.latencia:
-        return erro_gracioso(f"{VERBO} verbos: --bytes e --latencia sao medidas diferentes; uma por chamada",
-                             [f"{VERBO} verbos ... --bytes  ou  {VERBO} verbos ... --latencia"], 2)
+        return erro_gracioso(
+            f"{VERBO} verbos: --bytes e --latencia sao medidas diferentes; uma por chamada",
+            [f"{VERBO} verbos ... --bytes  ou  {VERBO} verbos ... --latencia"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": "--bytes --latencia", "motivo_conflito": "são medidas diferentes; envie apenas uma por chamada"},
+        )
     if args.origem and not args.bytes:
-        return erro_gracioso(f"{VERBO} {ato}: --origem so vale com --bytes",
-                             [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --origem cadeira"], 2)
+        return erro_gracioso(
+            f"{VERBO} {ato}: --origem so vale com --bytes",
+            [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --origem cadeira"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": "--origem", "motivo_conflito": "--origem vale apenas junto com --bytes"},
+        )
     if args.por and ato not in ("turnos", "verbos"):
-        return erro_gracioso(f"{VERBO} {ato}: --por so vale em `turnos` e `verbos`",
-                             [f"{VERBO} turnos [<dia>] --por dia,superficie,cadeira,origem",
-                              f"{VERBO} verbos [<dia>] --por dia,hora,cadeira,origem"], 2)
+        return erro_gracioso(
+            f"{VERBO} {ato}: --por so vale em `turnos` e `verbos`",
+            [f"{VERBO} turnos [<dia>] --por dia,superficie,cadeira,origem",
+             f"{VERBO} verbos [<dia>] --por dia,hora,cadeira,origem"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": f"{ato} --por", "motivo_conflito": "--por vale apenas em turnos e verbos"},
+        )
     if args.por and ato == "verbos" and fonte_pedida == "bruto":
-        return erro_gracioso(f"{VERBO} verbos: --por le a particao (D5.7), nao o bruto",
-                             ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"], 2)
+        return erro_gracioso(
+            f"{VERBO} verbos: --por le a particao (D5.7), nao o bruto",
+            ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"],
+            2,
+            codigo_recusa="combinacao-invalida",
+            fatos={"opcoes": "--por --fonte bruto", "motivo_conflito": "--por lê apenas dias fechados na partição"},
+        )
     if ato == "turnos" and (args.cadeira or args.sessao or args.azp or args.tipo):
         return erro_gracioso(
             f"{VERBO} turnos: --cadeira, --sessao, --azp e --tipo nao filtram `turnos`",
@@ -1830,13 +1862,17 @@ def main(argv):
         if na_particao:
             return _da_particao(ato, args, dias, rotulo, dia, hoje)
         motivo_nao_particao = "pede --sessao/--azp" if pede_identidade else "so tem o dia aberto"
-        if args.latencia:
-            return erro_gracioso(f"{VERBO} verbos: --latencia le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
-                                 [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --latencia",
-                                  f"o dur_ms de cada giro de hoje: {VERBO} eventos --tipo giro"], 2)
         if args.bytes:
-            return erro_gracioso(f"{VERBO} verbos: --bytes le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
-                                 [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --bytes"], 2)
+            return erro_gracioso(
+                f"{VERBO} verbos: --bytes le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
+                [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --bytes"],
+                2,
+                codigo_recusa="combinacao-invalida",
+                fatos={
+                    "opcoes": f"--bytes ({rotulo})",
+                    "motivo_conflito": f"--bytes lê apenas dias fechados na partição e a janela {rotulo} {motivo_nao_particao}",
+                },
+            )
 
     fonte = FonteJsonl()
     giros, cadeias, sem_log = [], [], []
@@ -1904,8 +1940,14 @@ def main(argv):
     elif ato == "tateio":
         r = {"dia": dia, **tateio(giros, par)}
     elif ato == "verbos":
-        r = {"dia": rotulo, "dias": dias, "dias_sem_log": sem_log, **verbos(giros)}
-        if args.csv or args.resumo:
+        r = {"dia": rotulo, "fonte": particao.BRUTO, "dias": dias, "dias_sem_log": sem_log, **verbos(giros)}
+        if args.latencia:
+            r["latencia"] = particao.latencia_do_bruto(giros, TRANSPORTE)
+            if args.csv or args.resumo:
+                for linha in (particao.latencia_csv(r) if args.csv else particao.latencia_texto(r)):
+                    print(linha)
+                return 0
+        elif args.csv or args.resumo:
             for linha in (verbos_csv(r) if args.csv else verbos_texto(r)):
                 print(linha)
             return 0
@@ -1919,7 +1961,7 @@ def main(argv):
         r = {"dia": dia, **ate_acerto(giros, par)}
     # Todo ato que chega aqui leu o bruto, e diz: o numero do bruto e o da particao tem o mesmo nome de chave e
     # regra de giro (particao.contas_do_bruto), para a conferencia de um dia ser a diferenca de dois JSON.
-    r = {"dia": r["dia"], "fonte": particao.BRUTO, **{k: v for k, v in r.items() if k != "dia"}}
+    r = {"dia": r["dia"], "fonte": particao.BRUTO, **{k: v for k, v in r.items() if k not in ("dia", "fonte")}}
     if ato == "dia":
         r.update(particao.contas_do_bruto(giros))
         r["log_bytes"] = oplog.tamanho_dia(dia, LOG_OPS)
