@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trocar.sh — ato `ops trocar` sobre instancia configuracao:<slug> e fichario automacao|job (story #4762).
+# trocar.sh — ato `ops trocar` sobre instancia configuracao:<slug> e fichario rotina|job (story #4762).
 
 VERBO_ATUAL="ops"
 # shellcheck disable=SC1091
@@ -23,7 +23,7 @@ _ops_trocar_configuracao() {
 
 ops_ato_trocar() {
   ATO_ATUAL="trocar"
-  [ $# -gt 0 ] || ajuda_recusar_uso ops trocar --regra "ops trocar exige instancia configuracao:<slug> ou fichario automacao:<slug>|job:<slug>"
+  [ $# -gt 0 ] || ajuda_recusar_uso ops trocar --regra "ops trocar exige instancia configuracao:<slug> ou fichario rotina:<slug>|job:<slug>"
   local sub="$1"; shift
   case "$sub" in
     -*) ajuda_recusar_flag ops trocar "$sub" ;;
@@ -40,22 +40,22 @@ ops_ato_trocar() {
       esac
       ;;
     fichario)
-      [ $# -gt 0 ] || ajuda_recusar_uso ops trocar --regra "ops trocar fichario exige automacao:<slug> ou job:<slug>"
+      [ $# -gt 0 ] || ajuda_recusar_uso ops trocar --regra "ops trocar fichario exige rotina:<slug> ou job:<slug>"
       local classe="" slug=""
       case "$1" in
         -*) ajuda_recusar_flag ops trocar "$1" ;;
-        automacao:*|job:*) classe="${1%%:*}"; slug="${1#*:}"; shift ;;
-        automacao|job)
+        rotina:*|job:*) classe="${1%%:*}"; slug="${1#*:}"; shift ;;
+        rotina|job)
           classe="$1"; shift
           [ $# -gt 0 ] || ajuda_recusar_uso ops trocar --recebido "$classe" --regra "ops trocar fichario $classe exige <slug>"
           slug="$1"; shift ;;
-        *) ajuda_recusar_uso ops trocar --recebido "$1" --regra "ops trocar fichario aceita apenas automacao:<slug> ou job:<slug>" ;;
+        *) ajuda_recusar_uso ops trocar --recebido "$1" --regra "ops trocar fichario aceita apenas rotina:<slug> ou job:<slug>" ;;
       esac
       [ -n "$slug" ] || ajuda_recusar_uso ops trocar --recebido "${classe}:" --regra "ops trocar fichario ${classe}:<slug> exige slug não vazio"
       local py
       py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops trocar fichario" "python" \
-        "troca de automação exige interpretador Python" "verifique o venv do harness ou PF_OPS_PYTHON" "ops trocar --help"
-      PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.automacao_cli trocar "$slug" "$@"
+        "troca de rotina exige interpretador Python" "verifique o venv do harness ou PF_OPS_PYTHON" "ops trocar --help"
+      PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.rotina_cli trocar "$slug" "$@"
       ;;
     *) ajuda_recusar_uso ops trocar --recebido "$sub" --regra "substrato inválido em ops trocar: $sub — use instancia ou fichario" ;;
   esac

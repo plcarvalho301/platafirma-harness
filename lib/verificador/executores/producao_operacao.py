@@ -994,7 +994,7 @@ def _checar_regras_timer(
     if not quem:
         faltou.append(
             "sem declarante: nem harness/instalar, nem core/units-da-instancia.json, "
-            "nem unit de automação com ficha ativa, nem pacote do sistema"
+            "nem unit de rotina com ficha ativa, nem pacote do sistema"
         )
     elif svc not in ctx.decl and not de_sistema:
         faltou.append(f"{svc} sem declarante (o timer tem: {quem})")
@@ -1033,12 +1033,12 @@ def _avaliar_timer_job(timer: str, ctx: _CtxJobs) -> tuple[VereditoItem, bool]:
     if any(eh for _, eh in geradas):
         fichas, e_fichas = ctx.fichas_fn()
         if e_fichas:
-            ap = ("JB0", timer, f"não li as fichas de automação: {e_fichas}", "restabeleça acesso às fichas")
+            ap = ("JB0", timer, f"não li as fichas de rotina: {e_fichas}", "restabeleça acesso às fichas")
             return item_veredito(f"jobs:{timer}", "nao-sei", ctx.motor, apontamento=ap), True
         for nome_u, eh in geradas:
             slug = nome_u.rsplit(".", 1)[0]
             if eh and slug in fichas:
-                ctx.decl.setdefault(nome_u, f"automacao@{slug}")
+                ctx.decl.setdefault(nome_u, f"rotina@{slug}")
 
     quem, faltou = _checar_regras_timer(timer, svc, dt, ds, ctx)
     if faltou:
@@ -1092,10 +1092,10 @@ def _checar_esperados_jobs(
         nao_olhado = True
         itens.append(
             item_veredito(
-                "jobs:automacao",
+                "jobs:rotina",
                 "nao-sei",
                 ctx.motor,
-                apontamento=("JB0", "automacao", f"não li as fichas de automação: {e_fichas}", "restabeleça acesso às fichas"),
+                apontamento=("JB0", "rotina", f"não li as fichas de rotina: {e_fichas}", "restabeleça acesso às fichas"),
             )
         )
     for slug, ficha in sorted(fichas.items()):
@@ -1103,8 +1103,8 @@ def _checar_esperados_jobs(
             ausentes.append(
                 (
                     f"{slug}.timer",
-                    f"declarado por automacao@{slug} e não agendado nesta conta",
-                    "habilite a unit da automação no systemd de usuário",
+                    f"declarado por rotina@{slug} e não agendado nesta conta",
+                    "habilite a unit da rotina no systemd de usuário",
                 )
             )
     for nome_t, exig, cura in ausentes:
@@ -1128,7 +1128,7 @@ def verificar_jobs(
 
     def _fichas_ativas() -> tuple[dict[str, Any], str | None]:
         if not lidas:
-            lidas.append(units.fichas_de_automacao(paths["bin_irmaos"]))
+            lidas.append(units.fichas_de_rotina(paths["bin_irmaos"]))
         return lidas[0]
 
     timers, erro_timers = _listar_timers_usuario()

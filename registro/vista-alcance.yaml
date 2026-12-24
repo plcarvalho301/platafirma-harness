@@ -37,7 +37,6 @@ casa:
       api: referencias/instancias/api/<slug>.md
       arranque: referencias/instancias/arranque/<slug>.md
       ato: referencias/instancias/ato/<slug>.md
-      automacao: referencias/instancias/automacao/<stack>/<slug>.md
       bateria: instancias/bateria/<slug>.md
       benchmark: referencias/instancias/benchmark/<AAAA-MM-DD>-<slug>.md
       cadeira: instancias/cadeira/<slug>.md
@@ -97,6 +96,7 @@ casa:
       repositorio: referencias/instancias/repositorio/<slug>.md
       resenha: referencias/instancias/resenha/<AAAA-MM-DD>-<slug>.md
       roteiro: referencias/instancias/roteiro/<slug>.md
+      rotina: referencias/instancias/rotina/<slug>.md
       servico: referencias/instancias/servico/<stack>/<slug>.md
       shape: referencias/classes/<slug>.md
       stack: referencias/instancias/stack/<slug>.md
@@ -161,7 +161,6 @@ casa:
   - artefato
   - ato
   - autenticacao
-  - automacao
   - bateria
   - canal
   - cenario
@@ -248,6 +247,7 @@ casa:
   - release
   - resposta
   - roteiro
+  - rotina
   - servico
   - sessao
   - sinal
@@ -371,7 +371,7 @@ verificar:
     - units
     - ambiente
     - ingress
-    - automacao
+    - rotina
     - verbo
     - skill
     - jobs

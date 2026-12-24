@@ -2208,7 +2208,7 @@ reiniciar_porta() {
     systemctl --user cat porta-delegacao.service >/dev/null 2>&1; then
     local out_del="" rc_del=0
     out_del="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
       "$ops_bin" reiniciar porta-delegacao 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_del=$?
     if [ "$rc_del" -eq 0 ]; then
       printf 'delegacao: %s\n' "$(tail -n 1 <<<"$out_del")"
@@ -2222,7 +2222,7 @@ reiniciar_porta() {
     systemctl --user cat porta-cadeira-delegada.service >/dev/null 2>&1; then
     local out_cad="" rc_cad=0
     out_cad="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
       "$ops_bin" reiniciar porta-cadeira-delegada 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_cad=$?
     if [ "$rc_cad" -eq 0 ]; then
       printf 'cadeira:   %s\n' "$(tail -n 1 <<<"$out_cad")"
@@ -2236,7 +2236,7 @@ reiniciar_porta() {
     systemctl --user cat porta-telas.service >/dev/null 2>&1; then
     local out_telas="" rc_telas=0
     out_telas="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
       "$ops_bin" reiniciar porta-telas 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_telas=$?
     if [ "$rc_telas" -eq 0 ]; then
       printf 'telas:     %s\n' "$(tail -n 1 <<<"$out_telas")"
@@ -2251,7 +2251,7 @@ reiniciar_porta() {
       systemctl --user show -p ActiveEnterTimestampMonotonic --value porta.service 2>/dev/null || true)"
   fi
   out="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-    PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+    PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
     "$ops_bin" reiniciar porta 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc=$?
   if [ "$rc" -eq 0 ]; then
     mkdir -p "$PONTOS"
@@ -3711,7 +3711,7 @@ cmd_promover() {
   if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ] || [ "$repo" = "$FAMILIA_BIN" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
-  # Story #4500: a conferência no ar saiu da sequência do promover (vira automação na #4513).
+  # Story #4500: a conferência no ar saiu da sequência do promover (vira rotina na #4513).
   [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
 
   gravar_etapa_pendente "$repo" "$sha" "$atual" "posto"

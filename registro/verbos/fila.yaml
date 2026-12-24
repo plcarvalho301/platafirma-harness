@@ -208,7 +208,7 @@ operacoes:
       - flag: "--relacao <r>"
         resumo: atualiza|corrige|retrata em componente:eventos (com --responde)
       - flag: "--de <remetente>"
-        resumo: remetente explícito (ex. automacao:<slug>)
+        resumo: remetente explícito (ex. rotina:<slug>)
     subcomandos:
       - balde
     subcomandos_detalhe:

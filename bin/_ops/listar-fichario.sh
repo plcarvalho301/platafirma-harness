@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# listar-fichario.sh — listagem de pipelines compilados, delegações, automações, jobs ou fichas operacionais (stories #4500, #4556, #4762 e #4830).
+# listar-fichario.sh — listagem de pipelines compilados, delegações, rotinas, jobs ou fichas operacionais (stories #4500, #4556, #4762 e #4830).
 
 _ops_listar_delegacoes() {
   local como_json="$1"
@@ -97,7 +97,7 @@ ops_listar_fichario() {
   done
 
   local classe="${pos[0]:-pipeline}"
-  if [ "$classe" = "automacao" ] || [ "$classe" = "job" ]; then
+  if [ "$classe" = "rotina" ] || [ "$classe" = "job" ]; then
     if [ -n "$estado" ]; then
       case "$estado" in
         viva|caida|caída|planejada) ;;
@@ -110,15 +110,15 @@ ops_listar_fichario() {
     fi
     local py
     py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops listar fichario" "python" \
-      "listagem de automações exige interpretador Python" "verifique o venv do harness" "ops listar --help"
+      "listagem de rotinas exige interpretador Python" "verifique o venv do harness" "ops listar --help"
     local -a args=(listar)
     [ -n "$estado" ] && args+=(--estado "$estado")
     [ "$como_json" -eq 1 ] && args+=(--json)
-    PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.automacao_cli "${args[@]}"
+    PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.rotina_cli "${args[@]}"
   fi
 
   [ -z "$estado" ] || ajuda_recusar_uso ops listar --recebido "--estado" \
-    --regra "--estado só se aplica a ops listar fichario automacao ou job"
+    --regra "--estado só se aplica a ops listar fichario rotina ou job"
 
   if [ "$classe" = "delegacao" ]; then
     _ops_listar_delegacoes "$como_json"

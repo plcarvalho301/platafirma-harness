@@ -2284,7 +2284,7 @@ cmd_medir() {
 }
 
 # `ops limpar logs|quarentena [args…]` — mutação exige PF_SUJEITO (o cron declara
-# PF_SUJEITO=automacao:cron); --ver só lê e não exige PF_SUJEITO.
+# PF_SUJEITO=rotina:cron); --ver só lê e não exige PF_SUJEITO.
 _tem_ver() {
   local _a
   for _a in "$@"; do
@@ -2308,7 +2308,7 @@ cmd_limpeza() {
       ;;
     fossil)
       # mutação exige PF_SUJEITO
-      # (o timer limpeza-fossil.service declara PF_SUJEITO=automacao:limpeza-fossil); --ver só lista.
+      # (o timer limpeza-fossil.service declara PF_SUJEITO=rotina:limpeza-fossil); --ver só lista.
       _tem_ver "$@" || exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-limpeza} fossil" || exit $?
       [ -x "$LIMPEZA_FOSSIL" ] || { printf 'infra: erro: dependência bin/_infra/limpeza-fossil: ausente (%s)\n' "$LIMPEZA_FOSSIL" >&2; exit 3; }
       exec "$LIMPEZA_FOSSIL" "$@"

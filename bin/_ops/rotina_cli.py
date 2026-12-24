@@ -1,10 +1,10 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# automacao — delega uma ação para depois, por agenda ou evento
+# rotina — delega uma ação para depois, por agenda ou evento
 # capacidade: operacao
 # dono: ti
 # classe: B
 # forma: objeto (declarar, desligar) / lista (listar) / fluxo (rodar) / predicado (caidas)
-# use para: delegar ação assíncrona ou por cron, «agenda isso toda noite»; «o que está agendado?»; desligar delegação; e sempre que uma execução cair, «o job caiu», automação parada
+# use para: delegar ação assíncrona ou por cron, «agenda isso toda noite»; «o que está agendado?»; desligar delegação; e sempre que uma execução cair, «o job caiu», rotina parada
 # atos: declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita, agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
 # ato: declarar <slug> --roda "<verbo> [args]"|pipeline:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] — grava a ficha pelo acervo (idempotente: igual é «já declarada», diferente é 409) e, com timer, escreve <slug>.service e <slug>.timer, habilita e agenda
 #  --slo é obrigatório com timer: 1d, 6h, 30m, 90s, 1d12h ou ISO 8601 (P1D); o comando guarda só o quando (gatilho, responsável, SLO)
@@ -12,8 +12,8 @@
 # ato: listar [--estado viva|caida|planejada] [--json] — uma linha por declaração (dono, gatilho, último evento, estado, rodando), numa chamada do usuário; o estado vem calculado do serviço
 # ato: rodar <slug> — grava inicio, executa o argv da ficha sem shell, grava fim com o exit do que rodou e sai com ele; é o ExecStart da unit gerada
 # ato: desligar <slug> [--autor <cadeira>] — para o timer e o service, tira o .wants, apaga as units geradas, reset-failed, daemon-reload e só então retira a ficha; é a volta de declarar e se repete sem dano
-# ato: caidas — cruza systemctl --user com as fichas e com os declarantes de `release conferir jobs`; unit de automação failed ou unit sem declarante abre incidente, sem duplicar
-# exit: 0 ok · 1 negativo de mérito (declaração divergente, verbo ou cadeira desconhecidos, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora ou falha de credencial (acervo 401, sem a rota ou fora do ar, systemctl, .wants sem escrita) · 4 recusa de política (403, evento, unit homônima ou de manifesto, recursão: --roda "automacao rodar ...") · 5 indeterminável (não consegui olhar o systemd ou o serviço); rodar sai com o exit do que rodou
+# ato: caidas — cruza systemctl --user com as fichas e com os declarantes de `release conferir jobs`; unit de rotina failed ou unit sem declarante abre incidente, sem duplicar
+# exit: 0 ok · 1 negativo de mérito (declaração divergente, verbo ou cadeira desconhecidos, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora ou falha de credencial (acervo 401, sem a rota ou fora do ar, systemctl, .wants sem escrita) · 4 recusa de política (403, evento, unit homônima ou de manifesto, recursão: --roda "ops despachar rotina ...") · 5 indeterminável (não consegui olhar o systemd ou o serviço); rodar sai com o exit do que rodou
 # le: declarar=arquivo-local
 # le: listar=acervo.registro
 # le: rodar=acervo.registro
@@ -25,7 +25,7 @@
 # escreve: desligar=acervo.registro,arquivo-local
 # escreve: caidas=rastreador
 # consome: motor_acervo@platafirma-conhecimento/rag/motor_acervo/openapi/acervo-escrita.yaml >=1.1.0, tarefas
-# ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao comando disparado; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_AUTOMACAO_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
+# ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao comando disparado; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_ROTINA_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
 # escrita: declarar grava a ficha pela API do acervo e <slug>.service e <slug>.timer na morada das units, mais o link no timers.target.wants; desligar desfaz; rodar grava dois eventos pela API; caidas abre incidente por `tarefas criar`; nada em listar
 # depende: systemctl --user, systemd-analyze, tarefas, lib/units, lib/raizes, lib/ajuda
 # conforme: parcial — evento:<tipo> fica recusado até a ligação na fila; parar e historico são de story nova; o .wants de ~/.config/systemd/user pode exigir o dono da máquina
@@ -71,7 +71,7 @@ SHA = re.compile(r"^[0-9a-f]{7,40}$")
 REF = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 NEGOCIO_404 = ("AutomacaoNaoDeclarada", "EventoNaoEncontrado")           # o 404 que o serviço decide
 JOB_DE_SESSAO = "platafirma-job-"                                        # sessao longjob: declarado por construção
-CADEIA = "PF_AUTOMACAO_SLUGS"                                            # os slugs que o rodar já atravessou (recursão)
+CADEIA = "PF_ROTINA_SLUGS"                                            # os slugs que o rodar já atravessou (recursão)
 ESTADOS_ABERTOS = ("detectado", "em-mitigacao", "mitigado")             # o incidente ainda não terminou
 LIMITE_INCIDENTES = 10                                                   # criados por rodada de caidas (cabe nos 60 s)
 ESPERA_TRAVA_S = 30.0
@@ -89,7 +89,7 @@ def _segundos() -> float:
 TIMEOUT_S = _segundos()
 
 CURA = {
-    "DeclaracaoDivergente": "mudar é desligar e declarar de novo (automacao desligar <slug>)",
+    "DeclaracaoDivergente": "mudar é retirar e criar de novo (ops retirar fichario rotina:<slug>)",
     "TimerSemSlo": "timer pede --slo",
 }
 
@@ -143,15 +143,15 @@ def _roda(argv: list[str], stdin: str | None = None, timeout: int = 120):
 
 @contextlib.contextmanager
 def _trava(nome: str):
-    """Exclusão mútua leve entre execuções de automacao (flock): declarar e desligar mexem no mesmo .wants, e duas caidas
+    """Exclusão mútua leve entre execuções de rotina (flock): declarar e desligar mexem no mesmo .wants, e duas caidas
     leriam a mesma lista de incidentes e abririam dois. O arquivo mora sob XDG_RUNTIME_DIR (senão, o tmp da conta).
     Sem conseguir abrir o arquivo, segue sem trava e avisa; trava presa além de ESPERA_TRAVA_S é indeterminável (5)."""
     base = os.environ.get("XDG_RUNTIME_DIR", "").strip() or tempfile.gettempdir()
-    caminho = Path(base) / f"automacao-{nome}.lock"
+    caminho = Path(base) / f"rotina-{nome}.lock"
     try:
         fd = os.open(caminho, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError as e:
-        print(f"automacao: aviso: sem trava em {caminho} ({e}); sigo sem exclusão mútua", file=sys.stderr)
+        print(f"rotina: aviso: sem trava em {caminho} ({e}); sigo sem exclusão mútua", file=sys.stderr)
         yield
         return
     try:
@@ -162,14 +162,14 @@ def _trava(nome: str):
                 break
             except BlockingIOError:
                 if time.monotonic() >= limite:
-                    raise Falha(5, f"outra execução de automacao segura {caminho} há mais de {ESPERA_TRAVA_S:g}s") from None
+                    raise Falha(5, f"outra execução de rotina segura {caminho} há mais de {ESPERA_TRAVA_S:g}s") from None
                 time.sleep(0.05)
         yield
     finally:
         os.close(fd)                                                # fechar solta a trava
 
 
-# --- o acervo, pela API (automacao não escreve por psql) -----------------------------------------
+# --- o acervo, pela API (rotina não escreve por psql) -----------------------------------------
 
 def _chama(metodo: str, caminho: str, corpo: dict | None = None, params: dict | None = None,
            aceita: tuple = (200,)) -> tuple[int, object]:
@@ -262,7 +262,7 @@ def _evento(
 ) -> None:
     """inicio ou fim (§C4). O `ts` nunca vai do cliente; falha ao gravar é aviso e não muda o exit de `rodar`."""
     corpo = {"fonte": slug, "tipo": tipo, "unit": f"{slug}.service", "verbo": ficha.get("roda_ref"),
-             "ator": os.environ.get("PF_CADEIRA", "").strip() or f"automacao:{slug}"}
+             "ator": os.environ.get("PF_CADEIRA", "").strip() or f"rotina:{slug}"}
     sessao = os.environ.get("PF_SESSAO", "").strip()
     if UUID.fullmatch(sessao):
         corpo["sessao_id"] = sessao
@@ -279,7 +279,7 @@ def _evento(
     try:
         _chama("POST", "/acervo/registro/eventos", corpo, aceita=(201,))
     except Falha as f:
-        print(f"automacao: aviso: o evento {tipo} de {slug} não foi gravado ({f.msg})", file=sys.stderr)
+        print(f"rotina: aviso: o evento {tipo} de {slug} não foi gravado ({f.msg})", file=sys.stderr)
 
 
 # --- resultado de mérito -> mesa da cadeira dona do achado (DT 838) ---------------------------------
@@ -288,10 +288,10 @@ LIMITE_CORPO_MESA = 8000
 
 
 def _dir_merito() -> Path:
-    forcado = os.environ.get("PF_AUTOMACAO_MERITO_DIR", "").strip()
+    forcado = os.environ.get("PF_ROTINA_MERITO_DIR", "").strip()
     if forcado:
         return Path(forcado)
-    return raizes.instancia() / "var" / "automacao" / "merito"
+    return raizes.instancia() / "var" / "automacao" / "merito"   # caminho antigo de propósito: há política de mérito gravada ali
 
 
 def _parse_saidas_merito(bruto: str | None) -> list[int]:
@@ -356,7 +356,7 @@ def _plantar_na_mesa(slug: str, cadeira: str, rc: int, saida: str, ficha: dict) 
     corpo_bruto = (saida or "").strip() or "(sem saída)"
     if len(corpo_bruto) > LIMITE_CORPO_MESA:
         corpo_bruto = corpo_bruto[:LIMITE_CORPO_MESA] + "\n[... saída truncada]"
-    corpo = f"automacao: {slug}\ncomando: {cmd_txt}\nsaida_merito: {rc}\n\n{corpo_bruto}"
+    corpo = f"rotina: {slug}\ncomando: {cmd_txt}\nsaida_merito: {rc}\n\n{corpo_bruto}"
     mesa_bin = str(_bin() / "mesa")
     argv = [
         mesa_bin,
@@ -364,7 +364,7 @@ def _plantar_na_mesa(slug: str, cadeira: str, rc: int, saida: str, ficha: dict) 
         "--cadeira",
         cadeira,
         "--turno",
-        f"automacao:{slug}:{ts}",
+        f"rotina:{slug}:{ts}",
         "--estagio",
         f"merito:{rc}",
         "--proxima-jogada",
@@ -432,7 +432,7 @@ def _valida_calendario(cal: str) -> None:
 
 
 def _guarda_unit_alheia(slug: str) -> None:
-    """Antes do PUT, só com timer: o que já é de outro não vira unit de automação. Recusa (4) slug de job de sessão,
+    """Antes do PUT, só com timer: o que já é de outro não vira unit de rotina. Recusa (4) slug de job de sessão,
     nome de declarante de manifesto (em qualquer pasta, nas duas formas) e unit que o systemd já carregou de arquivo
     sem o cabeçalho gerado; not-found é livre; systemctl ilegível ou declarantes ilegíveis = 5."""
     servico, timer = units.nomes_da_unit(slug)
@@ -444,7 +444,7 @@ def _guarda_unit_alheia(slug: str) -> None:
         raise Falha(5, "não consegui olhar os declarantes: " + "; ".join(faltas))
     for nome in (timer, servico):
         if nome in decl:
-            raise Falha(4, f"unit {slug} já existe e não é gerada por automacao: {nome} é declarada por {decl[nome]}; não declaro")
+            raise Falha(4, f"unit {slug} já existe e não é gerada por rotina: {nome} é declarada por {decl[nome]}; não declaro")
     for nome in (timer, servico):
         d, e = units.systemctl_show(nome, ["LoadState", "FragmentPath"])
         if e:
@@ -453,7 +453,7 @@ def _guarda_unit_alheia(slug: str) -> None:
             continue
         frag = d.get("FragmentPath", "")
         if not (frag and units.eh_unit_gerada(units.le_unit(frag))):
-            raise Falha(4, f"unit {slug} já existe e não é gerada por automacao: {nome} está carregada de {frag or 'nenhum arquivo'} "
+            raise Falha(4, f"unit {slug} já existe e não é gerada por rotina: {nome} está carregada de {frag or 'nenhum arquivo'} "
                            "sem o cabeçalho de gerado; não declaro")
 
 
@@ -479,7 +479,7 @@ def _habilita(pasta: Path, timer: str) -> None:
                 raise Falha(4, f"{link} apareceu apontando para {_aponta(link) or 'arquivo comum'}: não troco") from None
     except OSError as e:
         raise Falha(3, f"não habilitei {timer}: {wants} não aceita escrita ({e}); habilitar exige o dono da máquina "
-                       "(como deploy-harness/instalar); a ficha e as units ficaram, e automacao declarar de novo retoma") from None
+                       "(como deploy-harness/instalar); a ficha e as units ficaram, e criar a rotina de novo retoma") from None
 
 
 def _escreve_units(slug: str, calendario: str) -> None:
@@ -490,8 +490,8 @@ def _escreve_units(slug: str, calendario: str) -> None:
     alvos = ((servico, texto_s), (timer, texto_t))
     for nome, _ in alvos:
         if os.path.lexists(pasta / nome) and not units.eh_unit_gerada(units.le_unit(pasta / nome)):
-            raise Falha(4, f"unit {slug} já existe e não é gerada por automacao ({pasta / nome} sem o cabeçalho de gerado): "
-                           f"não sobrescrevo; a ficha {slug} ficou declarada, e automacao desligar {slug} a retira")
+            raise Falha(4, f"unit {slug} já existe e não é gerada por rotina ({pasta / nome} sem o cabeçalho de gerado): "
+                           f"não sobrescrevo; a ficha {slug} ficou declarada, e ops retirar fichario rotina:{slug} a retira")
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         for nome, texto in alvos:
@@ -528,7 +528,7 @@ def _resolver_entra_por_pipeline(slug_pipeline: str) -> str:
     if not arq.is_file():
         raise Falha(
             1,
-            f"pipeline {slug_pipeline!r} não tem artefato compilado em {arq}; promova o pipeline antes de declarar a automação",
+            f"pipeline {slug_pipeline!r} não tem artefato compilado em {arq}; promova o pipeline antes de declarar a rotina",
         )
     try:
         texto = arq.read_text(encoding="utf-8")
@@ -567,10 +567,10 @@ def _enviar_carta_parada_fallback(slug: str, ficha: dict, rc: int, detalhe: str)
     if not fila_bin.is_file():
         return
     corpo = (
-        f"A automação `{slug}` parou ao disparar o pipeline (exit={rc}).\n\n"
+        f"A rotina `{slug}` parou ao disparar o pipeline (exit={rc}).\n\n"
         f"Detalhe: {detalhe}\n"
     )
-    env_carta = {**os.environ, "PF_CADEIRA": f"automacao:{slug}"}
+    env_carta = {**os.environ, "PF_CADEIRA": f"rotina:{slug}"}
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(
             [
@@ -580,9 +580,9 @@ def _enviar_carta_parada_fallback(slug: str, ficha: dict, rc: int, detalhe: str)
                 "--tipo",
                 "recusa",
                 "--assunto",
-                f"parada da automação {slug}",
+                f"parada da rotina {slug}",
                 "--ref",
-                f"automacao:{slug}",
+                f"rotina:{slug}",
             ],
             input=corpo,
             text=True,
@@ -664,16 +664,17 @@ def _validar_declaracao(
         except ValueError as e:
             raise Falha(str(e), 2) from e
     base_ref = os.path.basename(roda_ref)
-    eh_auto_rodar = base_ref == "automacao" and roda_args[:1] == ["rodar"]
+    eh_auto_rodar = base_ref == "rotina" and roda_args[:1] == ["rodar"]
     eh_ops_desp_auto = (
         base_ref == "ops"
         and roda_args[:1] == ["despachar"]
         and len(roda_args) >= 2
-        and (roda_args[1] == "automacao" or roda_args[1].startswith("automacao:"))
+        # «automacao» ainda é aceito pelo despachar: sai quando os temporizadores forem gerados de novo
+        and roda_args[1].partition(":")[0] in ("rotina", "automacao")
     )
     if roda_tipo == "verbo" and (eh_auto_rodar or eh_ops_desp_auto):
         raise Falha(
-            "--roda não pode disparar automação recursivamente; cada disparo subiria outra, sem freio",
+            "--roda não pode disparar rotina recursivamente; cada disparo subiria outra, sem freio",
             4,
         )
     if tipo == "timer":
@@ -720,7 +721,7 @@ def ato_declarar(
             atual = _ler_merito(slug)
             if atual != merito_desejado:
                 return _erro(
-                    f"{slug} já está declarada com política de mérito diferente; use ops trocar fichario automacao:{slug}",
+                    f"{slug} já está declarada com política de mérito diferente; use ops trocar fichario rotina:{slug}",
                     1,
                 )
         elif merito_desejado:
@@ -743,14 +744,14 @@ def ato_trocar(
     saidas_merito: str | None = None,
     mesa_para: str | None = None,
 ) -> int:
-    """Confere existência e redeclara a automação sob a trava units."""
+    """Confere existência e redeclara a rotina sob a trava units."""
     corpo, tipo, arg, merito_desejado, autor = _validar_declaracao(
         slug, roda, trigger, dono, slo, autor_arg, saidas_merito, mesa_para
     )
     with _trava("units"):
         status_get, _ = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
         if status_get == 404:
-            return _erro(f"{slug} não está declarada; crie antes com ops criar fichario automacao:{slug}", 1)
+            return _erro(f"{slug} não está declarada; crie antes com ops criar fichario rotina:{slug}", 1)
         if tipo == "timer":
             _guarda_unit_alheia(slug)
         _desliga(slug, autor)
@@ -787,7 +788,7 @@ def ato_ensaiar(
 
 
 def ato_ler(slug: str, como_json: bool) -> int:
-    """Lê uma declaração de automação em GET /acervo/automacoes/<slug>."""
+    """Lê uma declaração de rotina em GET /acervo/automacoes/<slug>."""
     if not units.SLUG.fullmatch(slug):
         return _erro(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2)
     status, ficha = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
@@ -833,10 +834,10 @@ def ato_rodar(slug: str) -> int:
         return _erro(f"slug inválido: {slug!r}", 2)
     cadeia = [s for s in os.environ.get(CADEIA, "").split(",") if s]
     if slug in cadeia:                                              # antes de gravar inicio: nada se toca
-        return _erro(f"{slug} já está na cadeia de execução da automação ({','.join(cadeia)}): recursão; não executo", 4)
+        return _erro(f"{slug} já está na cadeia de execução da rotina ({','.join(cadeia)}): recursão; não executo", 4)
     status, ficha = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
     if status == 404 or not isinstance(ficha, dict):
-        return _erro(f"{slug} não está declarada (sem ficha ativa); automacao declarar {slug} ...", 1)
+        return _erro(f"{slug} não está declarada (sem ficha ativa); ops criar fichario rotina:{slug} ...", 1)
     ref = str(ficha.get("roda_ref") or "")
     if not REF.fullmatch(ref):
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
@@ -855,19 +856,19 @@ def ato_rodar(slug: str) -> int:
     else:
         alvo = _bin() / ref
         argv = [str(alvo) if alvo.is_file() else ref, *[str(a) for a in ficha.get("roda_args") or []]]
-    ambiente = {**os.environ, CADEIA: ",".join([*cadeia, slug])}   # o filho que chamar automacao de novo vê a cadeia
+    ambiente = {**os.environ, CADEIA: ",".join([*cadeia, slug])}   # o filho que chamar rotina de novo vê a cadeia
     if eh_despacho:
         declarante = str(ficha.get("autor") or ficha.get("dono") or "").strip()
-        ambiente["PF_AUTOMACAO_SLUG"] = slug
-        ambiente["PF_AUTOMACAO_ENTE"] = f"automacao:{slug}"
+        ambiente["PF_ROTINA_SLUG"] = slug
+        ambiente["PF_ROTINA_ENTE"] = f"rotina:{slug}"
         if declarante:
-            ambiente["PF_AUTOMACAO_DECLARANTE"] = declarante
+            ambiente["PF_ROTINA_DECLARANTE"] = declarante
         if ficha.get("dono"):
-            ambiente["PF_AUTOMACAO_DONO"] = str(ficha.get("dono"))
+            ambiente["PF_ROTINA_DONO"] = str(ficha.get("dono"))
         if not (ambiente.get("PF_SESSAO") or "").strip() or ambiente.get("PF_SESSAO") == "-":
             ambiente["PF_SESSAO"] = ""
-            ambiente.setdefault("PF_CADEIRA", f"automacao:{slug}")
-            ambiente.setdefault("PF_SUJEITO", f"automacao:{slug}")
+            ambiente.setdefault("PF_CADEIRA", f"rotina:{slug}")
+            ambiente.setdefault("PF_SUJEITO", f"rotina:{slug}")
     recebidos: list[int] = []
     filhos: list[subprocess.Popen] = []
 
@@ -912,7 +913,7 @@ def ato_rodar(slug: str) -> int:
                     repassa(recebidos[0], None)
                 rc = filho.wait()
         except OSError as e:
-            print(f"automacao: {Path(argv[0]).name}: não executou ({e})", file=sys.stderr)
+            print(f"rotina: {Path(argv[0]).name}: não executou ({e})", file=sys.stderr)
             rc = 127
             if eh_despacho:
                 _enviar_carta_parada_fallback(slug, ficha, rc, f"{Path(argv[0]).name}: {e}")
@@ -933,7 +934,7 @@ def ato_rodar(slug: str) -> int:
                 )
                 return 0
             print(
-                f"automacao: resultado de mérito (saída {rc}) de {slug} não foi plantado na mesa de {destino}: {motivo_mesa}",
+                f"rotina: resultado de mérito (saída {rc}) de {slug} não foi plantado na mesa de {destino}: {motivo_mesa}",
                 file=sys.stderr,
             )
             _evento(slug, ficha, "fim", 3, mensagem=f"merito:{rc} falha ao plantar na mesa de {destino}: {motivo_mesa}")
@@ -953,7 +954,7 @@ def _desfaz_units(slug: str) -> list[str]:
     geradas = [a for a in achadas if units.eh_unit_gerada(units.le_unit(a))]
     for a in achadas:
         if a not in geradas:
-            print(f"automacao: aviso: {a} não é unit gerada (sem o cabeçalho de gerado): não toquei", file=sys.stderr)
+            print(f"rotina: aviso: {a} não é unit gerada (sem o cabeçalho de gerado): não toquei", file=sys.stderr)
     if not geradas:
         return []
     nomes = {a.name for a in geradas}
@@ -1061,10 +1062,10 @@ def _olha_caidas() -> tuple[dict, list[str], int]:
         if unit in decl:
             return "manifesto", None
         if frag and units.eh_unit_gerada(units.le_unit(frag)):
-            return ("automacao", fichas[slug]) if slug in fichas else ("orfa", None)
+            return ("rotina", fichas[slug]) if slug in fichas else ("orfa", None)
         if frag and _na_pasta_do_usuario(frag):                  # unit solta na conta, sem declarante
             return "orfa", None
-        return "fora", frag                                      # pacote do SO, /etc, /run ou transiente: não é de automação
+        return "fora", frag                                      # pacote do SO, /etc, /run ou transiente: não é de rotina
 
     achados: dict[str, tuple[str, str]] = {}
     informativas: list[str] = []
@@ -1078,28 +1079,28 @@ def _olha_caidas() -> tuple[dict, list[str], int]:
 
     for t in timers:
         if quem(t)[0] == "orfa":
-            orfa(t, f"timer {t} sem declarante: nem manifesto, nem ficha ativa de automação")
+            orfa(t, f"timer {t} sem declarante: nem manifesto, nem ficha ativa de rotina")
     for u in falhadas:
         if u.startswith(JOB_DE_SESSAO):
             continue                                            # a falha é da sessão que disparou o job
         q, extra = quem(u)
-        if q == "automacao":
+        if q == "rotina":
             achados.setdefault(f"{u.rsplit('.', 1)[0]}: caída", (extra.get("dono") or "ti", f"unit {u} failed"))
         elif q == "orfa":
-            orfa(u, f"unit {u} failed e sem declarante: nem manifesto, nem ficha ativa de automação")
+            orfa(u, f"unit {u} failed e sem declarante: nem manifesto, nem ficha ativa de rotina")
         elif q == "manifesto":
-            informativas.append(f"fora de automacao: {u} failed (release conferir jobs mede)")
+            informativas.append(f"fora de rotina: {u} failed (release conferir jobs mede)")
         else:
-            informativas.append(f"fora de automacao: {u} failed (FragmentPath {extra or 'vazio, transiente'}: "
-                                "nem unit de automação nem unit solta na pasta do usuário)")
+            informativas.append(f"fora de rotina: {u} failed (FragmentPath {extra or 'vazio, transiente'}: "
+                                "nem unit de rotina nem unit solta na pasta do usuário)")
     for slug, f in fichas.items():
-        if f.get("estado") == "caida":                          # automacao lê o estado, não o recalcula
+        if f.get("estado") == "caida":                          # rotina lê o estado, não o recalcula
             achados.setdefault(f"{slug}: caída", (f.get("dono") or "ti", "estado caida no acervo (último fim != 0 ou SLO vencido)"))
     return achados, informativas, len(fichas)
 
 
 def inspecionar_caidas() -> tuple[dict[str, tuple[str, str]], list[str], int]:
-    """Inspeciona units e fichas de automação em modo somente-leitura, sem abrir incidente."""
+    """Inspeciona units e fichas de rotina em modo somente-leitura, sem abrir incidente."""
     return _olha_caidas()
 
 
@@ -1129,7 +1130,7 @@ def _caidas() -> int:
             sobra.append(titulo)
             continue
         criados += 1
-        corpo = f"{motivo}.\n\nAberto por `automacao caidas`. Ver: `infra logs <unit>` e `automacao listar`."
+        corpo = f"{motivo}.\n\nAberto pelo ato caidas das rotinas. Ver: `infra logs <unit>` e `ops listar fichario rotina`."
         try:
             p = _roda([str(_bin() / "tarefas"), "criar", titulo, "--incidente", "--cadeira", cadeira, "--desc-stdin"],
                       stdin=corpo, timeout=60)
@@ -1150,16 +1151,16 @@ def _caidas() -> int:
 
 # --- a linha de comando ----------------------------------------------------------------------
 
-ATOS_AUTOMACAO = ("declarar", "trocar", "ensaiar", "listar", "ler", "rodar", "desligar", "caidas")
+ATOS_ROTINA = ("declarar", "trocar", "ensaiar", "listar", "ler", "rodar", "desligar", "caidas")
 
 
-class _ErroParseAutomacao(Exception):
+class _ErroParseRotina(Exception):
     """Erro de sintaxe de argparse capturado sem despejar uso manual."""
 
 
-class _ParserAutomacao(argparse.ArgumentParser):
+class _ParserRotina(argparse.ArgumentParser):
     def error(self, message: str) -> None:
-        raise _ErroParseAutomacao(message)
+        raise _ErroParseRotina(message)
 
 
 def _flag_desconhecida_auto(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
@@ -1190,10 +1191,10 @@ def main(argv: list[str] | None = None) -> int:
     ato = argv[0]
     if ato.startswith("-"):
         return recusar_flag("ops", "ler", ato)
-    if ato not in ATOS_AUTOMACAO:
-        return _erro(f"subato desconhecido de automacao_cli: {ato}", 2)
+    if ato not in ATOS_ROTINA:
+        return _erro(f"subato desconhecido de rotina_cli: {ato}", 2)
 
-    p = _ParserAutomacao(prog=f"ops automacao {ato}", add_help=False)
+    p = _ParserRotina(prog=f"ops rotina {ato}", add_help=False)
     if ato in ("declarar", "trocar", "ensaiar"):
         p.add_argument("slug")
         p.add_argument("--roda", required=True)
@@ -1218,13 +1219,13 @@ def main(argv: list[str] | None = None) -> int:
     resto = argv[1:]
     flag_desc = _flag_desconhecida_auto(p, resto)
     if flag_desc is not None:
-        return _erro(f"opção desconhecida em automação ({ato}): {flag_desc}", 2)
+        return _erro(f"opção desconhecida em rotina ({ato}): {flag_desc}", 2)
     try:
         ns, sobra = p.parse_known_args(resto)
-    except _ErroParseAutomacao as exc:
+    except _ErroParseRotina as exc:
         return _erro(str(exc), 2)
     if sobra:
-        return _erro(f"argumento inesperado em automação ({ato}): {sobra[0]}", 2)
+        return _erro(f"argumento inesperado em rotina ({ato}): {sobra[0]}", 2)
 
     try:
         if ato == "declarar":

@@ -1,7 +1,7 @@
-"""units — a unit systemd --user que a automação gera e os declarantes que `conferir jobs` lê.
+"""units — a unit systemd --user que a rotina gera e os declarantes que `conferir jobs` lê.
 
-Contrato (bin/automacao e `release conferir jobs` leem este arquivo; a interface é esta):
-  CABECALHO_GERADO          1ª linha de todo .service/.timer gerado por automacao
+Contrato (bin/_ops/rotina_cli.py e `release conferir jobs` leem este arquivo; a interface é esta):
+  CABECALHO_GERADO          1ª linha de todo .service/.timer gerado por rotina
   eh_unit_gerada(texto)     True só se a 1ª linha do texto é CABECALHO_GERADO, inteira
   duracao_para_iso(texto)   '1d' '6h' '30m' '90s' '1d12h' ou ISO 8601 pronto -> ISO 8601
                             ('P1D', 'PT6H', 'P1DT12H'); zero, negativo ou lixo -> ValueError
@@ -25,8 +25,8 @@ Contrato (bin/automacao e `release conferir jobs` leem este arquivo; a interface
   declarantes_de_jobs(release)
                             (decl, esperados, faltas) dos registros servidos da release
   le_unit(caminho)          texto do arquivo da unit, ou '' se não lê
-  fichas_de_automacao(bin_irmaos)
-                            ({slug: ficha}, None) das fichas ativas por `automacao listar --json`, ou
+  fichas_de_rotina(bin_irmaos)
+                            ({slug: ficha}, None) das fichas ativas por `ops listar fichario rotina --json`, ou
                             ({}, motivo) se o serviço não responde; comando ausente = sem fichas
 """
 from __future__ import annotations
@@ -37,7 +37,9 @@ import re
 import subprocess
 from pathlib import Path
 
-CABECALHO_GERADO = "# GERADO por automacao — não editar"
+CABECALHO_GERADO = "# GERADO por rotina — não editar"
+# Cabeçalho das units já instaladas, só para reconhecer: sai quando os temporizadores forem gerados de novo
+CABECALHO_GERADO_ANTIGO = "# GERADO por automacao — não editar"
 
 ENV_OPS = "/home/claudinho/.config/ops/env"
 UNIT_SISTEMA = ("/usr/lib/systemd/user/", "/lib/systemd/user/")
@@ -60,7 +62,8 @@ def sh(args, timeout=None):
 
 
 def eh_unit_gerada(texto):
-    return texto.splitlines()[:1] == [CABECALHO_GERADO]
+    # aceita também o cabeçalho antigo: sai quando os temporizadores forem gerados de novo
+    return texto.splitlines()[:1] in ([CABECALHO_GERADO], [CABECALHO_GERADO_ANTIGO])
 
 
 def duracao_para_iso(texto):
@@ -88,7 +91,7 @@ def nomes_da_unit(slug):
 def gera_unit(declaracao):
     """Forma de deploy-harness/sinal.service e sinal.timer: Type=oneshot, release e nunca
     clone, mesmo ambiente do ops-mcp (sem o EnvironmentFile o verbo toma 401). Sem
-    SuccessExitStatus: exit != 0 do job deixa a unit failed, e é isso que `automacao caidas` vê."""
+    SuccessExitStatus: exit != 0 do job deixa a unit failed, e é isso que o ato caidas das rotinas vê."""
     slug = declaracao["slug"]
     servico, _ = nomes_da_unit(slug)
     if declaracao.get("trigger_tipo", "timer") != "timer":
@@ -97,26 +100,26 @@ def gera_unit(declaracao):
     if not cal.strip() or any(ord(c) < 32 or ord(c) == 127 or c in "\\%" for c in cal):
         raise ValueError(f"calendario invalido: {cal!r} (vazio, quebra de linha, caractere de controle, "
                          "barra invertida ou %: o systemd os le como continuacao de linha e especificador)")
-    fonte = f'# fonte: ficha de automacao "{slug}" no acervo; desfazer: ops retirar fichario automacao:{slug}'
+    fonte = f'# fonte: ficha de rotina "{slug}" no acervo; desfazer: ops retirar fichario rotina:{slug}'
     service = "\n".join([
         CABECALHO_GERADO,
         fonte,
         "[Unit]",
-        f"Description=automacao — {slug}",
+        f"Description=rotina — {slug}",
         "",
         "[Service]",
         "Type=oneshot",
         f"WorkingDirectory={RELEASE_HARNESS}",
         f"Environment=PATH={RELEASE_HARNESS}/bin:/usr/local/bin:/usr/bin:/bin",
         f"EnvironmentFile={ENV_OPS}",
-        f"ExecStart={RELEASE_HARNESS}/bin/ops despachar automacao {slug}",
+        f"ExecStart={RELEASE_HARNESS}/bin/ops despachar rotina {slug}",
         "",
     ])
     timer = "\n".join([
         CABECALHO_GERADO,
         fonte,
         "[Unit]",
-        f"Description=automacao — {slug} (agenda)",
+        f"Description=rotina — {slug} (agenda)",
         "",
         "[Timer]",
         f"OnCalendar={cal}",
@@ -244,24 +247,24 @@ def _declarar_instaladores_das_stacks(release: str, decl: dict[str, str]) -> Non
                 decl[nome] = origem
 
 
-def fichas_de_automacao(bin_irmaos):
-    """Fichas ativas de automacao por `ops listar fichario automacao --json` (a ficha mora no acervo).
+def fichas_de_rotina(bin_irmaos):
+    """Fichas ativas de rotina por `ops listar fichario rotina --json` (a ficha mora no acervo).
 
     Sem o comando ops na release nao ha ficha que sustente unit: ({}, None).
     """
     cmd = os.path.join(bin_irmaos, "ops")
     if not os.path.isfile(cmd):
         return {}, None
-    rc, out, err = sh([cmd, "listar", "fichario", "automacao", "--json"], timeout=60)
+    rc, out, err = sh([cmd, "listar", "fichario", "rotina", "--json"], timeout=60)
     if rc != 0:
-        return {}, f"ops listar fichario automacao --json saiu {rc}: {(err or out or 'sem saida').splitlines()[0]}"
+        return {}, f"ops listar fichario rotina --json saiu {rc}: {(err or out or 'sem saida').splitlines()[0]}"
     try:
         lista = json.loads(out)
     except ValueError:
-        return {}, "ops listar fichario automacao --json nao devolveu JSON"
+        return {}, "ops listar fichario rotina --json nao devolveu JSON"
     if isinstance(lista, dict):
         lista = lista.get("itens")
     if not isinstance(lista, list):
-        return {}, "ops listar fichario automacao --json nao devolveu uma lista de fichas"
+        return {}, "ops listar fichario rotina --json nao devolveu uma lista de fichas"
     return {f["slug"]: f for f in lista
             if isinstance(f, dict) and f.get("slug") and f.get("ciclo", "ativa") == "ativa"}, None

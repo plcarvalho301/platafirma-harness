@@ -165,7 +165,7 @@ CONSTATACOES_VEREDITO = frozenset({"conforme", "divergente", "inconclusivo"})
 MODOS_VEREDITO = frozenset({"enquadrou", "ponderou"})
 METODOS_VEREDITO = frozenset({"deterministico", "probabilistico"})
 
-CLASSES_PRODUCAO_HOST = frozenset({"agenda", "units", "ambiente", "ingress", "automacao"})
+CLASSES_PRODUCAO_HOST = frozenset({"agenda", "units", "ambiente", "ingress", "rotina"})
 
 CLASSES_PRODUCAO_COLECAO_OPS = frozenset(
     {

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# ler-fichario.sh — leitura de pipeline compilado, delegação compilada, automação, job ou ficha operacional (stories #4500, #4762 e #4830).
+# ler-fichario.sh — leitura de pipeline compilado, delegação compilada, rotina, job ou ficha operacional (stories #4500, #4762 e #4830).
 
-_ops_ler_automacao_ou_busca() {
+_ops_ler_rotina_ou_busca() {
   local classe="$1" slug="$2" como_json="$3" py rc=0
   py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler fichario" "python" \
-    "leitura de automação exige interpretador Python" "verifique o venv do harness" "ops ler --help"
+    "leitura de rotina exige interpretador Python" "verifique o venv do harness" "ops ler --help"
   local -a args=(ler "$slug")
   [ "$como_json" -eq 1 ] && args+=(--json)
-  PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m _ops.automacao_cli "${args[@]}" || rc=$?
+  PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m _ops.rotina_cli "${args[@]}" || rc=$?
   if [ "$rc" -eq 0 ]; then return 0; fi
   if [ "$rc" -eq 1 ] && [ -x "$AQUI/busca" ]; then
     if [ "$como_json" -eq 1 ]; then exec "$AQUI/busca" ler "$classe:$slug" --json; fi
@@ -71,7 +71,7 @@ ops_ler_fichario() {
       *) pos+=("$1"); shift ;;
     esac
   done
-  [ "${#pos[@]}" -gt 0 ] || ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline|automacao|job|delegacao <slug> ou <classe>:<chave>"
+  [ "${#pos[@]}" -gt 0 ] || ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline|rotina|job|delegacao <slug> ou <classe>:<chave>"
 
   local classe="" slug=""
   if [ "${#pos[@]}" -eq 2 ]; then
@@ -80,9 +80,9 @@ ops_ler_fichario() {
     classe="${pos[0]%%:*}"; slug="${pos[0]#*:}"
   fi
 
-  if [ "$classe" = "automacao" ] || [ "$classe" = "job" ]; then
+  if [ "$classe" = "rotina" ] || [ "$classe" = "job" ]; then
     [ -n "$slug" ] || ajuda_recusar_uso ops ler --recebido "${classe}:" --regra "ops ler fichario ${classe}:<slug> exige slug não vazio"
-    _ops_ler_automacao_ou_busca "$classe" "$slug" "$como_json"
+    _ops_ler_rotina_ou_busca "$classe" "$slug" "$como_json"
     return $?
   fi
 

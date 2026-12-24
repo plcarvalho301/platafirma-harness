@@ -7,7 +7,7 @@
 # O critério positivo. Contêiner: sem o label `com.docker.compose.project` e criado há mais de 24 h (rodando ou parado),
 # ou projeto de desenvolvimento `<stack>-dev` (e porta de desenvolvimento transitória) sem promoção viva na fila (#4504).
 # O nome avulso não conta (acervo-api, conversor-2, motor-pg e searxng não seguem o molde projeto-serviço-n e têm o label),
-# nem o estado. Unit: `platafirma-job-*` transiente em failed. Nada fora disso sai: a unit de automação, a xdg-desktop-portal*,
+# nem o estado. Unit: `platafirma-job-*` transiente em failed. Nada fora disso sai: a unit de rotina, a xdg-desktop-portal*,
 # o contêiner de stack de produção, o contêiner de prova com menos de 24 h, nem a implantação `-dev` com promoção viva na fila.
 #
 # O que grava antes de tirar (R13). Da unit do job: o evento de fim, a linha `# fim=<ts> result=<Result>

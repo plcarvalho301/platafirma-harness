@@ -1,4 +1,4 @@
-# Pipeline da automação de verificação no ar (story #4513, peça 4420.p10, regra 4420.r24).
+# Pipeline da rotina de verificação no ar (story #4513, peça 4420.p10, regra 4420.r24).
 # Fica na bancada até autorização expressa do dono na homologação (Políticas 0004 e 0007).
 versao_esquema: 2
 pipeline: verificacao-no-ar

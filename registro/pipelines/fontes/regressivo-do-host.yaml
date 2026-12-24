@@ -1,4 +1,4 @@
-# Pipeline da automação do regressivo do host (story #4513, peça 4420.p11, regra 4420.r25).
+# Pipeline da rotina do regressivo do host (story #4513, peça 4420.p11, regra 4420.r25).
 # Fica na bancada até autorização expressa do dono na homologação (Políticas 0004 e 0007).
 versao_esquema: 2
 pipeline: regressivo-do-host

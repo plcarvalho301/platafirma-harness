@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# despachar.sh — ato `ops despachar` para pipelines compilados, automações e pipelines operacionais locais (stories #4500 e #4762).
+# despachar.sh — ato `ops despachar` para pipelines compilados, rotinas e pipelines operacionais locais (stories #4500 e #4762).
 
 _ops_slug_operacional_local() {
   case "$1" in
@@ -20,18 +20,19 @@ ops_ato_despachar() {
 
   if [ $# -ge 1 ]; then
     local prim="$1"
-    if [ "$prim" = "automacao" ] || [[ "$prim" == automacao:* ]]; then
+    # «automacao» é o nome antigo, no ExecStart dos temporizadores já instalados: sai quando os temporizadores forem gerados de novo
+    if [ "$prim" = "rotina" ] || [[ "$prim" == rotina:* ]] || [ "$prim" = "automacao" ] || [[ "$prim" == automacao:* ]]; then
       local slug=""
       shift
-      if [ "$prim" = "automacao" ]; then
-        [ $# -ge 1 ] || ajuda_recusar_uso ops despachar --regra "ops despachar automacao exige <slug>"
+      if [[ "$prim" != *:* ]]; then
+        [ $# -ge 1 ] || ajuda_recusar_uso ops despachar --regra "ops despachar rotina exige <slug>"
         slug="$1"
         shift
       else
-        slug="${prim#automacao:}"
+        slug="${prim#*:}"
       fi
-      [ -n "$slug" ] || ajuda_recusar_uso ops despachar --recebido "automacao:" --regra "ops despachar automacao:<slug> exige um slug não vazio"
-      PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.automacao_cli rodar "$slug" "$@"
+      [ -n "$slug" ] || ajuda_recusar_uso ops despachar --recebido "rotina:" --regra "ops despachar rotina:<slug> exige um slug não vazio"
+      PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m _ops.rotina_cli rodar "$slug" "$@"
     fi
 
     local cand=""

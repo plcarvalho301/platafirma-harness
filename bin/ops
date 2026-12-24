@@ -4,7 +4,7 @@
 # capacidade: operacao
 # dono: ti
 # classe: B
-# use para: despachar a esteira e pipelines; promover e limpar releases; verificar árvores e instâncias; declarar, trocar, ensaiar e retirar automações e configurações; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
+# use para: despachar a esteira e pipelines; promover e limpar releases; verificar árvores e instâncias; declarar, trocar, ensaiar e retirar rotinas e configurações; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
 # atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), escapar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), criar (escrita, operacao), trocar (escrita, operacao), ensaiar (leitura, operacao), retirar (escrita, operacao)
 # forma: texto
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta · PF_HARNESS_DIR porta · PF_PORTA_YAML porta · PF_CADEIRA porta · PF_SUJEITO porta

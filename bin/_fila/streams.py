@@ -710,7 +710,7 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
         m["estado"] = "pendurada"
         candidatas.append((tecnico, m))
         de_canon = canoniza_persona(m["de"]) or m["de"]
-        if de_canon and not de_canon.startswith(("bot:", PREFIXO_AUTOMACAO)):
+        if de_canon and not de_canon.startswith(("bot:", PREFIXO_ROTINA, PREFIXO_ROTINA_ANTIGO)):
             remetentes.add(de_canon)
     if not candidatas:
         return []
@@ -1906,7 +1906,7 @@ def _separa_destinatarios_e_corpo_pos(destinatarios: list, corpo_inicial: str = 
         and personas_validas() is not None
         and all(canoniza_persona(d) for d in destinatarios[:-1])
         and not canoniza_persona(destinatarios[-1])
-        and not destinatarios[-1].startswith(("bot:", PREFIXO_AUTOMACAO))
+        and not destinatarios[-1].startswith(("bot:", PREFIXO_ROTINA))
     ):
         return destinatarios[:-1], destinatarios[-1]
     return destinatarios, None
@@ -2080,7 +2080,7 @@ def _dedup_lista_eventos(itens: list[str], flag: str, limite: int) -> list[str]:
 
 def _resolve_quem_eventos(args) -> str:
     de_arg = (getattr(args, "de", None) or "").strip()
-    if de_arg.startswith(("bot:", PREFIXO_AUTOMACAO)):
+    if de_arg.startswith(("bot:", PREFIXO_ROTINA)):
         sys.stderr.write(f'erro: --de "{de_arg}" não pode enviar para {DESTINO_EVENTOS}\n')
         sys.exit(2)
     pf_cadeira = os.environ.get("PF_CADEIRA", "").strip()
@@ -2131,7 +2131,7 @@ def _separa_eventos_e_corpo_pos(destinatarios: list[str], corpo_opt: str | None)
         (corpo_opt or "").strip()
         or segundo == DESTINO_EVENTOS
         or canoniza_persona(segundo)
-        or segundo.startswith(("bot:", PREFIXO_AUTOMACAO))
+        or segundo.startswith(("bot:", PREFIXO_ROTINA))
     ):
         sys.stderr.write(f"erro: {DESTINO_EVENTOS} não pode ser misturado com outros destinatários\n")
         sys.exit(2)
@@ -2320,28 +2320,30 @@ def cmd_enviar_eventos(args):
                 time.sleep(EVENTOS_RETRY_ESPERA_S * tentativa)
 
 
-# ---------- carta de automacao (#3884) ----------
-# A automacao e ficha da raiz de classe automacao: nao tem sessao, nao tem
-# caixa e nao e persona. Assina como `automacao:<slug>`, o mesmo ator que `automacao` grava nos eventos, e
-# so de dentro do proprio `automacao rodar <slug>`, que poe o slug em PF_AUTOMACAO_SLUGS no ambiente do
+# ---------- carta de rotina (#3884) ----------
+# A rotina e ficha da raiz de classe rotina: nao tem sessao, nao tem
+# caixa e nao e persona. Assina como `rotina:<slug>`, o mesmo ator que a rotina grava nos eventos, e
+# so de dentro do proprio `ops despachar rotina <slug>`, que poe o slug em PF_ROTINA_SLUGS no ambiente do
 # filho: o remetente segue sem se forjar, porque a porta nao deixa sessao definir PF_*. Resposta
-# a automacao nao existe: quem responde e a cadeira dona, e a carta diz qual.
-PREFIXO_AUTOMACAO = "automacao:"
+# a rotina nao existe: quem responde e a cadeira dona, e a carta diz qual.
+PREFIXO_ROTINA = "rotina:"
+# cartas ja gravadas na malha com o nome antigo: so leitura, para nao tratar o remetente como persona
+PREFIXO_ROTINA_ANTIGO = "automacao:"
 
 
-def remetente_automacao(de: str):
-    """O slug da automacao que assina, se `de` e `automacao:<slug>` e o processo roda dentro dela; senao sai 1."""
-    slug = de[len(PREFIXO_AUTOMACAO):]
-    cadeia = [s for s in os.environ.get("PF_AUTOMACAO_SLUGS", "").split(",") if s]
+def remetente_rotina(de: str):
+    """O slug da rotina que assina, se `de` e `rotina:<slug>` e o processo roda dentro dela; senao sai 1."""
+    slug = de[len(PREFIXO_ROTINA):]
+    cadeia = [s for s in os.environ.get("PF_ROTINA_SLUGS", "").split(",") if s]
     if not slug or slug not in cadeia:
-        sys.stderr.write(f'erro: --de "{de}" so vale dentro de `automacao rodar {slug or "<slug>"}` '
+        sys.stderr.write(f'erro: --de "{de}" so vale dentro de `ops despachar rotina {slug or "<slug>"}` '
                          "— remetente nao se forja.\n")
         sys.exit(1)
     return slug
 
 
-def cmd_enviar_automacao(rc, args):
-    de = PREFIXO_AUTOMACAO + remetente_automacao(args.de)
+def cmd_enviar_rotina(rc, args):
+    de = PREFIXO_ROTINA + remetente_rotina(args.de)
     tipo = args.tipo or "pedido"
     destinatarios = list(getattr(args, "destinatarios", None) or [args.destinatario])
     corpo_opt = getattr(args, "corpo_opt", None)
@@ -2721,10 +2723,10 @@ def main():
         if args.tipo and args.tipo not in TIPOS_VALIDOS:
             _sair_recusa(2, "tipo-invalido", "fila enviar", args.tipo, ato="enviar", fatos={"tipo": args.tipo})
         for dest in destinatarios:
-            if dest.startswith(PREFIXO_AUTOMACAO):
+            if dest.startswith(PREFIXO_ROTINA):
                 _sair_recusa(1, "destinatario-inexistente", "fila enviar", dest, ato="enviar", fatos={"destinatario": dest})
-        if (args.de or "").startswith(PREFIXO_AUTOMACAO):
-            # a automacao chega sem cadeira: o remetente se resolve no ato, e nao por resolve_eu
+        if (args.de or "").startswith(PREFIXO_ROTINA):
+            # a rotina chega sem cadeira: o remetente se resolve no ato, e nao por resolve_eu
             rc = r_conn()
             try:
                 rc.ping()
@@ -2737,7 +2739,7 @@ def main():
                     ato="enviar",
                     falha_crua={"origem": "rede", "parte": "valkey"},
                 )
-            cmd_enviar_automacao(rc, args)
+            cmd_enviar_rotina(rc, args)
             return
     if args.verbo == "tratar":
         filtros_t = {k: getattr(args, k, None) for k in ("de", "tipo", "assunto", "ate")}

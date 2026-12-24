@@ -125,9 +125,9 @@ def _ident_ambiente_padrao(ident: Mapping[str, Any]) -> dict[str, Any]:
         }
     )
     for chave_ident, var_env in (
-        ("automacao_slug", "PF_AUTOMACAO_SLUG"),
-        ("declarante", "PF_AUTOMACAO_DECLARANTE"),
-        ("automacao_dono", "PF_AUTOMACAO_DONO"),
+        ("rotina_slug", "PF_ROTINA_SLUG"),
+        ("declarante", "PF_ROTINA_DECLARANTE"),
+        ("rotina_dono", "PF_ROTINA_DONO"),
     ):
         val = (os.environ.get(var_env) or "").strip()
         if val and not base.get(chave_ident):

@@ -55,7 +55,7 @@ def coletar(catalogo: Catalogo, temporarios: Path) -> int:
 
 
 def main() -> int:
-    """Entrada privada da automação declarada, sem sujeito de pessoa."""
+    """Entrada privada da rotina declarada, sem sujeito de pessoa."""
     import fcntl
     import os
     import sys
@@ -65,9 +65,9 @@ def main() -> int:
     from . import json_canonico
     from .extrator import conectar
 
-    if "analise-coleta" not in os.environ.get("PF_AUTOMACAO_SLUGS", "").split(","):
+    if "analise-coleta" not in os.environ.get("PF_ROTINA_SLUGS", "").split(","):
         sys.stdout.write(
-            json_canonico({"exit": 4, "causa": "coleta-so-pela-automacao"}) + "\n"
+            json_canonico({"exit": 4, "causa": "coleta-so-pela-rotina"}) + "\n"
         )
         return 4
     raiz = instancia() / "var/analise"

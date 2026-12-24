@@ -1,4 +1,4 @@
-"""Executor de produção de host: agenda, units, ambiente, ingress e automacao (story #4762).
+"""Executor de produção de host: agenda, units, ambiente, ingress e rotina (story #4762).
 
 Todas as verificações deste módulo são estritamente somente-leitura, devolvem
 `VereditoItem` para emissão sob saída 0 pelo agregador e nunca abrem incidente.
@@ -369,29 +369,29 @@ def _verificar_ingress(
     )
 
 
-def _carregar_automacao_cli() -> Any:
+def _carregar_rotina_cli() -> Any:
     bin_dir = str(Path(__file__).resolve().parents[3] / "bin")
     if bin_dir not in sys.path:
         sys.path.insert(0, bin_dir)
-    from _ops import automacao_cli
+    from _ops import rotina_cli
 
-    return automacao_cli
+    return rotina_cli
 
 
-def _verificar_automacao(
+def _verificar_rotina(
     chave: str,
     motor: str,
     parciais: Sequence[VereditoItem] = (),
 ) -> VereditoItem:
     try:
-        mod = _carregar_automacao_cli()
+        mod = _carregar_rotina_cli()
         achados, informativas, n_fichas = mod.inspecionar_caidas()
     except (OSError, RuntimeError, ValueError, ImportError, Recusa) as exc:
         msg = getattr(exc, "msg", str(exc))
         raise _falha_parcial(
             chave,
-            "automacao",
-            f"não foi possível inspecionar automações no host: {msg}",
+            "rotina",
+            f"não foi possível inspecionar rotinas no host: {msg}",
             motor,
             "confira systemctl --user e a API do acervo e repita",
             parciais=parciais,
@@ -417,7 +417,7 @@ def _verificar_automacao(
             lugar=titulo,
             exigencia=f"{titulo} — {motivo}",
             severidade="bloqueante",
-            cura=f"cadeira {cadeira}: inspecione com `ops ler telemetria` e `ops listar fichario automacao`",
+            cura=f"cadeira {cadeira}: inspecione com `ops ler telemetria` e `ops listar fichario rotina`",
         )
         for titulo, (cadeira, motivo) in sorted(achados.items())
     )
@@ -439,7 +439,7 @@ def executar_verificacao_host(
     regua_casada: ReguaCasada,
     ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
-    """Executa uma das cinco verificações somente-leitura de host (agenda, units, ambiente, ingress, automacao)."""
+    """Executa uma das cinco verificações somente-leitura de host (agenda, units, ambiente, ingress, rotina)."""
     motor = regua_casada.servico
     limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     itens: list[VereditoItem] = []
@@ -462,8 +462,8 @@ def executar_verificacao_host(
             itens.append(_verificar_ambiente(chave, motor, restante, parciais=itens))
         elif classe_alvo == "ingress":
             itens.append(_verificar_ingress(chave, motor, parciais=itens))
-        elif classe_alvo == "automacao":
-            itens.append(_verificar_automacao(chave, motor, parciais=itens))
+        elif classe_alvo == "rotina":
+            itens.append(_verificar_rotina(chave, motor, parciais=itens))
         else:
             raise Recusa(
                 2,

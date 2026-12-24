@@ -12,7 +12,7 @@ operacoes:
       - "ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]"
       - "ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]"
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
-      - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
+      - "ops ler fichario <pipeline|rotina|job|delegacao> <slug> [--json]"
       - "ops ler execucao <chave>|--feitas-na-hora|--desfechos [<args>...]"
     flags:
       - flag: "--termo <padrao>"
@@ -130,10 +130,10 @@ operacoes:
       - "ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]"
       - "ops listar instancia [telas|imagens|pecas|modelos|backups|bancos|<alvo>] [--json]"
       - "ops listar telemetria [<eixo>] [--json]"
-      - "ops listar fichario [pipeline|job|automacao|delegacao] [--estado <viva|caida|planejada>] [--json]"
+      - "ops listar fichario [pipeline|job|rotina|delegacao] [--estado <viva|caida|planejada>] [--json]"
     flags:
       - flag: "--estado <viva|caida|planejada>"
-        resumo: filtra declarações de automacao ou job pelo estado
+        resumo: filtra declarações de rotina ou job pelo estado
       - flag: "--json"
         resumo: emite a listagem estruturada em JSON
     subcomandos:
@@ -151,7 +151,7 @@ operacoes:
     uso:
       - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua checklist:declarado] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
       - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--json]"
-      - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
+      - "ops verificar [instancia] <agenda|units|ambiente|ingress|rotina> [--json]"
       - "ops verificar tela:<slug> --regua gabarito:conferir-telas-<bancada|producao> [--card <id>] --recorte <chave=valor>... [--json]"
       - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
     flags:
@@ -176,14 +176,14 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    operacao: o disparo da automação
-    resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
+    operacao: o disparo da rotina
+    resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou rotina
     uso:
       - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
-      - "ops despachar automacao <slug>"
+      - "ops despachar rotina <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
         resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrucao, e o alvo é obrigatório quando ela grava. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
@@ -356,17 +356,17 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    operacao: a criação da automação ou do agendamento
-    resumo: cria declaração operacional de automacao ou job no fichário
+    operacao: a criação da rotina ou do agendamento
+    resumo: cria declaração operacional de rotina ou job no fichário
     uso:
-      - "ops criar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <timer:<cal>|manual> --dono <cadeira> [--slo <dur>] [--autor <cadeira>]"
+      - "ops criar fichario <rotina:<slug>|job:<slug>> --roda \"<comando>\" --trigger <timer:<cal>|manual> --dono <cadeira> [--slo <dur>] [--autor <cadeira>]"
     flags:
       - flag: "--roda <comando>"
-        resumo: comando ou pipeline:<slug> disparado pela automação
+        resumo: comando ou pipeline:<slug> disparado pela rotina
       - flag: "--trigger <gatilho>"
-        resumo: gatilho da automação (timer:<calendario> ou manual)
+        resumo: gatilho da rotina (timer:<calendario> ou manual)
       - flag: "--dono <cadeira>"
-        resumo: cadeira responsável pela automação
+        resumo: cadeira responsável pela rotina
       - flag: "--slo <duracao>"
         resumo: janela máxima sem execução concluída (obrigatório com timer)
       - flag: "--autor <cadeira>"
@@ -377,26 +377,26 @@ operacoes:
         resumo: cadeira destinatária do item de mérito
     subcomandos:
       - fichario
-    exemplo: "ops criar fichario automacao:checagem --roda 'ops verificar agenda' --trigger manual --dono ti"
+    exemplo: "ops criar fichario rotina:checagem --roda 'ops verificar agenda' --trigger manual --dono ti"
 
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
     operacao: a alteração da configuração no ar
-    resumo: altera configuração de instância (unit, ingress, agenda, units) ou redeclara automacao/job
+    resumo: altera configuração de instância (unit, ingress, agenda, units) ou redeclara rotina/job
     uso:
       - "ops trocar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
       - "ops trocar instancia configuracao:<ingress|agenda|units>"
-      - "ops trocar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
+      - "ops trocar fichario <rotina:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
     flags:
       - flag: "--credencial <spec>"
         resumo: vincula segredo do cofre via LoadCredential= (NOME=stack/segredo)
       - flag: "--roda <comando>"
-        resumo: comando ou pipeline:<slug> disparado pela automação
+        resumo: comando ou pipeline:<slug> disparado pela rotina
       - flag: "--trigger <gatilho>"
-        resumo: gatilho da automação (timer:<calendario> ou manual)
+        resumo: gatilho da rotina (timer:<calendario> ou manual)
       - flag: "--dono <cadeira>"
-        resumo: cadeira responsável pela automação
+        resumo: cadeira responsável pela rotina
       - flag: "--slo <duracao>"
         resumo: janela máxima sem execução concluída
       - flag: "--autor <cadeira>"
@@ -410,9 +410,9 @@ operacoes:
     ato_catalogo: escrever
     escrita: false
     operacao: o ensaio da mudança de operação
-    resumo: valida sem efeito declaração de automacao/job, configuração de instância (unit, ingress) ou provas de stack em bancada descartável
+    resumo: valida sem efeito declaração de rotina/job, configuração de instância (unit, ingress) ou provas de stack em bancada descartável
     uso:
-      - "ops ensaiar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
+      - "ops ensaiar fichario <rotina:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
       - "ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
       - "ops ensaiar instancia configuracao:ingress"
       - "ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--json]"
@@ -426,13 +426,13 @@ operacoes:
       - flag: "--credencial <spec>"
         resumo: valida vínculo de segredo do cofre sem gravar drop-in
       - flag: "--roda <comando>"
-        resumo: comando a validar no ensaio da automação
+        resumo: comando a validar no ensaio da rotina
       - flag: "--trigger <gatilho>"
-        resumo: gatilho a validar no ensaio da automação
+        resumo: gatilho a validar no ensaio da rotina
       - flag: "--dono <cadeira>"
-        resumo: cadeira responsável no ensaio da automação
+        resumo: cadeira responsável no ensaio da rotina
       - flag: "--slo <duracao>"
-        resumo: janela máxima no ensaio da automação
+        resumo: janela máxima no ensaio da rotina
       - flag: "--json"
         resumo: emite o resultado estruturado em JSON
     subcomandos:
@@ -443,16 +443,16 @@ operacoes:
   - nome: retirar
     ato_catalogo: apagar
     escrita: true
-    operacao: a retirada da automação ou do agendamento
-    resumo: desliga e remove declaração operacional de automacao ou job no fichário
+    operacao: a retirada da rotina ou do agendamento
+    resumo: desliga e remove declaração operacional de rotina ou job no fichário
     uso:
-      - "ops retirar fichario <automacao:<slug>|job:<slug>> [--autor <cadeira>]"
+      - "ops retirar fichario <rotina:<slug>|job:<slug>> [--autor <cadeira>]"
     flags:
       - flag: "--autor <cadeira>"
         resumo: cadeira autora da retirada
     subcomandos:
       - fichario
-    exemplo: "ops retirar fichario automacao:checagem"
+    exemplo: "ops retirar fichario rotina:checagem"
 
 exemplos:
   - "ops listar arvore-da-release release"
