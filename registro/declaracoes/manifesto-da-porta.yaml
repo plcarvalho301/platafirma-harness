@@ -33,7 +33,7 @@ obrigacao:
     - "Garantir correspondência exata com as fichas gatilho:* para os nove verbos públicos."
 contrapartida:
   volta: []
-  muda: "Compila projecoes/current/porta.json consumido por porta:porta na promoção."
+  muda: "Compila projecoes/current/porta.json consumido por servico:porta:porta na promoção."
   repeticao: repete-sem-efeito-novo
 recusas:
   - yaml-invalido

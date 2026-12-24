@@ -345,7 +345,7 @@ def executar_ontologia(
 
 
 class JulgadorOntologia:
-    """Adaptador `JulgadorProtocol` para `olaria:olaria`."""
+    """Adaptador `JulgadorProtocol` para `servico:olaria:olaria`."""
 
     def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
         self._ambiente = ambiente or AmbienteVerificacao()

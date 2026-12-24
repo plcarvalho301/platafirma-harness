@@ -57,6 +57,8 @@ from .tipos import (
     REGUA_CONFERIR_TELAS_PRODUCAO,
     REGUA_PROSA_REGISTRO,
     REGUAS_VISUAL_TELAS,
+    SERVICO_OLARIA,
+    SERVICO_OLARIA_ANTIGO,
     SLUGS_GABARITO_PROSA_NOMINAIS,
     AlvoColhido,
     AlvoVerificado,
@@ -323,6 +325,8 @@ class FicharioBanco:
         )
         apoia = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
         apoia_se_em = str(apoia[0]).strip() if apoia else None
+        if apoia_se_em == SERVICO_OLARIA_ANTIGO:
+            apoia_se_em = SERVICO_OLARIA
         contra = _primeiro(campos.get("contra-o-que")) or "construcao"
         versao = (
             _primeiro(campos.get("rev"))
