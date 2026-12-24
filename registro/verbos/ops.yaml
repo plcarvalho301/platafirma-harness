@@ -503,6 +503,13 @@ codigos:
     diagnostico: "A execução {execucao} não foi encontrada."
     cura: "Confira a chave da execução devolvida no despacho."
     proximo: "ops ler --help"
+  - codigo: chave-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O log pedido não existe ou ainda não foi gravado."
+    cura: "Se a chamada ainda corre, espere e leia a mesma chave de novo, sem repetir a chamada; se já terminou, confira a chave devolvida por ela."
+    proximo: "ops ler --help"
   - codigo: arquivo-inexistente
     situacao: nao-existe
     atos: [ler, migrar]
@@ -553,6 +560,13 @@ codigos:
     diagnostico: "A régua {regua} é incompatível com o alvo ou serviço da verificação."
     cura: "Informe uma régua explícita compatível com a classe do alvo."
     proximo: "ops verificar --help"
+  - codigo: chave-mal-formada
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
+    cura: "Informe log:<porta|teste|release-gate|release-promover>/<arquivo>, sem subdiretório; o log da porta termina em .json."
+    proximo: "ops ler --help"
   - codigo: chave-invalida
     situacao: nao-cumpre-a-regra
     atos: [verificar]

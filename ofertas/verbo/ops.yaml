@@ -1,5 +1,5 @@
 verbo: ops
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
 atendente: servico:verbos:ops
 capacidades:
@@ -82,6 +82,24 @@ codigos:
     diagnostico: "O arquivo informado não existe na árvore da release servida."
     cura: "Liste os arquivos disponíveis na árvore da release."
     proximo: "ops listar arvore-da-release --help"
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "O log pedido não existe ou ainda não foi gravado."
+    cura: "Se a chamada ainda corre, espere e leia a mesma chave de novo, sem repetir a chamada; se já terminou, confira a chave devolvida por ela."
+    proximo: "ops ler --help"
+  - codigo: chave-mal-formada
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
+    cura: "Informe log:<porta|teste|release-gate|release-promover>/<arquivo>, sem subdiretório; o log da porta termina em .json."
+    proximo: "ops ler --help"
   - codigo: chave-invalida
     classe_saida: erro
     saida: 2
