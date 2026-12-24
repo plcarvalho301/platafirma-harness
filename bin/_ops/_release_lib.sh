@@ -1497,9 +1497,92 @@ _posto_gerar_e_empurrar() {  # $1=repo $2=sha_novo $3=url_posto $4=py_posto $5=a
   return 0
 }
 
-sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo
+# ---- passo pós-promoção da platafirma-ui: alinhar o registro da versão da Taipa ----
+# As stacks que copiam a biblioteca leem registro/taipa-versao.json no harness no ar. A imagem anterior
+# sai do host depois desta promoção, e o registro que seguisse nela pararia a subida dessas stacks.
+_taipa_registro_em_dia() {  # $1=arquivo $2=versão $3=digests aceitos, separados por espaço
+  jq -e --arg v "$2" --arg ds "$3" \
+    '.versao == $v and (.digest as $d | ($ds | split(" ") | index($d)) != null)' "$1" >/dev/null 2>&1
+}
+
+_taipa_registro_gravar_e_empurrar() {  # $1=url $2=versão $3=digests aceitos $4=digest $5=sha da ui $6=pasta do clone ; imprime o sha da main
+  local url="$1" ver="$2" digests="$3" digest="$4" sha="$5" pasta="$6" saida arq="$6/registro/taipa-versao.json"
+  if ! saida="$(cd "${TMPDIR:-/tmp}" && GIT_TERMINAL_PROMPT=0 "$GIT" clone -q --depth 1 --branch main "$url" "$pasta" 2>&1)"; then
+    printf 'taipa:     ERRO — clone de %s falhou (%s); repita a promoção para retomar\n' \
+      "$FAMILIA_BIN" "$(printf '%s\n' "$saida" | tail -n 3 | tr '\n' ' ')" >&2
+    return 3
+  fi
+  if ! _taipa_registro_em_dia "$arq" "$ver" "$digests"; then
+    if ! jq --arg v "$ver" --arg d "$digest" '.versao = $v | .digest = $d' "$arq" >"$pasta/.git/taipa-versao.json" \
+      || ! cat "$pasta/.git/taipa-versao.json" >"$arq"; then
+      printf 'taipa:     ERRO — não consegui escrever a versão %s em registro/taipa-versao.json\n' "$ver" >&2
+      return 4
+    fi
+    local git_nome git_email
+    git_nome="$("$GIT" -C "$pasta" config user.name 2>/dev/null || true)"
+    git_email="$("$GIT" -C "$pasta" config user.email 2>/dev/null || true)"
+    if ! "$GIT" -C "$pasta" \
+      -c "user.name=${git_nome:-PlataFirma Bot}" \
+      -c "user.email=${git_email:-bot@platafirma.org}" \
+      commit -q -m "taipa: registrar a versão $ver após promoção de platafirma-ui ${sha:0:7}" \
+      -- registro/taipa-versao.json >&2; then
+      printf 'taipa:     ERRO — falha ao commitar registro/taipa-versao.json em %s\n' "$FAMILIA_BIN" >&2
+      return 4
+    fi
+    if ! saida="$(GIT_TERMINAL_PROMPT=0 "$GIT" -C "$pasta" push --no-verify origin HEAD:main 2>&1)"; then
+      printf 'taipa:     ERRO — push de %s falhou (%s); repita a promoção para retomar\n' \
+        "$FAMILIA_BIN" "$(printf '%s\n' "$saida" | tail -n 3 | tr '\n' ' ')" >&2
+      return 3
+    fi
+  fi
+  "$GIT" -C "$pasta" rev-parse HEAD
+}
+
+alinhar_registro_da_taipa() {  # $1=sha da platafirma-ui no ar
+  local sha="$1" ver="" imagem digest digests url ops_bin pasta novo_sha="" saida="" rc=0 harness_em_uso
+  ver="$(jq -r '.version // empty' "$PROD_RAIZ/platafirma-ui/$sha/src/base/package.json" 2>/dev/null || true)"
+  imagem="platafirma/ui:$ver"
+  digest="$(docker image inspect --format '{{.Id}}' "$imagem" 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ -z "$ver" ] || [[ "$digest" != sha256:* ]]; then
+    printf 'taipa:     ERRO — versão ou imagem da Taipa ilegível na rev %s; repita a promoção para retomar\n' "${sha:0:7}" >&2
+    return 3
+  fi
+  digests="$digest$(docker image inspect --format '{{range .RepoDigests}} {{.}}{{end}}' "$imagem" 2>/dev/null | sed 's/ [^ ]*@/ /g' || true)"
+  if _taipa_registro_em_dia "$PROD_RAIZ/$FAMILIA_BIN/current/registro/taipa-versao.json" "$ver" "$digests"; then
+    printf 'taipa:     registro da versão já em %s\n' "$ver"
+    return 0
+  fi
+  url="$(url_da_familia "$FAMILIA_BIN" 2>/dev/null || true)"
+  ops_bin="$AQUI/ops"
+  [ -x "$ops_bin" ] || ops_bin="$(achar_verbo ops)"
+  if [ -z "$url" ] || [ -z "$ops_bin" ]; then
+    printf 'taipa:     ERRO — endereço de %s ou verbo ops indisponível; repita a promoção para retomar\n' "$FAMILIA_BIN" >&2
+    return 3
+  fi
+  pasta="$(mktemp -d "${TMPDIR:-/tmp}/pf-taipa-registro.XXXXXX")"
+  novo_sha="$(_taipa_registro_gravar_e_empurrar "$url" "$ver" "$digests" "$digest" "$sha" "$pasta")" || rc=$?
+  rm -rf "$pasta" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || return "$rc"
+  # Esta promoção segue rodando da árvore do harness que a troca abaixo tira do ar.
+  harness_em_uso="$(readlink -f "$AQUI/..")"
+  saida="$( ( env -u PF_PROMOCAO_NA_FILA -u PF_EXPURGO_PRESERVAR \
+    PF_PIPELINE_PROMOCAO=0 PF_PROMOCAO_NO_PIPELINE=0 \
+    TAIPA_IMAGEM="$imagem@$digest" TAIPA_VERSAO="$ver" \
+    "$ops_bin" promover "$FAMILIA_BIN" "$novo_sha" ) 7>&- 8>&- 9>&- 10>&- 2>&1 )" || rc=$?
+  export PF_EXPURGO_PRESERVAR="${PF_EXPURGO_PRESERVAR:+$PF_EXPURGO_PRESERVAR:}$harness_em_uso"
+  if [ "$rc" -ne 0 ]; then
+    printf 'taipa:     ERRO — promoção de %s %s falhou (exit %s): %s\n' \
+      "$FAMILIA_BIN" "${novo_sha:0:7}" "$rc" "$(printf '%s\n' "$saida" | tail -n 5 | tr '\n' ' ')" >&2
+    return "$rc"
+  fi
+  printf 'taipa:     registro da versão em %s, no ar com %s %s\n' "$ver" "$FAMILIA_BIN" "${novo_sha:0:7}"
+  return 0
+}
+
+sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo ; na platafirma-ui, alinha o registro da Taipa
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   case "$repo" in
+    platafirma-ui) alinhar_registro_da_taipa "$sha_novo"; return $? ;;
     platafirma-harness|platafirma-casa) ;;
     *) return 0 ;;
   esac
@@ -1681,8 +1764,8 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
     else
       taipa_img="platafirma/ui:${ver_arv}@${digest_local}"
       taipa_ver="$ver_arv"
-      printf 'taipa:     AVISO — platafirma-ui %s tem versão %s, mas registro/taipa-versao.json aponta %s; reconstruindo cópias com %s — alinhe registro/taipa-versao.json (gabarito:front acusará divergência até alinhar)\n' \
-        "${sha:0:7}" "$ver_arv" "$tv_ver" "$taipa_img" >&2
+      printf 'taipa:     platafirma-ui %s tem versão %s e o registro está em %s; reconstruindo cópias com %s — o registro se alinha no fim desta promoção\n' \
+        "${sha:0:7}" "$ver_arv" "$tv_ver" "$taipa_img"
     fi
   else
     taipa_img="platafirma/ui:${ver_arv}@${digest_local}"

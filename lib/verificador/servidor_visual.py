@@ -1300,6 +1300,7 @@ def _descobrir_ref_rastreador_vivo(
     subvista: str,
     deadline: float,
 ) -> str:
+    """Escolhe na lista servida o card que a conferência abre, pela chave que a tela põe no endereço."""
     import httpx
 
     restante = deadline - time.monotonic()
@@ -1322,11 +1323,11 @@ def _descobrir_ref_rastreador_vivo(
             return _REF_EPICO_CONTRATUAL if subvista == "hierarquia" else _REF_CARD_CONTRATUAL
         if subvista == "hierarquia":
             for it in itens:
-                if isinstance(it, Mapping) and it.get("nivel") in (0, 1):
-                    return str(it.get("id") or it.get("chave") or _REF_EPICO_CONTRATUAL)
+                if isinstance(it, Mapping) and it.get("nivel") in (0, 1) and it.get("chave"):
+                    return str(it["chave"])
         for it in itens:
-            if isinstance(it, Mapping) and (it.get("id") or it.get("chave")):
-                return str(it.get("id") or it.get("chave"))
+            if isinstance(it, Mapping) and it.get("chave"):
+                return str(it["chave"])
     except (httpx.HTTPError, ValueError, OSError):
         pass
     return _REF_EPICO_CONTRATUAL if subvista == "hierarquia" else _REF_CARD_CONTRATUAL
