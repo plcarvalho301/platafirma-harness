@@ -344,7 +344,7 @@
           "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$"
         },
         "particao": {
-          "description": "Partição lógica do motor coberta pelo índice (dicionario:particao).",
+          "description": "Partição lógica do motor coberta pelo índice.",
           "type": "string",
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
