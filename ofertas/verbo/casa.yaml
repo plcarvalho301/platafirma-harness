@@ -192,7 +192,7 @@ operacoes:
           limites: "inteiro >= 1"
           significado: Número inteiro da versão aberta do desenho, obrigatório ao salvar em drawio sobre desenho existente.
           pode_faltar: true
-        - nome: conteudo
+        - nome: html
           tipo: string
           limites: "até 1.048.576 bytes"
           significado: Corpo HTML ou, em drawio, imagem SVG exportada pelo draw.io com o diagrama incluído, enviado pela entrada padrão.
