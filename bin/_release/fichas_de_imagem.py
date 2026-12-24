@@ -1,7 +1,7 @@
-"""Acerta as fichas de `imagem` com as imagens que as linhas de `release:casa` citam."""
+"""Acerta as fichas de `imagem` com as imagens que as stacks têm no ar."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -12,7 +12,7 @@ from imagens_da_stack import Imagem
 CLASSE_IMAGEM = "imagem"
 _HTTP_OK = 200
 _HEX_NA_CHAVE = 12
-_MOTIVO_RETIRADA = "a release no ar não usa mais a imagem"
+_MOTIVO_RETIRADA = "nenhuma stack no ar usa mais a imagem"
 
 
 class ErroFichasDeImagem(RuntimeError):
@@ -33,23 +33,22 @@ class ClienteDeFichas(Protocol):
 
 @dataclass(frozen=True)
 class AcertoDeImagens:
-    """Chaves gravadas e retiradas, e os digests da release que ficaram sem ficha por falta de nome."""
+    """Chaves das fichas criadas, trocadas e retiradas."""
 
     criadas: tuple[str, ...] = ()
     trocadas: tuple[str, ...] = ()
     retiradas: tuple[str, ...] = ()
-    sem_ficha: tuple[str, ...] = ()
 
 
 def _hex_curto(digest: str) -> str:
     return digest.removeprefix("sha256:")[:_HEX_NA_CHAVE]
 
 
-def _stacks_por_digest(linhas: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+def _stacks_por_digest(imagens_por_stack: Mapping[str, Sequence[Imagem]]) -> dict[str, list[str]]:
     por_digest: dict[str, list[str]] = {}
-    for stack in sorted(linhas):
-        for digest in linhas[stack].get("imagens") or ():
-            por_digest.setdefault(str(digest), []).append(stack)
+    for stack in sorted(imagens_por_stack):
+        for imagem in imagens_por_stack[stack]:
+            por_digest.setdefault(imagem.digest, []).append(stack)
     return por_digest
 
 
@@ -106,22 +105,23 @@ def _trocar_ligacao(cli: ClienteDeFichas, ficha: Mapping[str, Any], stacks: list
 
 def acertar_fichas_de_imagem(
     cli: ClienteDeFichas,
-    linhas: Mapping[str, Mapping[str, Any]],
-    imagens: Mapping[str, Imagem],
+    imagens_por_stack: Mapping[str, Sequence[Imagem]],
 ) -> AcertoDeImagens:
-    """Deixa uma ficha por imagem citada nas linhas, ligada por `virtualiza` às stacks que a usam.
+    """Deixa uma ficha por imagem no ar, ligada por `virtualiza` às stacks que a usam, e retira as demais.
 
-    `linhas` é o mapa da stack para a linha dela na release, e `imagens`, o do digest para a imagem vista
-    no host. A ficha de imagem que nenhuma linha cita sai. Rodar de novo com a mesma release não grava nada.
-    Levanta `ErroFichasDeImagem` quando a Olaria recusa; o que já foi gravado fica, e a próxima chamada
-    completa o resto.
+    `imagens_por_stack` é o mapa completo da casa, da chave da stack para as imagens dela. Vazio, nada
+    muda, porque a falta de leitura do host não prova que as imagens saíram. Rodar de novo com o mesmo
+    mapa não grava nada. Levanta `ErroFichasDeImagem` quando a Olaria recusa; o que já foi gravado fica,
+    e a próxima chamada completa o resto.
     """
-    desejadas = _stacks_por_digest(linhas)
+    desejadas = _stacks_por_digest(imagens_por_stack)
+    if not desejadas:
+        return AcertoDeImagens()
+    imagens = {i.digest: i for da_stack in imagens_por_stack.values() for i in da_stack}
     existentes = _ler_fichas(cli)
     por_hex = {chave.rsplit("-", 1)[-1]: ficha for chave, ficha in existentes.items()}
 
-    faltantes = {d: stacks for d, stacks in desejadas.items() if _hex_curto(d) not in por_hex}
-    novas = [_ficha_nova(imagens[d], stacks) for d, stacks in faltantes.items() if d in imagens]
+    novas = [_ficha_nova(imagens[d], stacks) for d, stacks in desejadas.items() if _hex_curto(d) not in por_hex]
     if novas:
         _enviar(cli, "/criar", {"yaml": _yaml_de(novas)})
 
@@ -132,9 +132,9 @@ def acertar_fichas_de_imagem(
             _trocar_ligacao(cli, ficha, stacks)
             trocadas.append(str(ficha["chave"]))
 
-    citadas = {_hex_curto(d) for d in desejadas}
-    sobrando = sorted(str(ficha["chave"]) for hex_, ficha in por_hex.items() if hex_ not in citadas)
-    if sobrando and desejadas:
+    no_ar = {_hex_curto(d) for d in desejadas}
+    sobrando = sorted(str(ficha["chave"]) for hex_, ficha in por_hex.items() if hex_ not in no_ar)
+    if sobrando:
         demais = [{"classe": CLASSE_IMAGEM, "chave": chave} for chave in sobrando[1:]]
         corpo = {"classe": CLASSE_IMAGEM, "chave": sobrando[0], "motivo": _MOTIVO_RETIRADA, "com": demais}
         _enviar(cli, "/apagar", corpo)
@@ -142,6 +142,5 @@ def acertar_fichas_de_imagem(
     return AcertoDeImagens(
         criadas=tuple(str(f["chave"]) for f in novas),
         trocadas=tuple(trocadas),
-        retiradas=tuple(sobrando) if desejadas else (),
-        sem_ficha=tuple(sorted(d for d in faltantes if d not in imagens)),
+        retiradas=tuple(sobrando),
     )

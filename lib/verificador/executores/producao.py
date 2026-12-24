@@ -98,7 +98,7 @@ SELECT t.chave_humana AS alvo,
   JOIN casa.propriedade p ON p.id = l.propriedade
   JOIN casa.ficha t ON t.uuid = l.para
  WHERE l."de" = $1::uuid
-   AND p.slug IN ('declara', 'fixa')
+   AND p.slug = 'declara'
  ORDER BY l.posicao NULLS LAST, t.chave_humana
 """
 
@@ -899,7 +899,7 @@ def _stacks_da_release(ficha_rel: FichaProducao) -> list[tuple[str, dict[str, An
         alvo = str(entry.get("alvo") or "").strip()
         if alvo.startswith("stack:"):
             por_alvo[alvo] = dict(entry)
-    for alvo in ficha_rel.saida.get("declara", ()) or ficha_rel.saida.get("fixa", ()):
+    for alvo in ficha_rel.saida.get("declara", ()):
         if alvo.startswith("stack:") and alvo not in por_alvo:
             por_alvo[alvo] = {"alvo": alvo}
     return [(alvo, por_alvo[alvo]) for alvo in sorted(por_alvo)]

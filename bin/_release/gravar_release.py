@@ -343,7 +343,7 @@ def _extrair_linhas(ficha: Mapping[str, Any] | None) -> dict[str, dict[str, Any]
     ligs = ficha.get("ligacoes")
     if not isinstance(ligs, Mapping):
         return {}
-    bruto = ligs.get("declara") or ligs.get("fixa")
+    bruto = ligs.get("declara")
     if bruto is None:
         return {}
     itens = bruto if isinstance(bruto, list) else [bruto]
@@ -366,7 +366,7 @@ def _montar_ficha_release(
     dados = dict(dados_atuais) if isinstance(dados_atuais, Mapping) else {}
     dados.setdefault("rotulo", "Release da casa")
     ligs_atuais = ficha_atual.get("ligacoes") if isinstance(ficha_atual, Mapping) else None
-    ligs = {k: v for k, v in ligs_atuais.items() if k != "fixa"} if isinstance(ligs_atuais, Mapping) else {}
+    ligs = dict(ligs_atuais) if isinstance(ligs_atuais, Mapping) else {}
     ligs["declara"] = [dict(linhas[k]) for k in sorted(linhas)]
     return {
         "classe": CLASSE_RELEASE,
@@ -454,15 +454,19 @@ def _completar_imagens(
     return completas
 
 
-def _imagens_vistas(
+def _imagens_no_ar(
     linhas: Mapping[str, Mapping[str, Any]],
     prep: _EstadoPreparado,
-) -> dict[str, Imagem]:
-    vistas: dict[str, Imagem] = {}
-    for st in prep.topo:
-        revisao = str((linhas.get(f"stack:{st.get('slug')}") or {}).get("revisao") or "")
-        vistas.update({img.digest: img for img in imagens_da_stack(st, revisao, prep.host, prep.topo)})
-    return vistas
+) -> dict[str, list[Imagem]]:
+    """As imagens de cada stack da release, ou nada quando o Docker não respondeu."""
+    if not prep.host.conteineres:
+        return {}
+    por_chave = {f"stack:{s['slug']}": s for s in prep.topo if s.get("slug")}
+    return {
+        chave: imagens_da_stack(por_chave[chave], str(linha.get("revisao") or ""), prep.host, prep.topo)
+        for chave, linha in linhas.items()
+        if chave in por_chave
+    }
 
 
 def _acertar_imagens(
@@ -472,14 +476,11 @@ def _acertar_imagens(
 ) -> dict[str, Any]:
     """Acerta as fichas de imagem; a falha vai ao aviso, porque a release já está gravada."""
     try:
-        acerto = acertar_fichas_de_imagem(cli, linhas, _imagens_vistas(linhas, prep))
+        return asdict(acertar_fichas_de_imagem(cli, _imagens_no_ar(linhas, prep)))
     except (ErroOlaria, ErroFichasDeImagem) as exc:
         aviso = f"{exc}; a próxima promoção completa"
         print(aviso, file=sys.stderr)
         return {"aviso": aviso}
-    if acerto.sem_ficha:
-        print(f"imagens da release sem ficha, fora do host: {', '.join(acerto.sem_ficha)}", file=sys.stderr)
-    return asdict(acerto)
 
 
 def _linhas_reconciliacao(
