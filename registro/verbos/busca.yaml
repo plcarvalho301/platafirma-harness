@@ -164,6 +164,8 @@ operacoes:
     exemplo: "busca ler-analise card:4420"
 
   - nome: coletar
+    aliases:
+      - pesquisar
     ato_catalogo: ler
     escrita: false
     operacao: a coleta fora da casa
@@ -188,6 +190,7 @@ exemplos:
 variantes:
   ver: ler
   procurar: buscar
+  pesquisar: coletar
 
 codigos:
   - codigo: termo-nao-casou

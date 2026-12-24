@@ -111,6 +111,7 @@ _MIN_ARGS_COM_INSTANCIA = 2              # instância ("rag") seguida de pelo me
 _PRAZO_MOTOR = 120.0                     # segundos: o teto padrão da porta para o motor
 _PRAZO_PESQUISAR = 300.0                 # segundos: percursos e leituras na coleta isolada
 _SUBATOS_PESQUISAR_RESERVADOS = frozenset({"puxar-lote"})
+_VARIANTES_DE_ATO = {"pesquisar": "coletar"}  # nomes antigos que executam; espelha aliases do registro
 _RE_ATOS_CABECALHO = re.compile(r"^#\s*atos:\s*(.+)$", re.MULTILINE)
 
 
@@ -222,26 +223,31 @@ AVISO_PARTICAO_BIBLIOTECA = (
 )
 
 
-def _anotar_aviso_particao_buscar(dados: bytes) -> bytes:
-    """Declara na saída de `busca buscar` que apenas a partição biblioteca foi varrida (DT 1635)."""
+def _anotar_aviso(dados: bytes, aviso: str) -> bytes:
+    """Acrescenta `aviso` à saída: no campo `aviso` do objeto JSON ou numa linha final do texto."""
     if not dados or not dados.strip():
         return dados
     texto = dados.decode("utf-8", "replace")
     try:
         parsed = json.loads(texto)
     except json.JSONDecodeError:
-        if AVISO_PARTICAO_BIBLIOTECA in texto:
+        if aviso in texto:
             return dados
-        return (texto.rstrip("\n") + f"\naviso: {AVISO_PARTICAO_BIBLIOTECA}\n").encode("utf-8")
+        return (texto.rstrip("\n") + f"\naviso: {aviso}\n").encode("utf-8")
     if not isinstance(parsed, dict):
         return dados
     aviso_atual = parsed.get("aviso")
     if isinstance(aviso_atual, str) and aviso_atual.strip():
-        if AVISO_PARTICAO_BIBLIOTECA not in aviso_atual:
-            parsed["aviso"] = f"{aviso_atual.strip()} · {AVISO_PARTICAO_BIBLIOTECA}"
+        if aviso not in aviso_atual:
+            parsed["aviso"] = f"{aviso_atual.strip()} · {aviso}"
     else:
-        parsed["aviso"] = AVISO_PARTICAO_BIBLIOTECA
+        parsed["aviso"] = aviso
     return (json.dumps(parsed, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _anotar_aviso_particao_buscar(dados: bytes) -> bytes:
+    """Declara na saída de `busca buscar` que apenas a partição biblioteca foi varrida (DT 1635)."""
+    return _anotar_aviso(dados, AVISO_PARTICAO_BIBLIOTECA)
 
 
 def _executar_motor_buscar_em_processo(
@@ -1372,6 +1378,7 @@ class _OpcoesColeta:
     prazo: float = _PRAZO_PESQUISAR
     env: Mapping[str, str] | None = None
     entrada: str | bytes | None = None
+    aviso: str = ""
 
 
 def _validar_subato_coleta(ato_chamado: str, resto: list[str], *, erro: TextIO) -> int | None:
@@ -1442,7 +1449,8 @@ def _executar_coleta_isolada(
             proximo=f"busca {ato_chamado} saude",
         )
         return escrever_lista([rec], fluxo=erro, verbo="busca", ato=ato_chamado)
-    _escrever_fluxo(saida, proc.stdout)
+    anotar = bool(opcoes.aviso) and proc.returncode == 0
+    _escrever_fluxo(saida, _anotar_aviso(proc.stdout, opcoes.aviso) if anotar else proc.stdout)
     _escrever_fluxo(erro, proc.stderr)
     return proc.returncode
 
@@ -1674,6 +1682,10 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     erro = sys.stderr if erro is None else erro
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
+    aviso_variante = ""
+    if argv and argv[0] in _VARIANTES_DE_ATO:
+        antigo, argv = argv[0], [_VARIANTES_DE_ATO[argv[0]], *argv[1:]]
+        aviso_variante = f"busca {antigo} é o nome antigo de busca {argv[0]}; use busca {argv[0]}"
     rc_ajuda = _atender_ajuda_busca(argv, saida=saida, erro=erro)
     if rc_ajuda is not None:
         return rc_ajuda
@@ -1706,6 +1718,7 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
                 prazo=float(kw.get("prazo_pesquisar") or _PRAZO_PESQUISAR),
                 env=kw.get("env"),
                 entrada=kw.get("entrada"),
+                aviso=aviso_variante,
             ),
         )
     return escrever_lista([_recusa_ato_desconhecido(ato, resto)], fluxo=erro)
