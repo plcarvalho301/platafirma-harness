@@ -92,12 +92,17 @@ def conferir_manifesto_portao_1(manifesto: list[str], staging: str | Path) -> tu
     dif_sobra = sorted(set_s - set_m)
 
     if len(manifesto_norm) != len(arquivos_staging) or dif_falta or dif_sobra:
+        limite_amostra = 3
         detalhes: list[str] = []
         if dif_falta:
-            amostra = ", ".join(dif_falta[:3]) + (f" (+{len(dif_falta) - 3})" if len(dif_falta) > 3 else "")
+            amostra = ", ".join(dif_falta[:limite_amostra]) + (
+                f" (+{len(dif_falta) - limite_amostra})" if len(dif_falta) > limite_amostra else ""
+            )
             detalhes.append(f"faltam {len(dif_falta)}: {amostra}")
         if dif_sobra:
-            amostra = ", ".join(dif_sobra[:3]) + (f" (+{len(dif_sobra) - 3})" if len(dif_sobra) > 3 else "")
+            amostra = ", ".join(dif_sobra[:limite_amostra]) + (
+                f" (+{len(dif_sobra) - limite_amostra})" if len(dif_sobra) > limite_amostra else ""
+            )
             detalhes.append(f"sobram {len(dif_sobra)}: {amostra}")
         sufixo = f" ({'; '.join(detalhes)})" if detalhes else ""
         return (
