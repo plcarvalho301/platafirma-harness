@@ -584,7 +584,7 @@ def latencia_da_particao(api, desde: str, ate: str, transporte: tuple, cadeira: 
             "transporte": ordem({t: d for t, d in tools.items() if t in transporte})}
 
 
-def _balde_de_ms(dur_ms: float | int) -> str:
+def _balde_de_ms(dur_ms: float) -> str:
     for teto in BALDES_MS:
         if dur_ms <= teto:
             return str(teto)

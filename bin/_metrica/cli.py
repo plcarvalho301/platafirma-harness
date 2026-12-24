@@ -1407,28 +1407,48 @@ exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a pa
     return codigo
 
 
-def erro_gracioso(oque, correcoes, codigo, *, ato="", codigo_recusa="forma-invalida", fatos=None):
+def _emitir_recusa_uso(
+    oque: str,
+    correcoes: list[str],
+    *, 
+    ato: str = "",
+    codigo_recusa: str = "forma-invalida",
+    fatos: dict[str, str] | None = None,
+) -> int:
+    ato_cand = ato or _ATO_ATUAL
+    if not ato_cand:
+        partes = str(oque).split()
+        cand = partes[1].rstrip(":") if len(partes) > 1 and partes[0].rstrip(":") == VERBO else ""
+        ato_cand = cand if cand in ATOS else ""
+    ato_ref = ato_cand or ATOS[0]
+    rec = construir_recusa_uso(
+        VERBO_AJUDA,
+        ATO_AJUDA,
+        DetalheRecusaUso(
+            codigo=codigo_recusa,
+            onde=f"ops ler telemetria {ato_ref}",
+            recebido=str(oque),
+            cura="; ".join(str(c) for c in correcoes) if correcoes else str(oque),
+            proximo="ops ler --help",
+            fatos=dict(fatos) if fatos else {},
+        ),
+    )
+    _escrever_recusa_lista([rec])
+    return 2
+
+
+def _erro_combinacao(oque: str, opcoes: str, motivo: str, correcoes: list[str]) -> int:
+    return _emitir_recusa_uso(
+        oque,
+        correcoes,
+        codigo_recusa="combinacao-invalida",
+        fatos={"opcoes": opcoes, "motivo_conflito": motivo},
+    )
+
+
+def erro_gracioso(oque: str, correcoes: list[str], codigo: int, *, ato: str = "") -> int:
     if codigo == 2:
-        ato_cand = ato or _ATO_ATUAL
-        if not ato_cand:
-            partes = str(oque).split()
-            cand = partes[1].rstrip(":") if len(partes) > 1 and partes[0].rstrip(":") == VERBO else ""
-            ato_cand = cand if cand in ATOS else ""
-        ato_ref = ato_cand or ATOS[0]
-        rec = construir_recusa_uso(
-            VERBO_AJUDA,
-            ATO_AJUDA,
-            DetalheRecusaUso(
-                codigo=codigo_recusa,
-                onde=f"ops ler telemetria {ato_ref}",
-                recebido=str(oque),
-                cura="; ".join(str(c) for c in correcoes) if correcoes else str(oque),
-                proximo="ops ler --help",
-                fatos=dict(fatos) if fatos else {},
-            ),
-        )
-        _escrever_recusa_lista([rec])
-        return codigo
+        return _emitir_recusa_uso(oque, correcoes, ato=ato)
     sys.stderr.write(f"erro: {oque}\ncorrija:\n")
     for linha in correcoes:
         sys.stderr.write(f"  {linha}\n")
@@ -1689,61 +1709,54 @@ def main(argv):
             ["a medida de turnos so existe na particao (D5.8)",
              f"para o dia de hoje, ainda aberto: {VERBO} eventos --sessao <prefixo>"], 2)
     if args.latencia and ato != "verbos":
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} {ato}: --latencia so vale em `verbos`",
+            f"{ato} --latencia",
+            "--latencia vale apenas no recorte verbos",
             [f"{VERBO} verbos --latencia --resumo"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": f"{ato} --latencia", "motivo_conflito": "--latencia vale apenas no recorte verbos"},
         )
     if args.bytes and ato != "verbos":
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} {ato}: --bytes so vale em `verbos`",
+            f"{ato} --bytes",
+            "--bytes vale apenas no recorte verbos",
             [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --resumo"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": f"{ato} --bytes", "motivo_conflito": "--bytes vale apenas no recorte verbos"},
         )
     if args.bytes and fonte_pedida == "bruto":
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} verbos: --bytes le a particao (D5.7), nao o bruto",
+            "--bytes --fonte bruto",
+            "--bytes lê apenas dias fechados na partição",
             ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": "--bytes --fonte bruto", "motivo_conflito": "--bytes lê apenas dias fechados na partição"},
         )
     if args.bytes and args.latencia:
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} verbos: --bytes e --latencia sao medidas diferentes; uma por chamada",
+            "--bytes --latencia",
+            "são medidas diferentes; envie apenas uma por chamada",
             [f"{VERBO} verbos ... --bytes  ou  {VERBO} verbos ... --latencia"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": "--bytes --latencia", "motivo_conflito": "são medidas diferentes; envie apenas uma por chamada"},
         )
     if args.origem and not args.bytes:
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} {ato}: --origem so vale com --bytes",
+            "--origem",
+            "--origem vale apenas junto com --bytes",
             [f"{VERBO} verbos --desde AAAA-MM-DD --ate AAAA-MM-DD --bytes --origem cadeira"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": "--origem", "motivo_conflito": "--origem vale apenas junto com --bytes"},
         )
     if args.por and ato not in ("turnos", "verbos"):
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} {ato}: --por so vale em `turnos` e `verbos`",
+            f"{ato} --por",
+            "--por vale apenas em turnos e verbos",
             [f"{VERBO} turnos [<dia>] --por dia,superficie,cadeira,origem",
              f"{VERBO} verbos [<dia>] --por dia,hora,cadeira,origem"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": f"{ato} --por", "motivo_conflito": "--por vale apenas em turnos e verbos"},
         )
     if args.por and ato == "verbos" and fonte_pedida == "bruto":
-        return erro_gracioso(
+        return _erro_combinacao(
             f"{VERBO} verbos: --por le a particao (D5.7), nao o bruto",
+            "--por --fonte bruto",
+            "--por lê apenas dias fechados na partição",
             ["tire --fonte bruto; a janela tem de ter dia fechado (o dia aberto so o bruto tem)"],
-            2,
-            codigo_recusa="combinacao-invalida",
-            fatos={"opcoes": "--por --fonte bruto", "motivo_conflito": "--por lê apenas dias fechados na partição"},
         )
     if ato == "turnos" and (args.cadeira or args.sessao or args.azp or args.tipo):
         return erro_gracioso(
@@ -1863,15 +1876,11 @@ def main(argv):
             return _da_particao(ato, args, dias, rotulo, dia, hoje)
         motivo_nao_particao = "pede --sessao/--azp" if pede_identidade else "so tem o dia aberto"
         if args.bytes:
-            return erro_gracioso(
+            return _erro_combinacao(
                 f"{VERBO} verbos: --bytes le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
+                f"--bytes ({rotulo})",
+                f"--bytes lê apenas dias fechados na partição e a janela {rotulo} {motivo_nao_particao}",
                 [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --bytes"],
-                2,
-                codigo_recusa="combinacao-invalida",
-                fatos={
-                    "opcoes": f"--bytes ({rotulo})",
-                    "motivo_conflito": f"--bytes lê apenas dias fechados na partição e a janela {rotulo} {motivo_nao_particao}",
-                },
             )
 
     fonte = FonteJsonl()
