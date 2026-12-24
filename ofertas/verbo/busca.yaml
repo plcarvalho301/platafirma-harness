@@ -142,6 +142,33 @@ operacoes:
       - continuacao-ilegivel
       - continuacao-divergente
       - dependencia-indisponivel
+  - nome: coletar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Coleta na web aberta pela conta isolada e publica lotes assinados na área de troca.
+    forma:
+      - "busca coletar <consultar|api|resolver|ler|percorrer|reter|historico|manifesto|citacoes|saude|bancada|publicar-lote> [args...] [--trabalho <slug>] [--custodia] [--md] [--json]"
+    exemplo: "busca coletar saude"
+    obrigacao:
+      manda:
+        - nome: subato
+          tipo: string
+          significado: Operação da coleta isolada, seguida dos argumentos dela.
+          pode_faltar: false
+      credencial: "Concessão (ler, busca)."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: conteudo
+          tipo: string
+          significado: Resultado da coleta em JSON ou Markdown, marcado como dado externo; chamado pelo nome antigo pesquisar, traz aviso com o nome novo.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - ato-reservado-ao-dono
+variantes:
+  pesquisar: coletar
 codigos:
   - codigo: termo-nao-casou
     classe_saida: fez
