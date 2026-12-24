@@ -708,20 +708,28 @@ def _extrair_campos_gatilho(ficha: Mapping[str, Any], chave_ficha: str) -> tuple
 
 
 def mapear_verbos_por_gatilho(fichas_recepcao: Sequence[Mapping[str, Any]]) -> dict[str, str]:
-    """Liga cada `gatilho:<slug>` ao verbo exposto pela mesma ficha `recepcao:*`."""
+    """Liga cada `gatilho:<slug>` ao verbo exposto pela mesma ficha `recepcao:*`.
+
+    A recepção que expõe vários liga o gatilho ao verbo de mesmo nome. Duas recepções podem expor o mesmo
+    gatilho só se o ligarem ao mesmo verbo, como na troca das recepções por verbo pela única (#5325).
+    """
     verbo_por_gatilho: dict[str, str] = {}
     for ficha in fichas_recepcao:
         chave = str(ficha.get("chave") or f"recepcao:{_slug_da_ficha(ficha, 'recepcao')}").strip()
         expostos = _alvos_ligacao(ficha, "expoe")
         gatilhos = [alvo for alvo in expostos if alvo.startswith("gatilho:")]
         verbos = [alvo.removeprefix("verbo:").strip() for alvo in expostos if alvo.startswith("verbo:")]
-        if len(gatilhos) != 1 or len(verbos) != 1:
+        if len(gatilhos) == 1 and len(verbos) == 1:
+            pares = {gatilhos[0]: verbos[0]}
+        else:
+            pares = {g: g.removeprefix("gatilho:").strip() for g in gatilhos}
+        if not pares or set(pares.values()) != set(verbos):
             raise ErroCompilacaoProjecao(
-                f"{chave}: a recepção precisa expor um gatilho e um verbo (recebido {expostos!r})"
+                f"{chave}: a recepção precisa expor, para cada gatilho, o verbo de mesmo nome (recebido {expostos!r})"
             )
-        if gatilhos[0] in verbo_por_gatilho:
-            raise ErroCompilacaoProjecao(f"{chave}: {gatilhos[0]} já está exposto por outra recepção")
-        verbo_por_gatilho[gatilhos[0]] = verbos[0]
+        for gatilho, verbo in pares.items():
+            if verbo_por_gatilho.setdefault(gatilho, verbo) != verbo:
+                raise ErroCompilacaoProjecao(f"{chave}: {gatilho} já está exposto por outra recepção")
     return verbo_por_gatilho
 
 

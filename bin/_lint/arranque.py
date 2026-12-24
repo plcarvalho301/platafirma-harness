@@ -445,7 +445,7 @@ def _obter_verbo_por_gatilho(
             "registro/porta.yaml",
             1,
             str(exc),
-            "ligar cada recepcao:<slug> por expoe a um gatilho e a um verbo",
+            "ligar cada recepcao:<slug> por expoe a cada gatilho e ao verbo de mesmo nome",
             severidade="bloqueante",
             id="GATILHO_SEM_DESTINO",
         )

@@ -16,7 +16,6 @@ PRAZO_PADRAO_TESTE_S = 300.0
 SERVICO_LINT = "servico:verbos:lint"
 SERVICO_OLARIA = "servico:olaria:olaria"
 SERVICO_OLARIA_ANTIGO = "olaria:olaria"  # sai com o pedaço 11 da story #5325
-SERVICO_MOTOR_FRASES = "servico:olaria:motor-frases"
 ALVO_CATALOGO = "catalogo"
 # Um gabarito por nível da ontologia, na ordem em que os resultados saem sem --regua.
 GABARITOS_ONTOLOGIA: tuple[str, ...] = (
