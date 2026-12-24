@@ -19,6 +19,7 @@ from typing import Any
 
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
+from cliente_io.voltas_do_motor import separar_voltas
 
 from ..agregador import (
     TETO_SAIDA_BYTES,
@@ -308,7 +309,7 @@ def executar_laudo_motor_frases(
     if gabarito is not None and corpo.get("gabarito") != gabarito:
         raise _recusa_motor_indisponivel(alvos, f"o motor de frases não disse que usou o {gabarito}")
 
-    return dict(corpo)
+    return separar_voltas(corpo)
 
 
 def _bytes_utf8(texto: str) -> int:

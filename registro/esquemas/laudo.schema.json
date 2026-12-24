@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/laudo/v1.schema.json",
   "title": "Laudo de motor: o envelope comum",
-  "description": "O envelope que todo motor grava e devolve: o resultado do conjunto e como o motor chegou a ele, os vereditos como saíram, os quesitos que não rodaram, o material, os ajustes aplicados e a execução. De um motor para outro varia só o material, que cada motor declara num esquema próprio, compondo este por referência. Quem grava é o motor, pelo escritor. O esquema é aberto: quem lê ignora o campo que não conhece.",
+  "description": "O envelope que todo motor grava e devolve: o resultado do conjunto e como o motor chegou a ele, os vereditos como saíram, os quesitos que não rodaram, o material, os ajustes aplicados e a execução. De um motor para outro varia só o material, que cada motor declara num esquema próprio, compondo este por referência. Quem grava é o motor, pelo escritor. O número de voltas do motor não entra aqui: vai para o registro da chamada, na sessão. O esquema é aberto: quem lê ignora o campo que não conhece.",
   "type": "object",
   "required": [
     "versao_contrato",
@@ -74,11 +74,6 @@
             "empatou"
           ]
         },
-        "giros": {
-          "description": "Quantas vezes o motor rodou a sequência.",
-          "type": "integer",
-          "minimum": 1
-        },
         "metodo": {
           "description": "Determinístico só quando todos os vereditos são.",
           "type": "string",
@@ -90,7 +85,7 @@
       }
     },
     "vereditos": {
-      "description": "Um veredito por quesito julgado, como saiu, com o giro em que saiu. Cada um também existe como evento próprio, gravado no mesmo lote do laudo.",
+      "description": "Um veredito por quesito julgado, como saiu. Cada um também existe como evento próprio, gravado no mesmo lote do laudo.",
       "type": "array",
       "items": {
         "type": "object",
@@ -152,10 +147,6 @@
             "description": "O que foi julgado: o alvo, a versão do serviço e do quesito, o ambiente e o resumo das peças lidas. Duas leituras com peças diferentes dão chaves diferentes.",
             "type": "string",
             "minLength": 1
-          },
-          "giro": {
-            "type": "integer",
-            "minimum": 1
           },
           "apontamentos": {
             "description": "O que o serviço achou, em frases curtas.",

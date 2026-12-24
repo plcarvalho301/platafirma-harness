@@ -938,6 +938,31 @@ def _item_lote_ok(it: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return it if int(it.get("exit_code", 0)) == 0 else None
 
 
+def _sem_voltas_do_motor(res: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Tira do laudo guardado as voltas do motor, que vão à porta para o registro da chamada."""
+    conteudo = str(res.get("conteudo") or "")
+    if not _eh_laudo_ontologia(str(res.get("chave") or "")) or not conteudo.lstrip().startswith("{"):
+        return res
+    from cliente_io.voltas_do_motor import CAMPO, separar_voltas
+
+    try:
+        dados = json.loads(conteudo)
+    except ValueError:
+        return res
+    laudo = dados.get("resultado")
+    if not isinstance(laudo, Mapping) or CAMPO not in laudo:
+        return res
+    return {**res, "conteudo": json.dumps({**dados, "resultado": separar_voltas(laudo)}, ensure_ascii=False)}
+
+
+def _item_sem_voltas_do_motor(it: Any) -> Any:
+    if not isinstance(it, Mapping):
+        return it
+    if isinstance(it.get("resultado"), Mapping):
+        return {**it, "resultado": _sem_voltas_do_motor(it["resultado"])}
+    return _sem_voltas_do_motor(it)
+
+
 def _renderizar_resultado_leitor_ler(
     resp: Mapping[str, Any],
     *,
@@ -956,7 +981,7 @@ def _renderizar_resultado_leitor_ler(
         return exit_code or 5
 
     if chave_lote is not None:
-        itens = list(resp.get(chave_lote) or ())
+        itens = [_item_sem_voltas_do_motor(it) for it in resp.get(chave_lote) or ()]
         recusas_lote = [
             it["recusa"]
             for it in itens
@@ -967,7 +992,7 @@ def _renderizar_resultado_leitor_ler(
                 _escrever_recusa_json(rec_item, erro, saida=exit_code or 2, ato="ler")
             return exit_code
         if como_json:
-            saida.write(json.dumps(dict(resp), ensure_ascii=False) + "\n")
+            saida.write(json.dumps({**resp, chave_lote: itens}, ensure_ascii=False) + "\n")
             saida.flush()
             return exit_code
         for it in itens:
@@ -981,7 +1006,7 @@ def _renderizar_resultado_leitor_ler(
         saida.flush()
         return exit_code
 
-    res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
+    res = _sem_voltas_do_motor(resp["resultado"]) if isinstance(resp.get("resultado"), Mapping) else {}
     if como_json:
         saida.write(json.dumps(dict(res), ensure_ascii=False) + "\n")
         saida.flush()
