@@ -398,3 +398,185 @@ codigos:
     diagnostico: "A medição de isolamento de contas não chegou ao fim."
     cura: "Repita a medição de isolamento para concluir a evidência."
     proximo: "seg isolacao medir"
+  - codigo: ficha-estado-fora-da-transicao
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A classe segredo não tem transição do estado atual da ficha para o estado pedido."
+    cura: "Veja as transições da classe segredo e passe a ficha a um estado que o atual alcança."
+    proximo: "busca ler shape:segredo"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave da ficha que se tentou passar de estado."
+      atual:
+        obrigatorio: false
+        significado: "Estado em que a ficha está, ou sem estado."
+      destino:
+        obrigatorio: false
+        significado: "Estado pedido na chamada."
+      falta:
+        obrigatorio: false
+        significado: "Dado ou ligação que a transição exige e a ficha não tem."
+    moldes:
+      - id: transicao-sem-o-que-ela-exige
+        exige_fatos: [chave, destino, falta]
+        cura: "A ficha {chave} só passa a {destino} depois de ter {falta}. Leia a ficha, grave o que falta e repita a passagem."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["ficha", "{chave}"]
+      - id: estado-que-o-atual-nao-alcanca
+        exige_fatos: [chave, atual, destino]
+        cura: "Estado atual da ficha {chave}: {atual}. Dele não se passa direto a {destino}. Veja na classe segredo de que estado se chega a {destino} e passe a ficha a ele primeiro."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["shape:segredo"]
+  - codigo: conteudo-recusado
+    situacao: estado-nao-permite
+    frase: "O fichário recusou o conteúdo enviado ou uma condição da ficha; nada foi alterado."
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A Olaria recusou o YAML ou uma condição da ficha de segredo."
+    cura: "Leia a classe segredo e ajuste na ficha os dados e as ligações que ela pede."
+    proximo: "busca ler shape:segredo"
+    fatos:
+      detalhe:
+        obrigatorio: false
+        significado: "Código e regra que a Olaria devolveu."
+    moldes:
+      - id: conteudo-com-codigo-da-olaria
+        exige_fatos: [detalhe]
+        cura: "A Olaria respondeu {detalhe}. Ajuste a ficha ao que a classe segredo pede e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["shape:segredo"]
+  - codigo: alvo-inexistente
+    situacao: nao-existe
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha apontada na chamada ou numa ligação do YAML não existe no fichário."
+    cura: "Confira a chave da ficha de segredo e a das fichas que ela aponta."
+    proximo: "seg segredo fichas"
+  - codigo: chave-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chave da ficha foge da forma de uma ficha de segredo."
+    cura: "Escreva a chave como segredo:<stack>:<nome>, em minúsculas."
+    proximo: "seg segredo fichas"
+  - codigo: conteudo-vazio
+    situacao: falta-algo
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada não trouxe nenhuma ficha de segredo no YAML."
+    cura: "Envie o YAML da ficha pela entrada padrão ou por arquivo."
+    proximo: "seg segredo --help"
+  - codigo: conteudo-parcial
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O YAML enviado está marcado como recorte parcial de leitura."
+    cura: "Leia a ficha inteira e envie o YAML completo."
+    proximo: "seg segredo fichas"
+  - codigo: yaml-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O YAML enviado tem erro de sintaxe ou não descreve uma ficha."
+    cura: "Escreva cada ficha como um mapeamento com chave, classe, dados e ligacoes."
+    proximo: "busca ler shape:segredo"
+    fatos:
+      lugar:
+        obrigatorio: false
+        significado: "Linha e coluna em que a leitura do YAML parou."
+    moldes:
+      - id: yaml-quebrado-com-lugar
+        exige_fatos: [lugar]
+        cura: "A sintaxe do YAML quebra em {lugar}. Conserte esse ponto e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["--help"]
+  - codigo: arquivo-ilegivel
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O arquivo YAML informado não pôde ser lido."
+    cura: "Confira o caminho e a permissão do arquivo, ou envie o YAML pela entrada padrão."
+    proximo: "seg segredo --help"
+  - codigo: pedido-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O valor de --pedido não é um UUIDv7."
+    cura: "Informe um UUIDv7 em --pedido ou omita a opção."
+    proximo: "seg segredo --help"
+  - codigo: pedido-com-conteudo-diferente
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O mesmo --pedido já gravou outra mudança."
+    cura: "Use outro --pedido para esta mudança ou reenvie a original sem alterar nada."
+    proximo: "seg segredo --help"
+  - codigo: versao-ausente
+    situacao: falta-algo
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "Trocar uma ficha de segredo exige a versão lida."
+    cura: "Leia a ficha com seg segredo ficha e informe a versão da primeira linha."
+    proximo: "seg segredo fichas"
+  - codigo: versao-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A versão informada não tem a forma da versão de uma ficha."
+    cura: "Copie a versão da primeira linha de seg segredo ficha."
+    proximo: "seg segredo fichas"
+  - codigo: ja-existe
+    situacao: nao-cumpre-a-regra
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Já existe uma ficha de segredo com essa chave."
+    cura: "Escolha outra chave, ou leia a ficha existente e use seg segredo fichar trocar com a versão dela."
+    proximo: "seg segredo fichas"
+  - codigo: segredo-recusado
+    situacao: politica-negou
+    atos: [segredo]
+    regra: "verbo:seg#o-que-e"
+    diagnostico: "A ficha trouxe um campo de valor de segredo, e a ficha guarda só metadados."
+    cura: "Tire o valor do YAML da ficha; o valor se grava no cofre, com seg segredo gravar."
+    proximo: "seg segredo --help"
+    fatos:
+      campo:
+        obrigatorio: false
+        significado: "Nome do campo recusado, sem o valor dele."
+    moldes:
+      - id: ficha-com-campo-de-valor
+        exige_fatos: [campo]
+        cura: "Tire o campo {campo} do YAML da ficha; o valor se grava no cofre, com seg segredo gravar."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["--help"]
+  - codigo: em-curso
+    situacao: resultado-incerto
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Uma chamada anterior com o mesmo --pedido ainda está gravando."
+    cura: "Leia a ficha para ver se a mudança entrou. Se não entrou, repita com o mesmo --pedido."
+    proximo: "seg segredo fichas"
+  - codigo: resposta-perdida
+    situacao: resultado-incerto
+    atos: [segredo]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A gravação da ficha foi enviada, e a resposta não voltou."
+    cura: "Leia a ficha para ver se a mudança entrou. Se não entrou, repita com o mesmo --pedido."
+    proximo: "seg segredo fichas"
