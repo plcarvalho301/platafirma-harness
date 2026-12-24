@@ -10,8 +10,9 @@ Plano `producao` (`gabarito:conferir-telas-producao`):
   do contêiner `taipa` (mantendo a regra 4696.r8 intacta).
 
 Plano `construcao` (`gabarito:conferir-telas-bancada`):
-- resolve `<bancada>/wt/<repo>/<card>`, exige os artefatos compilados (`dist/pf-ui.css`,
-  `dist/pf-ui.js`, `dist/versao.txt` e o pacote da tela) e calcula o hash da compilação.
+- resolve `<bancada>/wt/<repo>/<card>`, usa a Taipa de `dist/` ou, sem ela, compila a da
+  bancada numa pasta temporária, exige os artefatos compilados (`pf-ui.css`, `pf-ui.js`,
+  `versao.txt` e o pacote da tela) e calcula o hash da compilação.
 
 Em ambos os planos, valida a carga do servidor das telas quando aplicável e sonda em modo
 somente leitura os verbos ou API do estado cheio quando `cheio` está no recorte, falhando
@@ -37,7 +38,7 @@ from typing import Any
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
-from .sondas_host import ConfigSondasHost, SondasHost
+from .sondas_host import ConfigSondasHost, SondasHost, derivar_docker_socket
 from .tipos import (
     PRAZO_PADRAO_S,
     REGUA_CONFERIR_TELAS_PRODUCAO,
@@ -736,6 +737,52 @@ def _colher_bancada_casa(
     )
 
 
+def _compilar_taipa_bancada(
+    wt_ui: Path,
+    card: str,
+    *,
+    pilha: ExitStack,
+    env: Mapping[str, str],
+    deadline: float,
+) -> Path:
+    """Compila a Taipa da bancada numa pasta temporária, sem escrever na bancada.
+
+    Usa o Dockerfile da biblioteca, que não roda o contrato nem a régua de front: a conferência
+    visual abre a tela também com o ajuste pela metade. O que não mudou sai do cache do Docker.
+    """
+    recebido = f"platafirma-ui/{card}"
+    destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-taipa-")))
+    prazo_s = _prazo_restante_ms(deadline, recebido) / 1000.0
+    try:
+        proc = subprocess.run(
+            ["docker", "build", "--progress=plain", f"--output=type=local,dest={destino}", str(wt_ui)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=prazo_s,
+            check=False,
+            env={**os.environ, "DOCKER_HOST": f"unix://{derivar_docker_socket(env)}"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise _recusa_coleta(
+            recebido,
+            f"a compilação da Taipa da bancada '{card}' passou do prazo de {prazo_s:.0f} s; repita a mesma chamada",
+            saida=5,
+            codigo="tempo-esgotado",
+        ) from exc
+    except OSError as exc:
+        raise _recusa_coleta(
+            recebido, f"não foi possível chamar o Docker para compilar a Taipa da bancada '{card}': {exc}"
+        ) from exc
+    if proc.returncode != 0:
+        fim = "\n".join(proc.stderr.strip().splitlines()[-15:])
+        raise _recusa_coleta(
+            recebido,
+            f"a Taipa da bancada '{card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
+        )
+    return destino / "usr" / "share" / "nginx" / "html"
+
+
 def _colher_bancada(
     pedido: PedidoVerificacao,
     alvo: AlvoVerificado,
@@ -778,11 +825,8 @@ def _colher_bancada(
         )
     dir_taipa = wt_ui / "dist"
     if not dir_taipa.is_dir():
-        raise _recusa_coleta(
-            f"platafirma-ui/{card}/dist",
-            f"bancada do card '{card}' ainda não compilada (diretório {dir_taipa} ausente)",
-        )
-    _exigir_ativos_taipa(dir_taipa, f"bancada:platafirma-ui/{card}/dist")
+        dir_taipa = _compilar_taipa_bancada(wt_ui, card, pilha=pilha, env=env, deadline=deadline)
+    _exigir_ativos_taipa(dir_taipa, f"bancada:platafirma-ui/{card}")
     cab_cand = wt_ui / "cabecalhos.conf"
     arq_cab = cab_cand if cab_cand.is_file() else None
     recorte = pedido.recorte or alvo.recorte

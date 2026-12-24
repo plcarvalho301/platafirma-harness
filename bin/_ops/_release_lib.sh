@@ -1293,6 +1293,24 @@ PY
   return 0
 }
 
+# Constroi as imagens das stacks da familia ANTES de trocar current. O build da imagem e onde roda o que
+# barra a rev (o contrato da Taipa, a regua de front): construida so na subida, a recusa chegava com o
+# codigo novo no ar e a stack antiga servindo. A subida reusa a imagem pronta, marcada pelo sha.
+gate_imagens_das_stacks() {  # $1=sha ; usa STACKS_PROMOVER
+  local sha="$1" ajud s
+  [ "${#STACKS_PROMOVER[@]}" -gt 0 ] || return 0
+  ajud="$(achar_deploy)"
+  for s in "${STACKS_PROMOVER[@]}"; do
+    printf 'gate:      imagens de %s na rev %s, antes da troca\n' "$s" "${sha:0:7}"
+    if ! "$ajud" construir "$s" "$sha" >&2; then
+      printf 'release: a imagem de %s na rev %s nao ficou pronta — current intacto; a causa esta na saida do build, no log desta promocao\n' \
+        "$s" "${sha:0:7}" >&2
+      return 3
+    fi
+  done
+  return 0
+}
+
 STACKS_RESTANTES=()
 STACKS_PENDENTES=()
 
@@ -3637,6 +3655,7 @@ cmd_promover() {
     gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_eventos_porta (exit $rc)" "$atual"; exit "$rc"; }
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_biblioteca (exit $rc)" "$atual"; exit "$rc"; }
     gate_bibliotecas_importadas "$repo" "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_bibliotecas_importadas (exit $rc)" "$atual"; exit "$rc"; }
+    gate_imagens_das_stacks "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_imagens_das_stacks (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then
       _promover_salvar_estado_montar "$repo" "$sha"

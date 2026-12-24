@@ -17,6 +17,9 @@
 #   stack promover <stack> [<rev>]           sobe da arvore da release nessa rev (sem rev:
 #                                             current da familia) — mesmo comportamento do
 #                                             extinto `deploy <stack> promover [<rev>]`
+#   stack construir <stack> <rev>             constroi as imagens da rev antes da troca do current, sem
+#                                             subir nada; so a stack de imagem pinada pelo sha
+#                                             0 prontas ou sem pino - 3 o build falhou
 #   stack compose  <stack> <acao> [args...]  acao = up | down | stop | ps | logs | config | pull | build
 #                                             (passthrough ao docker compose; segredo exigido
 #                                             so antes de "up")
@@ -137,8 +140,8 @@ case "${1:-}" in --ajuda|--help|-h) uso ;; esac
 ATO="$1"; STACK="$2"; shift 2 || true
 
 case "$ATO" in
-  promover|compose|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
-  *) echo "erro: ato desconhecido: '$ATO' (promover|compose|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
+  promover|construir|compose|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
+  *) echo "erro: ato desconhecido: '$ATO' (promover|construir|compose|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
 esac
 
 case "$STACK" in
@@ -899,6 +902,23 @@ case "$ATO" in
     fi
     if [ "$rc" -eq 0 ]; then gravar_atual "$SHA"; gravar_servido "$SHA"; fi
     exit "$rc"
+    ;;
+  # Roda antes da troca do current: o que reprova no build (como o contrato da Taipa) reprova com nada
+  # mudado no ar, e o `promover` depois reusa a imagem sem build. Sem o pino pelo sha, a tag construida
+  # aqui seria a mesma que esta no ar; essa stack segue construindo na subida.
+  construir)
+    REV="${1:-}"
+    [ -n "$REV" ] || { echo "erro: rev obrigatoria: stack construir $STACK <rev>" >&2; exit 2; }
+    resolver_arvore "$REV"
+    montar_compose "$ARV"; fixar_projeto; materializar_env
+    export PF_RELEASE_SHA="$SHA"
+    cd "$(dirname "$COMPOSE")"
+    if ! imagem_pinada; then
+      printf 'imagem:    %s sem imagem pinada pela rev — construida na subida\n' "$STACK"
+      exit 0
+    fi
+    garantir_imagens || exit $?
+    exit 0
     ;;
   # passo de teste da imagem: nada sobe, nada muda de ponto; so constroi e mede
   #
