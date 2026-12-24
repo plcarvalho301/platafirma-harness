@@ -7,6 +7,7 @@ resumo: Família das onze views SQL de conferência no schema tesauro do banco a
 lugar: "banco:acervo / tesauro.conf_*"
 forma_canonica:
   - "platafirma-harness@bin/_acervo/tesauro_ddl/005_vistas_conferencia.sql"
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/006_garantia_propria_sem_obra.sql"
 leitor:
   - "verbo:acervo"
 vigencia_e_retrato:
@@ -14,30 +15,30 @@ vigencia_e_retrato:
   isolamento: READ COMMITTED READ ONLY
 opcoes:
   - opcao: tesauro.conf_ativo
-    resumo: Acusa conceitos ativos fora das exigências de completude.
+    resumo: Acusa conceito com abertura de verbete a que falta família, natureza, estatuto, nome preferido, seção de vizinho, seção de caso ou evidência.
   - opcao: tesauro.conf_cadeia_rascunho
-    resumo: Acusa cadeias hierárquicas passando por rascunho.
+    resumo: Acusa conceito ativo cuja subida pela genérica atravessa um rascunho.
   - opcao: tesauro.conf_candidato
-    resumo: Acusa candidatos pendentes ou inconsistentes.
+    resumo: Acusa candidato ainda com destino aberto.
   - opcao: tesauro.conf_ciclo
-    resumo: Acusa ciclos na hierarquia de conceitos.
+    resumo: Acusa ligação genérica que forma ciclo.
   - opcao: tesauro.conf_codigo
-    resumo: Acusa códigos fora do padrão.
+    resumo: Acusa código apagado que voltou a ser usado por um conceito.
   - opcao: tesauro.conf_degrau
-    resumo: Acusa saltos indevidos de degrau hierárquico.
+    resumo: Acusa conceito que exerce papel de degrau 2 ou 3 sem ancestral no degrau anterior da mesma raia.
   - opcao: tesauro.conf_ligacao
-    resumo: Acusa ligações quebradas ou inválidas entre conceitos.
+    resumo: Acusa lateral ou disjunta sem frase, genérica com frase e simétrica repetida ou fora da ordem canônica.
   - opcao: tesauro.conf_nome
-    resumo: Acusa conflitos ou faltas de nomes preferidos e variantes.
+    resumo: Acusa conceito sem nome preferido e a mesma forma, na mesma língua, em dois conceitos sem disjunta.
   - opcao: tesauro.conf_orfao
-    resumo: Acusa conceitos órfãos sem raiz válida.
+    resumo: Acusa conceito cuja subida pela genérica não alcança nenhum conceito que exerce papel.
   - opcao: tesauro.conf_pai_redundante
-    resumo: Acusa ligações diretas redundantes com ancestrais já alcançáveis.
+    resumo: Acusa pai direto já alcançável pela subida de outro pai.
   - opcao: tesauro.conf_sem_obra
-    resumo: Acusa conceitos sem lastro em obra do acervo.
+    resumo: Acusa conceito sem nenhuma obra no lastro e sem evidência de garantia própria.
 forma:
-  - "SELECT codigo, detalhe FROM tesauro.conf_<regra> ORDER BY codigo;"
-exemplo: "SELECT codigo FROM tesauro.conf_ciclo ORDER BY codigo;"
+  - "SELECT * FROM tesauro.conf_<regra>;"
+exemplo: "SELECT conceito, caminho FROM tesauro.conf_ciclo ORDER BY conceito;"
 obrigacao:
   manda: []
   credencial: Papel somente de leitura no banco acervo (acervo verificar ou acervo consultar).
