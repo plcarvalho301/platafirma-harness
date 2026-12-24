@@ -199,7 +199,7 @@ operacoes:
     ato_catalogo: despachar
     escrita: true
     operacao: a promoção da release
-    resumo: promove uma ou mais revisões da main ao ar (PF_PROMOCAO_PARALELO=2 em lote)
+    resumo: põe no ar, na revisão dita da main, uma stack (release:<stack>) ou todas as de um repositório (PF_PROMOCAO_PARALELO=2 em lote)
     uso:
       - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
       - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
