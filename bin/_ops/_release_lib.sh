@@ -1685,17 +1685,28 @@ _compor_copia_taipa() {  # $1=stack $2..=argumentos da composição
   TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" "${cmd[@]}" >>"$outf" 2>>"$errf"
 }
 
+# Dá um nome provisório à imagem que o contêiner usa. Toda construção passa o nome para a imagem
+# nova, mesmo igual, e o Docker não lê mais a que ficou sem nome.
+_guardar_imagem_em_uso() {  # $1=id do contêiner $2=nome provisório
+  local em_uso
+  docker image rm "$2" >/dev/null 2>&1 || true
+  em_uso="$(docker inspect --format '{{.Image}}' "$1" 2>/dev/null)" || return 1
+  docker tag "$em_uso" "$2" 2>/dev/null || return 1
+}
+
 # Diz se a imagem recém-construída tem as mesmas camadas e a mesma configuração da que o contêiner
-# usa. Compara o conteúdo, e não o identificador, que muda a cada construção. Sem leitura, responde
-# que não, e o serviço se recria.
-_conteiner_ja_tem_a_imagem() {  # $1=id do contêiner
-  local cid="$1" nome em_uso conteudo='{{json .RootFS}} {{json .Config}}' antes depois
-  nome="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null)" || return 1
-  em_uso="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" || return 1
+# usa, e nesse caso devolve o nome à que está em uso. Compara o conteúdo, e não o identificador,
+# que muda a cada construção. Sem leitura, responde que não, e o serviço se recria.
+_copia_inalterada() {  # $1=id do contêiner $2=nome provisório da imagem em uso
+  local nome conteudo='{{json .RootFS}} {{json .Config}}' antes depois
+  nome="$(docker inspect --format '{{.Config.Image}}' "$1" 2>/dev/null)" || return 1
   case "$nome" in ''|sha256:*) return 1 ;; esac
-  antes="$(docker image inspect --format "$conteudo" "$em_uso" 2>/dev/null)" || return 1
+  antes="$(docker image inspect --format "$conteudo" "$2" 2>/dev/null)" || return 1
   depois="$(docker image inspect --format "$conteudo" "$nome" 2>/dev/null)" || return 1
-  [ -n "$antes" ] && [ "$antes" = "$depois" ]
+  if [ -z "$antes" ] || [ "$antes" != "$depois" ]; then
+    return 1
+  fi
+  docker tag "$2" "$nome" 2>/dev/null || return 1
 }
 
 reconstruir_copias_taipa() {  # $1=sha $2=ajudante_bin ; reconstrói cópias lugar-unico após promover platafirma-ui
@@ -1804,7 +1815,7 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
       "${tv_info#ERRO$'\t'}" "$taipa_img" >&2
   fi
 
-  local st_c serv_c cid_c running_id rc_c errf outf cmd_retomar trecho_err
+  local st_c serv_c cid_c running_id rc_c errf outf cmd_retomar trecho_err imagem_guardada
   local limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
   errf="$(mktemp)"; outf="$(mktemp)"
   while IFS=$'\t' read -r st_c serv_c cid_c; do
@@ -1816,10 +1827,15 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
     # A imagem se constrói com o serviço antigo ainda atendendo; só a cópia que mudou o recria.
     printf 'taipa:     %s/%s → construindo a cópia (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
     cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c build $serv_c"
+    imagem_guardada="pf-copia-em-uso:${st_c}-${serv_c}"
+    if [ -n "$running_id" ]; then
+      running_id="${running_id%%$'\n'*}"
+      _guardar_imagem_em_uso "$running_id" "$imagem_guardada" || true
+    fi
     _compor_copia_taipa "$st_c" build "$serv_c" || rc_c=$?
     if [ "$rc_c" -eq 0 ] && [ -z "$running_id" ]; then
       printf 'taipa:     %s/%s parado — imagem construída, serviço não iniciado\n' "$st_c" "$serv_c"
-    elif [ "$rc_c" -eq 0 ] && [ "${PF_STACK_RECRIAR:-0}" != "1" ] && _conteiner_ja_tem_a_imagem "${running_id%%$'\n'*}"; then
+    elif [ "$rc_c" -eq 0 ] && [ "${PF_STACK_RECRIAR:-0}" != "1" ] && _copia_inalterada "$running_id" "$imagem_guardada"; then
       printf 'taipa:     %s/%s com a cópia inalterada — serviço mantido de pé\n' "$st_c" "$serv_c"
       running_id=""
     elif [ "$rc_c" -eq 0 ]; then
@@ -1827,6 +1843,7 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
       cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c up -d --build --force-recreate --no-deps --wait $serv_c"
       _compor_copia_taipa "$st_c" up -d --no-build --force-recreate --no-deps --wait "$serv_c" || rc_c=$?
     fi
+    docker image rm "$imagem_guardada" >/dev/null 2>&1 || true
     cat "$outf"
     cat "$errf" >&2
     if [ "$rc_c" -ne 0 ]; then
