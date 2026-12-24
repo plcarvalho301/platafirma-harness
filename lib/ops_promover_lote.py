@@ -7,6 +7,8 @@ Valida todos os alvos antes de tocar o host, particiona em ondas:
   - Onda 2: `platafirma-leitor-escritor`;
   - Onda 3: `platafirma-porta` (sempre por último).
 
+Stacks do mesmo repositório na mesma revisão formam um alvo só, e a árvore dele troca uma vez.
+
 Aplica concorrência estruturada (`with ThreadPoolExecutor`) por onda e bulkhead por alvo:
 falha de um alvo não cancela alvos independentes e os que trocaram ficam no ar; no fim,
 executa um único expurgo e um único reinício da porta quando aplicável.
@@ -21,7 +23,7 @@ import sys
 import threading
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -89,14 +91,23 @@ class AlvoPromocao:
     familia: str
     rev: str = ""
     stack_ref: str = ""
+    # Outras stacks do mesmo repositório, que sobem na mesma troca da árvore.
+    vizinhas: tuple[str, ...] = ()
 
     @property
-    def argumento_cli(self) -> str:
+    def stacks(self) -> tuple[str, ...]:
+        return (self.stack_ref, *self.vizinhas)
+
+    @property
+    def argumentos_cli(self) -> tuple[str, ...]:
+        if self.vizinhas:
+            sufixo = f":{self.rev}" if self.rev else ""
+            return tuple(f"release:{stack}{sufixo}" for stack in self.stacks)
         if self.entrada.startswith("release:"):
-            return self.entrada
+            return (self.entrada,)
         if self.rev:
-            return f"{self.familia}@{self.rev}"
-        return self.familia
+            return (f"{self.familia}@{self.rev}",)
+        return (self.familia,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +284,46 @@ def _resolver_familia_por_stack(
     return cand if cand in familias_validas else ""
 
 
+def _mesma_revisao(uma: str, outra: str) -> bool:
+    """Diz se as duas grafias nomeiam a mesma revisão; o sha pode vir abreviado."""
+    if not (_RE_SHA_HEX.fullmatch(uma) and _RE_SHA_HEX.fullmatch(outra)):
+        return uma == outra
+    curta, longa = sorted((uma.lower(), outra.lower()), key=len)
+    return longa.startswith(curta)
+
+
+def _juntar_vizinha(
+    primeiro: AlvoPromocao,
+    alvo: AlvoPromocao,
+    stacks_por_slug: Mapping[str, Mapping[str, Any]],
+) -> AlvoPromocao:
+    """Soma ao alvo outra stack do mesmo repositório, na mesma revisão.
+
+    Recusa a stack repetida e o repositório inteiro ao lado de uma stack dele.
+    """
+    fam = alvo.familia
+    sao_stacks = primeiro.stack_ref in stacks_por_slug and alvo.stack_ref in stacks_por_slug
+    if not sao_stacks or alvo.stack_ref in primeiro.stacks:
+        raise ErroValidacaoLote(
+            "familia-repetida",
+            f"família repetida no lote: {fam}",
+            recebido=alvo.entrada,
+            cura=f"informe '{fam}' inteiro ou as stacks dele, cada uma apenas uma vez no lote",
+        )
+    if not _mesma_revisao(primeiro.rev, alvo.rev):
+        raise ErroValidacaoLote(
+            "revisoes-diferentes",
+            f"stacks de {fam} em revisões diferentes no lote: {primeiro.rev} e {alvo.rev}",
+            recebido=alvo.entrada,
+            cura=f"informe as stacks de '{fam}' na mesma revisão ou promova uma por chamada",
+        )
+    return replace(
+        primeiro,
+        entrada=f"{primeiro.entrada} {alvo.entrada}",
+        vizinhas=(*primeiro.vizinhas, alvo.stack_ref),
+    )
+
+
 def parsear_e_validar_alvos(
     argv: Sequence[str],
     *,
@@ -333,18 +384,14 @@ def parsear_e_validar_alvos(
             )
         )
     else:
-        familias_vistas: set[str] = set()
+        por_familia: dict[str, AlvoPromocao] = {}
         for tok in posicionais:
             alvo = _resolver_token_alvo(tok, familias_validas=familias_validas, stacks_por_slug=stacks_map)
-            if alvo.familia in familias_vistas:
-                raise ErroValidacaoLote(
-                    "familia-repetida",
-                    f"família repetida no lote: {alvo.familia}",
-                    recebido=alvo.familia,
-                    cura=f"informe '{alvo.familia}' apenas uma vez no lote",
-                )
-            familias_vistas.add(alvo.familia)
-            alvos.append(alvo)
+            primeiro = por_familia.get(alvo.familia)
+            por_familia[alvo.familia] = (
+                alvo if primeiro is None else _juntar_vizinha(primeiro, alvo, stacks_map)
+            )
+        alvos.extend(por_familia.values())
 
     return PlanoLote(
         alvos=tuple(alvos),
@@ -582,6 +629,7 @@ def formatar_blocos_texto(resultado: ResultadoLote) -> str:
         linhas = [
             f"== ops promover {item.alvo.familia} ==",
             f"familia:   {item.alvo.familia}",
+            *([f"stacks:    {', '.join(item.alvo.stacks)}"] if item.alvo.vizinhas else []),
             f"antes:     {item.versao_antes or '(sem current)'}",
             f"no ar:     {item.versao_no_ar or '(inalterado)'}",
             f"resultado: {item.resultado} (exit={item.exit_code})",
@@ -798,9 +846,12 @@ class ExecutorSubprocessoOps:
         env = dict(os.environ)
         env["PF_PROMOVER_LOTE_FILHO"] = "1"
         if pipeline:
-            cmd = [str(self.bin_ops), "promover", alvo.argumento_cli, *flags]
-            env["PF_PROMOVER_LOTE_FILHO"] = "1"
-            proc = subprocess.run(cmd, text=True, capture_output=True, env=env, check=False)
+            # O pipeline da promoção leva uma stack por execução; a vizinha acha a árvore já trocada.
+            for argumento in alvo.argumentos_cli:
+                cmd = [str(self.bin_ops), "promover", argumento, *flags]
+                proc = subprocess.run(cmd, text=True, capture_output=True, env=env, check=False)
+                if proc.returncode != 0:
+                    break
             depois = _sha_current_atual(self.prod_raiz, alvo.familia)
             linhas = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
             exec_id = linhas[0].split()[0] if linhas else ""
@@ -815,7 +866,14 @@ class ExecutorSubprocessoOps:
                 execucao_id=exec_id,
             )
 
-        cmd = [str(self.bin_ops), "promover", alvo.argumento_cli, "--sem-expurgo", "--sem-reiniciar-porta", *flags]
+        cmd = [
+            str(self.bin_ops),
+            "promover",
+            *alvo.argumentos_cli,
+            "--sem-expurgo",
+            "--sem-reiniciar-porta",
+            *flags,
+        ]
         if fase:
             cmd.extend(["--fase", fase])
         proc = subprocess.run(cmd, text=True, capture_output=True, env=env, check=False)

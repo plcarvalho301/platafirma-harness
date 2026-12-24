@@ -60,11 +60,12 @@ class ErroOlaria(RuntimeError):
 
 @dataclass(frozen=True)
 class Promocao:
-    """O que acabou de subir: a revisão de um repositório, por inteiro ou para uma stack só."""
+    """O que acabou de subir: a revisão de um repositório, por inteiro ou só para as stacks pedidas."""
 
     repo: str
     sha: str
-    stack: str = ""
+    # Vazio quando a promoção pediu o repositório inteiro.
+    stacks: frozenset[str] = frozenset()
     # Stacks feitas de outro repositório que tiveram contêiner recriado: só as imagens delas mudam.
     recriadas: frozenset[str] = frozenset()
 
@@ -292,7 +293,7 @@ def _sobe_a_mao(st: Mapping[str, Any]) -> bool:
 def stacks_da_promocao(promocao: Promocao, topologia: Sequence[Mapping[str, Any]]) -> list[str]:
     """Stacks cuja linha muda: as feitas do repositório que subiu.
 
-    Quando a promoção pediu uma stack só, ficam ela e as que leem direto a árvore trocada.
+    Quando a promoção pediu stacks, ficam elas e as que leem direto a árvore trocada.
     """
     return sorted(
         str(st["slug"])
@@ -300,7 +301,7 @@ def stacks_da_promocao(promocao: Promocao, topologia: Sequence[Mapping[str, Any]
         if promocao.repo in (st.get("fontes") or ())
         and _via(st) != "teste"
         and not _sobe_a_mao(st)
-        and (not promocao.stack or st["slug"] == promocao.stack or _le_a_arvore_do_host(st))
+        and (not promocao.stacks or st["slug"] in promocao.stacks or _le_a_arvore_do_host(st))
     )
 
 
@@ -440,7 +441,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Grava o golden e a ficha de release:casa.")
     parser.add_argument("--repo", required=True, help="Repositório promovido (ex.: platafirma-harness)")
     parser.add_argument("--sha", required=True, help="Revisão promovida")
-    parser.add_argument("--stack", default="", help="Stack pedida, quando a promoção é de uma só")
+    parser.add_argument(
+        "--stacks",
+        default="",
+        help="Stacks pedidas, separadas por vírgula; vazio quando subiu o repositório inteiro",
+    )
     parser.add_argument(
         "--reconstruidas",
         default="",
@@ -450,7 +455,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     promocao = Promocao(
         repo=args.repo.strip(),
         sha=args.sha.strip(),
-        stack=args.stack.strip(),
+        stacks=frozenset(s.strip() for s in args.stacks.split(",") if s.strip()),
         recriadas=frozenset(s.strip() for s in args.reconstruidas.split(",") if s.strip()),
     )
     print(json.dumps(gravar_release(promocao, os.environ), ensure_ascii=False))

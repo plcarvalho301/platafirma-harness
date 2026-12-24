@@ -895,21 +895,24 @@ for n in ordem:
   return 0
 }
 
-# Stack que a chamada pediu; vazia quando pediu o repositório, e então sobem todas as stacks dele.
-STACK_PEDIDA=""
+# Stacks que a chamada pediu, separadas por vírgula; vazia quando pediu o repositório, e então sobem
+# todas as stacks dele.
+STACKS_PEDIDAS=""
 
-# Com stack pedida, só ela sobe: os contêineres das vizinhas seguem na árvore de que subiram.
-limitar_a_stack_pedida() {  # $1=stack ou repositório da chamada
-  local pedida="$1" nome s
-  STACK_PEDIDA=""
-  [[ "$pedida" != platafirma-* ]] || return 0
-  ops_repositorio_da_stack "$pedida" >/dev/null || return 0
-  STACK_PEDIDA="$pedida"
+# Com stack pedida, só as pedidas sobem: os contêineres das outras seguem na árvore de que subiram.
+limitar_as_stacks_pedidas() {  # $@=stacks da chamada, ou o repositório dela
+  local pedida nome s
+  STACKS_PEDIDAS=""
+  for pedida in "$@"; do
+    [[ "$pedida" != platafirma-* ]] || return 0
+    ops_repositorio_da_stack "$pedida" >/dev/null || return 0
+  done
+  STACKS_PEDIDAS="$(IFS=,; printf '%s' "$*")"
   for nome in STACKS_PROMOVER STACKS_FORA STACKS_CATALOGO STACKS_TESTE; do
     local -n lista="$nome"
     local -a ficam=()
     for s in "${lista[@]}"; do
-      [ "$s" != "$pedida" ] || ficam+=("$s")
+      [[ ",$STACKS_PEDIDAS," != *",$s,"* ]] || ficam+=("$s")
     done
     lista=("${ficam[@]}")
     unset -n lista
@@ -3053,7 +3056,7 @@ gravar_release_unica() {  # $1=repo $2=sha
   err_rf="$(mktemp)"
   out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
     PF_PROJECOES_DIR="$PROJECOES_DIR" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" "$script" --repo "$repo" --sha "$sha" --stack "$STACK_PEDIDA" --reconstruidas "$reconstruidas" 2>"$err_rf")" || rc=$?
+    "$py" "$script" --repo "$repo" --sha "$sha" --stacks "$STACKS_PEDIDAS" --reconstruidas "$reconstruidas" 2>"$err_rf")" || rc=$?
   err_det="$(tail -n 1 "$err_rf" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
   rm -f "$err_rf"
   if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
@@ -3353,6 +3356,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
   local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0 reversao=0
+  local -a vizinhas=()
   PROMOVER_SEM_EXPURGO=0
   PROMOVER_SEM_REINICIAR_PORTA=0
   if [ "${1:-}" = "arvore-da-release" ]; then
@@ -3399,6 +3403,13 @@ cmd_promover() {
           else
             repo="$1"
           fi
+        elif [ -n "$stack_ref" ] && [[ "$1" == release:* ]]; then
+          # Outra stack do mesmo repositório na mesma revisão sobe na mesma troca da árvore.
+          if [ "$(ops_resolver_alvo_release "$1")" != "$repo|$rev" ]; then
+            printf 'ops: erro: %s não é stack de %s na revisão %s\n' "$1" "$repo" "${rev:-(ausente)}" >&2; uso_texto; exit 2
+          fi
+          local vizinha="${1#release:}"
+          vizinhas+=("${vizinha%%:*}")
         elif [ -z "$rev" ]; then
           rev="$1"
         else
@@ -3454,7 +3465,7 @@ cmd_promover() {
       exit "$rc"
     fi
   fi
-  limitar_a_stack_pedida "$stack_ref"
+  limitar_as_stacks_pedidas "$stack_ref" "${vizinhas[@]}"
   local tem_stack=$(( ${#STACKS_PROMOVER[@]} + ${#STACKS_FORA[@]} ))
   if [ "$tem_stack" -gt 0 ] && [ -z "$rev" ]; then
     printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: ops promover %s <sha|tag>\n' \
