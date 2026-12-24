@@ -15,13 +15,19 @@ from . import (
     SAIDA_USO,
     ErroRodador,
 )
+from .fala import (
+    executar_bateria_fala,
+    formatar_comparativo_fala,
+    formatar_relatorio_fala,
+    listar_placar_fala,
+)
 from .motor import consultar_placar, executar_rodada, formatar_placar_texto
 
 
 def _montar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rodador-de-bateria",
-        description="Dispara casos de bateria por delegação, guarda execuções e fecha o placar.",
+        description="Dispara casos de bateria por delegação ou contra embedders e fecha o placar.",
     )
     sub = parser.add_subparsers(dest="ato")
 
@@ -46,6 +52,22 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_placar.add_argument("--caso", default=None, help="Exibe também as entregas inteiras deste caso")
     p_placar.add_argument("--base-dir", type=Path, default=None)
     p_placar.add_argument("--json", action="store_true", dest="como_json")
+
+    p_fala = sub.add_parser("fala", help="Roda bateria de motor da fala contra um embedder (servido ou sombra).")
+    p_fala.add_argument("--fonte", required=True, help="Origem: bateria:<slug> ou arquivo YAML/MD")
+    p_fala.add_argument("--embedder", default="servido", help="'servido' ou nome/rótulo do modelo de embedder")
+    p_fala.add_argument("--modo", default="", choices=["", "servido", "sombra"])
+    p_fala.add_argument("--rodada", default=None, help="Identificador da rodada")
+    p_fala.add_argument("--variante", default="", help="Força variante de prefixo em sombra")
+    p_fala.add_argument("--dtype", default="", help="Força dtype em sombra para candidato novo")
+    p_fala.add_argument("--trust-remote-code", action="store_true")
+    p_fala.add_argument("--base-dir", type=Path, default=None)
+    p_fala.add_argument("--json", action="store_true", dest="como_json")
+
+    p_pfala = sub.add_parser("placar-fala", help="Compara rodadas gravadas de uma bateria de fala entre embedders.")
+    p_pfala.add_argument("--fonte", required=True, help="bateria:<slug>")
+    p_pfala.add_argument("--base-dir", type=Path, default=None)
+    p_pfala.add_argument("--json", action="store_true", dest="como_json")
 
     return parser
 
@@ -80,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
                 orcamento_s=args.orcamento_s,
                 base_dir=args.base_dir,
             )
-        else:
+            saida_txt = formatar_placar_texto(placar)
+        elif args.ato == "placar":
             placar = consultar_placar(
                 fonte=args.fonte,
                 caso_json=args.caso_json,
@@ -89,6 +112,22 @@ def main(argv: list[str] | None = None) -> int:
                 caso_unico=args.caso,
                 base_dir=args.base_dir,
             )
+            saida_txt = formatar_placar_texto(placar)
+        elif args.ato == "fala":
+            placar = executar_bateria_fala(
+                fonte=args.fonte,
+                embedder=args.embedder,
+                modo=args.modo,
+                rodada_id=args.rodada,
+                variante=args.variante,
+                dtype=args.dtype,
+                trust_remote_code=args.trust_remote_code,
+                base_dir=args.base_dir,
+            )
+            saida_txt = formatar_relatorio_fala(placar)
+        else:
+            placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
+            saida_txt = formatar_comparativo_fala(placar)
     except ErroRodador as exc:
         if getattr(args, "como_json", False):
             sys.stderr.write(
@@ -101,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.como_json:
         sys.stdout.write(json.dumps(placar, ensure_ascii=False, indent=2) + "\n")
     else:
-        sys.stdout.write(formatar_placar_texto(placar) + "\n")
+        sys.stdout.write(saida_txt + "\n")
     return SAIDA_OK
 
 
