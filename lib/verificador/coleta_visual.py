@@ -783,7 +783,12 @@ def _obter_taipa_bancada(
             recebido,
             f"a Taipa da bancada '{card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
         )
-    return destino / "usr" / "share" / "nginx" / "html"
+    dir_taipa = destino / "usr" / "share" / "nginx" / "html"
+    # As páginas de exemplo saem do build citando os ativos pelo nome com hash; a conferência usa as
+    # da fonte, que citam `pf-ui.css` e `pf-ui.js` como o serviço no ar.
+    for pagina in dir_taipa.glob("*.html"):
+        pagina.unlink()
+    return dir_taipa
 
 
 def _colher_bancada(
