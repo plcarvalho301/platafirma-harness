@@ -66,6 +66,9 @@ SUBVISTAS_FICHARIO = tuple(ROTAS_SUBVISTA_FICHARIO)
 ROTAS_SUBVISTA_LOUSA: Mapping[str, str] = MappingProxyType(
     {
         "cadeiras": "/lousa/",
+        "persona": "/lousa/design?aba=persona",
+        "chapeu": "/lousa/design?aba=chapeu",
+        "cultura": "/lousa/design?aba=cultura",
         "diagramas": "/lousa/diagramas",
     }
 )

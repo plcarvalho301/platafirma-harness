@@ -29,8 +29,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -305,6 +305,28 @@ def _validar_arquivo_python_ast(caminho: Path, *, exigir_funcao: str | None = No
             )
 
 
+@contextmanager
+def pasta_importavel(pasta: Path) -> Iterator[None]:
+    """Deixa a pasta do servidor das telas importável durante a carga, como `/app` no contêiner.
+
+    O módulo vizinho de `app.py` sai de `sys.modules` no fim: cada colheita extrai outra pasta,
+    e o que ficasse ali faria a próxima conferir o módulo da anterior.
+    """
+    raiz = str(pasta)
+    antes = set(sys.modules)
+    sys.path.insert(0, raiz)
+    try:
+        yield
+    finally:
+        if raiz in sys.path:
+            sys.path.remove(raiz)
+        for nome in set(sys.modules) - antes:
+            modulo = sys.modules.get(nome)
+            arquivo = getattr(modulo, "__file__", None)
+            if arquivo and Path(arquivo).parent == pasta:
+                sys.modules.pop(nome, None)
+
+
 def _validar_carga_servidor_telas(
     dir_servidor: Path,
     *,
@@ -336,7 +358,8 @@ def _validar_carga_servidor_telas(
     modulo = importlib.util.module_from_spec(spec)
     sys.modules[nome_mod] = modulo
     try:
-        spec.loader.exec_module(modulo)
+        with pasta_importavel(dir_servidor):
+            spec.loader.exec_module(modulo)
     except Exception as exc:  # noqa: BLE001 -- falha de import/carga do app vira coleta na saída 3
         sys.modules.pop(nome_mod, None)
         raise _recusa_coleta(

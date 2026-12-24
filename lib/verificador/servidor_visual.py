@@ -40,7 +40,12 @@ from urllib.parse import unquote, urlsplit
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
-from .coleta_visual import _resolver_binario_verbo, _resolver_release_raiz, exigir_sujeito_visual
+from .coleta_visual import (
+    _resolver_binario_verbo,
+    _resolver_release_raiz,
+    exigir_sujeito_visual,
+    pasta_importavel,
+)
 from .sondas_host import SondasHost
 from .tipos import (
     ROTAS_SUBVISTA_FICHARIO,
@@ -458,7 +463,8 @@ def _carregar_modulo_servidor_telas(dir_servidor: Path) -> Any:
     modulo = importlib.util.module_from_spec(spec)
     sys.modules[nome_mod] = modulo
     try:
-        spec.loader.exec_module(modulo)
+        with pasta_importavel(dir_servidor):
+            spec.loader.exec_module(modulo)
     except Exception as exc:  # noqa: BLE001 -- falha de import/carga vira coleta saída 3
         sys.modules.pop(nome_mod, None)
         raise _recusa_servidor(
