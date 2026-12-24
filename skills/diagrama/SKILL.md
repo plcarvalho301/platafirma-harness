@@ -18,11 +18,18 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
 - **Arranjo novo só quando o dono pede.** O arranjo das caixas é trabalho dele. Em desenho existente, altere apenas o que foi pedido e conserve identificador, posição e estilo das demais caixas. Só mova caixas já posicionadas quando o dono pedir para rearrumar o desenho.
 - **Seta presa às caixas.** Toda seta (`edge="1"`) declara `source` e `target` com o identificador das caixas ligadas, porque o editor recalcula o trajeto quando o dono arrasta uma caixa. Nunca ancore ponta em coordenada solta; o comando grava a seta solta com aviso no recibo, e a cadeira deve corrigi-la antes de entregar.
 - **Conferência depois de salvar.** O editor não desvia setas de caixas sozinho. Depois de cada gravação, leia a imagem redesenhada (`busca ler desenho:<id>!imagem`) e corrija qualquer seta que cruze caixa antes de entregar.
-- **Nomes do fichário e clareza visual.** Consulte no fichário as peças do recorte e use nas caixas os nomes exatos das fichas. Disponha a leitura da esquerda para a direita (de quem pede para quem entrega), prefira setas em ângulo reto (`edgeStyle=orthogonalEdgeStyle;html=1;`), use duas pontas apenas quando o dado anda nos dois sentidos e reserve o tracejado para o que corre fora do caminho principal.
-- **Formas do modelo da casa.** Em desenho novo, copie o `style` inteiro das células de `modelo.drawio`, nesta pasta: `tela` ou `servico` para peça, serviço ou passo; `banco` para persistência; `decisao` para o losango; `inicio` só para início e fim; `nota`, `raia-<n>` e as setas `s1` a `s5`. Em desenho existente, siga o estilo das caixas que já estão no arquivo.
+- **Só o nome na caixa.** Consulte no fichário as peças do recorte e escreva em cada caixa só o nome da ficha, sem negrito, em até duas linhas. O detalhe fica na ficha. Disponha a leitura da esquerda para a direita, de quem pede para quem entrega, com setas em ângulo reto.
+- **Seta com a ligação da Olaria.** A seta entre duas peças leva o rótulo exato de um tipo de ligação, com espaço e acento (`apoia-se em`, `lê`), e aponta no sentido dela: `lê` sai de quem lê e chega ao que é lido. Ache a ligação gravada com `busca consultar <chave>` e o rótulo com `busca ler tipo-de-ligacao:<slug>`. Quando falta a ligação entre as duas fichas, grave-a na ficha de origem antes de desenhar; quando falta o tipo, declare-o pela `referencia:tipo-de-ligacao`. Só duas setas fogem disso: a que sai de losango leva a resposta da pergunta, e a que só marca a ordem entre passos fica sem rótulo.
+- **Formas do modelo da casa.** Em desenho novo, copie o `style` inteiro das células de `modelo.drawio`, nesta pasta. O modelo não tem teto de formas: use cada uma só no significado dela.
+   - `pessoa`: dono, cadeira ou gente de fora; `fora`: o que não é da casa, como web e provedor de modelo; `infra`: máquina, contêiner, rede ou agendamento. A infra que abriga outras caixas do desenho vira raia.
+   - `servico`: o que roda, seja serviço, verbo, motor ou passo; `decisao`: pergunta, com cada saída rotulada; `fila`: fila, fluxo ou ciclo, com a ponta para onde a coisa anda (`flipH=1` a vira para a esquerda); `inicio`: começo e fim do caminho feliz; `recusa`: fim que não deu certo.
+   - `leitura`: texto, laudo, ficha ou instrução; `banco`: banco, índice ou cache; `lista`: até cinco itens, só quando eles mudam a leitura.
+   - `s1` a `s5`: seta do caminho principal; `s6`: seta tracejada, só para sub-fluxo, que sai do caminho principal e volta a ele; `nota` e `rodape`: texto solto.
+   - Em desenho existente que ainda está no modelo antigo, siga o estilo das caixas que já estão no arquivo.
+- **Semáforo só no papel do fluxo.** Verde é início e fim do caminho feliz, amarelo é decisão e vermelho é o fim que não deu certo. No desenho que mostra o estado de um serviço, não use essas cores para o papel, porque a mesma cor diria duas coisas.
 - **Cor só pelo nome.** Escreva cada cor como está no modelo, `var(--platafirma-<nome>)`, no `style` da célula. O serviço grava no lugar o par claro e escuro da paleta, e o desenho se lê nos dois temas. Nunca escreva hexadecimal nem copie a cor já gravada em outro desenho.
 - **Limite e higiene do arquivo.** A entrada tem teto de 1.048.576 bytes (1 MiB) e não leva declaração `<!DOCTYPE` nem recurso externo.
-- **Raia por camada.** A cor diz a camada e fica na raia; a caixa é sempre neutra. Use até quatro famílias por figura, repetindo a família quando duas raias são da mesma camada, e troque o número dela nas quatro cores do `style` da raia: 1 persistência, 2 serviço e processo, 3 superfície, 4 porta e integração, 5 conhecimento, 6 infraestrutura, 7 mensageria, 8 identidade, política e externo. Escreva o identificador da raia no `parent` de cada caixa de dentro, com `x` e `y` contados a partir do canto da raia, porque assim a seção anda inteira quando o dono a arrasta.
+- **Raia por camada.** A cor da camada fica no título e no contorno da raia, que leva só o nome. Use até quatro famílias por figura, repetindo a família quando duas raias são da mesma camada, e troque o número dela nas três cores do `style` da raia: 1 persistência, 2 serviço e processo, 3 superfície, 4 porta e integração, 5 conhecimento, 6 infraestrutura, 7 mensageria, 8 identidade, política e externo. Escreva o identificador da raia no `parent` de cada caixa de dentro, com `x` e `y` contados a partir do canto da raia, porque assim a seção anda inteira quando o dono a arrasta.
 
 ## Como continuar um desenho existente
 
@@ -35,7 +42,7 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
 3. **Salvar sobre a versão aberta.** Envie as células (ou o `<mxfile>` inteiro, ou a imagem `<svg>` do draw.io) na entrada padrão para `casa publicar --id <id> --formato drawio --versao <n> [--tirar <id>]... [--titulo "<título>"] [--pergunta "<pergunta>"] [--frase-leitura "<frase>"]`:
    - Ao mandar células soltas ou `<mxfile>`, `--titulo`, `--pergunta` e `--frase-leitura` omitidos ficam iguais aos gravados. Ao mandar `<svg>`, informe os campos que deseja manter.
    - Confira o recibo devolvido: ele mostra o endereço permanente, a nova versão, o que entrou, o que saiu, o que mudou de lugar e os avisos.
-   - `aviso: a seta <id> tem ponta sem caixa` pede a ponta presa a uma caixa. `aviso: a cor <nome> não existe na paleta da casa e ficou sem troca` pede o nome certo, copiado de `modelo.drawio`. O desenho foi gravado nos dois casos: corrija numa nova versão.
+   - `aviso: a seta <id> tem ponta sem caixa` pede a ponta presa a uma caixa. `aviso: a cor <nome> não existe na paleta da casa e ficou sem troca` pede o nome certo, copiado de `modelo.drawio`. `aviso: a seta <id> («<rótulo>») não leva rótulo de ligação da Olaria` aponta seta que já estava assim na versão aberta. O desenho foi gravado nos três casos: corrija numa nova versão. A seta nova, ou a que mudou de rótulo, é recusada sem gravar.
    - Se `mudaram de lugar` listar uma caixa que o dono não pediu para mover, corrija numa nova versão antes de entregar.
 4. **Olhar a imagem e corrigir cruzamentos.** Rode `busca ler desenho:<id>!imagem`. O comando devolve o SVG redesenhado pelo editor, com cada caixa em `<g data-cell-id="<id>">` e o caminho traçado de cada seta em `<path d="...">`.
    - O SVG vem numa linha só e, em desenho com muitas caixas, passa do que a tela mostra. Leia-o em partes, com `--offset <bytes> --max-bytes 25000`, até o fim. Desenho ainda em HTML não tem `!imagem`: ela nasce na primeira gravação em `drawio`.
@@ -47,10 +54,10 @@ Todo diagrama novo nasce no formato do draw.io (`--formato drawio`). Endereços 
 Exemplo de entrada com células soltas para acrescentar uma caixa e ligá-la a uma caixa existente:
 
 ```xml
-<mxCell id="cadeira" value="Cadeira da casa" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;spacing=6;fontSize=14;fillColor=var(--platafirma-bg-surface);strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1.5;fontColor=var(--platafirma-fg-body);" vertex="1">
+<mxCell id="habilidade" value="Diagrama" style="rounded=1;whiteSpace=wrap;html=1;fontSize=14;fillColor=var(--platafirma-bg-surface);strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1;fontColor=var(--platafirma-fg-body);" vertex="1">
   <mxGeometry x="20" y="190" width="160" height="60" as="geometry"/>
 </mxCell>
-<mxCell id="l3" value="só o que muda" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;labelPadding=0 4;endArrow=block;endFill=1;strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1.5;fontColor=var(--platafirma-fg-body);fontSize=14;" edge="1" source="cadeira" target="olaria">
+<mxCell id="l3" value="usa" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;labelPadding=0 4;endArrow=classic;endFill=1;strokeColor=var(--platafirma-diagram-stroke);strokeWidth=1;fontColor=var(--platafirma-fg-body);fontSize=14;" edge="1" source="habilidade" target="casa">
   <mxGeometry relative="1" as="geometry"/>
 </mxCell>
 ```
@@ -68,8 +75,8 @@ O desenho gravado conserva as cores com que foi salvo, mesmo depois que a paleta
 1. **Firmar o recorte.** Escreva numa frase a pergunta que o desenho responde, com as palavras de quem pediu. Consulte no fichário as fichas e ligações do recorte e use nas caixas os nomes exatos das fichas.
 2. **Partir de `modelo.drawio`.** Copie o arquivo inteiro desta pasta (sem acesso a ela, leia-o por `ops ler arvore-da-release platafirma-harness skills/diagrama/modelo.drawio`) e troque o conteúdo pelo do recorte:
    - Escolha as raias pelas camadas que o recorte tem, da esquerda para a direita, de quem pede para quem entrega. Tire a raia que sobra e estreite `pageWidth`.
-   - Ponha cada caixa na raia da camada dela, com o nome da ficha em negrito e uma linha do que ela faz. Dê a cada célula um `id` que diga o que ela é.
-   - Trabalhe em grade de 10 px. Deixe 100 px entre raias, onde cabe o rótulo da seta, e alinhe pelo centro as caixas ligadas, para a seta sair reta.
+   - Ponha cada caixa na raia da camada dela, só com o nome da ficha. Dê a cada célula um `id` que diga o que ela é.
+   - Trabalhe em grade de 10 px e guarde as medidas do modelo: raia de 200 px por coluna de caixas, caixa de 160 por 60 e banco em pé, de 100 por 130. Deixe 80 px entre raias, ou 120 quando o rótulo da seta passar de dez letras, e alinhe pelo centro as caixas ligadas, para a seta sair reta.
    - Toda seta leva `source` e `target` com os identificadores das caixas. Escreva no rodapé só a legenda que o desenho usa e retire a nota e as caixas de exemplo que não serviram.
 3. **Publicar fora do Git.** Envie o `<mxfile>` inteiro (ou o `<svg>` exportado pelo draw.io) na entrada padrão:
    - Figura datada: `casa publicar --tipo figura --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha figura:<slug>` quando houver ficha canônica).
@@ -83,7 +90,7 @@ O desenho gravado conserva as cores com que foi salvo, mesmo depois que a paleta
 |---|---|---|
 | `versao-divergente` (saída 2) | O desenho mudou depois da leitura (o dono ou outro turno salvou nova versão). | Releia `busca ler desenho:<id>`. Se repetia após queda de resposta, confira se a mudança já entrou; senão, refaça a mudança sobre a versão atual. |
 | `versao-ausente` (saída 2) | Faltou `--versao <n>` ao salvar em `drawio` sobre `--id` existente. | Leia `busca ler desenho:<id>` e repita com o número inteiro em `versao`. |
-| `chave-invalida` (saída 2) | Entrada ou opção fora do contrato, com o motivo na resposta (desenho inexistente, XML inválido ou com `<!DOCTYPE`, `--tirar` inválido ou fora de células soltas, célula solta sem `--id`, em HTML ou em várias páginas, ou célula sem `id`). | Corrija o ponto indicado no motivo e repita. |
+| `chave-invalida` (saída 2) | Entrada ou opção fora do contrato, com o motivo na resposta (desenho inexistente, XML inválido ou com `<!DOCTYPE`, `--tirar` inválido ou fora de células soltas, célula solta sem `--id`, em HTML ou em várias páginas, célula sem `id` ou seta com rótulo fora da Olaria). | Corrija o ponto indicado no motivo e repita. |
 | `desenho-nao-redesenhado` (saída 2) | O serviço de redesenho leu o desenho e não o aceitou; nada foi gravado. | Corrija o XML no ponto indicado pelo motivo e repita. |
 | `redesenho-sem-resposta` (saída 3) | O serviço de redesenho não atendeu, falhou ou estourou o prazo; nada foi gravado e o endereço segue na versão anterior. | Confira `ops ler instancia stack:editor-de-diagramas`, relate a anomalia e pare sem contornar. |
 | `tamanho-excedido` (saída 2) | A entrada passou de 1.048.576 bytes. | Divida o desenho ou retire imagens embutidas e repita. |

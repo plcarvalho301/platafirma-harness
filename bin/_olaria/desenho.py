@@ -1,8 +1,9 @@
 """Desenho que a cadeira manda a `casa publicar`: vira a imagem que o escritor grava.
 
 A imagem `<svg>` do draw.io passa como está. O `<mxfile>` inteiro e as células soltas, que mudam só o
-que trazem sobre a versão aberta, passam antes pelo serviço de redesenho. A Olaria continua a conferir
-a versão ao gravar: a leitura daqui só antecipa a recusa.
+que trazem sobre a versão aberta, passam antes pelo serviço de redesenho e pela conferência das setas,
+que levam o rótulo de um tipo de ligação da Olaria. A Olaria continua a conferir a versão ao gravar: a
+leitura daqui só antecipa a recusa.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ _ONDE = "casa publicar"
 _LIMITE_BYTES = 1_048_576
 _LIMITE_DA_PAGINA_ABERTA = 16 * _LIMITE_BYTES
 _PRAZO_DA_LEITURA_MS = 2_500
+_PRAZO_DAS_LIGACOES_MS = 10_000
 _NOMES_NO_RECIBO = 12
 _CELULAS = ("mxCell", "object", "UserObject")
 _COMPLETADAS = (("--titulo", "titulo"), ("--pergunta", "pergunta"), ("--frase-leitura", "frase_leitura"))
@@ -40,6 +42,7 @@ _RE_DECLARACAO_XML = re.compile(r"^\s*<\?xml.*?\?>", re.DOTALL)
 _RE_MARCACAO = re.compile(r"<[^>]*>")
 # O redesenho troca pela cor o nome que a paleta da Taipa declara; o que sobra na imagem não existe nela.
 _RE_NOME_DE_COR = re.compile(rb"var\((--platafirma-[\w-]+)\)")
+_RE_ROTULO_DE_LIGACAO = re.compile(r"^ {2}rotulo: (.+)$", re.MULTILINE)
 
 
 @dataclass(slots=True)
@@ -51,11 +54,13 @@ class DesenhoPreparado:
     setas_soltas: tuple[str, ...] = ()
     mudancas: dict[str, list[str]] = field(default_factory=dict)
     cores_sem_troca: tuple[str, ...] = ()
+    setas_fora_da_olaria: tuple[str, ...] = ()
 
     def linhas_do_recibo(self) -> str:
-        """Uma linha por mudança havida, uma por seta solta e uma por nome de cor fora da paleta."""
+        """Uma linha por mudança havida, e um aviso por seta ou nome de cor que pede conserto."""
         linhas = [f"{nome}: {_resumir(itens)}\n" for nome, itens in self.mudancas.items() if itens]
         linhas += [f"aviso: a seta {ident} tem ponta sem caixa\n" for ident in self.setas_soltas]
+        linhas += [f"aviso: a seta {seta} não leva rótulo de ligação da Olaria\n" for seta in self.setas_fora_da_olaria]
         linhas += [f"aviso: a cor {nome} não existe na paleta da casa e ficou sem troca\n" for nome in self.cores_sem_troca]
         return "".join(linhas)
 
@@ -92,15 +97,84 @@ def preparar(argv: list[str], conteudo: bytes, env: Mapping[str, str]) -> Desenh
     except RedesenhoSemResposta as erro:
         raise Recusa(3, "redesenho-sem-resposta", _ONDE, fatos={"motivo": str(erro)}) from erro
 
+    depois = mxfile.decode()
+    fora_da_olaria = _conferir_setas(antes, depois, env)
     for opcao, campo in _COMPLETADAS:
         if opcao not in opcoes and aberto.get(campo):
             argv = [*argv, opcao, str(aberto[campo])]
-    mudancas = _comparar(antes, mxfile.decode()) if era_drawio else {}
-    return DesenhoPreparado(argv, imagem.svg, imagem.setas_soltas, mudancas, _cores_sem_troca(imagem.svg))
+    mudancas = _comparar(antes, depois) if era_drawio else {}
+    return DesenhoPreparado(
+        argv, imagem.svg, imagem.setas_soltas, mudancas, _cores_sem_troca(imagem.svg), fora_da_olaria
+    )
 
 
 def _cores_sem_troca(svg: bytes) -> tuple[str, ...]:
     return tuple(sorted({nome.decode() for nome in _RE_NOME_DE_COR.findall(svg)}))
+
+
+def _conferir_setas(antes: str, depois: str, env: Mapping[str, str]) -> tuple[str, ...]:
+    """Recusa a seta que entrou ou mudou de rótulo sem levar o de um tipo de ligação da Olaria.
+
+    Devolve as que já estavam assim na versão aberta, para o recibo avisar sem travar a mudança de outra caixa.
+    """
+    rotulos = _rotulos_das_setas(depois)
+    if not rotulos:
+        return ()
+    ligacoes = _ler_rotulos_de_ligacao(env)
+    fora = {chave: rotulo for chave, rotulo in rotulos.items() if rotulo not in ligacoes}
+    velhos = _rotulos_das_setas(antes) if fora and antes else {}
+    novas = [f"{chave[1]} («{rotulo}»)" for chave, rotulo in fora.items() if velhos.get(chave) != rotulo]
+    if novas:
+        raise _invalido(
+            f"rótulo de seta fora da Olaria: {_resumir(novas)}. Use o rótulo exato de um tipo de ligação "
+            "(busca listar tipo-de-ligacao), declare na Olaria o que faltar e deixe sem rótulo a seta que só marca a ordem"
+        )
+    return tuple(f"{chave[1]} («{rotulo}»)" for chave, rotulo in fora.items())
+
+
+def _rotulos_das_setas(conteudo: str) -> dict[tuple[int, str], str]:
+    """Rótulo de cada seta, menos a que sai de losango, que traz a resposta da pergunta."""
+    rotulos: dict[tuple[int, str], str] = {}
+    for pagina, modelo in enumerate(_modelos(_abrir_xml(conteudo, "o desenho"))):
+        elementos = {e.get("id", ""): e for e in modelo.findall("root/*")}
+        celulas = {ident: _celula(e) for ident, e in elementos.items()}
+        for ident, elemento in elementos.items():
+            # O draw.io guarda o segundo rótulo da seta numa célula de dentro dela.
+            dona = ident if celulas[ident].get("edge") == "1" else celulas[ident].get("parent", "")
+            seta = celulas.get(dona)
+            rotulo = _rotulo(elemento)
+            if seta is None or seta.get("edge") != "1" or not rotulo:
+                continue
+            origem = celulas.get(seta.get("source", ""))
+            if origem is None or "rhombus" not in origem.get("style", ""):
+                rotulos[pagina, ident] = rotulo
+    return rotulos
+
+
+def _ler_rotulos_de_ligacao(env: Mapping[str, str]) -> frozenset[str]:
+    try:
+        resposta = ClienteLeitor().enviar_pedido(
+            _contexto_de_leitura(env, _PRAZO_DAS_LIGACOES_MS), "ler_fichas_da_classe", {"classe": "tipo-de-ligacao"}
+        )
+    except ErroClienteLeitor as erro:
+        raise _leitura_falhou("tipos de ligação", str(erro)) from erro
+    resultado = resposta.get("resultado")
+    texto = str(resultado.get("yaml") or "") if isinstance(resultado, Mapping) else ""
+    rotulos = frozenset(rotulo.strip("'\"") for rotulo in _RE_ROTULO_DE_LIGACAO.findall(texto))
+    if not rotulos:
+        raise _leitura_falhou("tipos de ligação", "resposta sem resultado")
+    return rotulos
+
+
+def _contexto_de_leitura(env: Mapping[str, str], prazo_ms: int) -> ContextoChamada:
+    # Sem a sessão: com ela, o leitor pode responder só que o texto já foi lido.
+    return ContextoChamada(
+        sujeito=env.get("PF_SUJEITO") or "",
+        verbo="busca",
+        origem_autenticada=_ONDE,
+        origem_declarada=_ONDE,
+        prazo_ms=prazo_ms,
+    )
 
 
 def _invalido(motivo: str) -> Recusa:
@@ -143,40 +217,33 @@ def _ler_versao_aberta(ident: str, versao: str, env: Mapping[str, str]) -> dict[
     chave = f"desenho:{ident}"
     if not versao:
         raise Recusa(2, "versao-ausente", _ONDE, fatos={"chave": chave})
-    # Sem a sessão: com ela, o leitor pode responder só que o texto já foi lido.
-    contexto = ContextoChamada(
-        sujeito=env.get("PF_SUJEITO") or "",
-        verbo="busca",
-        origem_autenticada=_ONDE,
-        origem_declarada=_ONDE,
-        prazo_ms=_PRAZO_DA_LEITURA_MS,
-    )
+    contexto = _contexto_de_leitura(env, _PRAZO_DA_LEITURA_MS)
     try:
         resposta = ClienteLeitor().ler(
             contexto, [chave], seletor=SeletorParte(inteiro=True, max_bytes=INTEIRO_MAX)
         )
     except ErroClienteLeitor as erro:
-        raise _leitura_falhou(str(erro)) from erro
+        raise _leitura_falhou("desenho", str(erro)) from erro
     itens = resposta.get("resultados") or [resposta]
     resultado = itens[0].get("resultado")
     if not isinstance(resultado, Mapping):
         recusa = itens[0].get("recusa") or {}
         if str(recusa.get("codigo", "")).endswith(("-inexistente", "-inexistentes")):
             raise _invalido(f"não há desenho gravado em {chave}")
-        raise _leitura_falhou(str(recusa.get("codigo") or "resposta sem resultado"))
+        raise _leitura_falhou("desenho", str(recusa.get("codigo") or "resposta sem resultado"))
     try:
         aberto = json.loads(resultado.get("conteudo") or "")
         atual = int(aberto["versao"])
     except (ValueError, KeyError, TypeError) as erro:
-        raise _leitura_falhou("desenho ilegível") from erro
+        raise _leitura_falhou("desenho", "desenho ilegível") from erro
     if versao != str(atual):
         detalhe = f"versão enviada {versao}, versão atual {atual}"
         raise Recusa(2, "versao-divergente", _ONDE, detalhe, fatos={"chave": chave, "detalhe": detalhe})
     return aberto
 
 
-def _leitura_falhou(causa: str) -> Recusa:
-    return Recusa(3, "olaria-indisponivel", _ONDE, f"leitura do desenho: {causa}")
+def _leitura_falhou(o_que: str, causa: str) -> Recusa:
+    return Recusa(3, "olaria-indisponivel", _ONDE, f"leitura de {o_que}: {causa}")
 
 
 def _abrir_xml(texto: str, o_que: str) -> ET.Element:
