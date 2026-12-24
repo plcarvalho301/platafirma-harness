@@ -457,6 +457,13 @@ codigos:
     diagnostico: "O caminho {caminho} escapa da raiz da bancada."
     cura: "Informe um caminho relativo dentro da raiz da bancada."
     proximo: "dev listar bancada {repositorio} {card}"
+  - codigo: caminho-na-pasta-git
+    situacao: lugar-errado
+    atos: [gravar, trazer]
+    regra: "verbo:dev#o-que-trava"
+    diagnostico: "O caminho fica na pasta .git da bancada, que muda só pelos atos do dev."
+    cura: "Use dev commitar, dev sincronizar ou dev restaurar para mudar o estado do git."
+    proximo: "dev estado bancada {repositorio} {card}"
   - codigo: patch-invalido
     situacao: nao-cumpre-a-regra
     atos: [gravar]

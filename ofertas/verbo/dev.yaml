@@ -63,6 +63,7 @@ operacoes:
     recusas:
       - forma-invalida
       - bancada-inexistente
+      - caminho-na-pasta-git
   - nome: commitar
     ato_catalogo: escrever
     modo: escrita
@@ -100,6 +101,14 @@ codigos:
     regra: "verbo:dev"
     diagnostico: "A ponta da main no forge avançou desde a sincronização."
     cura: "Sincronize a bancada novamente sobre a main atual."
+  - codigo: caminho-na-pasta-git
+    classe_saida: erro
+    saida: 2
+    atos:
+      - gravar
+    regra: "verbo:dev"
+    diagnostico: "O caminho fica na pasta .git da bancada, que muda só pelos atos do dev."
+    cura: "Use dev commitar, dev sincronizar ou dev restaurar para mudar o estado do git."
   - codigo: bancada-inexistente
     classe_saida: engano
     saida: 1

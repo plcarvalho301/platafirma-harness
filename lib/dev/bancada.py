@@ -1784,6 +1784,7 @@ class ServicoBancada:
 
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
+        self._recusar_pasta_git("gravar", f"{repositorio} {card or ''}".strip(), wt, alvo)
         self._recusar_superficie_vedada("gravar", caminho, alvo)
         _, ramo, _, _ = self._info_bancada(wt)
         validar_escrita_caminho(ramo, caminho, "gravar", card=_limpar_card(card) if card else None)
@@ -1844,6 +1845,31 @@ class ServicoBancada:
             self._git_cmd(wt, ["rm", "-f", "--ignore-unmatch", "--", caminho])
         else:
             self._git_cmd(wt, ["add", "--", caminho])
+
+    @staticmethod
+    def _recusar_pasta_git(ato: str, bancada: str, wt: Path, alvo: Path) -> None:
+        """Recusa com saída 2, antes de tocar o disco, a gravação em `.git` ou dentro dela.
+
+        Na bancada, `.git` é um arquivo que aponta o clone base: criar pasta sob ele quebra no meio
+        da escrita, e gravar por cima dele solta a bancada do repositório.
+        """
+        no_git = (
+            alvo.relative_to(wt).parts[:1] == (".git",)
+            or alvo.resolve().relative_to(wt.resolve()).parts[:1] == (".git",)
+        )
+        if not no_git:
+            return
+        raise ErroDev(
+            2,
+            "caminho-na-pasta-git",
+            DetalheErro(
+                onde=f"dev {ato}",
+                recebido=str(alvo.relative_to(wt)),
+                regra="A pasta .git da bancada muda só pelos atos do dev, e não por gravação de arquivo.",
+                cura="Use dev commitar, dev sincronizar ou dev restaurar para mudar o estado do git.",
+                proximo=f"dev estado bancada {bancada}",
+            ),
+        )
 
     def _recusar_superficie_vedada(self, ato: str, caminho: str, alvo: Path) -> None:
         """Recusa com saída 4 o ato que muda superfície vedada pela política de escrita."""
@@ -2325,6 +2351,7 @@ class ServicoBancada:
             )
         dst_rel = pedido_trazer.caminho_destino or pedido_trazer.caminho_origem
         alvo = resolver_caminho_seguro(wt, dst_rel)
+        self._recusar_pasta_git("trazer", f"{repositorio} {card or ''}".strip(), wt, alvo)
         self._recusar_superficie_vedada("trazer", dst_rel, alvo)
         _, ramo, _, _ = self._info_bancada(wt)
         validar_escrita_caminho(ramo, dst_rel, "trazer", card=_limpar_card(card) if card else None)
