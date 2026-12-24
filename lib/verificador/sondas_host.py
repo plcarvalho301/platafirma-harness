@@ -789,6 +789,11 @@ class SondasHost:
             dados["env_gate"] = _filtrar_env_gate(cfg.get("Env"))
         return dados
 
+    def digest_por_etiqueta(self, prazo_ms: int) -> dict[str, str]:
+        """O digest de cada imagem local do host, pela etiqueta completa `repositorio:etiqueta`."""
+        imagens, _ = self._imagens_por_id(prazo_ms)
+        return {etiqueta: img["digest"] for img in imagens for etiqueta in img["repo_tags"]}
+
     def listar_conteineres(self, prazo_ms: int) -> list[dict[str, Any]]:
         """Lista todos os contêineres Docker do host em modo somente-leitura."""
         bruto = self._get_docker("/containers/json?all=1", prazo_ms)

@@ -3017,6 +3017,7 @@ gravar_release_unica() {  # $1=repo $2=sha
     printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi
+  [ -z "$err_det" ] || printf 'release-ficha: AVISO — %s\n' "$err_det" >&2
   local resumo_linha="" estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf
   resumo_linha="$("$py" - "$out" <<'PY' 2>/dev/null || true
 import json, sys

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grava linha a linha a ficha única `release:casa` na Olaria ao fim da promoção (regra 5231.r3)."""
+"""Grava linha a linha a ficha única `release:casa` e acerta as fichas de imagem ao fim da promoção."""
 from __future__ import annotations
 
 import argparse
@@ -10,12 +10,26 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+_PASTA_ATUAL = str(Path(__file__).resolve().parent)
+if _PASTA_ATUAL not in sys.path:
+    sys.path.insert(0, _PASTA_ATUAL)
+
+from fichas_de_imagem import (  # noqa: E402 -- módulo irmão no diretório bin/_release
+    ErroFichasDeImagem,
+    acertar_fichas_de_imagem,
+)
+from imagens_da_stack import (  # noqa: E402 -- módulo irmão no diretório bin/_release
+    EstadoHost,
+    Imagem,
+    imagens_da_stack,
+)
 
 OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
 CHAVE_RELEASE_UNICA = "release:casa"
@@ -39,8 +53,7 @@ class ContextoGravacao:
     pendentes_arquivo: Path | None = None
     cliente: ClienteOlaria | None = None
     topologia: Sequence[Mapping[str, Any]] | None = None
-    estado_host: tuple[dict[str, dict[str, Any]], list[dict[str, Any]]] | None = None
-    imagens_override: Mapping[str, Sequence[str]] | None = None
+    estado_host: EstadoHost | None = None
     reconciliar: bool = True
     max_tentativas: int = MAX_TENTATIVAS_CONFLITO
     env: Mapping[str, str] | None = None
@@ -52,12 +65,19 @@ class _EstadoPreparado:
     stacks_prom: list[str]
     pendentes: dict[str, dict[str, Any]]
     arq_pend: Path
-    releases_servidas: dict[str, dict[str, Any]]
-    conteineres: list[dict[str, Any]]
+    host: EstadoHost
     linhas_novas: dict[str, dict[str, Any]]
     linhas_rec: dict[str, dict[str, Any]]
     reconciliadas: list[str]
-    imagens_override: Mapping[str, Sequence[str]] | None = field(default=None)
+
+
+@dataclass(frozen=True)
+class _Rodada:
+    ok: bool
+    criada: bool
+    codigo: str
+    motivo: str
+    linhas: Mapping[str, Mapping[str, Any]]
 
 
 def garantir_lib_no_path() -> None:
@@ -177,6 +197,10 @@ class ClienteOlaria:
             raise ErroOlaria(f"Olaria indisponível em {self.url}: {exc}") from exc
         return status, _decodificar_json_resposta(bruto)
 
+    def novo_pedido(self) -> str:
+        """Devolve um identificador novo de gravação, em UUID versão 7."""
+        return _novo_uuidv7()
+
     def ler_release_casa(self) -> tuple[dict[str, Any] | None, str]:
         """Lê `release:casa` e sua versão, ou `(None, '')` quando ainda não existe."""
         status, corpo = self.post(
@@ -257,15 +281,12 @@ def _stack_eh_servida(st: Mapping[str, Any]) -> bool:
     return via != "teste"
 
 
-def _coletar_estado_host(
-    prod_raiz: Path,
-    env: Mapping[str, str],
-) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+def _coletar_estado_host(prod_raiz: Path, env: Mapping[str, str]) -> EstadoHost:
     garantir_lib_no_path()
     try:
         from verificador.sondas_host import ConfigSondasHost, SondasHost
     except ImportError:
-        return _ler_releases_fallback(prod_raiz), []
+        return EstadoHost(_ler_releases_fallback(prod_raiz))
     sondas = SondasHost(ConfigSondasHost(release_raiz=prod_raiz, env=dict(env)))
     try:
         releases = sondas.ler_releases_servidas(5000)
@@ -273,9 +294,11 @@ def _coletar_estado_host(
         releases = _ler_releases_fallback(prod_raiz)
     try:
         conteineres = sondas.listar_conteineres(5000)
-    except Exception:  # noqa: BLE001 -- Docker indisponível não impede gravação das revisões
-        conteineres = []
-    return releases, conteineres
+        digest_por_etiqueta = sondas.digest_por_etiqueta(5000)
+    except Exception as exc:  # noqa: BLE001 -- Docker indisponível não impede gravação das revisões
+        print(f"Docker sem resposta, linhas sem imagens: {exc}", file=sys.stderr)
+        conteineres, digest_por_etiqueta = [], {}
+    return EstadoHost(releases, conteineres, digest_por_etiqueta)
 
 
 def _ler_releases_fallback(prod_raiz: Path) -> dict[str, dict[str, Any]]:
@@ -299,59 +322,28 @@ def _ler_releases_fallback(prod_raiz: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _digests_para_stack(
+def _montar_linha(
     slug: str,
-    st_info: Mapping[str, Any] | None,
-    conteineres: Sequence[Mapping[str, Any]],
+    sha: str,
+    st: Mapping[str, Any] | None,
+    host: EstadoHost,
     topologia: Sequence[Mapping[str, Any]],
-    imagens_override: Mapping[str, Sequence[str]] | None = None,
-) -> list[str]:
-    if imagens_override and slug in imagens_override:
-        return sorted({str(d).strip() for d in imagens_override[slug] if str(d).strip()})
-    projeto_decl = str((st_info or {}).get("projeto") or "").strip()
-    alvos = {slug, projeto_decl} if projeto_decl else {slug}
-    stack_do_container_fn = _importar_stack_do_container() if topologia else None
-    topo_dicts = [dict(s) for s in topologia] if stack_do_container_fn else []
-    digests_ativos: list[str] = []
-    for c in conteineres:
-        if not c.get("ativo"):
-            continue
-        proj = str(c.get("projeto") or "").strip()
-        st_res = stack_do_container_fn(dict(c), topo_dicts) if stack_do_container_fn else proj
-        if st_res in alvos or proj in alvos:
-            dig = str(c.get("digest") or "").strip()
-            if dig:
-                digests_ativos.append(dig)
-    return sorted(set(digests_ativos))
-
-
-def _importar_stack_do_container() -> Any:
-    garantir_lib_no_path()
-    try:
-        from topologia import stack_do_container
-    except ImportError:
-        return None
-    return stack_do_container
-
-
-def _montar_linha_fixa(slug: str, sha: str, imagens: Sequence[str]) -> dict[str, Any]:
-    linha: dict[str, Any] = {
-        "alvo": f"stack:{slug}",
-        "revisao": sha.strip().lower(),
-    }
-    imgs = sorted({str(d).strip() for d in imagens if str(d).strip()})
-    if imgs:
-        linha["imagens"] = imgs
+) -> dict[str, Any]:
+    revisao = sha.strip().lower()
+    linha: dict[str, Any] = {"alvo": f"stack:{slug}", "revisao": revisao}
+    digests = [img.digest for img in imagens_da_stack(st or {"slug": slug}, revisao, host, topologia)]
+    if digests:
+        linha["imagens"] = digests
     return linha
 
 
-def _extrair_linhas_fixa(ficha: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+def _extrair_linhas(ficha: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(ficha, Mapping):
         return {}
     ligs = ficha.get("ligacoes")
     if not isinstance(ligs, Mapping):
         return {}
-    bruto = ligs.get("fixa")
+    bruto = ligs.get("declara") or ligs.get("fixa")
     if bruto is None:
         return {}
     itens = bruto if isinstance(bruto, list) else [bruto]
@@ -368,14 +360,14 @@ def _extrair_linhas_fixa(ficha: Mapping[str, Any] | None) -> dict[str, dict[str,
 
 def _montar_ficha_release(
     ficha_atual: Mapping[str, Any] | None,
-    linhas_fixa: Mapping[str, Mapping[str, Any]],
+    linhas: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     dados_atuais = ficha_atual.get("dados") if isinstance(ficha_atual, Mapping) else None
     dados = dict(dados_atuais) if isinstance(dados_atuais, Mapping) else {}
     dados.setdefault("rotulo", "Release da casa")
     ligs_atuais = ficha_atual.get("ligacoes") if isinstance(ficha_atual, Mapping) else None
     ligs = {k: v for k, v in ligs_atuais.items() if k != "fixa"} if isinstance(ligs_atuais, Mapping) else {}
-    ligs["fixa"] = [dict(linhas_fixa[k]) for k in sorted(linhas_fixa)]
+    ligs["declara"] = [dict(linhas[k]) for k in sorted(linhas)]
     return {
         "classe": CLASSE_RELEASE,
         "chave": CHAVE_RELEASE_UNICA,
@@ -437,24 +429,66 @@ def _linhas_servidas_no_host(prep: _EstadoPreparado) -> dict[str, dict[str, Any]
         repo_st = str(st.get("repo") or "").strip()
         if not slug or not repo_st:
             continue
-        rel = prep.releases_servidas.get(repo_st) or prep.releases_servidas.get(repo_st.removeprefix("platafirma-"))
+        rel = prep.host.releases.get(repo_st) or prep.host.releases.get(repo_st.removeprefix("platafirma-"))
         sha_st = str((rel or {}).get("sha") or "").strip().lower()
         if not sha_st:
             continue
-        imgs = _digests_para_stack(slug, st, prep.conteineres, prep.topo, prep.imagens_override)
-        linhas[f"stack:{slug}"] = _montar_linha_fixa(slug, sha_st, imgs)
+        linhas[f"stack:{slug}"] = _montar_linha(slug, sha_st, st, prep.host, prep.topo)
     return linhas
+
+
+def _completar_imagens(
+    linhas: Mapping[str, Mapping[str, Any]],
+    prep: _EstadoPreparado,
+) -> dict[str, dict[str, Any]]:
+    """Põe as imagens na linha gravada sem elas; a linha que já as tem não muda."""
+    por_chave = {f"stack:{s['slug']}": s for s in prep.topo if s.get("slug")}
+    completas: dict[str, dict[str, Any]] = {}
+    for chave, linha in linhas.items():
+        st = por_chave.get(chave)
+        if linha.get("imagens") or st is None:
+            completas[chave] = dict(linha)
+        else:
+            slug = chave.removeprefix("stack:")
+            completas[chave] = _montar_linha(slug, str(linha.get("revisao") or ""), st, prep.host, prep.topo)
+    return completas
+
+
+def _imagens_vistas(
+    linhas: Mapping[str, Mapping[str, Any]],
+    prep: _EstadoPreparado,
+) -> dict[str, Imagem]:
+    vistas: dict[str, Imagem] = {}
+    for st in prep.topo:
+        revisao = str((linhas.get(f"stack:{st.get('slug')}") or {}).get("revisao") or "")
+        vistas.update({img.digest: img for img in imagens_da_stack(st, revisao, prep.host, prep.topo)})
+    return vistas
+
+
+def _acertar_imagens(
+    cli: ClienteOlaria,
+    linhas: Mapping[str, Mapping[str, Any]],
+    prep: _EstadoPreparado,
+) -> dict[str, Any]:
+    """Acerta as fichas de imagem; a falha vai ao aviso, porque a release já está gravada."""
+    try:
+        acerto = acertar_fichas_de_imagem(cli, linhas, _imagens_vistas(linhas, prep))
+    except (ErroOlaria, ErroFichasDeImagem) as exc:
+        aviso = f"{exc}; a próxima promoção completa"
+        print(aviso, file=sys.stderr)
+        return {"aviso": aviso}
+    if acerto.sem_ficha:
+        print(f"imagens da release sem ficha, fora do host: {', '.join(acerto.sem_ficha)}", file=sys.stderr)
+    return asdict(acerto)
 
 
 def _linhas_reconciliacao(
     pendentes: Mapping[str, Mapping[str, Any]],
     stacks_prom: set[str],
     topo: Sequence[Mapping[str, Any]],
-    estado_host: tuple[dict[str, dict[str, Any]], list[dict[str, Any]]],
-    imagens_override: Mapping[str, Sequence[str]] | None,
+    host: EstadoHost,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     por_slug = {str(s["slug"]): s for s in topo if s.get("slug")}
-    releases_servidas, conteineres = estado_host
     extras: dict[str, dict[str, Any]] = {}
     reconciliadas: list[str] = []
     for slug, info in sorted(pendentes.items()):
@@ -462,12 +496,11 @@ def _linhas_reconciliacao(
             continue
         st = por_slug.get(slug)
         repo_st = str((st or {}).get("repo") or info.get("repo") or "").strip()
-        rel = releases_servidas.get(repo_st) or releases_servidas.get(repo_st.removeprefix("platafirma-"))
+        rel = host.releases.get(repo_st) or host.releases.get(repo_st.removeprefix("platafirma-"))
         sha_st = str((rel or {}).get("sha") or info.get("sha") or "").strip().lower()
         if not sha_st:
             continue
-        imgs = _digests_para_stack(slug, st, conteineres, topo, imagens_override)
-        extras[f"stack:{slug}"] = _montar_linha_fixa(slug, sha_st, imgs)
+        extras[f"stack:{slug}"] = _montar_linha(slug, sha_st, st, host, topo)
         reconciliadas.append(slug)
     return extras, reconciliadas
 
@@ -494,31 +527,21 @@ def _preparar_estado(
             if str(s.get("repo") or "").strip() == repo and _stack_eh_servida(s)
         )
     pendentes = _carregar_pendentes(arq_pend) if ctx.reconciliar else {}
-    estado_host = ctx.estado_host if ctx.estado_host is not None else _coletar_estado_host(raiz, ambiente)
-    releases_servidas, conteineres = estado_host
+    host = ctx.estado_host if ctx.estado_host is not None else _coletar_estado_host(raiz, ambiente)
 
     linhas_novas = {
-        f"stack:{slug}": _montar_linha_fixa(
-            slug,
-            sha,
-            _digests_para_stack(slug, por_slug.get(slug), conteineres, topo, ctx.imagens_override),
-        )
-        for slug in stacks_prom
+        f"stack:{slug}": _montar_linha(slug, sha, por_slug.get(slug), host, topo) for slug in stacks_prom
     }
-    linhas_rec, reconciliadas = _linhas_reconciliacao(
-        pendentes, set(stacks_prom), topo, estado_host, ctx.imagens_override
-    )
+    linhas_rec, reconciliadas = _linhas_reconciliacao(pendentes, set(stacks_prom), topo, host)
     return _EstadoPreparado(
         topo=topo,
         stacks_prom=stacks_prom,
         pendentes=pendentes,
         arq_pend=arq_pend,
-        releases_servidas=releases_servidas,
-        conteineres=conteineres,
+        host=host,
         linhas_novas=linhas_novas,
         linhas_rec=linhas_rec,
         reconciliadas=reconciliadas,
-        imagens_override=ctx.imagens_override,
     )
 
 
@@ -529,6 +552,7 @@ def _resultado_sucesso(
     *,
     criada: bool,
     tentativas: int,
+    imagens: Mapping[str, Any],
 ) -> dict[str, Any]:
     _limpar_pendentes_gravados(prep.arq_pend, prep.pendentes, set(prep.stacks_prom) | set(prep.reconciliadas))
     return {
@@ -540,28 +564,26 @@ def _resultado_sucesso(
         "reconciliadas": prep.reconciliadas,
         "criada": criada,
         "tentativas": tentativas,
+        "imagens": dict(imagens),
     }
 
 
 def _tentar_gravar_uma_vez(
     cli: ClienteOlaria,
     prep: _EstadoPreparado,
-) -> tuple[bool, bool, str, str]:
-    """Executa uma rodada ler -> criar|trocar. Devolve `(ok, criada, codigo_repetivel, motivo)`."""
+) -> _Rodada:
+    """Executa uma rodada ler -> criar|trocar de `release:casa`."""
     ficha_atual, versao = cli.ler_release_casa()
+    linhas = _linhas_servidas_no_host(prep) if ficha_atual is None else _extrair_linhas(ficha_atual)
+    linhas = _completar_imagens({**linhas, **prep.linhas_rec, **prep.linhas_novas}, prep)
+    ficha_nova = _montar_ficha_release(ficha_atual, linhas)
     if ficha_atual is None:
-        base = _linhas_servidas_no_host(prep)
-        base.update(prep.linhas_rec)
-        base.update(prep.linhas_novas)
-        ok, codigo, motivo = cli.criar_release_casa(_montar_ficha_release(None, base))
-        return ok, True, codigo, motivo
-    linhas = _extrair_linhas_fixa(ficha_atual)
-    linhas.update(prep.linhas_rec)
-    linhas.update(prep.linhas_novas)
-    if not versao:
-        return False, False, "", "leitura de release:casa voltou sem versão"
-    ok, codigo, motivo = cli.trocar_release_casa(_montar_ficha_release(ficha_atual, linhas), versao)
-    return ok, False, codigo, motivo
+        ok, codigo, motivo = cli.criar_release_casa(ficha_nova)
+    elif not versao:
+        ok, codigo, motivo = False, "", "leitura de release:casa voltou sem versão"
+    else:
+        ok, codigo, motivo = cli.trocar_release_casa(ficha_nova, versao)
+    return _Rodada(ok=ok, criada=ficha_atual is None, codigo=codigo, motivo=motivo, linhas=linhas)
 
 
 def gravar_release_unica(
@@ -600,14 +622,17 @@ def gravar_release_unica(
     ultimo_motivo = ""
     for tentativa in range(1, teto + 1):
         try:
-            ok, criada, codigo, motivo = _tentar_gravar_uma_vez(cli, prep)
+            rodada = _tentar_gravar_uma_vez(cli, prep)
         except ErroOlaria as exc:
             ultimo_motivo = str(exc)
             break
-        if ok:
-            return _resultado_sucesso(repo, sha, prep, criada=criada, tentativas=tentativa)
-        ultimo_motivo = motivo
-        if codigo not in ("ficha-chave-ja-existe", "versao-diferente"):
+        if rodada.ok:
+            imagens = _acertar_imagens(cli, rodada.linhas, prep)
+            return _resultado_sucesso(
+                repo, sha, prep, criada=rodada.criada, tentativas=tentativa, imagens=imagens
+            )
+        ultimo_motivo = rodada.motivo
+        if rodada.codigo not in ("ficha-chave-ja-existe", "versao-diferente"):
             break
 
     motivo_final = ultimo_motivo or "conflito de versão esgotou o limite de tentativas"
@@ -644,7 +669,6 @@ def _parsear_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--repo", required=True, help="Repositório/família promovida (ex.: platafirma-harness)")
     p.add_argument("--sha", required=True, help="Revisão promovida (SHA)")
     p.add_argument("--stacks", default="", help="Lista opcional de stacks separadas por vírgula")
-    p.add_argument("--imagens-json", default="", help="Mapa JSON opcional {stack: [digests...]}")
     p.add_argument("--pendentes-arquivo", default="", help="Caminho opcional do registro local de pendências")
     p.add_argument("--sem-reconciliar", action="store_true", help="Não reconcilia pendências anteriores")
     p.add_argument("--max-tentativas", type=int, default=MAX_TENTATIVAS_CONFLITO)
@@ -655,13 +679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Ponto de entrada CLI do gravador da ficha única `release:casa`."""
     args = _parsear_args(sys.argv[1:] if argv is None else argv)
     stacks = [s.strip() for s in args.stacks.split(",") if s.strip()] if args.stacks else []
-    imagens_override: dict[str, list[str]] | None = None
-    if args.imagens_json:
-        bruto = json.loads(args.imagens_json)
-        if isinstance(bruto, Mapping):
-            imagens_override = {str(k): list(v) for k, v in bruto.items() if isinstance(v, list)}
     ctx = ContextoGravacao(
-        imagens_override=imagens_override,
         reconciliar=not args.sem_reconciliar,
         pendentes_arquivo=Path(args.pendentes_arquivo) if args.pendentes_arquivo else None,
         max_tentativas=args.max_tentativas,

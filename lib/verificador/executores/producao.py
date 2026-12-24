@@ -91,14 +91,14 @@ _RELEASE_UNICA_CHAVE = "release:casa"
 _MODOS_SUBIDA_SEM_DAEMON = frozenset({"executor-dos-verbos", "cliente-do-agente", "cron", "posto"})
 _QUANDO_VIVE_TRANSITORIO = frozenset({"durante-a-chamada", "durante-o-evento", "no-horario"})
 
-_SQL_ATRIBUTOS_FIXA = """
+_SQL_LINHAS_DA_RELEASE = """
 SELECT t.chave_humana AS alvo,
        coalesce(l.atributos, '{}'::jsonb) AS atributos
   FROM casa.ligacao l
   JOIN casa.propriedade p ON p.id = l.propriedade
   JOIN casa.ficha t ON t.uuid = l.para
  WHERE l."de" = $1::uuid
-   AND p.slug = 'fixa'
+   AND p.slug IN ('declara', 'fixa')
  ORDER BY l.posicao NULLS LAST, t.chave_humana
 """
 
@@ -306,17 +306,17 @@ def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProduc
             extra_attrs: dict[str, tuple[dict[str, Any], ...]] | None = None
             if classe == "release":
                 try:
-                    linhas_fixa = retrato.consultar(_SQL_ATRIBUTOS_FIXA, uuid_f)
+                    linhas_release = retrato.consultar(_SQL_LINHAS_DA_RELEASE, uuid_f)
                 except Recusa as exc:
                     raise traduzir_recusa_retrato(exc) from exc
-                if linhas_fixa:
+                if linhas_release:
                     extra_attrs = {
-                        "fixa": tuple(
+                        "declara": tuple(
                             {
                                 "alvo": str(ln.get("alvo") or "").strip(),
                                 **(dict(ln["atributos"]) if isinstance(ln.get("atributos"), Mapping) else {}),
                             }
-                            for ln in linhas_fixa
+                            for ln in linhas_release
                             if str(ln.get("alvo") or "").strip()
                         )
                     }
@@ -893,19 +893,19 @@ def _stack_do_servico(
     return st, (fichas_stack.get(f"stack:{st}") if st else None)
 
 
-def _fixas_da_release(ficha_rel: FichaProducao) -> list[tuple[str, dict[str, Any]]]:
+def _stacks_da_release(ficha_rel: FichaProducao) -> list[tuple[str, dict[str, Any]]]:
     por_alvo: dict[str, dict[str, Any]] = {}
-    for entry in ficha_rel.saida_atributos.get("fixa", ()):
+    for entry in ficha_rel.saida_atributos.get("declara", ()):
         alvo = str(entry.get("alvo") or "").strip()
         if alvo.startswith("stack:"):
             por_alvo[alvo] = dict(entry)
-    for alvo in ficha_rel.saida.get("fixa", ()):
+    for alvo in ficha_rel.saida.get("declara", ()) or ficha_rel.saida.get("fixa", ()):
         if alvo.startswith("stack:") and alvo not in por_alvo:
             por_alvo[alvo] = {"alvo": alvo}
     return [(alvo, por_alvo[alvo]) for alvo in sorted(por_alvo)]
 
 
-def _digests_de_linha_fixa(attrs: Mapping[str, Any], ctx: ContextoProducao) -> list[str]:
+def _digests_da_linha(attrs: Mapping[str, Any], ctx: ContextoProducao) -> list[str]:
     bruto = attrs.get("imagens") if attrs.get("imagens") is not None else attrs.get("digests")
     itens = bruto if isinstance(bruto, list | tuple) else ([bruto] if bruto is not None else [])
     digests: list[str] = []
@@ -931,7 +931,7 @@ def _digests_de_linha_fixa(attrs: Mapping[str, Any], ctx: ContextoProducao) -> l
     return list(dict.fromkeys(digests))
 
 
-def _linha_fixa_para_stack(
+def _linha_da_stack(
     slug_stack: str,
     ctx: ContextoProducao,
 ) -> tuple[str, list[str]] | None:
@@ -939,10 +939,10 @@ def _linha_fixa_para_stack(
     if ficha_unica is None:
         return None
     alvo_esperado = f"stack:{slug_stack}"
-    for alvo, attrs in _fixas_da_release(ficha_unica):
+    for alvo, attrs in _stacks_da_release(ficha_unica):
         if alvo == alvo_esperado:
             sha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
-            return sha, _digests_de_linha_fixa(attrs, ctx)
+            return sha, _digests_da_linha(attrs, ctx)
     return None
 
 
@@ -1927,9 +1927,9 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
         )
 
     if not digests_release:
-        linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
-        if linha_fixa is not None:
-            digests_release = tuple(linha_fixa[1])
+        linha_release = _linha_da_stack(slug_stack, ctx)
+        if linha_release is not None:
+            digests_release = tuple(linha_release[1])
     servicos = _servicos_da_stack(ficha_stack, ctx.fichas_servico)
     itens: list[VereditoItem] = []
     casados: set[str] = set()
@@ -2178,14 +2178,14 @@ def _verificar_release_unica(
 ) -> list[VereditoItem]:
     releases = ctx.retrato_host.get("releases") or {}
     itens: list[VereditoItem] = []
-    for alvo_stack, attrs in _fixas_da_release(ficha_rel):
+    for alvo_stack, attrs in _stacks_da_release(ficha_rel):
         st_slug = alvo_stack.removeprefix("stack:")
         ficha_st = ctx.fichas_stack.get(alvo_stack)
         fam = _repositorio_da_stack(st_slug, ficha_st, ctx)
         rel_serv = releases.get(fam) or releases.get(st_slug) or releases.get(f"platafirma-{st_slug}")
         sha_linha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
         itens.extend(_checar_sha_release_servido(f"release:{st_slug}:{sha_linha}" if sha_linha else chave_alvo, fam, sha_linha, rel_serv, ctx))
-        digests_linha = _digests_de_linha_fixa(attrs, ctx)
+        digests_linha = _digests_da_linha(attrs, ctx)
         try:
             itens.extend(
                 _verificar_stack(
@@ -2201,14 +2201,14 @@ def _verificar_release_unica(
             if exc.recusa.codigo != "parte-nao-olhada":
                 raise ErroVerificacaoParcial(exc.recusa, itens) from exc
     if not itens:
-        itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido={"fixas": 0}))
+        itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido={"stacks": 0}))
     return itens
 
 
 def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem]:
     ficha_rel = ctx.fichas_release.get(chave_alvo)
     if ficha_rel is not None and (
-        chave_alvo == _RELEASE_UNICA_CHAVE or _fixas_da_release(ficha_rel)
+        chave_alvo == _RELEASE_UNICA_CHAVE or _stacks_da_release(ficha_rel)
     ):
         return _verificar_release_unica(chave_alvo, ficha_rel, ctx)
 
@@ -2216,12 +2216,12 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
     slug_stack, _, sha_pedido = resto.partition(":")
     digests_release: list[str] = []
 
-    linha_fixa = _linha_fixa_para_stack(slug_stack, ctx)
-    if linha_fixa is not None:
-        if not sha_pedido and linha_fixa[0]:
-            sha_pedido = linha_fixa[0]
-        if linha_fixa[1]:
-            digests_release = list(linha_fixa[1])
+    linha_release = _linha_da_stack(slug_stack, ctx)
+    if linha_release is not None:
+        if not sha_pedido and linha_release[0]:
+            sha_pedido = linha_release[0]
+        if linha_release[1]:
+            digests_release = list(linha_release[1])
 
     releases = ctx.retrato_host.get("releases") or {}
     ficha_st = ctx.fichas_stack.get(f"stack:{slug_stack}")
