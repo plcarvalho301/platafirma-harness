@@ -877,6 +877,114 @@ codigos:
     diagnostico: "Há lotes de transcrição em voo bloqueando a promoção de {alvo}."
     cura: "Aguarde os lotes terminarem ou repita com --confirmar-lotes quando autorizado."
     proximo: "ops promover --help"
+  - codigo: alvo-ausente
+    situacao: falta-algo
+    frase: "A promoção não começou, porque falta o alvo; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A chamada de promover veio sem alvo."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O que faltou e como informar o alvo."
+  - codigo: alvo-desconhecido
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque o alvo não existe; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O alvo pedido não é stack nem repositório da release."
+    cura: "{orientacao}"
+    proximo: "ops listar arvore-da-release release"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O alvo recusado e o que informar no lugar."
+  - codigo: familia-repetida
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque o lote repete um alvo; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O lote pede duas vezes o mesmo repositório ou a mesma stack."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O repositório repetido e como pedir as stacks dele."
+  - codigo: revisoes-diferentes
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque o lote pede duas revisões do mesmo repositório; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "As stacks do mesmo repositório vieram em revisões diferentes no lote."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O repositório, as revisões recebidas e como separar as chamadas."
+  - codigo: paralelismo-invalido
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque o paralelismo do lote não é um número válido; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O paralelismo do lote exige inteiro maior ou igual a um."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O valor recebido e o valor aceito."
+  - codigo: flag-invalida
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque a chamada trouxe uma opção que não existe; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A opção recebida não existe em promover."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "A opção recusada e onde ver as aceitas."
+  - codigo: revisao-nao-encontrada
+    situacao: nao-existe
+    frase: "A promoção não começou, porque a revisão não existe no repositório; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A revisão pedida não foi achada no repositório, mesmo depois de atualizar o espelho."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "O repositório, a revisão procurada e o que conferir."
+  - codigo: revisao-fora-da-main
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque a revisão não está na main; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Só revisão da main vai ao ar."
+    cura: "{orientacao}"
+    proximo: "ops promover --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "A revisão recusada e como levá-la à main."
+  - codigo: revisao-anterior-a-do-ar
+    situacao: nao-cumpre-a-regra
+    frase: "A promoção não começou, porque a revisão é anterior à que está no ar; nada foi alterado."
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A revisão pedida é ancestral da que está no ar, e a volta pede --reversao."
+    cura: "{orientacao}"
+    proximo: "ops listar arvore-da-release release"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "A revisão pedida, a que está no ar e como voltar de propósito."
   - codigo: guarda-indeterminavel
     situacao: resultado-incerto
     regra: "interface-de-verbo:ops#codigos-de-saida"

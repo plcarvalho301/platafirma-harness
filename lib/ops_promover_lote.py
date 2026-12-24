@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from cliente_io.recusa import Recusa, escrever, formato_lista
 from fontes_da_stack import fontes_da_stack, repositorio_da_revisao
 
 SAIDA_OK = 0
@@ -70,17 +71,18 @@ class ErroValidacaoLote(ValueError):
         mensagem: str,
         *,
         recebido: str = "",
-        regra: str = "verbo:ops §promover (multi-alvo)",
         cura: str = "corrija a lista de alvos e tente novamente",
-        proximo: str = "ops promover --help",
     ) -> None:
         super().__init__(mensagem)
         self.codigo = codigo
         self.mensagem = mensagem
         self.recebido = recebido
-        self.regra = regra
         self.cura = cura
-        self.proximo = proximo
+
+    @property
+    def orientacao(self) -> str:
+        """Motivo e correção, em duas frases, para quem chamou."""
+        return " ".join(f"{t[:1].upper()}{t[1:]}." for t in (self.mensagem, self.cura) if t)
 
 
 @dataclass(frozen=True, slots=True)
@@ -843,7 +845,8 @@ class ExecutorSubprocessoOps:
         pipeline: bool = False,
     ) -> ResultadoAlvo:
         antes = _sha_current_atual(self.prod_raiz, alvo.familia)
-        env = dict(os.environ)
+        # A recusa de um alvo não fala pelo lote, que pode ter trocado os outros.
+        env = {ch: v for ch, v in os.environ.items() if ch != "PF_DESFECHO_ARQUIVO"}
         env["PF_PROMOVER_LOTE_FILHO"] = "1"
         if pipeline:
             # O pipeline da promoção leva uma stack por execução; a vizinha acha a árvore já trocada.
@@ -910,21 +913,19 @@ class ExecutorFechamentoSubprocessoOps:
 
 
 def _emitir_recusa_validacao(exc: ErroValidacaoLote, *, como_json: bool) -> int:
-    erro = {
-        "codigo": exc.codigo,
-        "onde": "ops promover",
-        "recebido": exc.recebido[:200],
-        "regra": exc.regra,
-        "cura": exc.cura,
-        "proximo": exc.proximo,
-    }
-    envelope = json.dumps({"erro": erro, "erros": [erro]}, ensure_ascii=False)
-    sys.stderr.write(f"ops promover: erro: {exc.mensagem}\n{envelope}\n")
-    sys.stderr.flush()
+    """Recusa o lote antes de tocar no host, pela tabela de desfechos do verbo."""
+    recusa = Recusa(
+        saida=SAIDA_USO,
+        codigo=exc.codigo,
+        onde="ops promover",
+        recebido=exc.recebido,
+        fatos={"orientacao": exc.orientacao},
+    )
     if como_json:
-        sys.stdout.write(envelope + "\n")
+        envelope = formato_lista([recusa], verbo="ops", ato="promover")
+        sys.stdout.write(json.dumps(envelope, ensure_ascii=False) + "\n")
         sys.stdout.flush()
-    return SAIDA_USO
+    return escrever(recusa, verbo="ops", ato="promover")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

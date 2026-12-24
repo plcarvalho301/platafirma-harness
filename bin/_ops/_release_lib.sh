@@ -260,6 +260,11 @@ recusar_familia_desconhecida() {
   exit 2
 }
 
+# Recusa da promoção antes de tocar no ar: sai pela tabela do verbo e diz o que corrigir.
+recusar_promocao() {  # $1=código $2=recebido $3=o que corrigir [$4=saída, padrão 2]
+  ops_recusar "${4:-2}" "$1" "ops promover" "$2" "" "$3" "" "orientacao=$3"
+}
+
 validar_repo_ou_sair() {
   validar_slug "$1" || {
     local rc=$?
@@ -3493,14 +3498,15 @@ cmd_promover() {
         elif [ -n "$stack_ref" ] && [[ "$1" == release:* ]]; then
           # Outra stack do mesmo repositório na mesma revisão sobe na mesma troca da árvore.
           if [ "$(ops_resolver_alvo_release "$1")" != "$repo|$rev" ]; then
-            printf 'ops: erro: %s não é stack de %s na revisão %s\n' "$1" "$repo" "${rev:-(ausente)}" >&2; uso_texto; exit 2
+            recusar_promocao "alvo-desconhecido" "$1" \
+              "$1 não é stack de $repo na revisão ${rev:-(ausente)}. Peça junto só stacks do mesmo repositório na mesma revisão."
           fi
           local vizinha="${1#release:}"
           vizinhas+=("${vizinha%%:*}")
         elif [ -z "$rev" ]; then
           rev="$1"
         else
-          printf 'ops: erro: argumento extra: %s\n' "$1" >&2; uso_texto; exit 2
+          ops_recusar 2 "argumento-excedente" "ops promover" "$1" "" "" "" "excedente=$1"
         fi
         shift ;;
     esac
@@ -3523,12 +3529,12 @@ cmd_promover() {
         ;;
     esac
   fi
-  [ -n "$repo" ] || { printf 'ops: erro: alvo obrigatório para promover\n' >&2; uso_texto; exit 2; }
+  [ -n "$repo" ] || recusar_promocao "alvo-ausente" "" \
+    "Falta o alvo. Informe release:<stack>:<sha> ou o repositório seguido da revisão."
   [ -n "$stack_ref" ] || stack_ref="$repo"
-  validar_repo_ou_sair "$repo"
-  if [ "$repo" = "abertura" ]; then
-    printf 'release: erro: abertura não é família — a abertura lê a casa nova por lib/abertura\n' >&2
-    exit 2
+  if [ "$repo" = "abertura" ] || ! validar_slug "$repo"; then
+    recusar_promocao "alvo-desconhecido" "$repo" \
+      "$repo não é stack nem repositório que se promove. Confira o nome na lista do que está no ar."
   fi
 
   # Retorno numa tela: tudo o que a esteira imprime -- build,
@@ -3565,7 +3571,12 @@ cmd_promover() {
       "formato=ops promover $repo <sha|tag>"
   fi
 
-  garantir_espelho "$repo" "$ensaio" || { rc=$?; exit "$rc"; }
+  garantir_espelho "$repo" "$ensaio" || {
+    rc=$?
+    [ "$rc" -ne 2 ] || recusar_promocao "alvo-desconhecido" "$stack_ref" \
+      "$stack_ref não é stack nem repositório da casa. Confira o nome na lista do que está no ar."
+    exit "$rc"
+  }
   local esp; esp="$(espelho_de "$repo")"
   if [ ! -d "$esp" ]; then
     # só em ensaio de família nova
@@ -3582,9 +3593,11 @@ cmd_promover() {
     printf 'varrido:   %s no espelho de %s (fetch feito agora, sem achar)\n' "${rev:-origin/main}" "$repo" >&2
     printf 'tags recentes:\n' >&2
     "$GIT" --git-dir="$esp" for-each-ref --sort=-creatordate --count=5 --format='  %(refname:short)  %(objectname:short)' refs/tags 2>/dev/null >&2 || true
-    exit 1
+    recusar_promocao "revisao-nao-encontrada" "${rev:-origin/main}" \
+      "O repositório $repo não tem a revisão ${rev:-origin/main}. Confira se ela já está na main e repita." 1
   }
-  exigir_descende_de_main "$repo" "$sha" promover "$repo" || exit $?
+  exigir_descende_de_main "$repo" "$sha" promover "$repo" || recusar_promocao "revisao-fora-da-main" "${sha:0:7}" \
+    "A revisão ${sha:0:7} não está na main de $repo. Leve a mudança à main e promova a revisão que sair de lá."
 
   # o que está no ar agora
   local atual="" rc_id=0
@@ -3607,7 +3620,8 @@ cmd_promover() {
       "${sha:0:7}" "${atual:0:7}" "$repo" >&2
     printf 'caminho: ops listar arvore-da-release release diz o que está no ar  ·  a volta deliberada é ops promover %s %s --reversao\n' \
       "$repo" "${sha:0:7}" >&2
-    exit 4
+    recusar_promocao "revisao-anterior-a-do-ar" "${sha:0:7}" \
+      "A revisão ${sha:0:7} é anterior à ${atual:0:7}, que está no ar em $repo. Para voltar a ela de propósito, repita com --reversao."
   fi
   if [ "$reversao" -eq 1 ] && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     printf 'reversão:  %s → %s, pedida com --reversao\n' "${atual:0:7}" "${sha:0:7}"

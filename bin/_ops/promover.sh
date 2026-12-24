@@ -57,18 +57,24 @@ _promover_despachar_pipeline() {
         elif [ -z "$sha_param" ]; then
           sha_param="$1"
         else
-          printf 'ops: erro: argumento extra: %s\n' "$1" >&2; uso_texto; exit 2
+          ops_recusar 2 "argumento-excedente" "ops promover" "$1" "" "" "" "excedente=$1"
         fi
         shift ;;
     esac
   done
-  [ -n "$stack_param" ] || { printf 'ops: erro: alvo obrigatório para promover\n' >&2; uso_texto; exit 2; }
+  [ -n "$stack_param" ] || recusar_promocao "alvo-ausente" "" \
+    "Falta o alvo. Informe release:<stack>:<sha> ou o repositório seguido da revisão."
   if [ -z "$sha_param" ]; then
     local resolvido
     resolvido="$(ops_resolver_alvo_release "release:${stack_param}")"
     repo_res="${resolvido%%|*}"
-    garantir_espelho "$repo_res" 0 || exit $?
-    sha_param="$(resolver_rev "$repo_res" "")" || exit 1
+    local rc_esp=0
+    garantir_espelho "$repo_res" 0 || rc_esp=$?
+    [ "$rc_esp" -ne 2 ] || recusar_promocao "alvo-desconhecido" "$stack_param" \
+      "$stack_param não é stack nem repositório da casa. Confira o nome na lista do que está no ar."
+    [ "$rc_esp" -eq 0 ] || exit "$rc_esp"
+    sha_param="$(resolver_rev "$repo_res" "")" || recusar_promocao "revisao-nao-encontrada" "origin/main" \
+      "Não achei a main de $repo_res. Repita informando a revisão." 1
   fi
   local sha7="${sha_param:0:7}" pedido_base pedido
   pedido_base="${PF_PROMOCAO_PEDIDO:-promocao-${stack_param}-${sha7}}"
