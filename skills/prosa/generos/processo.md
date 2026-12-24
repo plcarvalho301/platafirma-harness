@@ -3,7 +3,7 @@
 Levar quem executa da entrada ao resultado.
 
 - **Registro padrão:** voz descritiva; intento fazer; densidade enxuta; língua praticante.
-- **Classes:** procedimento, missão, exploração, instrução e laço. As seções canônicas de cada classe e as regras de composição e nomeação moram em `busca ler referencia:processo` (e a publicação segue `busca ler instrucao:publicar-documento-da-casa`).
+- **Classes:** procedimento, missão, exploração e instrução. As seções canônicas de cada classe e as regras de composição e nomeação moram em `busca ler referencia:processo` (e a publicação segue `busca ler instrucao:publicar-documento-da-casa`).
 - **Pergunta do leitor:** como conduzir este trabalho da entrada ao resultado conferido?
 
 A voz é a descritiva, a mais genérica, porque o processo junta fronteira, inclinação e condução do trabalho. No passo de procedimento ou instrução, o texto começa pelo verbo do ato.
