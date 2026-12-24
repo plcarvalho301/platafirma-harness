@@ -154,39 +154,80 @@ operacoes:
     ato_catalogo: escrever
     modo: escrita
     esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
-    resumo: Publica figura ou diagrama HTML na Casa e devolve o endereço permanente na Taipa.
+    resumo: Publica figura ou diagrama (draw.io em SVG ou HTML depreciado) na Casa e devolve desenho:<id>, versão gravada e formato.
     forma:
-      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
-      - "casa publicar --id <id> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
-    exemplo: "casa publicar --tipo figura --titulo 'Fluxo da porta' < figura.html"
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --id <id> --titulo <texto> [--formato html|drawio] [--versao <n>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
+    opcoes:
+      - opcao: "--formato <html|drawio>"
+        resumo: Declara o formato na entrada padrão (drawio recebe a imagem SVG exportada pelo draw.io com o diagrama incluído; html segue aceito com aviso de forma depreciada apontando --formato drawio como sucessora). Em publicar aceita apenas html e drawio.
+        se_nao_mandar: Assume html e emite aviso de forma depreciada com --formato drawio como sucessora.
+      - opcao: "--versao <n>"
+        resumo: Número inteiro da versão aberta do desenho ao salvar sobre --id existente; obrigatório em drawio sobre desenho existente.
+        se_nao_mandar: Aceito na criação de desenho novo e no retoque em html; recusado com versao-ausente ao salvar em drawio sobre desenho existente.
+    exemplo: "casa publicar --tipo diagrama --formato drawio --titulo 'Fluxo da porta' < diagrama.svg"
     obrigacao:
       manda:
         - nome: tipo
           tipo: string
-          significado: Tipo do desenho novo (figura datada ou diagrama vivo), obrigatório fora de retoque por --id.
+          valores:
+            - figura
+            - diagrama
+          significado: Tipo do desenho novo (figura datada ou diagrama vivo), obrigatório fora de atualização por --id.
           pode_faltar: true
         - nome: titulo
           tipo: string
           significado: Título curto afirmando o que o desenho mostra.
           pode_faltar: false
-        - nome: html
+        - nome: formato
           tipo: string
-          significado: Documento HTML da figura ou diagrama enviado pela entrada padrão.
+          valores:
+            - html
+            - drawio
+          significado: Formato declarado do desenho; html segue aceito como forma depreciada com --formato drawio como sucessora.
+          pode_faltar: true
+          se_faltar: Assume html.
+        - nome: versao
+          tipo: integer
+          limites: "inteiro >= 1"
+          significado: Número inteiro da versão aberta do desenho, obrigatório ao salvar em drawio sobre desenho existente.
+          pode_faltar: true
+        - nome: conteudo
+          tipo: string
+          limites: "até 1.048.576 bytes"
+          significado: Corpo HTML ou, em drawio, imagem SVG exportada pelo draw.io com o diagrama incluído, enviado pela entrada padrão.
           pode_faltar: false
       credencial: "Concessão de escrita sobre figura ou diagrama."
       antes:
-        - "Passar o HTML em casa verificar figura antes de publicar."
+        - "Ao salvar em drawio sobre desenho existente, ler a versão atual com busca ler desenho:<id>."
+        - "Em HTML depreciado, conferir o corpo em casa verificar figura antes de publicar."
     contrapartida:
       volta:
         - nome: chave
           tipo: string
-          significado: Identificador desenho:<id> e endereço permanente na Taipa.
+          significado: Chave desenho:<id> e endereço permanente na Taipa.
           pode_faltar: false
-      muda: "Grava o desenho no banco casa, publica na Taipa e, para figura com ficha de produto ou capacidade, cria a ficha da figura e o arquivo na área da casa."
+        - nome: versao
+          tipo: integer
+          significado: Número inteiro da versão gravada do desenho.
+          pode_faltar: false
+        - nome: formato
+          tipo: string
+          valores:
+            - html
+            - drawio
+          significado: Formato gravado da versão (html ou drawio); em html, acompanhado de aviso de forma depreciada apontando --formato drawio como sucessora.
+          pode_faltar: false
+      muda: "Grava a versão do desenho no banco casa, publica na Taipa e, para figura com ficha de produto ou capacidade, cria a ficha da figura e o arquivo na área da casa."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - chave-invalida
+      - tamanho-excedido
+      - versao-ausente
+      - versao-divergente
       - forma-invalida
       - conteudo-recusado
+      - olaria-indisponivel
       - acesso-negado
   - nome: verificar
     ato_catalogo: verificar
@@ -282,9 +323,42 @@ codigos:
     classe_saida: erro
     saida: 2
     regra: "verbo:casa"
-    diagnostico: "A versão enviada diverge da versão gravada na Olaria."
+    diagnostico: "A versão enviada diverge da versão vigente gravada na Olaria (em desenho, devolve o número atual)."
     cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
     proximo: "busca ler <chave>"
+  - codigo: chave-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "A chave, o formato ou a versão enviada não cumpre o formato aceito (em publicar, --formato aceita só html ou drawio e --versao exige inteiro)."
+    cura: "Informe --formato drawio ou html e --versao inteiro a partir de 1 ao publicar desenho, ou ajuste a chave conforme a ajuda do ato."
+    proximo: "casa publicar --help"
+  - codigo: tamanho-excedido
+    classe_saida: erro
+    saida: 2
+    atos:
+      - publicar
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "O desenho enviado na entrada padrão passa do teto de 1.048.576 bytes."
+    cura: "Reduza o desenho abaixo de 1.048.576 bytes, dividindo-o ou retirando imagens embutidas, e repita a publicação."
+    proximo: "casa publicar --help"
+  - codigo: versao-ausente
+    classe_saida: erro
+    saida: 2
+    atos:
+      - publicar
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "Faltou --versao ao salvar em drawio sobre desenho existente."
+    cura: "Leia o desenho com busca ler desenho:<id> e repita passando em --versao o número inteiro retornado."
+    proximo: "busca ler desenho:<id>"
+  - codigo: olaria-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A Olaria ou o banco da casa não respondeu à gravação."
+    cura: "Confira a saúde da Olaria e repita com o mesmo --pedido para não gravar duas vezes."
+    proximo: "ops ler instancia stack:olaria"
   - codigo: raciocinador-fora
     classe_saida: quebra
     saida: 3

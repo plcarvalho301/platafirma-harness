@@ -812,7 +812,7 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
         return _preparar_entrada_nomes(resto)
     if ato == "publicar":
         if not resto:
-            _recusar_arg_ausente_casa("publicar", "--tipo <figura|diagrama> --titulo <texto>", "com HTML em stdin")
+            _recusar_arg_ausente_casa("publicar", "--tipo <figura|diagrama> --titulo <texto>", "com o SVG do draw.io ou o HTML em stdin")
         return ["publicar", *resto], _ler_stdin_limitado_bruto(forcar=False)
     pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
     if caminho_yaml is not None and caminho_yaml != "-":
@@ -846,8 +846,8 @@ def _texto_resultado(res: ResultadoEscrita) -> str:
     if res.forma == "publicar" and isinstance(res.detalhe, dict) and res.detalhe.get("url"):
         det = res.detalhe
         meta = (
-            f"id: {det.get('id', '')} · versão: {det.get('versao', 1)} "
-            f"· tipo: {det.get('tipo', 'figura')}"
+            f"chave: desenho:{det.get('id', '')} · versão: {det.get('versao', 1)} "
+            f"· tipo: {det.get('tipo', 'figura')} · formato: {det.get('formato', 'html')}"
         )
         if det.get("ficha"):
             meta += f" · ficha: {det['ficha']}"

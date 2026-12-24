@@ -280,15 +280,19 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a publicação da figura
-    resumo: publica figura ou diagrama na Casa e devolve o endereço permanente na Taipa
+    resumo: publica figura ou diagrama (draw.io em SVG ou HTML depreciado; teto 1.048.576 bytes) e devolve desenho:<id>, versão gravada e formato
     uso:
-      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
-      - "casa publicar --id <id> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --id <id> --titulo <texto> [--formato html|drawio] [--versao <n>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--tipo <figura|diagrama>"
         resumo: tipo do desenho novo (figura datada ou diagrama vivo)
       - flag: "--titulo <texto>"
         resumo: título curto afirmando o que o desenho mostra
+      - flag: "--formato <html|drawio>"
+        resumo: formato na entrada padrão (drawio recebe SVG do draw.io com o diagrama; html é padrão depreciado, sucessora --formato drawio)
+      - flag: "--versao <n>"
+        resumo: inteiro da versão aberta do desenho (obrigatório em drawio sobre --id existente)
       - flag: "--pergunta <texto>"
         resumo: pergunta que o desenho responde
       - flag: "--frase-leitura <texto>"
@@ -296,7 +300,7 @@ operacoes:
       - flag: "--ficha <chave>"
         resumo: chave opcional do produto ou capacidade ilustrada (em figura, cria a ficha e o arquivo da figura) ou ficha vinculada
       - flag: "--id <id>"
-        resumo: identificador de desenho existente para gravar nova versão de retoque
+        resumo: identificador de desenho existente para gravar nova versão
       - flag: "--data <AAAA-MM-DD>"
         resumo: data do desenho no formato ISO AAAA-MM-DD
       - flag: "--autoria <texto>"
@@ -307,7 +311,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa publicar --tipo figura --titulo 'Fluxo da porta' < figura.html"
+    exemplo: "casa publicar --tipo diagrama --formato drawio --titulo 'Fluxo da porta' < diagrama.svg"
 
   - nome: verificar
     ato_catalogo: verificar
@@ -1027,6 +1031,34 @@ codigos:
     regra: "verbo:casa#o-que-trava"
     diagnostico: "A versão informada não é mais a vigente."
     cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
+    proximo: "busca ler {chave}"
+  - codigo: chave-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "O formato, a versão ou os argumentos enviados em casa publicar são inválidos."
+    cura: "Use --formato drawio ou html e passe em --versao o número inteiro da versão aberta do desenho."
+    proximo: "casa publicar --help"
+  - codigo: tamanho-excedido
+    situacao: nao-cumpre-a-regra
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "O desenho enviado passa do teto de 1.048.576 bytes."
+    cura: "Reduza o desenho abaixo de 1.048.576 bytes, dividindo-o ou retirando imagens embutidas, e repita."
+    proximo: "casa publicar --help"
+  - codigo: versao-ausente
+    situacao: falta-algo
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "Salvar em drawio sobre desenho existente exige --versao com o número da versão aberta."
+    cura: "Leia o desenho com busca ler para obter o número da versão atual e repita com --versao."
+    proximo: "busca ler {chave}"
+  - codigo: versao-divergente
+    situacao: nao-cumpre-a-regra
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "A versão enviada não é a última gravada para o desenho."
+    cura: "Releia o desenho com busca ler para obter o número da versão atual e repita o salvamento sobre ela."
     proximo: "busca ler {chave}"
   - codigo: hunk-nao-casa
     situacao: nao-cumpre-a-regra

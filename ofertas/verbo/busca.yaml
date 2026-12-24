@@ -72,9 +72,11 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Abre ficha, shape, referência, documento, card aberto ou projeção compilada pela chave lógica.
+    resumo: Abre ficha, shape, referência, documento, desenho publicado (desenho:<id> ou desenho:<id>!imagem), card aberto ou projeção compilada pela chave lógica.
     forma:
       - "busca ler <chave> [--linhas <faixa>] [--termo <txt>] [--inteiro] [--json]"
+      - "busca ler desenho:<id> [--json]"
+      - "busca ler desenho:<id>!imagem [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <faixa>] [--verboso] [--json]"
       - "busca ler shape:<classe> --fichas"
       - "busca ler projecao:<slug> [--json]"
@@ -83,7 +85,7 @@ operacoes:
       manda:
         - nome: chave
           tipo: string
-          significado: Chave lógica do objeto na casa ou no módulo externo.
+          significado: Chave lógica do objeto na casa ou no módulo externo (em desenho, desenho:<id> ou desenho:<id>!imagem só para o SVG).
           pode_faltar: false
       credencial: "Concessão (ler, <classe>)."
       antes: []
@@ -91,7 +93,7 @@ operacoes:
       volta:
         - nome: conteudo
           tipo: string
-          significado: Texto ou YAML precedido pelo cabeçalho fixo com chave, versão e parte.
+          significado: Texto, YAML ou JSON precedido pelo cabeçalho fixo com chave, versão e parte (teto de leitura de 4 MiB para desenho). Em desenho:<id>, devolve título, versão, formato, conteúdo editável e ligações, sem a imagem (desenho em HTML devolve os campos existentes mais o formato); em desenho:<id>!imagem, devolve só o SVG (em HTML sai 1).
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
@@ -106,15 +108,23 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Enumera chaves de uma classe ou referências publicadas em páginas ordenadas.
+    resumo: Enumera chaves de uma classe, desenhos publicados ou referências publicadas em páginas ordenadas.
     forma:
       - "busca listar <classe> [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar desenho [--limite <n>] [--cursor <tok>] [--json]"
+    opcoes:
+      - opcao: "--limite <n>"
+        resumo: Limita a quantidade de itens por página.
+        se_nao_mandar: Aplica o tamanho padrão de página do leitor.
+      - opcao: "--cursor <tok>"
+        resumo: Retoma a listagem pela página seguinte a partir do cursor devolvido na página anterior.
+        se_nao_mandar: Começa na primeira página (em desenho, do mais recente ao mais antigo).
     exemplo: "busca listar verbo"
     obrigacao:
       manda:
         - nome: classe
           tipo: string
-          significado: Slug da classe ou 'referencia'.
+          significado: Slug da classe, 'desenho' ou 'referencia'.
           pode_faltar: false
       credencial: "Concessão (ler, <classe>)."
       antes: []
@@ -122,13 +132,16 @@ operacoes:
       volta:
         - nome: chaves
           tipo: array
-          significado: Lista paginada de chaves com versão, total e cursor da próxima página.
+          significado: Lista paginada de chaves com versão, total e cursor da próxima página. Em desenho, ordena do mais recente ao mais antigo com título, data da última versão, formato, tipo, número da versão, chave e o cursor da próxima página.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
     recusas:
       - classe-desconhecida
       - combinacao-invalida
+      - continuacao-ilegivel
+      - continuacao-divergente
+      - dependencia-indisponivel
 codigos:
   - codigo: termo-nao-casou
     classe_saida: fez
@@ -171,6 +184,35 @@ codigos:
     regra: "verbo:busca"
     diagnostico: "O retrato compilado falta, está ilegível ou não bate com o próprio digest."
     cura: "Registre o defeito e confira a última promoção do harness."
+  - codigo: continuacao-ilegivel
+    classe_saida: erro
+    saida: 2
+    atos:
+      - listar
+    regra: "verbo:busca#o-que-trava"
+    diagnostico: "O cursor de paginação está vencido, alterado ou ilegível."
+    cura: "Use exatamente o cursor devolvido na página anterior ou reinicie a listagem sem --cursor."
+    proximo: "busca listar --help"
+  - codigo: continuacao-divergente
+    classe_saida: erro
+    saida: 2
+    atos:
+      - listar
+    regra: "verbo:busca#o-que-trava"
+    diagnostico: "O cursor informado não pertence a esta consulta ou sujeito."
+    cura: "Repita a listagem com os mesmos filtros e sujeito ou reinicie sem --cursor."
+    proximo: "busca listar --help"
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    atos:
+      - buscar
+      - listar
+    regra: "verbo:busca#o-que-trava"
+    diagnostico: "A fonte ou o banco da busca está fora do ar; o verbo nunca devolve lista vazia nessa falha."
+    cura: "Confira a saúde da dependência antes de repetir a consulta."
+    proximo: "ops listar instancia"
   - codigo: digest-ilegivel
     classe_saida: indeterminavel
     saida: 5

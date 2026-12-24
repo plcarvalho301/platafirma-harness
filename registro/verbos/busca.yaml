@@ -63,9 +63,10 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura na casa
-    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), laudo da ontologia (laudo:ontologia:<uuid>), projeção compilada (projecao:<slug>), obra ou documento pela chave lógica
+    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id> e desenho:<id>!imagem, teto 4 MiB), laudo da ontologia (laudo:ontologia:<uuid>), projeção compilada (projecao:<slug>), obra ou documento pela chave lógica
     uso:
       - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
+      - "busca ler desenho:<id>[!imagem] [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <a-b>] [--verboso] [--json]"
       - "busca ler projecao:<slug> [--json]"
       - "busca ler shape:<classe> --fichas [--json]"
@@ -104,9 +105,10 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem do fichário
-    resumo: lista chaves de uma classe da casa, de um tipo do catálogo (tipo-de-ligacao, axioma, tipo-de-evento) ou referencia para referências de classe
+    resumo: lista chaves de uma classe da casa, desenhos publicados (desenho), tipo do catálogo (tipo-de-ligacao, axioma, tipo-de-evento) ou referencia para referências de classe
     uso:
       - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar desenho [--limite <n>] [--cursor <tok>] [--json]"
       - "busca listar shape (--filhas <classe> | --aponta-para <classe> | --capacidade capacidade:<slug>) [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
     flags:
       - flag: "--prop <p>=<v>"
@@ -254,6 +256,20 @@ codigos:
     regra: "interface-de-verbo:busca#listagem-de-chaves"
     diagnostico: "A combinação de opções enviada não é permitida neste ato."
     cura: "Use apenas um recorte compatível por chamada."
+    proximo: "busca listar --help"
+  - codigo: continuacao-ilegivel
+    situacao: nao-cumpre-a-regra
+    atos: [listar]
+    regra: "verbo:busca#o-que-trava"
+    diagnostico: "O cursor de paginação está vencido, alterado ou ilegível."
+    cura: "Use exatamente o cursor devolvido na página anterior ou reinicie a listagem sem --cursor."
+    proximo: "busca listar --help"
+  - codigo: continuacao-divergente
+    situacao: nao-cumpre-a-regra
+    atos: [listar]
+    regra: "verbo:busca#o-que-trava"
+    diagnostico: "O cursor informado não pertence a esta consulta ou sujeito."
+    cura: "Repita a listagem com os mesmos filtros e sujeito ou reinicie sem --cursor."
     proximo: "busca listar --help"
   - codigo: flag-invalida
     situacao: nao-cumpre-a-regra

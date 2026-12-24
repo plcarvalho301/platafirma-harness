@@ -1152,6 +1152,8 @@ def _renderizar_resultado_leitor_listar(
     for it in res.get("itens") or ():
         if isinstance(it, Mapping):
             rot = f" · {it['rotulo']}" if it.get("rotulo") else ""
+            if res.get("classe") == "desenho" and it.get("resumo_curto"):
+                rot += f" · {it['resumo_curto']}"
             saida.write(f"{it.get('chave', '')}{rot}\n")
         else:
             saida.write(f"{it}\n")

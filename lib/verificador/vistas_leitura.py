@@ -486,6 +486,7 @@ def _envelope_raro_figuras(
             "id": UUID_FIGURA_CONTRATUAL,
             "tipo": "diagrama",
             "versao": 1,
+            "formato": "html",
             "data_desenho": "2026-12-20",
             "titulo": "Renderização local somente leitura",
             "pergunta": "Como o julgador visual isola as telas em loopback?",
