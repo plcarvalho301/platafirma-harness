@@ -86,7 +86,7 @@ class Recusa(Exception):
         self.codigo, self.caminho, self.opcao = codigo, tuple(caminho), opcao
 
 
-def motivo_da_recusa(oque, caminho=()) -> str:
+def motivo_da_recusa(oque: object, caminho: tuple | list = ()) -> str:
     """O que não serviu e como fechar o pedido, numa linha, com o recorte escrito como quem chama o escreve."""
     partes = [str(oque), "; ".join(str(c) for c in caminho)]
     return re.sub(rf"\b{VERBO}\b", CHAMADA, ". ".join(p.rstrip(".") for p in partes if p))
@@ -220,7 +220,7 @@ def conferir_incidente(numero: int, tarefas=None) -> str:
 
 # --- o que casa -----------------------------------------------------------------------------------------
 
-def _hora_local(reg) -> str:
+def _hora_local(reg: object) -> str:
     """HH:MM da linha no fuso da porta; vazio quando ela não traz instante legível."""
     ts = reg.get("ts") if isinstance(reg, dict) else None
     try:
@@ -232,7 +232,7 @@ def _hora_local(reg) -> str:
     return momento.strftime("%H:%M")
 
 
-def _na_faixa(reg, hora: str | None) -> bool:
+def _na_faixa(reg: object, hora: str | None) -> bool:
     if not hora:
         return True
     inicio, fim = hora.split("-")
