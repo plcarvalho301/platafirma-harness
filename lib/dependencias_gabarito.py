@@ -37,6 +37,8 @@ from avisos_do_fabricante import (
     descrever_avisos,
     descrever_ultima_publicada,
     ler_avisos,
+    montar_achado,
+    registrar_avisos,
 )
 from cliente_io.recusa import Recusa, escrever
 from projecoes.compilador import (
@@ -397,13 +399,15 @@ def coletar_gabarito_movel(
         raise ErroGabaritoIndisponivel(f"nenhuma dependência coletada; erros: {erros[:3]}")
 
     versoes_alvo = {f["chave"]: f["versao_alvo"] for f in fichas}
-    avisos_do_fabricante = {
-        chave: {
-            **ler_avisos(fonte, timeout_s=timeout_s, agora=agora),
-            "versao_no_ar": versoes_alvo.get(chave, ""),
+    avisos_do_fabricante: dict[str, dict[str, Any]] = {}
+    for chave, fonte in FONTES_DE_AVISOS.items():
+        bloco = ler_avisos(fonte, timeout_s=timeout_s, agora=agora)
+        versao = versoes_alvo.get(chave, "")
+        avisos_do_fabricante[chave] = {
+            **bloco,
+            "versao_no_ar": versao,
+            "pendencias": registrar_avisos(fonte, bloco, versao),
         }
-        for chave, fonte in FONTES_DE_AVISOS.items()
-    }
 
     retrato = {
         "versao_formato": VERSAO_FORMATO_GABARITO,
@@ -679,6 +683,16 @@ def _avaliar_avisos_do_fabricante(
                 ("DP0", "bloqueante", f"não consegui olhar os avisos do {fonte.nome}: {motivo}", cura)
                 for motivo, cura in faltas
             ),
+            *(
+                (
+                    "DP8",
+                    "bloqueante",
+                    f"aviso {p['aviso']} do {fonte.nome}: {p['motivo']}",
+                    f"confira com `fila listar balde achado --filtro stack={fonte.stack}`; "
+                    "o achado que não entrou, a próxima coleta tenta de novo",
+                )
+                for p in bloco.get("pendencias") or ()
+            ),
         ]
         if confronto.alcancam:
             resultado, constatacao = "nao", "divergente"
@@ -774,6 +788,7 @@ def _resumir_avisos(bloco: Mapping[str, Any], versao: str) -> dict[str, Any]:
         "avisos_lidos": len(bloco["avisos"]),
         "alcancam": [],
         "nao_lidos": [],
+        "pendencias": bloco.get("pendencias") or [],
         "motivo": bloco["motivo"],
     }
     if bloco["motivo"]:
@@ -792,11 +807,13 @@ def _linha_dos_avisos(resumo: Mapping[str, Any]) -> str:
     linha = f"{inicio}, {resumo['avisos_lidos']} aviso(s) lido(s), {len(resumo['alcancam'])} alcança(m) a versão"
     if resumo["nao_lidos"]:
         linha += f", {len(resumo['nao_lidos'])} com faixa não entendida ({', '.join(resumo['nao_lidos'])})"
+    if resumo["pendencias"]:
+        linha += f", {len(resumo['pendencias'])} pendência(s) de registro no balde"
     return linha
 
 
 def _comparar_versao_cli(versao: str, *, como_json: bool) -> int:
-    """Mostra os avisos que alcançam a versão dada, sem gravar o retrato."""
+    """Mostra os avisos que alcançam a versão dada e o achado de cada um, sem gravar retrato nem balde."""
     onde = "ops despachar pipeline dependencias-coleta"
     try:
         chave_da_versao(versao)
@@ -811,10 +828,11 @@ def _comparar_versao_cli(versao: str, *, como_json: bool) -> int:
         )
         escrever(recusa, verbo="ops", ato="despachar")
         return recusa.saida
-    resumos = [
-        _resumir_avisos(ler_avisos(fonte, timeout_s=TIMEOUT_HTTP_PADRAO_S), versao)
-        for fonte in FONTES_DE_AVISOS.values()
-    ]
+    resumos: list[dict[str, Any]] = []
+    for fonte in FONTES_DE_AVISOS.values():
+        bloco = ler_avisos(fonte, timeout_s=TIMEOUT_HTTP_PADRAO_S)
+        achados = [montar_achado(a, fonte, bloco, versao) for a in confrontar_versao(bloco, versao).alcancam]
+        resumos.append({**_resumir_avisos(bloco, versao), "achados": achados})
     sem_resposta = [r for r in resumos if r["motivo"]]
     if sem_resposta:
         recusa = Recusa(
@@ -831,7 +849,11 @@ def _comparar_versao_cli(versao: str, *, como_json: bool) -> int:
         sys.stdout.write(json.dumps(resumos, ensure_ascii=False) + "\n")
         return 0
     for resumo in resumos:
-        linhas = [f"dependencias-coleta: {_linha_dos_avisos(resumo)}", *(f"  - {a}" for a in resumo["alcancam"])]
+        linhas = [f"dependencias-coleta: {_linha_dos_avisos(resumo)}"]
+        for aviso, achado in zip(resumo["alcancam"], resumo["achados"], strict=True):
+            linhas.append(f"  - {aviso}")
+            linhas.append("    achado que entraria no balde, se esta versão estivesse no ar:")
+            linhas.extend(f"      {campo}: {valor}" for campo, valor in achado.items())
         sys.stdout.write("\n".join(linhas) + "\n")
     return 0
 

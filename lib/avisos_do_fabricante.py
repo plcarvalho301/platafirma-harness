@@ -4,23 +4,31 @@ Cobre as dependências de `FONTES_DE_AVISOS`, que não têm registro de pacotes 
 `ler_avisos` consulta o fabricante e devolve um bloco em JSON para o retrato diário;
 `confrontar_versao` diz, sem rede, quais avisos do bloco alcançam uma versão. A coleta e a
 verificação chamam a mesma comparação, para que as duas deem a mesma resposta.
+`registrar_avisos` leva ao balde `achado` o que alcança a versão no ar e avisa a cadeira de TI.
 """
 from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
+import subprocess
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 _HOST_API = "api.github.com"
 _AVISOS_POR_PAGINA = 100
 _TETO_PAGINAS = 20
 _USER_AGENT = "avisos-do-fabricante/1"
+_TIMEOUT_FILA_S = 15.0
+_TETO_MOTIVO = 300
+# A troca de versão atravessa a quarentena, que pede exceção para a correção recém-publicada.
+_CONTROLE_DA_TROCA = "controle-de-seguranca:quarentena"
 
 _RE_VERSAO = re.compile(r"v?(\d+(?:\.\d+)*)", re.IGNORECASE)
 _RE_CONDICAO = re.compile(r"(<=|>=|<|>|=)?\s*(v?\d+(?:\.\d+)*)", re.IGNORECASE)
@@ -37,19 +45,33 @@ _GRAVIDADES: Mapping[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class FonteDeAvisos:
-    """Fabricante acompanhado: o nome que a casa lê e o repositório onde ele publica."""
+    """Fabricante acompanhado: o nome que a casa lê e o repositório onde ele publica.
+
+    `stack` e `raio` dizem onde a casa usa a dependência e o arquivo que prende a versão.
+    """
 
     nome: str
     repositorio: str
+    stack: str
+    raio: str
 
 
 FONTES_DE_AVISOS: Mapping[str, FonteDeAvisos] = {
-    "dependencia-externa:github.com:jgraph-drawio": FonteDeAvisos("draw.io", "jgraph/drawio"),
+    "dependencia-externa:github.com:jgraph-drawio": FonteDeAvisos(
+        nome="draw.io",
+        repositorio="jgraph/drawio",
+        stack="editor-de-diagramas",
+        raio="platafirma-ui@editor-de-diagramas/Dockerfile",
+    ),
 }
 
 
 class ErroFabricante(RuntimeError):
     """O fabricante não respondeu ou respondeu fora do formato esperado."""
+
+
+class ErroFila(RuntimeError):
+    """A fila recusou a chamada, caiu ou passou do prazo."""
 
 
 class VersaoNaoEntendida(ValueError):
@@ -290,6 +312,122 @@ def descrever_ultima_publicada(bloco: Mapping[str, Any]) -> str:
     if not ultima:
         return "última publicada desconhecida"
     return f"última publicada {ultima} ({dia(str(bloco.get('ultima_publicada_em') or ''))})"
+
+
+def montar_achado(
+    aviso: AvisoQueAlcanca, fonte: FonteDeAvisos, bloco: Mapping[str, Any], versao: str
+) -> dict[str, str]:
+    """Campos do item do balde `achado`, com texto da casa.
+
+    O resumo do fabricante fica de fora porque o balde recusa palavras que ele pode trazer.
+    """
+    sem_gravidade = "" if aviso.gravidade else " O fabricante não informou a gravidade, e o item entra como média."
+    return {
+        "texto": (
+            f"O {fonte.nome} {versao}, que está no ar, está na faixa atingida por uma falha de segurança "
+            f"publicada em {dia(aviso.publicado_em)}: {aviso.descrever_correcao()}. "
+            f"Hoje: {descrever_ultima_publicada(bloco)}.{sem_gravidade}"
+        ),
+        "onde": f"{aviso.identificador} · {aviso.endereco} · faixa {aviso.faixa}",
+        "esperado": (
+            f"A TI julga se a falha alcança o uso da casa. Se alcança, a {aviso.corrigida} vai ao ar pela troca "
+            f"descrita em stack:{fonte.stack}, com a exceção da quarentena se ela tiver menos de sete dias."
+        ),
+        "raio": fonte.raio,
+        "stack": fonte.stack,
+        "gravidade": aviso.gravidade or "media",
+        "controle": _CONTROLE_DA_TROCA,
+    }
+
+
+def _chamar_fila(args: Sequence[str], *, entrada: str = "") -> str:
+    """Saída de `bin/fila`; levanta `ErroFila` com a causa em qualquer saída que não seja zero."""
+    raiz_bin = Path(os.environ.get("PF_BIN") or Path(__file__).resolve().parents[1] / "bin")
+    # A fila gravaria a recusa dela no arquivo de desfecho de quem chamou a coleta.
+    ambiente = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
+    try:
+        feito = subprocess.run(
+            [str(raiz_bin / "fila"), *args],
+            input=entrada,
+            text=True,
+            capture_output=True,
+            env=ambiente,
+            timeout=_TIMEOUT_FILA_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ErroFila(f"a fila passou de {_TIMEOUT_FILA_S:g} s") from exc
+    except OSError as exc:
+        raise ErroFila(f"a fila não executou: {exc}") from exc
+    if feito.returncode != 0:
+        detalhe = " ".join((feito.stderr or feito.stdout).split())[:_TETO_MOTIVO]
+        raise ErroFila(f"a fila saiu {feito.returncode}: {detalhe}")
+    return feito.stdout.strip()
+
+
+def _ler_lugares_registrados(stack: str) -> str:
+    """Campo `onde` dos itens da stack que impedem novo registro; o resolvido não impede.
+
+    Depois de resolvido, o aviso só volta a alcançar se a casa voltar a uma versão atingida.
+    """
+    saida = _chamar_fila(
+        ["listar", "balde", "achado", "--situacao", "todas", "--filtro", f"stack={stack}", "--json"]
+    )
+    try:
+        itens = json.loads(saida)["itens"]
+        return "\n".join(str(i["onde"]) for i in itens if i["estado"] != "resolvida")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ErroFila("a listagem do balde veio fora do formato") from exc
+
+
+def _enviar_achado(achado: Mapping[str, str], medido_em: str) -> str:
+    """Admite o item no balde e devolve a chave dele."""
+    campos = [f"--{campo}={achado[campo]}" for campo in ("texto", "onde", "esperado")]
+    dados = [f"--dado={campo}={achado[campo]}" for campo in ("raio", "stack", "gravidade", "controle")]
+    return _chamar_fila(["enviar", "balde", "achado", f"--medido-em={medido_em}", *campos, *dados])
+
+
+def _enviar_carta(chave: str, achado: Mapping[str, str], fonte: FonteDeAvisos) -> None:
+    # Dentro da rotina não há cadeira, e a fila só aceita como remetente a rotina em execução.
+    rotinas = [s for s in os.environ.get("PF_ROTINA_SLUGS", "").split(",") if s]
+    remetente = ["--de", f"rotina:{rotinas[-1]}"] if rotinas else []
+    assunto = f"Falha publicada alcança o {fonte.nome} que está no ar"
+    _chamar_fila(
+        ["enviar", "ti", "--tipo", "pedido", "--assunto", assunto, "--ref", chave, *remetente],
+        entrada=f"{achado['texto']}\n\n{achado['esperado']}\n\nItem no balde achado: {chave}\nAviso: {achado['onde']}\n",
+    )
+
+
+def registrar_avisos(fonte: FonteDeAvisos, bloco: Mapping[str, Any], versao: str) -> list[dict[str, str]]:
+    """Admite no balde cada aviso novo que alcança a versão no ar e envia uma carta à TI por item.
+
+    Devolve o que ficou pendente, com o motivo, em vez de levantar erro: a rodada seguinte vê o
+    balde de novo e tenta só o que não entrou.
+    """
+    try:
+        alcancam = confrontar_versao(bloco, versao).alcancam
+    except VersaoNaoEntendida:
+        return []
+    if not alcancam:
+        return []
+    try:
+        registrados = _ler_lugares_registrados(fonte.stack)
+    except ErroFila as exc:
+        motivo = f"achado não registrado, porque o balde não foi lido: {exc}"
+        return [{"aviso": a.identificador, "motivo": motivo} for a in alcancam]
+    pendencias: list[dict[str, str]] = []
+    for aviso in alcancam:
+        if aviso.identificador in registrados:
+            continue
+        achado = montar_achado(aviso, fonte, bloco, versao)
+        falta = "achado não registrado"
+        try:
+            chave = _enviar_achado(achado, str(bloco["lido_em"])[:10])
+            falta = f"achado {chave} registrado, mas a carta à TI não saiu"
+            _enviar_carta(chave, achado, fonte)
+        except ErroFila as exc:
+            pendencias.append({"aviso": aviso.identificador, "motivo": f"{falta}: {exc}"})
+    return pendencias
 
 
 def descrever_avisos(avisos: Sequence[AvisoQueAlcanca]) -> list[str]:
