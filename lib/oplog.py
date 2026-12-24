@@ -550,18 +550,22 @@ def registrar_leitura(dia, *, incidente, origem: str, filtros: dict | None = Non
         "filtro_sessao": f.get("sessao"), "filtro_tool": f.get("tool"), "filtro_classe": f.get("classe"),
         "linhas_devolvidas": int(devolvidas), "linhas_omitidas": None if omitidas is None else int(omitidas),
     }
+    if f.get("hora"):
+        evento["filtro_hora"] = f["hora"]
     return emitir(evento, diretorio_=diretorio_, agora=agora)
 
 
 class Inteiras:
     """O que `ler_inteiras` achou: as linhas que casam (numero fisico, bytes, dicionario), quantas ficaram fora do
-    teto, quantas linhas do dia eram ilegiveis e se o rastro da leitura gravou. `ausente`: o dia nao tem arquivo."""
-    __slots__ = ("dia", "ausente", "linhas", "omitidas", "ilegiveis", "registrada")
+    teto, qual teto cortou (`limite` ou `tamanho`), quantas linhas do dia eram ilegiveis e se o rastro da leitura
+    gravou. `ausente`: o dia nao tem arquivo."""
+    __slots__ = ("dia", "ausente", "linhas", "omitidas", "cortou_por", "ilegiveis", "registrada")
 
     def __init__(self, dia: str, ausente: bool):
         self.dia, self.ausente = dia, ausente
         self.linhas: list[tuple[int, bytes, dict]] = []
         self.omitidas = self.ilegiveis = 0
+        self.cortou_por: str | None = None
         self.registrada = False
 
 
@@ -573,8 +577,9 @@ def ler_inteiras(dia, *, incidente, casa=None, filtros: dict | None = None, limi
     verbo (`metrica investigar`); o modulo so nao deixa ler sem dizer por quem.
 
     `casa(reg)` escolhe as linhas; `limite` e `max_bytes` (a linha e a sobra de `SOBRA_POR_LINHA` por linha) cortam
-    o que sai, e o que casou e ficou de fora conta em `omitidas`. Dia sem arquivo volta `ausente`, sem rastro: nada
-    foi lido."""
+    o que sai, e o que casou e ficou de fora conta em `omitidas`. Depois do primeiro corte nada mais entra: o que sai
+    e o comeco do recorte sem buraco, e a leitura continua da ultima linha. Dia sem arquivo volta `ausente`, sem
+    rastro: nada foi lido."""
     numero = _incidente(incidente)
     nome = _dia(dia)
     dados = conteudo_do_dia(nome, diretorio_)
@@ -589,7 +594,12 @@ def ler_inteiras(dia, *, incidente, casa=None, filtros: dict | None = None, limi
         if casa is not None and not casa(reg):
             continue
         custo = len(bruta) + SOBRA_POR_LINHA
-        if len(achado.linhas) >= limite or (achado.linhas and usados + custo > max_bytes):
+        if achado.cortou_por is None:
+            if len(achado.linhas) >= limite:
+                achado.cortou_por = "limite"
+            elif achado.linhas and usados + custo > max_bytes:
+                achado.cortou_por = "tamanho"
+        if achado.cortou_por is not None:
             achado.omitidas += 1
             continue
         achado.linhas.append((n, bruta, reg))

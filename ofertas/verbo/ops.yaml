@@ -1,5 +1,5 @@
 verbo: ops
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
 atendente: servico:verbos:ops
 capacidades:
@@ -15,7 +15,8 @@ operacoes:
     modo: escrita
     resumo: Despacha pipeline (como a esteira de entrega) ou delegação declarada.
     forma:
-      - "ops despachar pipeline <slug> [--param <k=v>]... [--json]"
+      - "ops despachar pipeline <slug> [--param <k=v>]... [--fan-out <n>] [--pedido <id>] [--json]"
+      - "ops despachar rotina <slug>"
       - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--json]"
       - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--json]"
       - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--json]"
@@ -44,7 +45,8 @@ operacoes:
     modo: leitura
     resumo: Confere instância, release ou repositório contra régua ou gabarito declarado.
     forma:
-      - "ops verificar instancia <chave> --regua <regua> [--json]"
+      - "ops verificar instancia <chave> --regua <regua> [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
+      - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave>... [--card <id>] [--sha-main <sha>] [--json]"
       - "ops verificar tela:<slug> --regua <regua> [--card <id>] --recorte <chave=valor>... [--json]"
     exemplo: "ops verificar instancia stack:taipa --regua declarado"
     obrigacao:
@@ -72,7 +74,289 @@ operacoes:
       - acesso-negado
       - chave-invalida
       - flag-invalida
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê release, instância, telemetria, fichário operacional ou execução.
+    forma:
+      - 'ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho>]> [--termo <padrao>] [--literal] [--ignore-case] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar]'
+      - 'ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]'
+      - 'ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]'
+      - 'ops ler telemetria <recorte> [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--fonte <particao|bruto>] [--por <chaves>] [--latencia] [--bytes] [--origem <nome>] [--resumo|--csv|--json]'
+      - 'ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]'
+      - 'ops ler fichario <pipeline|rotina|job|delegacao> <slug> [--json]'
+      - 'ops ler execucao <chave> [--json]'
+      - 'ops ler execucao <--feitas-na-hora|--desfechos> [<args>...] [--json]'
+    exemplo: 'ops ler telemetria verbos --resumo'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'O que se lê e a chave dele.', pode_faltar: false}
+      credencial: 'Concessão de leitura em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: conteudo, tipo: string, significado: 'Texto do arquivo, estado da instância, medida da telemetria ou andamento da execução.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [arquivo-inexistente, faixa-invalida, log-inexistente, chave-mal-formada, linha-inexistente, recorte-recusado, acesso-negado]
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista releases servidas, arquivos, instâncias, telemetria ou declarações operacionais.
+    forma:
+      - 'ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]'
+      - 'ops listar instancia [telas|imagens|pecas|modelos|backups|bancos|<alvo>] [--json]'
+      - 'ops listar telemetria [<eixo>] [--json]'
+      - 'ops listar fichario [pipeline|job|rotina|delegacao] [--estado <viva|caida|planejada>] [--json]'
+    exemplo: 'ops listar arvore-da-release release'
+    obrigacao:
+      manda:
+        - {nome: substrato, tipo: string, significado: 'Coleção listada.', pode_faltar: false}
+      credencial: 'Concessão de leitura em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: itens, tipo: array, significado: 'Itens da coleção com o estado de cada um.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, acesso-negado]
+  - nome: promover
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Põe no ar, na revisão dita da main, uma stack ou todas as de um repositório.
+    forma:
+      - 'ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
+      - 'ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
+      - 'ops promover <alvo1> <alvo2> [...] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
+    exemplo: 'ops promover platafirma-casa platafirma-porta'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Stack ou repositório promovido.', pode_faltar: false}
+        - {nome: sha, tipo: string, significado: 'Revisão da main a pôr no ar.', pode_faltar: true, se_faltar: 'Vale a ponta da main.'}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['A revisão está na main.']
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Revisão no ar e desfecho de cada stack.', pode_faltar: false}
+      muda: 'Troca a release servida.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: subir
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Converge stack, units, agenda ou ingress declarados, ou sobe implantação de desenvolvimento.
+    forma:
+      - 'ops subir instancia <stack:<slug>|units|agenda|ingress> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]'
+      - 'ops subir <stack> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]'
+    exemplo: 'ops subir instancia stack:core'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Stack ou conjunto declarado a convergir.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: estado, tipo: string, significado: 'Estado do serviço depois da subida.', pode_faltar: false}
+      muda: 'Leva o serviço ao estado declarado.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: reiniciar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Reinicia contêiner, serviço ou unit de usuário da stack.
+    forma:
+      - 'ops reiniciar instancia stack:<slug> [<servico>] [--nao-esperar]'
+      - 'ops reiniciar <alvo> [--nao-esperar]'
+    exemplo: 'ops reiniciar instancia stack:core'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Stack, serviço ou unit reiniciada.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: estado, tipo: string, significado: 'Estado do serviço depois do reinício.', pode_faltar: false}
+      muda: 'Interrompe e retoma o serviço. Repetir interrompe outra vez e deixa o mesmo estado final.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: derrubar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Derruba os serviços ou a implantação de desenvolvimento de uma stack.
+    forma:
+      - 'ops derrubar instancia stack:<slug> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]'
+      - 'ops derrubar <stack> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]'
+    exemplo: 'ops derrubar instancia stack:core --desenvolvimento'
+    obrigacao:
+      manda:
+        - {nome: stack, tipo: string, significado: 'Stack derrubada.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: estado, tipo: string, significado: 'Serviços parados.', pode_faltar: false}
+      muda: 'Tira a stack do ar até a próxima subida.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: limpar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Remove sobras não declaradas de instância, sobreposições ou árvores de release fora de uso.
+    forma:
+      - 'ops limpar arvore-da-release [--ver]'
+      - 'ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|<alvo>> [--ver] [--so-jobs] [--dias <n>]'
+    exemplo: 'ops limpar arvore-da-release --ver'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Tipo de sobra a remover.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['Conferir com --ver o que sai.']
+    contrapartida:
+      volta:
+        - {nome: removidos, tipo: array, significado: 'Sobras removidas ou, com --ver, as que sairiam.', pode_faltar: false}
+      muda: 'Remove as sobras do disco, sem volta. Com --ver, nada.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: migrar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Aplica migrações da release, marca linha de base, consulta estado ou vira a versão maior de um banco declarado.
+    forma:
+      - 'ops migrar banco:<slug> [release:<stack>[:<sha>]] [--json]'
+      - 'ops migrar banco:<slug> marcar-base <ate_arquivo> [release:<stack>[:<sha>]] [--json]'
+      - 'ops migrar banco:<slug> estado [release:<stack>[:<sha>]] [--json]'
+      - 'ops migrar banco:<slug> ensaiar --bancada <card> [--base <rascunho>] [--manter] [--json]'
+      - 'ops migrar banco:<slug> subir-major ensaio --imagem <tag> [--teto-min <n>] [--json]'
+      - 'ops migrar banco:<slug> subir-major preparar-volume --imagem <tag> --volume <nome> [--pausar <c1,c2>] [--json]'
+    exemplo: 'ops migrar banco:casa estado'
+    obrigacao:
+      manda:
+        - {nome: banco, tipo: string, significado: 'Banco declarado que recebe as migrações.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['Consultar o estado do banco.']
+    contrapartida:
+      volta:
+        - {nome: migracoes, tipo: array, significado: 'Migrações aplicadas e pendentes.', pode_faltar: false}
+      muda: 'Aplica ao banco as migrações pendentes; em estado, nada.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, arquivo-inexistente, acesso-negado]
+  - nome: escapar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Grava o escape do dono para uma guarda, um repositório e uma revisão, com motivo.
+    forma:
+      - 'ops escapar <guarda> <repositorio> <sha> --motivo <texto> [--quadrupla <chave>] [--pedido <id>] [--json]'
+    exemplo: 'ops escapar sincronizacao platafirma-harness 0123456 --motivo <texto>'
+    obrigacao:
+      manda:
+        - {nome: guarda, tipo: string, significado: 'Guarda contornada.', pode_faltar: false}
+        - {nome: motivo, tipo: string, significado: 'Razão do escape.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['O dono mandou contornar a guarda.']
+    contrapartida:
+      volta:
+        - {nome: evento, tipo: object, significado: 'Escape gravado.', pode_faltar: false}
+      muda: 'Libera a revisão dita na guarda dita.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, acesso-negado]
+  - nome: criar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cria a declaração operacional de rotina ou job no fichário.
+    forma:
+      - 'ops criar fichario <rotina:<slug>|job:<slug>> --roda <comando> --trigger <timer:<cal>|manual> --dono <cadeira> [--slo <dur>] [--autor <cadeira>] [--saidas-merito <codigos>] [--mesa-para <cadeira>]'
+    exemplo: 'ops criar fichario rotina:checagem --roda <comando> --trigger manual --dono ti'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Chave da rotina ou do job novo.', pode_faltar: false}
+        - {nome: roda, tipo: string, significado: 'Comando ou pipeline disparado.', pode_faltar: false}
+        - {nome: slo, tipo: string, formato: duração, significado: 'Janela máxima sem execução concluída, obrigatória com timer.', pode_faltar: true}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['Passar em ops ensaiar fichario.']
+    contrapartida:
+      volta:
+        - {nome: chave, tipo: string, significado: 'Declaração gravada.', pode_faltar: false}
+      muda: 'Cria a ficha e, com timer, o agendamento.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: trocar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Altera a configuração de instância ou redeclara rotina ou job.
+    forma:
+      - 'ops trocar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>...'
+      - 'ops trocar instancia configuracao:<ingress|agenda|units>'
+      - 'ops trocar fichario <rotina:<slug>|job:<slug>> --roda <comando> --trigger <gatilho> --dono <cadeira> [--slo <dur>] [--autor <cadeira>]'
+    exemplo: 'ops trocar instancia configuracao:ingress'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Configuração, rotina ou job alterado.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: ['Passar em ops ensaiar com os mesmos argumentos.']
+    contrapartida:
+      volta:
+        - {nome: estado, tipo: string, significado: 'Configuração ou declaração em vigor.', pode_faltar: false}
+      muda: 'Aplica a configuração ou a declaração enviada.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: ensaiar
+    ato_catalogo: escrever
+    modo: leitura
+    resumo: Valida, sem efeito, declaração de rotina ou job, configuração de instância ou provas de stack.
+    forma:
+      - 'ops ensaiar fichario <rotina:<slug>|job:<slug>> --roda <comando> --trigger <gatilho> --dono <cadeira> [--slo <dur>]'
+      - 'ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>...'
+      - 'ops ensaiar instancia configuracao:ingress'
+      - 'ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--json]'
+    exemplo: 'ops ensaiar instancia configuracao:ingress'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Declaração, configuração ou stack ensaiada.', pode_faltar: false}
+      credencial: 'Concessão de leitura em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'O que mudaria ou o que impede a mudança.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, acesso-negado]
+  - nome: retirar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Desliga e remove a declaração operacional de rotina ou job.
+    forma:
+      - 'ops retirar fichario <rotina:<slug>|job:<slug>> [--autor <cadeira>]'
+    exemplo: 'ops retirar fichario rotina:checagem'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Rotina ou job retirado.', pode_faltar: false}
+      credencial: 'Concessão de escrita em ops.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: chave, tipo: string, significado: 'Declaração retirada.', pode_faltar: false}
+      muda: 'Desliga o agendamento e tira a ficha.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
 codigos:
+  - codigo: linha-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "Nenhuma linha guardada casa com o recorte da investigação."
+    cura: "Tire ou alargue os filtros --hora, --sessao, --tool e --classe."
+    proximo: "ops ler --help"
+  - codigo: recorte-recusado
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "O recorte da telemetria não aceita a combinação ou o valor enviado."
+    cura: "Ajuste o recorte ao que o motivo devolvido aponta."
+    proximo: "ops ler --help"
   - codigo: arquivo-inexistente
     classe_saida: engano
     saida: 1

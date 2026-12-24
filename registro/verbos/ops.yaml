@@ -53,6 +53,16 @@ operacoes:
         resumo: filtra --bytes por origem
       - flag: "--incidente <id>"
         resumo: incidente aberto em investigar
+      - flag: "--sessao <id>"
+        resumo: filtra por sessão (prefixo ou inteira)
+      - flag: "--tool <verbo>"
+        resumo: filtra por verbo em casos e investigar
+      - flag: "--classe <c>"
+        resumo: filtra por classe em investigar
+      - flag: "--hora <HH:MM-HH:MM>"
+        resumo: faixa de hora local em investigar
+      - flag: "--limite <n>"
+        resumo: teto de linhas em eventos e investigar
       - flag: "--limites"
         resumo: limites efetivos de cada contêiner de pé
       - flag: "--json"
@@ -68,7 +78,8 @@ operacoes:
         resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
         uso:
           - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
-          - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|abertura|tokens|fitas|documentos|investigar> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
+          - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|abertura|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
+          - "ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]"
         flags:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
@@ -94,6 +105,16 @@ operacoes:
             resumo: filtra --bytes por origem
           - flag: "--incidente <id>"
             resumo: incidente aberto em investigar
+          - flag: "--sessao <id>"
+            resumo: filtra por sessão (prefixo ou inteira)
+          - flag: "--tool <verbo>"
+            resumo: filtra por verbo em casos e investigar
+          - flag: "--classe <c>"
+            resumo: filtra por classe em investigar
+          - flag: "--hora <HH:MM-HH:MM>"
+            resumo: faixa de hora local em investigar
+          - flag: "--limite <n>"
+            resumo: teto de linhas em eventos e investigar
           - flag: "--json"
             resumo: saída em JSON
         exemplo: "ops ler telemetria tateio 2026-12-11 --json"
@@ -510,6 +531,46 @@ codigos:
     diagnostico: "O log pedido não existe ou ainda não foi gravado."
     cura: "Se a chamada ainda corre, espere e leia a mesma chave de novo, sem repetir a chamada; se já terminou, confira a chave devolvida por ela."
     proximo: "ops ler --help"
+  - codigo: linha-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Nenhuma linha guardada casa com o recorte da investigação."
+    cura: "Tire ou alargue os filtros --hora, --sessao, --tool e --classe."
+    proximo: "ops ler --help"
+    fatos:
+      motivo:
+        obrigatorio: true
+        significado: "Dia lido e onde a linha foi procurada."
+    moldes:
+      - id: linha-inexistente-com-motivo
+        exige_fatos: [motivo]
+        cura: "{motivo}. Tire ou alargue os filtros --hora, --sessao, --tool e --classe."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["--help"]
+  - codigo: recorte-recusado
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O recorte da telemetria não aceita a combinação ou o valor enviado."
+    cura: "Ajuste o recorte conforme a ajuda do ato."
+    proximo: "ops ler --help"
+    fatos:
+      motivo:
+        obrigatorio: true
+        significado: "O que o recorte não aceita e a forma que ele aceita."
+    moldes:
+      - id: recorte-recusado-com-motivo
+        exige_fatos: [motivo]
+        cura: "{motivo}."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["--help"]
   - codigo: arquivo-inexistente
     situacao: nao-existe
     atos: [ler, migrar]

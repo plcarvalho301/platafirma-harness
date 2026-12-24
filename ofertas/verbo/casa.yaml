@@ -1,5 +1,5 @@
 verbo: casa
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
 atendente: servico:verbos:casa
 capacidades:
@@ -21,9 +21,10 @@ operacoes:
     modo: leitura
     resumo: Simula criação, troca ou recomposição na Olaria sem gravar fornada.
     forma:
-      - "casa ensaiar criar <classe> <arquivo.yaml|->"
-      - "casa ensaiar trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
-      - "casa ensaiar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
+      - "casa ensaiar criar <classe> <arquivo.yaml|-> [--json]"
+      - "casa ensaiar trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|-> [--json]"
+      - "casa ensaiar recompor <classe> <versao_uuid7> <arquivo.yaml|-> [--json]"
+      - "casa ensaiar <classe> <chave> <versao_uuid7> <arquivo.yaml|-> [--json]"
     exemplo: "casa ensaiar criar declaracao -"
     obrigacao:
       manda:
@@ -290,6 +291,140 @@ operacoes:
       - alvo-inexistente
       - raciocinador-fora
       - dependencia-sem-resposta
+  - nome: retirar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove de platafirma-casa o documento golden ou a referência órfã, pela chave.
+    forma:
+      - 'casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html|fonte|plano] [--pedido <uuid7>] [--json]'
+    exemplo: 'casa retirar verbo verbo:memoria'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Chave da ficha dona do documento.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Documento removido e a revisão gravada.', pode_faltar: false}
+      muda: 'Remove o documento da área da casa; a ficha fica.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, acesso-negado]
+  - nome: recompor
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Substitui a coleção de fichas de uma classe pelo manifesto YAML completo.
+    forma:
+      - 'casa recompor <classe> <versao> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]'
+    exemplo: 'casa recompor capacidade <versao> lote.yaml'
+    obrigacao:
+      manda:
+        - {nome: classe, tipo: string, significado: 'Classe recomposta.', pode_faltar: false}
+        - {nome: versao, tipo: string, formato: uuid7, significado: 'Versão lida da coleção.', pode_faltar: false}
+        - {nome: envelope, tipo: string, significado: 'YAML com todas as fichas da classe.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: ['Ler o conjunto com busca ler shape:<classe> --fichas.']
+    contrapartida:
+      volta:
+        - {nome: versao, tipo: string, formato: uuid7, significado: 'Fornada gravada.', pode_faltar: false}
+      muda: 'Troca todas as fichas da classe; a que não vem no manifesto sai.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [envelope-invalido, versao-divergente, ficha-abaixo-do-minimo, alvo-inexistente, acesso-negado]
+  - nome: apagar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Apaga em definitivo uma ficha, com motivo.
+    forma:
+      - 'casa apagar <classe> <chave> <motivo> [--com <classe> <chave>]... [--pedido <uuid7>] [--json]'
+    exemplo: 'casa apagar capacidade obsoleto <motivo>'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Ficha apagada.', pode_faltar: false}
+        - {nome: motivo, tipo: string, significado: 'Razão registrada da remoção.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: ['Nenhuma ficha de fora do pedido aponta a apagada.']
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Fichas apagadas e a fornada.', pode_faltar: false}
+      muda: 'Remove a ficha e as dependentes ditas em --com, sem volta.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
+  - nome: renomear
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Troca a chave de uma ficha e preserva a identidade e as ligações.
+    forma:
+      - 'casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]'
+      - 'casa renomear --classe <slug> <chave> <nova-chave> [--pedido <uuid7>] [--json]'
+    exemplo: 'casa renomear capacidade antigo novo'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Chave atual da ficha.', pode_faltar: false}
+        - {nome: nova-chave, tipo: string, significado: 'Chave que passa a valer.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Chave nova e a fornada.', pode_faltar: false}
+      muda: 'Troca a chave da ficha.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
+  - nome: transitar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Executa a transição de estado declarada para uma ficha.
+    forma:
+      - 'casa transitar <classe> <chave> <estado> [--pedido <uuid7>] [--json]'
+    exemplo: 'casa transitar politica politica:0001 vigente'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Ficha que muda de estado.', pode_faltar: false}
+        - {nome: estado, tipo: string, significado: 'Estado de destino, declarado no ciclo da classe.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: ['O ciclo da classe aceita a passagem do estado atual ao pedido.']
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Estado novo e a fornada.', pode_faltar: false}
+      muda: 'Troca só o estado da ficha.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
+  - nome: nomes
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Abre ou encerra nome alternativo de uma ficha.
+    forma:
+      - 'casa nomes abrir <termo> <chave> <origem> [--pedido <uuid7>] [--json]'
+      - 'casa nomes encerrar <termo> <chave> [--pedido <uuid7>] [--json]'
+    exemplo: 'casa nomes abrir lousa-mesa lousa uso'
+    obrigacao:
+      manda:
+        - {nome: termo, tipo: string, significado: 'Nome alternativo.', pode_faltar: false}
+        - {nome: chave, tipo: string, significado: 'Ficha que o nome aponta.', pode_faltar: false}
+        - {nome: origem, tipo: string, significado: 'De onde o nome veio, ao abrir.', pode_faltar: true}
+      credencial: 'Concessão de escrita sobre a classe.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Nome aberto ou encerrado e a fornada.', pode_faltar: false}
+      muda: 'Muda por quais nomes a busca acha a ficha.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
+  - nome: gerar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Gera o modelo consolidado do catálogo da Olaria.
+    forma:
+      - 'casa gerar [--json]'
+    exemplo: 'casa gerar'
+    obrigacao:
+      manda: []
+      credencial: 'Concessão de leitura no verbo casa.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: modelo, tipo: string, significado: 'Classes, dicionários e ligações do catálogo.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [olaria-indisponivel, acesso-negado]
 codigos:
   - codigo: forma-invalida
     classe_saida: erro

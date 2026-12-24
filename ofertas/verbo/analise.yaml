@@ -1,5 +1,5 @@
 verbo: analise
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando para preparar, rodar, conferir, entregar ou descartar análises e bases reprodutíveis.
 atendente: servico:verbos:dados
 capacidades:
@@ -8,17 +8,18 @@ forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "analise listar --json"
+  - "analise listar bases"
 operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
     resumo: Lista análises, bases e resultados publicados disponíveis.
     forma:
-      - "analise listar [--json]"
-    exemplo: "analise listar --json"
+      - "analise listar [bases|resultados|execucoes] [--receita <receita>]"
+    exemplo: "analise listar bases"
     obrigacao:
-      manda: []
+      manda:
+        - {nome: colecao, tipo: string, valores: [bases, resultados, execucoes], significado: 'Coleção listada.', pode_faltar: true}
       credencial: "Concessão de leitura sobre conjunto-de-dados."
       antes: []
     contrapartida:
@@ -31,6 +32,193 @@ operacoes:
       repeticao: so-le
     recusas:
       - acesso-negado
+  - nome: bancos
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista os bancos da casa ou as tabelas declaradas de um deles.
+    forma:
+      - 'analise bancos [<banco>]'
+    exemplo: 'analise bancos'
+    obrigacao:
+      manda:
+        - {nome: banco, tipo: string, significado: 'Banco cujas tabelas se listam.', pode_faltar: true, se_faltar: 'Lista os bancos.'}
+      credencial: 'Concessão de leitura sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: itens, tipo: array, significado: 'Bancos ou tabelas.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, acesso-negado]
+  - nome: consultar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Executa consulta SQL somente de leitura em banco declarado.
+    forma:
+      - 'analise consultar <banco> [--sql <query>] [--limite <n>]'
+    exemplo: 'analise consultar rag --sql <query>'
+    obrigacao:
+      manda:
+        - {nome: banco, tipo: string, significado: 'Banco consultado.', pode_faltar: false}
+        - {nome: sql, tipo: string, significado: 'Consulta de leitura.', pode_faltar: true, se_faltar: 'Lê a consulta da entrada padrão.'}
+        - {nome: limite, tipo: integer, limites: 'até 1000', significado: 'Teto de linhas.', pode_faltar: true, se_faltar: 'Vale 200.'}
+      credencial: 'Concessão de leitura sobre o banco declarado.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: linhas, tipo: array, significado: 'Linhas da consulta.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, acesso-negado]
+  - nome: carregar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Carrega arquivo tabular ou de texto na área de pouso analítica.
+    forma:
+      - 'analise carregar <tabela> --arquivo <caminho> [--corte <instante>] [--formato csv|tsv|json|jsonl|texto] [--modo substituir|acrescentar]'
+    exemplo: 'analise carregar indicadores --arquivo dados.csv'
+    obrigacao:
+      manda:
+        - {nome: tabela, tipo: string, significado: 'Tabela de pouso.', pode_faltar: false}
+        - {nome: arquivo, tipo: string, significado: 'Arquivo carregado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: carga, tipo: string, significado: 'Tabela e quantidade de registros.', pode_faltar: false}
+      muda: 'Substitui a tabela; com --modo acrescentar, soma os registros, e repetir soma de novo.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: preparar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Executa a receita que materializa uma base.
+    forma:
+      - 'analise preparar <receita> [--corte <instante>] [--param nome=valor]'
+    exemplo: 'analise preparar base-vendas'
+    obrigacao:
+      manda:
+        - {nome: receita, tipo: string, significado: 'Receita de preparação registrada.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: base, tipo: string, significado: 'Identificador da base.', pode_faltar: false}
+      muda: 'Grava a base e a execução.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: montar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Executa a receita que monta um resultado a partir de uma base pronta.
+    forma:
+      - 'analise montar <receita> --base <base_id> [--param nome=valor]'
+    exemplo: 'analise montar resumo-mensal --base base_01'
+    obrigacao:
+      manda:
+        - {nome: receita, tipo: string, significado: 'Receita de montagem registrada.', pode_faltar: false}
+        - {nome: base, tipo: string, significado: 'Base de entrada.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: ['A base está pronta.']
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Identificador do resultado.', pode_faltar: false}
+      muda: 'Grava o resultado e a execução.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: refazer
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Reexecuta uma execução para conferir se o resultado se repete.
+    forma:
+      - 'analise refazer <execucao_id> [--reler]'
+    exemplo: 'analise refazer ex_01'
+    obrigacao:
+      manda:
+        - {nome: execucao_id, tipo: string, significado: 'Execução conferida.', pode_faltar: false}
+      credencial: 'Concessão de leitura sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: veredito, tipo: string, significado: 'Se o resultado se repetiu.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê tabela ou projeção de uma base ou de um resultado.
+    forma:
+      - 'analise ler <id> [--tabela <nome>] [--linhas <a-b>] [--projecao <nome>]'
+    exemplo: 'analise ler base_01 --linhas 1-20'
+    obrigacao:
+      manda:
+        - {nome: id, tipo: string, significado: 'Base ou resultado lido.', pode_faltar: false}
+        - {nome: linhas, tipo: string, significado: 'Faixa de linhas.', pode_faltar: true, se_faltar: 'Vale 1-50.'}
+      credencial: 'Concessão de leitura sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: conteudo, tipo: string, significado: 'Linhas da tabela ou caminho da projeção.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: descartar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Descarta uma base ou um resultado.
+    forma:
+      - 'analise descartar <base_id|resultado_id>'
+    exemplo: 'analise descartar base_01'
+    obrigacao:
+      manda:
+        - {nome: id, tipo: string, significado: 'Base ou resultado descartado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: id, tipo: string, significado: 'O que saiu do catálogo.', pode_faltar: false}
+      muda: 'Remove o objeto do catálogo analítico.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: travar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Gera a trava de dependências da receita na bancada de conhecimento.
+    forma:
+      - 'analise travar <receita> --bancada <chave>'
+    exemplo: 'analise travar base-vendas --bancada 4400'
+    obrigacao:
+      manda:
+        - {nome: receita, tipo: string, significado: 'Receita travada.', pode_faltar: false}
+        - {nome: bancada, tipo: string, significado: 'Bancada de platafirma-conhecimento.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: ['A bancada está aberta.']
+    contrapartida:
+      volta:
+        - {nome: arquivo, tipo: string, significado: 'Trava gravada.', pode_faltar: false}
+      muda: 'Reescreve a trava da receita na bancada.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: entregar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Publica base ou resultado para um sujeito ou para todos.
+    forma:
+      - 'analise entregar <base_id|resultado_id> <sujeito|todos>'
+    exemplo: 'analise entregar res_01 todos'
+    obrigacao:
+      manda:
+        - {nome: id, tipo: string, significado: 'Base ou resultado publicado.', pode_faltar: false}
+        - {nome: sujeito, tipo: string, significado: 'Quem passa a ler.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conjunto-de-dados.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: string, significado: 'Objeto e quem o lê.', pode_faltar: false}
+      muda: 'Abre a leitura do objeto ao sujeito.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
 codigos:
   - codigo: chave-inexistente
     classe_saida: engano

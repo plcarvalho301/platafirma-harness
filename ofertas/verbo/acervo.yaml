@@ -1,5 +1,5 @@
 verbo: acervo
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
 atendente: servico:verbos:acervo
 capacidades:
@@ -17,7 +17,7 @@ operacoes:
     modo: leitura
     resumo: Lê obra, seção, conceito do tesauro, banco declarado ou objeto analítico.
     forma:
-      - "acervo ler <particao> <entidade> <seletor> [--linhas <faixa>] [--json]"
+      - "acervo ler <particao> <entidade> <seletor> [--linhas <faixa>] [--paginas <a-b>] [--json]"
       - "acervo ler banco <banco> [--json]"
       - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
     exemplo: "acervo ler banco casa --json"
@@ -48,7 +48,8 @@ operacoes:
     resumo: Incorpora pasta de obras, retoma lote ou consulta job de ingestão do acervo.
     forma:
       - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
-      - "acervo pipeline --job <id> [--espera <s>] [--json]"
+      - "acervo pipeline --lote <id> [--espera <s>] [--liberar <obra>...] [--json]"
+      - "acervo pipeline --job <id> [--espera <s>] [--tabela | --parte <n>] [--medida] [--liberar <obra>...] [--json]"
     exemplo: "acervo pipeline ./lote --apply"
     obrigacao:
       manda:
@@ -132,6 +133,640 @@ operacoes:
       - consulta-estourou-prazo
       - forma-invalida
       - acesso-negado
+  - nome: escrever
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Grava página ou arquivo na wiki, obra não adquirida na biblioteca ou verbete no tesauro.
+    forma:
+      - 'acervo escrever casa pagina <titulo>'
+      - 'acervo escrever casa arquivo <caminho>'
+      - 'acervo escrever biblioteca obra <titulo> [--especie <e>] [--emitido-por <a;b>] [--id-canonico <id>] [--publicacao <p>] [--colecao <c>] [--apply] [--json]'
+      - 'acervo escrever tesauro verbete <codigo> --abertura <t> [--vizinho <t>] [--caso <t>] [--secao <p::t::c>...] [--json]'
+    exemplo: 'acervo escrever casa pagina <titulo>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Página, arquivo, obra ou verbete gravado.', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'O que foi gravado e a chave.', pode_faltar: false}
+      muda: 'Grava o conteúdo enviado; em obra, só com --apply.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: ingerir
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Incorpora lote na biblioteca, relê fichas de obras ou traz candidatos ao tesauro.
+    forma:
+      - 'acervo ingerir biblioteca <raiz> [--apply]'
+      - 'acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]'
+      - 'acervo ingerir lote entrada --origem <origem> [--colecao <c>] [--json]'
+      - 'acervo ingerir lote incorporar --origem-local <pasta> --sha256-pasta <sha> --manifesto <id> [--colecao <c>] [--pedido <id>] [--autor <slug>] [--json]'
+      - 'acervo ingerir tesauro candidatos [--fonte <tesauro_velho|indicacoes|ambos>] [--apply] [--json]'
+    exemplo: 'acervo ingerir biblioteca ficha --sem-ficha'
+    obrigacao:
+      manda:
+        - {nome: origem, tipo: string, significado: 'Pasta, lote ou obra que entra.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: ['Conferir o plano sem --apply.']
+    contrapartida:
+      volta:
+        - {nome: plano, tipo: object, significado: 'O que entra ou entrou.', pode_faltar: false}
+      muda: 'Com --apply, grava as obras, fichas ou candidatos.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: curar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cura conceitos em lote ou revisões da wiki.
+    forma:
+      - 'acervo curar conceitos --indicacoes <lote|todas> [--apply]'
+      - 'acervo curar casa revisao <revid>... --motivo <m> [--apply]'
+    exemplo: 'acervo curar conceitos --indicacoes todas'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Indicações ou revisões curadas.', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: ['Conferir o plano sem --apply.']
+    contrapartida:
+      volta:
+        - {nome: plano, tipo: object, significado: 'Mudanças previstas ou gravadas.', pode_faltar: false}
+      muda: 'Com --apply, grava a curadoria.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: catalogar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Preenche os metadados de uma obra ou conclui a catalogação de um job ou lote.
+    forma:
+      - 'acervo catalogar biblioteca obra <obra> [--titulo <t>] [--resumo <t>] [--dominio <slug>] [--subdominio <slug>] [--especie <slug>] [--subtipo <slug>] [--emitido-por <lista>] [--publicacao <t>] [--id-canonico <id>] [--apply]'
+      - 'acervo catalogar biblioteca obra --job <id> [--parte <n> | --resposta]'
+      - 'acervo catalogar lote <lote_id> [--maquina] [--json]'
+    exemplo: 'acervo catalogar biblioteca obra --job <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra, job ou lote catalogado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: plano, tipo: object, significado: 'Metadados previstos ou gravados.', pode_faltar: false}
+      muda: 'Com --apply ou --resposta, grava os metadados.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: definir
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Define conceito no tesauro.
+    forma:
+      - 'acervo definir <slug> [<args>...]'
+      - 'acervo definir tesauro <papel|lastro|evidencia|rotulo|conceito> <codigo> [<args>...] [--json]'
+    exemplo: 'acervo definir codigo-de-saida'
+    obrigacao:
+      manda:
+        - {nome: conceito, tipo: string, significado: 'Conceito definido.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Definição gravada.', pode_faltar: false}
+      muda: 'Grava a definição no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: relacionar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Liga conceitos ou obras no tesauro.
+    forma:
+      - 'acervo relacionar <origem> <destino> [<args>...]'
+      - 'acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]'
+    exemplo: 'acervo relacionar obra <id>'
+    obrigacao:
+      manda:
+        - {nome: origem, tipo: string, significado: 'De onde a ligação sai.', pode_faltar: false}
+        - {nome: destino, tipo: string, significado: 'Aonde a ligação chega.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Ligação gravada.', pode_faltar: false}
+      muda: 'Cria a ligação.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: desrelacionar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Desfaz a ligação entre conceitos ou obras.
+    forma:
+      - 'acervo desrelacionar <origem> <destino> [<args>...]'
+      - 'acervo desrelacionar tesauro <origem> <destino> --tipo <t> [--json]'
+    exemplo: 'acervo desrelacionar obra <id>'
+    obrigacao:
+      manda:
+        - {nome: origem, tipo: string, significado: 'De onde a ligação sai.', pode_faltar: false}
+        - {nome: destino, tipo: string, significado: 'Aonde a ligação chega.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Ligação desfeita.', pode_faltar: false}
+      muda: 'Remove a ligação.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: derivar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Gera a classificação derivada de obras.
+    forma:
+      - 'acervo derivar <alvo> [<args>...]'
+    exemplo: 'acervo derivar biblioteca'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obras classificadas.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Derivações gravadas.', pode_faltar: false}
+      muda: 'Grava as derivações.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: desderivar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove a classificação derivada de obras.
+    forma:
+      - 'acervo desderivar <alvo> [<args>...]'
+    exemplo: 'acervo desderivar biblioteca'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obras que perdem a derivação.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Derivações removidas.', pode_faltar: false}
+      muda: 'Remove as derivações.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: empacotar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Empacota os dados de uma obra para classificação ou transcrição.
+    forma:
+      - 'acervo empacotar <alvo> [<args>...]'
+    exemplo: 'acervo empacotar biblioteca obra <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra empacotada.', pode_faltar: false}
+      credencial: 'Concessão de leitura sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: pacote, tipo: string, significado: 'Dados da obra prontos para classificar ou transcrever.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [chave-inexistente, acesso-negado]
+  - nome: espelhar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Gera o espelho de leitura de uma obra ou de um lote.
+    forma:
+      - 'acervo espelhar <alvo> [<args>...]'
+      - 'acervo espelhar lote <lote_id> [--paralelo-replicas] [--json]'
+    exemplo: 'acervo espelhar biblioteca obra <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra ou lote espelhado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Espelhos gerados.', pode_faltar: false}
+      muda: 'Grava o espelho de leitura.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: recortar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Recorta as seções da impressão de uma obra.
+    forma:
+      - 'acervo recortar <alvo> [<args>...]'
+    exemplo: 'acervo recortar biblioteca obra <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra recortada.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Seções gravadas.', pode_faltar: false}
+      muda: 'Grava as seções da impressão.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: promover
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Põe em serviço a impressão ou a transcrição selada de uma obra.
+    forma:
+      - 'acervo promover <alvo> [<args>...]'
+      - 'acervo promover lote <lote_id> [--fechar] [--json]'
+    exemplo: 'acervo promover lote <lote_id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra ou lote que entra em serviço.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Impressões em serviço.', pode_faltar: false}
+      muda: 'Troca a impressão que a leitura serve.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: julgar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Julga pela régua vigente as transcrições do acervo, sem reconverter.
+    forma:
+      - 'acervo julgar biblioteca lote [--apply]'
+    exemplo: 'acervo julgar biblioteca lote'
+    obrigacao:
+      manda: []
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: ['Conferir o plano sem --apply.']
+    contrapartida:
+      volta:
+        - {nome: julgamentos, tipo: array, significado: 'Veredito de cada transcrição.', pode_faltar: false}
+      muda: 'Com --apply, grava os julgamentos.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: converter
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Converte o arquivo original da obra para o formato de leitura.
+    forma:
+      - 'acervo converter <alvo> [<args>...]'
+    exemplo: 'acervo converter biblioteca obra <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra convertida.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Transcrição gerada.', pode_faltar: false}
+      muda: 'Grava a transcrição da obra.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: recolher
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Recolhe os arquivos temporários de transcrição.
+    forma:
+      - 'acervo recolher <alvo> [<args>...]'
+    exemplo: 'acervo recolher biblioteca'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Partição recolhida.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Arquivos recolhidos.', pode_faltar: false}
+      muda: 'Tira do balde os temporários de transcrição.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: repor
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Repõe no balde o arquivo de uma obra.
+    forma:
+      - 'acervo repor <alvo> [<args>...]'
+    exemplo: 'acervo repor biblioteca obra <id>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra reposta.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: string, significado: 'Arquivo reposto.', pode_faltar: false}
+      muda: 'Grava o arquivo da obra no balde.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: reparar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Põe obra quebrada em reparo por até 7 dias e tira a impressão dela de serviço.
+    forma:
+      - 'acervo reparar biblioteca obra <obra> --motivo <m> [--dias <1..7>] [--apply] [--json]'
+    exemplo: 'acervo reparar biblioteca obra <id> --motivo <m> --apply'
+    obrigacao:
+      manda:
+        - {nome: obra, tipo: string, significado: 'Obra em reparo.', pode_faltar: false}
+        - {nome: motivo, tipo: string, significado: 'O que quebrou.', pode_faltar: false}
+        - {nome: dias, tipo: integer, limites: '1 a 7', significado: 'Prazo do reparo.', pode_faltar: true, se_faltar: 'Vale 7.'}
+      credencial: 'Concessão de escrita sobre obra.'
+      antes: ['Conferir o plano sem --apply.']
+    contrapartida:
+      volta:
+        - {nome: plano, tipo: object, significado: 'Reparo previsto ou aberto.', pode_faltar: false}
+      muda: 'Com --apply, tira a impressão de serviço até o fim do reparo.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: retirar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Retira conceito do tesauro ou revisão da wiki.
+    forma:
+      - 'acervo retirar biblioteca conceito <slug> [--motivo <m>]'
+      - 'acervo retirar casa revisao <revid> --motivo <m>'
+      - 'acervo retirar tesauro <rotulo|papel|lastro|evidencia> <codigo> [<args>...] [--json]'
+    exemplo: 'acervo retirar biblioteca conceito <slug>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Conceito ou revisão retirada.', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'O que saiu de circulação.', pode_faltar: false}
+      muda: 'Tira o alvo de circulação e guarda o histórico.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: restaurar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Devolve à circulação uma revisão da wiki.
+    forma:
+      - 'acervo restaurar casa revisao <revid>'
+    exemplo: 'acervo restaurar casa revisao <revid>'
+    obrigacao:
+      manda:
+        - {nome: revid, tipo: string, significado: 'Revisão restaurada.', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Revisão em circulação.', pode_faltar: false}
+      muda: 'Volta a servir a revisão.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: apagar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Expurga obra com registro de auditoria, descarta objeto analítico ou apaga conceito do tesauro.
+    forma:
+      - 'acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]'
+      - 'acervo apagar analise <id>'
+      - 'acervo apagar tesauro conceito <codigo> --motivo <m> [--json]'
+    exemplo: 'acervo apagar biblioteca obra <id> --motivo <m> --apply'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Obra, objeto ou conceito apagado.', pode_faltar: false}
+        - {nome: motivo, tipo: string, significado: 'Razão gravada na auditoria, em obra e conceito.', pode_faltar: true}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: ['Em obra, conferir o plano sem --apply.']
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'O que foi ou seria apagado.', pode_faltar: false}
+      muda: 'Remove o alvo sem volta; em obra, só com --apply.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: extrato
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Gera o extrato estruturado do acervo.
+    forma:
+      - 'acervo extrato [<args>...]'
+    exemplo: 'acervo extrato'
+    obrigacao:
+      manda: []
+      credencial: 'Concessão de leitura no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: extrato, tipo: string, significado: 'Contagens e estado do acervo.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, acesso-negado]
+  - nome: exportar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Exporta projeções do acervo ou do tesauro para uma pasta.
+    forma:
+      - 'acervo exportar [<args>...]'
+      - 'acervo exportar tesauro --saida <pasta> [--formato <vault|json|ambos>] [--incluir-rascunho] [--json]'
+    exemplo: 'acervo exportar'
+    obrigacao:
+      manda:
+        - {nome: saida, tipo: string, significado: 'Pasta de destino, no tesauro.', pode_faltar: true}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: arquivos, tipo: array, significado: 'Arquivos escritos.', pode_faltar: false}
+      muda: 'Reescreve os arquivos exportados; o acervo fica igual.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: balde
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Varre os arquivos guardados do acervo.
+    forma:
+      - 'acervo balde varrer [<args>...]'
+    exemplo: 'acervo balde varrer'
+    obrigacao:
+      manda: []
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: achados, tipo: array, significado: 'Arquivos varridos e o destino de cada um.', pode_faltar: false}
+      muda: 'Trata os arquivos sem dono no balde.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, acesso-negado]
+  - nome: criar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cria conceito no tesauro ou carrega tabela de pouso analítico.
+    forma:
+      - 'acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]'
+      - 'acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]'
+      - 'acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<args>...] [--json]'
+    exemplo: 'acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao <t> --natureza modelo --estatuto doutrinario'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Conceito ou tabela nova.', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Conceito ou tabela criada.', pode_faltar: false}
+      muda: 'Cria o conceito ou carrega a tabela.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, acesso-negado]
+  - nome: trocar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Atualiza atributos ou rótulos de um conceito conferindo a versão.
+    forma:
+      - 'acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--rotulo <texto>] [--lingua <iso>] [--definicao <texto>] [--natureza <n>] [--estatuto <e>] [--endereco <texto>] [--pai <slug>] [--sem-pai] [--tipo <t>] [--garantia <g>] [--lastro <obra>] [--rotulo-alt <lingua|rotulo>] [--sem-rotulo-alt <rotulo>] [--filhos-exclusivos] [--sem-filhos-exclusivos] [--pedido <uuid7>] [--autor <slug>] [--json]'
+      - 'acervo trocar tesauro conceito <codigo> [--comunidade <slug>] [--pergunta <texto>] [--pergunta-competencia <texto>] [--familia <slug>] [--nota-historica <texto>] [--sujeito <slug>] [--cadeira <slug>] [<args>...] [--json]'
+    exemplo: 'acervo trocar biblioteca conceito exemplo <versao> --motivo ajuste'
+    obrigacao:
+      manda:
+        - {nome: conceito, tipo: string, significado: 'Conceito alterado.', pode_faltar: false}
+        - {nome: versao, tipo: string, significado: 'Versão lida do conceito, na biblioteca.', pode_faltar: true}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: ['Ler o conceito para obter a versão vigente.']
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Conceito com a versão nova.', pode_faltar: false}
+      muda: 'Troca só os atributos enviados.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: renomear
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Troca o nome de um conceito e guarda o anterior como sinônimo.
+    forma:
+      - 'acervo renomear [biblioteca] conceito <atual> <novo> --motivo <m> [--json]'
+      - 'acervo renomear tesauro conceito <codigo> --preferido <novo> [--lingua <pt>] [--nota-historica <t>] [--json]'
+    exemplo: 'acervo renomear biblioteca conceito velho novo --motivo padronizacao'
+    obrigacao:
+      manda:
+        - {nome: conceito, tipo: string, significado: 'Conceito renomeado.', pode_faltar: false}
+        - {nome: novo, tipo: string, significado: 'Nome que passa a valer.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Nome novo e o sinônimo guardado.', pode_faltar: false}
+      muda: 'Troca o nome do conceito.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: admitir
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Admite no tesauro indicações ou candidatos pendentes.
+    forma:
+      - 'acervo admitir [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]'
+      - 'acervo admitir tesauro candidato <id> --conceito <codigo> [--destino <conceito|variante>] [--json]'
+    exemplo: 'acervo admitir biblioteca indicacao todas --motivo curadoria'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Indicações ou candidato admitido.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Conceitos admitidos.', pode_faltar: false}
+      muda: 'Leva a indicação ao tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: descartar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Descarta indicações ou candidatos pendentes.
+    forma:
+      - 'acervo descartar [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]'
+      - 'acervo descartar tesauro candidato <id> --justificativa <t> [--json]'
+    exemplo: 'acervo descartar biblioteca indicacao todas --motivo <m>'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Indicações ou candidato descartado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'O que foi descartado.', pode_faltar: false}
+      muda: 'Tira a indicação da fila, com o motivo.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: ensaiar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Ensaia operação de escrita do tesauro sem gravar.
+    forma:
+      - 'acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]'
+      - 'acervo ensaiar tesauro <ato> [<args>...] [--json]'
+    exemplo: 'acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo'
+    obrigacao:
+      manda:
+        - {nome: ato, tipo: string, significado: 'Escrita ensaiada, com os argumentos dela.', pode_faltar: false}
+      credencial: 'Concessão de leitura sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: resultado, tipo: object, significado: 'O que mudaria ou o que impede a escrita.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: despachar
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Despacha pipeline do acervo, receita analítica ou marcação de seções.
+    forma:
+      - 'acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]'
+      - 'acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]'
+      - 'acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]'
+      - 'acervo despachar biblioteca secoes [--impressao <id>] [--obra <id>] [--so-sem-faixa] [--faixas-modelo <pasta>] [--apply] [--json]'
+    exemplo: 'acervo despachar analise preparar canal-dos-giros'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'Pipeline, receita ou seções processadas.', pode_faltar: false}
+      credencial: 'Concessão de despacho no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: execucao, tipo: string, significado: 'Chave da execução ou do objeto gerado.', pode_faltar: false}
+      muda: 'Executa o processamento e grava o resultado.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, acesso-negado]
+  - nome: verificar
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Confere o acervo, as cópias, uma obra, o tesauro, um lote ou uma execução analítica.
+    forma:
+      - 'acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]'
+      - 'acervo verificar copia[:balde|banco|indice] [--json]'
+      - 'acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]'
+      - 'acervo verificar analise <execucao_id> [--reler]'
+      - 'acervo verificar tesauro [--apenas <nomes>] [--json]'
+      - 'acervo verificar lote <lote_id> [--duplicatas] [--json]'
+    exemplo: 'acervo verificar acervo'
+    obrigacao:
+      manda:
+        - {nome: alvo, tipo: string, significado: 'O que se confere.', pode_faltar: false}
+      credencial: 'Concessão de leitura no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: veredito, tipo: string, significado: 'Conforme, divergente ou sem resposta, com os achados.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+  - nome: entregar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Entrega base ou resultado analítico a um sujeito ou a todos.
+    forma:
+      - 'acervo entregar <objeto_id> <sujeito|todos>'
+    exemplo: 'acervo entregar bs-0000 todos'
+    obrigacao:
+      manda:
+        - {nome: objeto_id, tipo: string, significado: 'Base ou resultado entregue.', pode_faltar: false}
+        - {nome: sujeito, tipo: string, significado: 'Quem passa a ler.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre o objeto analítico.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Objeto e quem o lê.', pode_faltar: false}
+      muda: 'Abre a leitura do objeto ao sujeito.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, acesso-negado]
 codigos:
   - codigo: sql-invalido
     classe_saida: erro

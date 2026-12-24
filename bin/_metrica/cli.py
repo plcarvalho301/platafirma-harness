@@ -1350,7 +1350,8 @@ def uso(codigo=2):
   metrica verbos [<dia>] [--desde AAAA-MM-DD] [--ate AAAA-MM-DD] [--cadeira <slug>] [--fonte particao|bruto] [--csv]
   metrica comportamento [<dia> | --desde AAAA-MM-DD [--ate AAAA-MM-DD]] [--resumo]
   metrica turnos [<dia>] [--desde AAAA-MM-DD] [--ate AAAA-MM-DD] [--por dia,superficie,cadeira,origem] [--resumo]
-  metrica investigar <dia> --incidente <n> [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>] [--limite N] [--resumo]
+  metrica investigar <dia> --incidente <n> [--hora HH:MM-HH:MM] [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>]
+                     [--limite N] [--resumo]
 
 Agrega o ops log (o bruto da porta, que o lib/oplog le dia a dia) em eventos de uso do harness.
 <dia> e AAAA-MM-DD; sem ele, hoje. Saida JSON; --resumo imprime o sumario legivel.
@@ -1378,7 +1379,7 @@ turnos      sessao > turno > giro, da particao (D5.8), sempre com `turno_fonte` 
             de fontes diferentes nao se somam. Sem <dia>, ontem (o dia aberto nao esta na particao)
 investigar  a linha INTEIRA do bruto (argumento, erro, identidade, texto do turno), so com incidente ABERTO
             (--incidente <n>: detectado, em-mitigacao ou mitigado; o verbo nao abre incidente). Casa por
-            --sessao (pega o turno), --tool e --classe. Grava o rastro (`leitura_bruto`) e cita as linhas
+            --sessao (pega o turno), --tool, --classe e --hora (faixa local). Grava o rastro (`leitura_bruto`) e cita as linhas
             devolvidas na particao por um ano (D5.10). O dia que ja saiu do bruto devolve so a amostra e a linha
             ja citada (D5.11). `casos` e `eventos` dao o giro e o turno sem conteudo e apontam para ele
 
@@ -1392,7 +1393,8 @@ com `fonte: bruto`.
             deduplicacao por lote, ajuda); `dia` traz nas duas fontes as mesmas chaves `giros_por_tool_e_classe`,
             `giros_por_classe`, `giros_por_tool` e `giros_por_origem`, para conferir uma contra a outra
 --por       so em `turnos` e `verbos`: em `turnos`: dia, superficie (default), cadeira, origem; em `verbos`: dia, hora, cadeira, origem
---latencia  so em `verbos`, da particao (D5.7, medida=latencia): por verbo e por verbo:ato, os baldes de dur_ms,
+--latencia  so em `verbos`, da particao (D5.7, medida=latencia) ou, no dia de hoje e com --fonte bruto, do bruto
+            com os mesmos baldes: por verbo e por verbo:ato, os baldes de dur_ms,
             `sem_duracao`, a faixa do p50 e do p90 e o tempo total estimado; --resumo ordena pelo tempo, --csv da
             uma linha por verbo:ato (#3414)
 --bytes     so em `verbos`, da particao (D5.7, medida=bytes): por verbo e por verbo:ato, numa ordem so (o
@@ -1448,7 +1450,8 @@ def _erro_combinacao(oque: str, opcoes: str, motivo: str, correcoes: list[str]) 
 
 def erro_gracioso(oque: str, correcoes: list[str], codigo: int, *, ato: str = "") -> int:
     if codigo == 2:
-        return _emitir_recusa_uso(oque, correcoes, ato=ato)
+        return _emitir_recusa_uso(oque, correcoes, ato=ato, codigo_recusa="recorte-recusado",
+                                  fatos={"motivo": _investigar.motivo_da_recusa(oque, correcoes)})
     sys.stderr.write(f"erro: {oque}\ncorrija:\n")
     for linha in correcoes:
         sys.stderr.write(f"  {linha}\n")

@@ -1,5 +1,5 @@
 verbo: busca
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
 atendente: servico:verbos:busca
 capacidades:
@@ -18,7 +18,7 @@ operacoes:
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
     resumo: Procura trechos pelo sentido no índice vivo da biblioteca.
     forma:
-      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--json]"
+      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--juncao <e|ou>] [--sem-lint] [--json]"
     exemplo: "busca buscar biblioteca --necessidade \"contrato de interface\" --k 5"
     obrigacao:
       manda:
@@ -46,7 +46,7 @@ operacoes:
     resumo: Pesquisa o fichário da casa por nome normalizado ou condição estruturada.
     forma:
       - "busca consultar <termo> [--ligacoes com|sem] [--json]"
-      - "busca consultar --classe <classe> [--filhas] [--prop <p>=<v>] [--ligacao <p>=<alvo>] [--json]"
+      - "busca consultar --classe <classe> [--filhas] [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao [saida:|chegada:]<p>[/<1..8>]=<alvo>] [--sem-ligacao [saida:|chegada:]<p>[=<alvo>]] [--estado <e>] [--cursor <tok>] [--json]"
     exemplo: "busca consultar --classe declaracao"
     obrigacao:
       manda:
@@ -74,7 +74,7 @@ operacoes:
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
     resumo: Abre ficha, shape, referência, documento, desenho publicado (desenho:<id> ou desenho:<id>!imagem), card aberto ou projeção compilada pela chave lógica.
     forma:
-      - "busca ler <chave> [--linhas <faixa>] [--termo <txt>] [--inteiro] [--json]"
+      - "busca ler <chave> [--linhas <faixa>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--dpi <n>] [--encoding <enc>] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
       - "busca ler desenho:<id> [--json]"
       - "busca ler desenho:<id>!imagem [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <faixa>] [--verboso] [--json]"
@@ -110,7 +110,8 @@ operacoes:
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
     resumo: Enumera chaves de uma classe, desenhos publicados ou referências publicadas em páginas ordenadas.
     forma:
-      - "busca listar <classe> [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar shape (--filhas <classe> | --aponta-para <classe> | --capacidade capacidade:<slug>) [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
       - "busca listar desenho [--limite <n>] [--cursor <tok>] [--json]"
     opcoes:
       - opcao: "--limite <n>"
@@ -142,6 +143,25 @@ operacoes:
       - continuacao-ilegivel
       - continuacao-divergente
       - dependencia-indisponivel
+  - nome: ler-analise
+    ato_catalogo: ler
+    modo: leitura
+    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
+    resumo: Lê base publicada, resultado ou execução de análise e o histórico de card encerrado.
+    forma:
+      - 'busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
+    exemplo: 'busca ler-analise card:4420'
+    obrigacao:
+      manda:
+        - {nome: chave, tipo: string, significado: 'Objeto de análise ou card encerrado.', pode_faltar: false}
+      credencial: 'Concessão (ler, <classe>).'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: conteudo, tipo: string, significado: 'Linhas da tabela, resumo do objeto ou corpo do card.', pode_faltar: false}
+      muda: 'nada'
+      repeticao: so-le
+    recusas: [chave-inexistente, acesso-negado]
   - nome: coletar
     ato_catalogo: ler
     modo: leitura

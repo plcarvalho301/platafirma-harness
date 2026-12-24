@@ -1,7 +1,7 @@
 """metrica investigar — a linha inteira do bruto, só com incidente aberto.
 
-    metrica investigar <AAAA-MM-DD> --incidente <n> [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>]
-                       [--limite N] [--resumo]
+    metrica investigar <AAAA-MM-DD> --incidente <n> [--hora HH:MM-HH:MM] [--sessao <prefixo-ou-id>] [--tool <verbo>]
+                       [--classe <c>] [--limite N] [--resumo]
 
 MODULO IMPORTAVEL (como `abertura` e `particao`): `bin/metrica` o despacha antes do parser comum, porque os
 argumentos são outros. Aqui não se abre o diretório do bruto: quem lê o arquivo é só `lib/oplog` (`ler_inteiras`,
@@ -36,13 +36,18 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import oplog
 import oplog_extracao as extracao
+from ajuda.servir import recusar_flag
+from cliente_io.recusa import Recusa as RecusaDoVerbo
+from cliente_io.recusa import escrever as escrever_recusa
 
 VERBO = "metrica"
+CHAMADA = "ops ler telemetria"    # como quem chama escreve o que aqui dentro é `metrica`
+OPCOES = ("--incidente", "--hora", "--sessao", "--tool", "--classe", "--limite", "--resumo")
 LIMITE_PADRAO = 50
 LIMITE_MAXIMO = 500        # cabe num D5.10 só (até 1.000 itens) e dentro dos 50 KB da porta, com o teto de bytes
 MAX_BYTES = 36000          # o que o verbo devolve; a porta corta a saída em 50 KB, calada, e o verbo corta antes e diz
@@ -54,12 +59,14 @@ _CABECALHO = re.compile(r"#(\d+) · (.+?) · (.+) \(([a-z]+)\)(?: · .*)?")
 _SESSAO = re.compile(r"[0-9a-f-]{1,36}")
 _TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,60}")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
+_FAIXA_DE_HORA = re.compile(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)")
 
-USO = f"""uso: {VERBO} investigar <AAAA-MM-DD> --incidente <n> [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>]
+USO = f"""uso: {VERBO} investigar <AAAA-MM-DD> --incidente <n> [--hora HH:MM-HH:MM] [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>]
                        [--limite N] [--resumo]
 a linha INTEIRA do bruto (argumento, erro, identidade, texto do turno), so com incidente ABERTO:
   --incidente  o numero do card de incidente (detectado, em-mitigacao ou mitigado). Obrigatorio: o verbo nao abre
                incidente para destravar a leitura, o numero vem de quem investiga
+  --hora       so as linhas dessa faixa, em hora local, com os dois minutos dentro
   --sessao     so as linhas da sessao (prefixo do sessao_id ou ele inteiro); pega tambem a linha `turno`
   --tool       so as chamadas desse verbo; a linha `turno` nao e chamada e nao entra
   --classe     so as chamadas dessa classe: {', '.join(oplog.CLASSES)}
@@ -71,11 +78,18 @@ exit: 0 devolveu · 1 nenhuma linha casa · 2 uso · 3 rastreador ou particao fo
 
 
 class Recusa(Exception):
-    """O ato termina com `codigo` e a mensagem; `caminho` é o que fecha o pedido dentro das regras."""
+    """O ato termina com `codigo` e a mensagem; `caminho` é o que fecha o pedido dentro das regras. `opcao` é a que o
+    recorte não conhece."""
 
-    def __init__(self, codigo: int, mensagem: str, caminho=()):
+    def __init__(self, codigo: int, mensagem: str, caminho=(), opcao: str = ""):
         super().__init__(mensagem)
-        self.codigo, self.caminho = codigo, tuple(caminho)
+        self.codigo, self.caminho, self.opcao = codigo, tuple(caminho), opcao
+
+
+def motivo_da_recusa(oque, caminho=()) -> str:
+    """O que não serviu e como fechar o pedido, numa linha, com o recorte escrito como quem chama o escreve."""
+    partes = [str(oque), "; ".join(str(c) for c in caminho)]
+    return re.sub(rf"\b{VERBO}\b", CHAMADA, ". ".join(p.rstrip(".") for p in partes if p))
 
 
 def dica_de_argumentos(dia: str) -> str:
@@ -93,7 +107,7 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
             raise Recusa(2, f"{flag} pede um valor", [USO.splitlines()[0]])
         return args.pop(0)
 
-    dia = incidente = sessao = tool = classe = None
+    dia = incidente = sessao = tool = classe = hora = None
     limite, resumo = LIMITE_PADRAO, False
     while args:
         a = args.pop(0)
@@ -105,12 +119,16 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
             tool = valor(a)
         elif a == "--classe":
             classe = valor(a)
+        elif a == "--hora":
+            hora = valor(a)
         elif a == "--limite":
             limite = valor(a)
         elif a == "--resumo":
             resumo = True
-        elif a.startswith("-") or dia is not None:
-            raise Recusa(2, f"argumento desconhecido «{a}»", [USO.splitlines()[0]])
+        elif a.startswith("-"):
+            raise Recusa(2, f"opção desconhecida «{a}»", opcao=a)
+        elif dia is not None:
+            raise Recusa(2, f"argumento a mais «{a}»", [USO.splitlines()[0]])
         else:
             dia = a
     if dia is None:
@@ -146,8 +164,17 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
             raise ValueError
     except ValueError:
         raise Recusa(2, f"--limite «{limite}» fora de 1..{LIMITE_MAXIMO}", ["o teto de linhas devolvidas"]) from None
-    return {"dia": dia, "incidente": numero, "sessao": sessao, "tool": tool, "classe": classe, "limite": limite,
-            "resumo": resumo}
+    if hora is not None:
+        faixa = _FAIXA_DE_HORA.fullmatch(hora)
+        if faixa is None or faixa.group(1) > faixa.group(2):
+            raise Recusa(2, f"--hora «{hora}» não é faixa de hora do dia",
+                         ["a forma é HH:MM-HH:MM, da menor para a maior, como 14:30-15:00"])
+    return {"dia": dia, "incidente": numero, "sessao": sessao, "tool": tool, "classe": classe, "hora": hora,
+            "limite": limite, "resumo": resumo}
+
+
+def _filtros(a: dict) -> dict:
+    return {k: a[k] for k in ("sessao", "tool", "classe", "hora")}
 
 
 # --- o incidente aberto ---------------------------------------------------------------------------------
@@ -193,10 +220,45 @@ def conferir_incidente(numero: int, tarefas=None) -> str:
 
 # --- o que casa -----------------------------------------------------------------------------------------
 
-def _casa(sessao: str | None, tool: str | None, classe: str | None):
+def _hora_local(reg) -> str:
+    """HH:MM da linha no fuso da porta; vazio quando ela não traz instante legível."""
+    ts = reg.get("ts") if isinstance(reg, dict) else None
+    try:
+        momento = datetime.fromisoformat(str(ts or "").replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if momento.tzinfo is not None:
+        momento = momento.astimezone(oplog.FUSO)
+    return momento.strftime("%H:%M")
+
+
+def _na_faixa(reg, hora: str | None) -> bool:
+    if not hora:
+        return True
+    inicio, fim = hora.split("-")
+    return inicio <= _hora_local(reg) <= fim
+
+
+def _continuacao(a: dict, cortou_por: str | None, regs: list) -> str:
+    """Que teto cortou e como ler o resto; vazio quando nada ficou de fora. Sem avanço de minuto entre a primeira e a
+    última linha, repetir a faixa traria as mesmas linhas, e a saída é filtrar."""
+    if cortou_por is None:
+        return ""
+    motivo = (f"o limite de {a['limite']} linhas cortou" if cortou_por == "limite" else
+              "o tamanho da resposta cortou antes do limite, e subir --limite não traz mais")
+    horas = [h for h in map(_hora_local, regs) if h]
+    if horas and horas[0] < horas[-1]:
+        fim = a["hora"].split("-")[1] if a["hora"] else "23:59"
+        return f"{motivo}: continue com --hora {horas[-1]}-{fim}"
+    return f"{motivo}: afine com --sessao, --tool ou --classe"
+
+
+def _casa(sessao: str | None, tool: str | None, classe: str | None, hora: str | None):
     """O predicado das linhas do bruto. `--sessao` casa por prefixo e pega qualquer linha da sessão (o turno
     inclusive); `--tool` e `--classe` são do giro, e a linha que não é chamada de verbo não os casa."""
     def casa(reg: dict) -> bool:
+        if not _na_faixa(reg, hora):
+            return False
         if sessao and not str(reg.get("sessao_id") or "").lower().startswith(sessao):
             return False
         if tool or classe:
@@ -256,8 +318,8 @@ def _citar(api, autor: str, numero: int, dia: str, itens: list[dict]) -> tuple[d
 
 def _do_bruto(a: dict, ambiente, diretorio_) -> dict | None:
     """As linhas do arquivo do dia, ou None se o dia já saiu do bruto. O rastro grava dentro de `ler_inteiras`."""
-    filtros = {"sessao": a["sessao"], "tool": a["tool"], "classe": a["classe"]}
-    achadas = oplog.ler_inteiras(a["dia"], incidente=a["incidente"], casa=_casa(a["sessao"], a["tool"], a["classe"]),
+    filtros = _filtros(a)
+    achadas = oplog.ler_inteiras(a["dia"], incidente=a["incidente"], casa=_casa(**filtros),
                                  filtros=filtros, limite=a["limite"], max_bytes=MAX_BYTES, ambiente=ambiente,
                                  diretorio_=diretorio_)
     if achadas.ausente:
@@ -267,6 +329,7 @@ def _do_bruto(a: dict, ambiente, diretorio_) -> dict | None:
                      ["o disco do bruto e o stderr da porta dizem o motivo: infra saude"])
     itens = [extracao.item_de_citacao(reg, bruta, a["dia"], n) for n, bruta, reg in achadas.linhas]
     r = {"fonte": "bruto", "omitidas": achadas.omitidas, "ha_mais": achadas.omitidas > 0,
+         "continuacao": _continuacao(a, achadas.cortou_por, [reg for _, _, reg in achadas.linhas]),
          "linhas": [{"linha_n": n, "evento_id": it["evento_id"], "linha": it["linha"]}
                     for (n, _, _), it in zip(achadas.linhas, itens, strict=True)],
          "para_citar": itens}
@@ -276,8 +339,10 @@ def _do_bruto(a: dict, ambiente, diretorio_) -> dict | None:
 
 
 def _da_particao(api, a: dict, ambiente, diretorio_) -> dict:
-    """D5.11: o que a partição guarda do dia que saiu do bruto. Rastro gravado, ainda que nada case."""
-    params = {"limite": a["limite"] + 1, **{k: a[k] for k in ("sessao", "tool", "classe") if a[k]}}
+    """D5.11: o que a partição guarda do dia que saiu do bruto. Rastro gravado, ainda que nada case. A rota não filtra
+    por hora: com `--hora` pede-se o máximo dela, e a faixa se escolhe aqui."""
+    pedidas = LIMITE_MAXIMO if a["hora"] else a["limite"]
+    params = {"limite": pedidas + 1, **{k: a[k] for k in ("sessao", "tool", "classe") if a[k]}}
     try:
         _, resposta = api.chamar("GET", f"/acervo/log/dias/{a['dia']}/conteudo", params=params, contrato="1.6.0")
     except extracao.Falha as f:
@@ -285,23 +350,26 @@ def _da_particao(api, a: dict, ambiente, diretorio_) -> dict:
                      ["o acervo e o banco: infra saude"]) from None
     if not isinstance(resposta, dict) or not isinstance(resposta.get("itens"), list):
         raise Recusa(5, "a partição respondeu fora do contrato (D5.11)", ["o acervo e o banco: infra saude"])
-    itens = resposta["itens"]
-    ha_mais = len(itens) > a["limite"]
+    itens = [it for it in resposta["itens"][:pedidas] if _na_faixa(it.get("linha"), a["hora"])]
+    cortou_por = "limite" if len(resposta["itens"]) > pedidas or len(itens) > a["limite"] else None
     guardadas, usados = [], 0
     for it in itens[:a["limite"]]:
         custo = len(json.dumps(it.get("linha"), ensure_ascii=False)) + oplog.SOBRA_POR_LINHA
         if guardadas and usados + custo > MAX_BYTES:
-            ha_mais = True
+            cortou_por = "tamanho"
             break
         guardadas.append(it)
         usados += custo
-    filtros = {"sessao": a["sessao"], "tool": a["tool"], "classe": a["classe"]}
-    if not oplog.registrar_leitura(a["dia"], incidente=a["incidente"], origem="particao", filtros=filtros,
+    if not oplog.registrar_leitura(a["dia"], incidente=a["incidente"], origem="particao", filtros=_filtros(a),
                                    devolvidas=len(guardadas), omitidas=None, ambiente=ambiente,
                                    diretorio_=diretorio_):
         raise Recusa(5, "o rastro da leitura (leitura_bruto) não gravou; nada foi devolvido",
                      ["o disco do bruto e o stderr da porta dizem o motivo: infra saude"])
-    return {"fonte": "particao", "omitidas": None, "ha_mais": ha_mais,
+    if not guardadas and cortou_por is not None:
+        raise Recusa(2, f"a partição guarda mais de {pedidas} linhas de {a['dia']}, e as {pedidas} primeiras são de antes de --hora",
+                     ["afine com --sessao, --tool ou --classe"])
+    return {"fonte": "particao", "omitidas": None, "ha_mais": cortou_por is not None,
+            "continuacao": _continuacao(a, cortou_por, [it.get("linha") for it in guardadas]),
             "cobertura": {k: resposta.get(k) for k in ("cobertura", "motivo", "versao_extrator")},
             "linhas": [{"linha_n": it.get("linha_n"), "evento_id": it["evento_id"], "amostra": it.get("amostra"),
                         "incidentes_antes": it.get("incidentes") or [], "linha": it["linha"]} for it in guardadas],
@@ -314,8 +382,8 @@ def _da_particao(api, a: dict, ambiente, diretorio_) -> dict:
 def _texto(r: dict) -> list[str]:
     c = r["citacao"]
     linhas = [f"== {VERBO} investigar — {r['dia']} · fonte: {r['fonte']} · incidente #{r['incidente']} ==",
-              f"{r['devolvidas']} linha(s) inteira(s)" + (" · tem mais: afine o filtro ou suba --limite" if r["ha_mais"]
-                                                         else "") + " · leitura registrada (leitura_bruto)",
+              f"{r['devolvidas']} linha(s) inteira(s)" + (f" · tem mais; {r['continuacao']}" if r["ha_mais"] else "")
+              + " · leitura registrada (leitura_bruto)",
               f"citação: {c['estado']}" + (f" · {c['citadas']} nova(s), {c['ja_citadas']} já citada(s)"
                                           if c.get("citadas") is not None else "")]
     if c.get("proximo_passo"):
@@ -327,6 +395,18 @@ def _texto(r: dict) -> list[str]:
 
 
 def _erro(r: Recusa, saida_erro) -> None:
+    """O pedido que não serve e o recorte vazio saem com o código do registro; a falha de fora, em texto."""
+    onde = f"{CHAMADA} investigar"
+    if r.opcao:
+        recusar_flag("ops", "ler", r.opcao, subcomando="telemetria", flags_validas_override=OPCOES,
+                     escopo_override=onde)
+        return
+    if r.codigo in (1, 2):
+        codigo = "linha-inexistente" if r.codigo == 1 else "recorte-recusado"
+        motivo = motivo_da_recusa(r, r.caminho if r.codigo == 2 else ())
+        escrever_recusa(RecusaDoVerbo(saida=r.codigo, codigo=codigo, onde=onde, recebido=str(r),
+                                      fatos={"motivo": motivo}), verbo="ops", ato="ler")
+        return
     saida_erro(f"erro: {VERBO} investigar: {r}")
     if r.caminho:
         saida_erro("corrija:")
@@ -354,14 +434,14 @@ def investigar(argv: list[str], *, api=None, tarefas=None, ambiente=None, saida=
                          else f"nenhuma linha de {a['dia']} casa com o filtro",
                          ["a leitura ficou registrada (leitura_bruto)",
                           *(["o dia já saiu do bruto: só a amostra e a linha já citada ficam na partição"]
-                            if lido["fonte"] == "particao" else ["afine ou tire o filtro (--sessao, --tool, --classe)"])])
+                            if lido["fonte"] == "particao" else ["alargue ou tire o filtro"])])
         citacao, codigo = _citar(api, _slug(env.get("PF_CADEIRA")), a["incidente"], a["dia"],
                                  lido.pop("para_citar"))
     except Recusa as r:
         _erro(r, saida_erro)
         return r.codigo
     r = {"dia": a["dia"], "fonte": lido.pop("fonte"), "incidente": a["incidente"], "estado_do_incidente": estado,
-         "filtros": {"sessao": a["sessao"], "tool": a["tool"], "classe": a["classe"]}, "limite": a["limite"],
+         "filtros": _filtros(a), "limite": a["limite"],
          "devolvidas": len(lido["linhas"]), **lido, "leitura_bruto": "gravada", "citacao": citacao}
     if a["resumo"]:
         for linha in _texto(r):

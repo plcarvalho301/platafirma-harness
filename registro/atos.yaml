@@ -556,9 +556,25 @@ codigos_comuns:
   - codigo: tempo-esgotado
     situacao: resultado-incerto
     regra: "referencia:verbo#o-executor"
-    diagnostico: "A execução de {verbo} {ato} ultrapassou o prazo máximo."
-    cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
+    diagnostico: "O prazo da chamada venceu antes de {verbo} {ato} terminar."
+    cura: "Repita a chamada com timeout maior; em escrita, use o mesmo --pedido para não duplicar."
     proximo: ""
+    fatos:
+      prazo:
+        obrigatorio: false
+        significado: "Prazo da chamada que venceu, em segundos."
+    traduz:
+      - origem: prazo
+        sinal: prazo-da-chamada
+    moldes:
+      - id: prazo-da-chamada
+        exige_fatos: [prazo]
+        cura: "O prazo de {prazo} s da chamada venceu antes do fim. Repita com timeout maior; em escrita, use o mesmo --pedido para não duplicar."
+        proximo:
+          tipo: repete
+          vezes: 1
+          apos_s: 0
+          mesmo_pedido: true
   - codigo: indeterminavel
     situacao: resultado-incerto
     regra: "referencia:verbo#o-erro"
