@@ -71,11 +71,12 @@ def _referencias_trazidas(st: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def _conteineres_da_stack(
+def conteineres_da_stack(
     st: Mapping[str, Any],
     host: EstadoHost,
     topologia: Sequence[Mapping[str, Any]],
 ) -> list[Mapping[str, Any]]:
+    """Contêineres do host que são da stack, de pé ou parados."""
     alvos = {str(st.get(campo) or "").strip() for campo in ("slug", "projeto")} - {""}
     topo = [dict(s) for s in topologia]
     return [
@@ -107,7 +108,7 @@ def imagens_da_stack(
     Docker, como a stack que roda no Docker de outra conta, valem as que o compose fixa por digest.
     """
     referencias_trazidas = _referencias_trazidas(st)
-    da_stack = _conteineres_da_stack(st, host, topologia)
+    da_stack = conteineres_da_stack(st, host, topologia)
     ativos = [c for c in da_stack if c.get("ativo")]
     pares: list[tuple[str, str]] = []
     if da_stack:

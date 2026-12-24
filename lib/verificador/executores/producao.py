@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 from busca.catalogo_db import SQL_FICHA_INTEIRA
 from cliente_io.recusa import Recusa
+from fontes_da_stack import revisao_dos_conteineres
 from golden_da_release import CHAVE_RELEASE_DA_CASA, ErroGoldenDaRelease, ler_linhas
 from topologia import carregar_topologia_projecao, stack_do_container
 
@@ -901,22 +902,6 @@ def _fontes_da_linha(attrs: Mapping[str, Any]) -> dict[str, str]:
     if not isinstance(fontes, Mapping):
         return {}
     return {str(repo): str(sha or "").strip().lower() for repo, sha in fontes.items()}
-
-
-def _revisao_dos_conteineres(
-    slug_stack: str,
-    ficha_stack: FichaProducao | None,
-    repo: str,
-    ctx: ContextoProducao,
-) -> dict[str, str] | None:
-    """Revisão da árvore de `repo` de que os contêineres da stack subiram; `None` sem contêiner."""
-    for conteiner in _conteineres_da_stack(slug_stack, ficha_stack, ctx):
-        achado = re.search(
-            rf"/{re.escape(repo)}/([0-9a-f]{{40}})/", str(conteiner.get("config_files") or "")
-        )
-        if achado:
-            return {"familia": repo, "sha": achado.group(1)}
-    return None
 
 
 def _digests_da_linha(attrs: Mapping[str, Any], ctx: ContextoProducao) -> list[str]:
@@ -2195,8 +2180,10 @@ def _verificar_release_unica(
     for alvo_stack, attrs in _stacks_da_release(ficha_rel):
         st_slug = alvo_stack.removeprefix("stack:")
         ficha_st = ctx.fichas_stack.get(alvo_stack)
+        conteineres = _conteineres_da_stack(st_slug, ficha_st, ctx)
         for repo, sha in _fontes_da_linha(attrs).items():
-            servida = _revisao_dos_conteineres(st_slug, ficha_st, repo, ctx) or releases.get(repo)
+            em_uso = revisao_dos_conteineres(conteineres, repo)
+            servida = {"familia": repo, "sha": em_uso} if em_uso else releases.get(repo)
             itens.extend(
                 _checar_sha_release_servido(f"release:{st_slug}:{sha}", repo, sha, servida, ctx)
             )

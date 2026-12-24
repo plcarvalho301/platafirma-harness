@@ -776,6 +776,7 @@ class SondasHost:
             "estado": estado,
             "ativo": estado == "running",
             "status": status_txt,
+            "criado_em": str(bruto.get("Created") or ""),
             "saude": _saude_de_status(status_txt, state_obj),
             "projeto": labels_dict.get("com.docker.compose.project", ""),
             "servico_compose": labels_dict.get("com.docker.compose.service", ""),

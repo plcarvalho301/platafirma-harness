@@ -1,4 +1,4 @@
-"""De que repositório é a revisão pedida para uma stack.
+"""De que repositório é a revisão pedida para uma stack, e de que revisão ela roda.
 
 Uma stack pode ser feita de mais de um repositório. Quem promove diz a stack e a revisão, e o
 repositório sai daqui: é a fonte da stack cujo espelho tem aquela revisão.
@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +60,19 @@ def repositorio_da_revisao(fontes: Sequence[str], revisao: str, raiz: Path | Non
             if _git(espelho, "cat-file", "-e", f"{revisao}^{{commit}}"):
                 return repo
     return fontes[0]
+
+
+def revisao_dos_conteineres(conteineres: Iterable[Mapping[str, Any]], repo: str) -> str:
+    """Revisão da árvore de `repo` de que os contêineres subiram; vazia quando nenhum a mostra.
+
+    Subir de novo só recria o contêiner que mudou, e por isso vale o criado por último.
+    """
+    na_arvore = re.compile(rf"/{re.escape(repo)}/([0-9a-f]{{40}})/")
+    for conteiner in sorted(conteineres, key=lambda c: str(c.get("criado_em") or ""), reverse=True):
+        achado = na_arvore.search(str(conteiner.get("config_files") or ""))
+        if achado:
+            return achado.group(1)
+    return ""
 
 
 def main(argv: Sequence[str]) -> int:

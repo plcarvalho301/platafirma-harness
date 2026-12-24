@@ -31,6 +31,7 @@ from fichas_de_imagem import (
     ErroFichasDeImagem,
     acertar_fichas_de_imagem,
 )
+from fontes_da_stack import revisao_dos_conteineres
 from golden_da_release import (
     CHAVE_RELEASE_DA_CASA,
     ErroGoldenDaRelease,
@@ -40,6 +41,7 @@ from golden_da_release import (
 from imagens_da_stack import (
     EstadoHost,
     Imagem,
+    conteineres_da_stack,
     imagens_da_stack,
 )
 
@@ -279,7 +281,12 @@ def _via(st: Mapping[str, Any]) -> str:
 
 def _le_a_arvore_do_host(st: Mapping[str, Any]) -> bool:
     """A stack fora de contêiner roda da árvore corrente e muda assim que ela troca."""
-    return not st.get("compose") or _via(st) in {"unit", "up"}
+    return not st.get("compose") or _via(st) == "unit"
+
+
+def _sobe_a_mao(st: Mapping[str, Any]) -> bool:
+    """A promoção não recria os contêineres da stack: só `ops subir` os põe noutra revisão."""
+    return bool(st.get("compose")) and _via(st) == "up"
 
 
 def stacks_da_promocao(promocao: Promocao, topologia: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -292,6 +299,7 @@ def stacks_da_promocao(promocao: Promocao, topologia: Sequence[Mapping[str, Any]
         for st in topologia
         if promocao.repo in (st.get("fontes") or ())
         and _via(st) != "teste"
+        and not _sobe_a_mao(st)
         and (not promocao.stack or st["slug"] == promocao.stack or _le_a_arvore_do_host(st))
     )
 
@@ -317,7 +325,10 @@ def _linhas_trocadas(
     topologia: Sequence[Mapping[str, Any]],
     host: EstadoHost,
 ) -> Linhas:
-    """As linhas vigentes com as da promoção trocadas e as que faltavam tiradas do host."""
+    """As linhas vigentes com as da promoção trocadas.
+
+    A linha que falta e a da stack que sobe à mão saem do que o host tem de pé.
+    """
     promovidas = set(stacks_da_promocao(promocao, topologia))
     linhas: Linhas = {}
     for st in topologia:
@@ -325,11 +336,18 @@ def _linhas_trocadas(
         vigente = vigentes.get(slug)
         if _via(st) == "teste" or not st.get("fontes"):
             continue
-        if vigente is not None and slug not in promovidas | promocao.recriadas:
+        a_mao = _sobe_a_mao(st)
+        if vigente is not None and not a_mao and slug not in promovidas | promocao.recriadas:
             linhas[slug] = vigente
             continue
+        conteineres = conteineres_da_stack(st, host, topologia) if a_mao or vigente is None else []
         anteriores = (vigente or {}).get("fontes") or {}
-        fontes = {repo: anteriores.get(repo) or _sha_no_host(repo, host) for repo in st["fontes"]}
+        fontes = {
+            repo: revisao_dos_conteineres(conteineres, repo)
+            or anteriores.get(repo)
+            or _sha_no_host(repo, host)
+            for repo in st["fontes"]
+        }
         if slug in promovidas:
             fontes[promocao.repo] = promocao.sha.strip().lower()
         linha: dict[str, Any] = {"fontes": {repo: sha for repo, sha in fontes.items() if sha}}
