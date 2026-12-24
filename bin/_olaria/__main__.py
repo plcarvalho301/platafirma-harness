@@ -946,14 +946,8 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         import json
 
         dados = res.como_dict()
-        if preparado is not None and (
-            preparado.mudancas or preparado.setas_soltas or preparado.setas_fora_da_olaria
-        ):
-            dados["redesenho"] = {
-                **preparado.mudancas,
-                "setas soltas": list(preparado.setas_soltas),
-                "setas fora da Olaria": list(preparado.setas_fora_da_olaria),
-            }
+        if preparado is not None:
+            dados |= preparado.campos_do_recibo()
         return Saida(0, json.dumps(dados, ensure_ascii=False) + "\n", "")
     if res.forma == "gerar":
         fornada_id = res.fornada or "?"

@@ -64,6 +64,18 @@ class DesenhoPreparado:
         linhas += [f"aviso: a cor {nome} não existe na paleta da casa e ficou sem troca\n" for nome in self.cores_sem_troca]
         return "".join(linhas)
 
+    def campos_do_recibo(self) -> dict[str, dict[str, list[str]]]:
+        """O que o recibo em JSON acrescenta; vazio quando nada mudou nem pede conserto."""
+        if not (self.mudancas or self.setas_soltas or self.setas_fora_da_olaria):
+            return {}
+        return {
+            "redesenho": {
+                **self.mudancas,
+                "setas soltas": list(self.setas_soltas),
+                "setas fora da Olaria": list(self.setas_fora_da_olaria),
+            }
+        }
+
 
 def preparar(argv: list[str], conteudo: bytes, env: Mapping[str, str]) -> DesenhoPreparado:
     """Troca o desenho da entrada pela imagem dele; levanta `Recusa` antes de qualquer gravação."""
@@ -99,12 +111,19 @@ def preparar(argv: list[str], conteudo: bytes, env: Mapping[str, str]) -> Desenh
 
     depois = mxfile.decode()
     fora_da_olaria = _conferir_setas(antes, depois, env)
-    for opcao, campo in _COMPLETADAS:
-        if opcao not in opcoes and aberto.get(campo):
-            argv = [*argv, opcao, str(aberto[campo])]
-    mudancas = _comparar(antes, depois) if era_drawio else {}
+    completadas = [
+        termo
+        for opcao, campo in _COMPLETADAS
+        if opcao not in opcoes and aberto.get(campo)
+        for termo in (opcao, str(aberto[campo]))
+    ]
     return DesenhoPreparado(
-        argv, imagem.svg, imagem.setas_soltas, mudancas, _cores_sem_troca(imagem.svg), fora_da_olaria
+        argv=[*argv, *completadas],
+        conteudo=imagem.svg,
+        setas_soltas=imagem.setas_soltas,
+        mudancas=_comparar(antes, depois) if era_drawio else {},
+        cores_sem_troca=_cores_sem_troca(imagem.svg),
+        setas_fora_da_olaria=fora_da_olaria,
     )
 
 
