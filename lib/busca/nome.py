@@ -44,6 +44,8 @@ _RE_PALAVRA_ESPACO = re.compile(r"\S+")
 # enquanto a busca textual na casa passa por `ops ler arvore-da-release`.
 PARTICAO_BUSCA_PELO_SENTIDO = "biblioteca"
 TETO_CANDIDATOS = 10
+# O passo de `resolver_nomes.sql` que acha a cadeia e a peça pelo apelido de um passo de cadeia de instruções.
+PASSO_DO_APELIDO = 5
 TETO_CLASSES_DISPONIVEIS = 10
 _PISO_CANDIDATO = 0.50
 _PISO_RATIO_NOME = 0.62
@@ -235,6 +237,11 @@ def _agrupar_por_ord(linhas: Sequence[dict]) -> dict[int, list[dict]]:
     return grupos
 
 
+def _sem_apelido(linhas: Sequence[dict]) -> list[dict]:
+    """Tira o que só o apelido achou: ele vale para procurar, e nunca como alvo de ligação nem como classe."""
+    return [ln for ln in linhas if ln.get("passo") != PASSO_DO_APELIDO]
+
+
 def _fichas_do_grupo(grupo: Sequence[dict]) -> list[dict]:
     vistas: set[str] = set()
     saida: list[dict] = []
@@ -286,7 +293,7 @@ def resolver_alvo_ligacao(
             cura=f"acesso negado para ler as fichas nomeadas por «{alvo_txt}»",
             proximo="busca consultar --classe shape",
         )
-    achadas = _fichas_do_grupo(res.linhas)
+    achadas = _fichas_do_grupo(_sem_apelido(res.linhas))
     if classe_restrita is not None:
         achadas = [ln for ln in achadas if ln.get("classe") == classe_restrita]
 
@@ -644,7 +651,7 @@ def consultar_por_nome(
     diretorio_log: Path | str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Resolve `ped.termo` como chave humana exata, quatro passos, cortes, tesauro ou `termo-nao-casou`."""
+    """Resolve `ped.termo` como chave humana exata, passos do nome, cortes, tesauro ou `termo-nao-casou`."""
     if ped.termo is None:
         raise ValueError("consultar_por_nome exige pedido com termo")
     termo = ped.termo
@@ -659,6 +666,7 @@ def consultar_por_nome(
 
     res = sessao.resolver_nomes(termos_lote)
     grupos = _agrupar_por_ord(res.linhas)
+    grupos_dos_cortes = {n: _sem_apelido(grupo) for n, grupo in grupos.items()}
 
     if 1 in res.ords_negados:
         raise Recusas([Recusa(
@@ -709,7 +717,7 @@ def consultar_por_nome(
             "proximo": _proximo_shape_instanciavel(sessao, ficha_lida),
         }
 
-    res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos, tamanho_pagina=tamanho_pagina)
+    res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos_dos_cortes, tamanho_pagina=tamanho_pagina)
     if res_corte is not None:
         return res_corte
 

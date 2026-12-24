@@ -49,9 +49,27 @@ nomes(ord, passo, ficha) AS (
     FROM pedido_valido q
     JOIN casa.ficha f ON casa.normalizar(regexp_replace(f.chave_humana, '^[^:]*:', '')) = q.norm
 ),
+apelidos(ord, cadeia, executa) AS (                         -- apelido de passo, só para o termo que nada acima achou
+  SELECT q.ord, d.ficha, d.valor ->> 'quem-executa'
+    FROM casa.propriedade p
+    JOIN casa.restricao r ON r.propriedade = p.id
+    JOIN casa.dado d      ON d.restricao = r.id
+    JOIN pedido_valido q  ON casa.normalizar(d.valor ->> 'apelido') = q.norm
+   WHERE p.slug = 'passos'
+     AND NOT EXISTS (SELECT 1 FROM nomes n WHERE n.ord = q.ord)
+),
+nomes_e_apelidos(ord, passo, ficha) AS (
+  SELECT ord, passo, ficha FROM nomes
+  UNION ALL
+  SELECT a.ord, 5, a.cadeia FROM apelidos a                  -- a cadeia que usa o apelido
+  UNION ALL
+  SELECT a.ord, 5, f.uuid                                    -- a peça que executa o passo
+    FROM apelidos a
+    JOIN casa.ficha f ON f.chave_humana = a.executa
+),
 achadas AS (            -- cada ficha uma vez por termo, com o primeiro passo que a achou
   SELECT DISTINCT ON (n.ord, n.ficha) n.ord, n.passo, n.ficha
-    FROM nomes n
+    FROM nomes_e_apelidos n
    ORDER BY n.ord, n.ficha, n.passo
 ),
 universo AS (
