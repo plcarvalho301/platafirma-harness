@@ -218,6 +218,7 @@ operacoes:
       - "seg segredo fichas [--json]"
       - "seg segredo ficha <chave|stack:nome> [--json]"
       - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
+      - "seg segredo fichar transitar <chave|stack:nome> <estado> [--pedido <uuid7>] [--json]"
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"

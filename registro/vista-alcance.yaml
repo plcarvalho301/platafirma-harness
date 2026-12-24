@@ -312,6 +312,7 @@ outros_verbos:
     - criar
     - trocar
     - ensaiar
+    - transitar
     classes:
     - segredo
 verificar:

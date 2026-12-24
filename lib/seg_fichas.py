@@ -2,7 +2,7 @@
 """Leitura, listagem e fichamento de fichas da classe `segredo` na Olaria (sem valor de segredo).
 
 Serve `seg segredo fichas`, `seg segredo ficha <chave|stack:nome>` (DT 1576) e
-`seg segredo fichar <criar|trocar|ensaiar>` (DT 1577).
+`seg segredo fichar <criar|trocar|ensaiar|transitar>` (DT 1577).
 Leitura consulta exclusivamente `casa.ficha` via `Retrato` somente-leitura, nunca o cofre em disco,
 e redige defensivamente qualquer campo sensível. Escrita valida que todas as fichas pertencem à
 classe `segredo`, recusa qualquer campo de valor/credencial na borda (saída 4) e grava apenas
@@ -52,7 +52,7 @@ _RE_UUID7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
 _SECOES_CATALOGO = frozenset(
     {"classes", "shapes", "dicionarios", "tipos_de_ligacao", "axiomas", "tipos_de_evento"}
 )
-_FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar"})
+_FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar", "transitar"})
 _FORMAS_ENSAIO = frozenset({"criar", "trocar"})
 
 _SQL_LISTAR_FICHAS_SEGREDO = """
@@ -155,7 +155,7 @@ SELECT coalesce(
 
 @dataclass(frozen=True, slots=True)
 class PedidoFicharSegredo:
-    """Pedido validado de `seg segredo fichar <criar|trocar|ensaiar>`."""
+    """Pedido validado de `seg segredo fichar <criar|trocar|ensaiar|transitar>`."""
 
     forma: str
     forma_ensaiada: str | None
@@ -164,6 +164,7 @@ class PedidoFicharSegredo:
     entrada: str | None
     pedido: str | None
     como_json: bool
+    para: str | None = None
 
 
 def _escrever_recusa(rec: Recusa, erro: TextIO) -> int:
@@ -578,6 +579,20 @@ def _extrair_chave_versao_entrada(
     return None, None, entrada
 
 
+def _extrair_chave_estado(tokens: Sequence[str]) -> tuple[str, str]:
+    if len(tokens) != 2:
+        raise Recusa(
+            2,
+            "forma-invalida",
+            onde="seg segredo fichar transitar",
+            recebido=" ".join(tokens),
+            regra=_REGRA_FICHAR,
+            cura="informe a chave da ficha e o estado de destino: seg segredo fichar transitar <chave> <estado>",
+            proximo="seg segredo fichas",
+        )
+    return normalizar_chave_segredo(tokens[0]), tokens[1]
+
+
 def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
     """Converte os argumentos após `seg segredo fichar` em `PedidoFicharSegredo`."""
     pos, pedido, como_json = _parsear_flags_fichar(args)
@@ -588,7 +603,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="seg segredo fichar",
             recebido="",
             regra=_REGRA_FICHAR,
-            cura="informe a forma: criar, trocar ou ensaiar",
+            cura="informe a forma: criar, trocar, ensaiar ou transitar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     forma = pos[0]
@@ -599,10 +614,22 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="forma",
             recebido=forma,
             regra=_REGRA_FICHAR,
-            cura="formas aceitas em seg segredo fichar: criar, trocar ou ensaiar",
+            cura="formas aceitas em seg segredo fichar: criar, trocar, ensaiar ou transitar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     resto = pos[1:]
+    if forma == "transitar":
+        chave_transitada, para = _extrair_chave_estado(resto)
+        return PedidoFicharSegredo(
+            forma=forma,
+            forma_ensaiada=None,
+            chave=chave_transitada,
+            versao=None,
+            entrada=None,
+            pedido=pedido,
+            como_json=como_json,
+            para=para,
+        )
     forma_ensaiada: str | None = None
     if forma == "ensaiar" and resto and resto[0] in _FORMAS_ENSAIO:
         forma_ensaiada = resto[0]
@@ -654,7 +681,9 @@ def _ler_texto_entrada(entrada: str | None, stdin_texto: str | None, forma: str)
 
 
 def _argv_escritor_segredo(ped: PedidoFicharSegredo, chave: str, pedido_id: str) -> list[str]:
-    """Monta o argv do escritor único para criar, trocar ou ensaiar a ficha de segredo."""
+    """Monta o argv do escritor único para a forma pedida sobre a ficha de segredo."""
+    if ped.forma == "transitar":
+        return ["transitar", "segredo", chave, str(ped.para), "--pedido", pedido_id]
     if ped.forma == "ensaiar":
         alvo = ped.forma_ensaiada or "criar"
         return ["ensaiar", alvo, "segredo", chave, *([ped.versao] if ped.versao else [])]
@@ -672,7 +701,12 @@ def _emitir_sucesso_fichar(
     saida: TextIO,
 ) -> int:
     gravadas = list(chaves)
-    resumo_forma = {"criar": "criado", "trocar": "trocado", "ensaiar": "ensaiado"}[pedido_obj.forma]
+    resumo_forma = {
+        "criar": "criado",
+        "trocar": "trocado",
+        "ensaiar": "ensaiado",
+        "transitar": f"em {pedido_obj.para}",
+    }[pedido_obj.forma]
     if pedido_obj.como_json:
         doc: dict[str, Any] = {
             "ok": True,
@@ -683,6 +717,8 @@ def _emitir_sucesso_fichar(
             "pedido": pedido_id if pedido_obj.forma != "ensaiar" else None,
             "ensaiado": pedido_obj.forma == "ensaiar",
         }
+        if pedido_obj.para is not None:
+            doc["para"] = pedido_obj.para
         saida.write(json.dumps(doc, ensure_ascii=False) + "\n")
     else:
         cab_chaves = ", ".join(gravadas)
@@ -714,7 +750,7 @@ def fichar_segredo(
     erro: TextIO = sys.stderr,
     opcoes_repasse: Any | None = None,
 ) -> int:
-    """Cria, troca ou ensaia fichas da classe `segredo` pelo escritor único, sem aceitar valores de segredo."""
+    """Cria, troca, ensaia ou transita fichas da classe `segredo` pelo escritor único, sem aceitar valores."""
     from cliente_io.escritor import OpcoesRepasse, repassar_escrita
     from cliente_io.escritor_borda import desligar_core_dump, gerar_uuidv7
     from cliente_io.escritor_tipos import RecusaEscrita
@@ -722,8 +758,12 @@ def fichar_segredo(
     desligar_core_dump()
     try:
         ped = parsear_fichar_segredo(args)
-        texto = _ler_texto_entrada(ped.entrada, stdin_texto, ped.forma)
-        chaves = validar_yaml_segredo(texto, forma=ped.forma)
+        texto: str | None = None
+        if ped.forma == "transitar":
+            chaves = [str(ped.chave)]
+        else:
+            texto = _ler_texto_entrada(ped.entrada, stdin_texto, ped.forma)
+            chaves = validar_yaml_segredo(texto, forma=ped.forma)
     except Recusa as exc:
         return _escrever_recusa(exc, erro)
 
@@ -733,7 +773,7 @@ def fichar_segredo(
         res = repassar_escrita(
             "seg",
             argv,
-            texto.encode("utf-8"),
+            None if texto is None else texto.encode("utf-8"),
             contexto=_contexto_escrita_seg(),
             opcoes=opcoes_repasse if opcoes_repasse is not None else OpcoesRepasse(),
         )
@@ -762,7 +802,7 @@ def main(
                 onde="seg segredo",
                 recebido="",
                 regra=_REGRA_FICHA,
-                cura="use `seg segredo fichas [--json]`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar>`",
+                cura="use `seg segredo fichas [--json]`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar>`",
                 proximo="seg segredo fichas",
             ),
             erro,
@@ -839,7 +879,7 @@ def main(
             onde="seg segredo",
             recebido=ato,
             regra=_REGRA_FICHA,
-            cura="use `seg segredo fichas`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar>`",
+            cura="use `seg segredo fichas`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar>`",
             proximo="seg segredo fichas",
         ),
         erro,
