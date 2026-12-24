@@ -54,7 +54,7 @@ operacoes:
           tipo: string
           significado: Diretório de obras no balde ou identificador de lote/job.
           pode_faltar: false
-      credencial: "Concessão de escrita sobre lote-de-ingestao e obra."
+      credencial: "Concessão de escrita sobre obra."
       antes:
         - "As obras do lote estão disponíveis no balde declarado."
     contrapartida:

@@ -3,7 +3,7 @@
 Firmar um ponto respondível sobre um documento durável em toda mensagem da casa.
 
 - **Registro padrão:** voz argumentativa; intento entender; densidade enxuta; língua praticante.
-- **Classes:** carta da fila, comentário de card (`busca ler referencia:comentario`), passagem de trabalho e item de balde (`busca ler referencia:item-de-balde`). Quando a classe tiver referência própria, leia-a antes de escrever.
+- **Classes:** carta da fila, comentário de card e item de balde (`busca ler referencia:comentario`) e passagem de trabalho. Quando a classe tiver referência própria, leia-a antes de escrever.
 - **Pergunta do leitor:** qual é o único ponto desta mensagem, como quem escreveu sabe disso e o que se espera de mim sem abrir outra tela?
 
 ## O que entrega
