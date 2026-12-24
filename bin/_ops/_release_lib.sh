@@ -3059,7 +3059,7 @@ PY
   RELEASE_FICHA_MOTIVO="$motivo_rf"
   RELEASE_FICHA_STACKS_JSON="${stacks_js:-[]}"
   if [ "$RELEASE_FICHA_DESFECHO" = "concluida" ]; then
-    [ -z "$stacks_csv" ] || printf 'release:   golden de release:casa atualizado (stacks: %s)\n' "$stacks_csv"
+    [ -z "$stacks_csv" ] || printf 'release-ficha: golden de release:casa atualizado (stacks: %s)\n' "$stacks_csv"
   else
     printf 'release-ficha: AVISO — linha pendente em release:casa (%s); reconcilia na próxima promoção\n' "${RELEASE_FICHA_MOTIVO:-Olaria indisponível}" >&2
   fi
