@@ -408,7 +408,6 @@ _RE_RAIO_ACHADO = re.compile(r"^[a-z0-9][a-z0-9._-]*@\S+$")
 _RE_STACK = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _RAIO_MAX_ITENS = 64
 _RAIO_ITEM_MAX = 1000
-_CADEIRA_MAX = 64
 
 _TABELA_CLASSE_BALDE: dict[str, str] = {
     "verbo": "interfaces",
@@ -446,17 +445,24 @@ _CAMPOS_DADOS_OBRIGATORIOS: dict[str, tuple[str, ...]] = {
     "ontologia": ("alvo", "regra_ferida"),
     "delegacoes": ("delegacao", "falha_observada"),
     "debito-tecnico": ("raio", "stack"),
-    "achado": ("raio", "stack"),
+    "achado": ("raio", "stack", "gravidade", "controle"),
 }
 
+# A forma destes campos quem confere é o contrato do balde, pelo verbo fila; aqui só se diz quais ler.
+_CLASSIFICACAO: tuple[str, ...] = ("capacidade", "produto", "conserto")
+_CLASSIFICACAO_DE_FICHA: tuple[str, ...] = (*_CLASSIFICACAO, "localidade")
+
 _CAMPOS_DADOS_OPCIONAIS: dict[str, tuple[str, ...]] = {
-    "interfaces": (),
-    "processo": (),
-    "ontologia": ("classe_tocada", "gravidade"),
-    "delegacoes": (),
-    "debito-tecnico": ("cadeira",),
-    "achado": ("cadeira",),
+    "interfaces": _CLASSIFICACAO_DE_FICHA,
+    "processo": _CLASSIFICACAO_DE_FICHA,
+    "ontologia": ("classe_tocada", "gravidade", *_CLASSIFICACAO_DE_FICHA),
+    "delegacoes": _CLASSIFICACAO_DE_FICHA,
+    "debito-tecnico": _CLASSIFICACAO,
+    "achado": _CLASSIFICACAO,
 }
+
+# Quem registra já vai no autor do item; o campo que ainda chega se descarta, sem recusar a observação.
+_CAMPOS_DADOS_DESCARTADOS: frozenset[str] = frozenset({"cadeira"})
 
 _CAMPOS_DADOS_LISTA_TEXTO: dict[str, frozenset[str]] = {
     "debito-tecnico": frozenset({"raio"}),
@@ -568,15 +574,15 @@ def _copiar_mapa_dados(
         if not isinstance(chave, str) or not chave.strip() or "=" in chave:
             raise Recusada("campo 'dados' exige chaves em texto não vazio sem '='")
         nome = chave.strip()
-        if valor is None:
+        if valor is None or nome in _CAMPOS_DADOS_DESCARTADOS:
             continue
-        if nome in campos_lista:
+        if nome in campos_lista or isinstance(valor, (list, tuple)):
             itens = _normalizar_lista_dado(valor, nome)
             if itens:
                 dados[nome] = itens
             continue
         if isinstance(valor, bool) or not isinstance(valor, (str, int, float)):
-            raise Recusada(f"valor de 'dados.{nome}' deve ser escalar em texto")
+            raise Recusada(f"valor de 'dados.{nome}' deve ser texto, número ou lista de textos")
         texto = str(valor).strip()
         if texto:
             dados[nome] = texto
@@ -589,15 +595,10 @@ def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, ValorD
     for campo in _CAMPOS_DADOS_OBRIGATORIOS[slug] + _CAMPOS_DADOS_OPCIONAIS[slug]:
         if campo in dados:
             continue
-        if campo in campos_lista:
-            chaves = _ALIASES_CAMPOS_DADOS.get(campo, (campo, campo.replace("_", "-")))
-            itens = tuple(dict.fromkeys(_campo_lista_texto(dado, *chaves, nome=campo)))
-            if itens:
-                dados[campo] = itens
-            continue
-        valor = _campo_texto(dado, campo, campo.replace("_", "-"), nome=campo)
-        if valor is not None:
-            dados[campo] = valor
+        chaves = _ALIASES_CAMPOS_DADOS.get(campo, (campo, campo.replace("_", "-")))
+        itens = tuple(dict.fromkeys(_campo_lista_texto(dado, *chaves, nome=campo)))
+        if itens:
+            dados[campo] = itens if campo in campos_lista or len(itens) > 1 else itens[0]
     return dados
 
 
@@ -625,9 +626,6 @@ def _validar_dados_balde(slug: str, dados: Mapping[str, ValorDadoBalde]) -> None
         raise Recusada(
             f"stack inválido em balde '{slug}' ({stack!r}): use ^[a-z][a-z0-9-]{{0,63}}$"
         )
-    cadeira = dados.get("cadeira")
-    if isinstance(cadeira, str) and len(cadeira) > _CADEIRA_MAX:
-        raise Recusada(f"campo 'cadeira' em balde '{slug}' aceita no máximo {_CADEIRA_MAX} caracteres")
 
 
 def classificar_classe_afetada(valor: Any) -> str | None:

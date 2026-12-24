@@ -1218,7 +1218,25 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
         "/api/itens/{ref}/inventario": {"pecas": [], "regras": [], "produtos": []},
         "/api/itens/{ref}/metricas": {"lead_time_s": None, "cycle_time_s": None},
         "/api/balde": {
-            "baldes": [] if vazio else [{"balde": "debito-tecnico", "nome": "Débito técnico", "abertas": 1}],
+            "baldes": []
+            if vazio
+            else [
+                {
+                    "balde": "debito-tecnico",
+                    "nome": "Débitos técnicos",
+                    "eixos": [
+                        {"campo": "stack", "rotulo": "Stack", "tipo": "texto"},
+                        {"campo": "capacidade", "rotulo": "Capacidade", "tipo": "lista_chave_ficha"},
+                        {"campo": "produto", "rotulo": "Produto", "tipo": "lista_chave_ficha"},
+                        {
+                            "campo": "conserto",
+                            "rotulo": "Conserto",
+                            "tipo": "enum",
+                            "valores": ["codigo", "ficha-ou-documento", "codigo-e-ficha-ou-documento"],
+                        },
+                    ],
+                }
+            ],
             "linhas": []
             if vazio
             else [
