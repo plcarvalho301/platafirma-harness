@@ -6,17 +6,19 @@ Isolam toda comunicação externa do núcleo (`lib/dev/caminho.py` e `lib/dev/ba
   (`<sujeito>:veredito:repositorio:<repositorio>@<sha>|*`) e decisões de escape do dono em
   `var/esteira/escapes-do-dono.jsonl` (`PF_ESCAPE_REGISTRO`), falhando fechado com saída 3
   (`BuscaIndisponivel`) quando o Valkey ou o registro de escape falham.
-- `AdaptadorMudancas`: lê o estado da ficha `mudanca:<repositorio>:<card>` pelo `ClienteLeitor`
-  e grava transições pelo `ClienteEscritor` (`lib/cliente_io`), de forma idempotente e sem
-  importar módulos internos de `platafirma-leitor-escritor`.
+- `AdaptadorMudancas`: lê a ficha `mudanca:<card>` e o último evento de transição dela pelo leitor
+  único, e grava a ficha e cada passagem de estado pelo `ClienteEscritor` (`lib/cliente_io`), de
+  forma idempotente e sem importar módulos internos de `platafirma-leitor-escritor`.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +30,6 @@ from cliente_io.escritor import (
 )
 from cliente_io.escritor_borda import (
     carregar_politica,
-    eh_uuidv7,
     gerar_uuidv7,
     ler_token_descritor,
     parsear_pedido,
@@ -40,6 +41,8 @@ from cliente_io.leitor import (
     ErroClienteLeitor,
     TransporteLeitor,
 )
+from cliente_io.recusa import Recusa
+from cliente_io.retrato import Retrato
 
 from .bancada import _erro_recusa_escrita
 from .portas import (
@@ -57,7 +60,26 @@ _SEGMENTOS_CHAVE_MIN = 3
 _TTL_EXPIRADO = -2
 _SAIDA_NAO_ENCONTRADO = 1
 _SAIDA_DEPENDENCIA = 3
-_ESTADOS_VALIDOS: frozenset[str] = frozenset({"escrita", "julgada", "juntada", "descartada"})
+# As passagens que `shape:mudanca` declara. A Olaria confere cada uma ao gravar; aqui elas servem para
+# achar os passos entre o estado vigente e o pedido.
+_PASSAGENS: Mapping[EstadoMudanca | None, tuple[EstadoMudanca, ...]] = {
+    None: ("escrita",),
+    "escrita": ("julgada", "descartada"),
+    "julgada": ("juntada", "escrita", "descartada"),
+    "juntada": ("escrita", "descartada", "fechada"),
+    "descartada": ("escrita",),
+    "fechada": (),
+}
+# O card, com o ano na frente ou o sufixo da bancada atrás: `4381`, `2026.4381`, `4381-fix` e `pe-2212`.
+_RE_CARD = re.compile(r"^(?:(?:\d{2}|\d{4})\.)?((?:pe-)?\d{1,6})(?:-.*)?$")
+_SQL_ESTADO = """
+SELECT e.payload->>'para' AS estado
+  FROM casa.ficha f
+  JOIN casa.shape c ON c.uuid = f.classe AND c.slug = 'mudanca'
+  JOIN casa.ficha_evento e ON e.payload->>'uso' = 'transitar' AND e.payload->>'ficha' = f.uuid::text
+ WHERE f.chave_humana = $1
+ ORDER BY e.ocorrido_em DESC, e.uuid DESC
+"""
 _ARQUIVO_ESCAPE = "escapes-do-dono.jsonl"
 _MASCARA_VERSAO_UUID = ~(0xF << 76)
 _BITS_VERSAO_UUIDV7 = 0x7 << 76
@@ -66,13 +88,10 @@ _BITS_VARIANTE_RFC4122 = 0x2 << 62
 
 
 def _pedido_uuidv7(pedido: str | None, *, chave: str, para: str) -> str:
-    """Normaliza a chave de idempotência para UUIDv7 canônico aceito pelo escritor."""
+    """Deriva do pedido do ato um UUIDv7 por gravação, porque um ato pode gravar a ficha e mais de uma passagem."""
     if not pedido:
         return gerar_uuidv7()
-    limpo = pedido.strip()
-    if eh_uuidv7(limpo):
-        return limpo
-    base = uuid.uuid5(uuid.NAMESPACE_URL, f"dev-pedido:{chave}:{para}:{limpo}").int
+    base = uuid.uuid5(uuid.NAMESPACE_URL, f"dev-pedido:{chave}:{para}:{pedido.strip()}").int
     ajustado = (base & _MASCARA_VERSAO_UUID) | _BITS_VERSAO_UUIDV7
     ajustado = (ajustado & _MASCARA_VARIANTE_UUID) | _BITS_VARIANTE_RFC4122
     return str(uuid.UUID(int=ajustado))
@@ -296,10 +315,32 @@ class AdaptadorPasses:
         return _combinar_vereditos(guarda, registros)
 
 
-def _chave_mudanca(repositorio: str, card: str) -> str:
-    repo_limpo = repositorio.strip().lower()
-    card_limpo = card.strip().lstrip("#").lower()
-    return f"mudanca:{repo_limpo}:{card_limpo}"
+def _numero_do_card(item: str) -> str | None:
+    """O número do card da bancada, ou `None` quando ela é de débito técnico ou de item da lousa."""
+    casou = _RE_CARD.match(item.strip().lstrip("#").lower())
+    return casou.group(1) if casou else None
+
+
+def _chave_mudanca(item: str) -> str:
+    return f"mudanca:{_numero_do_card(item) or item.strip().lstrip('#').lower()}"
+
+
+def _passos(de: EstadoMudanca | None, para: EstadoMudanca) -> list[EstadoMudanca]:
+    """O menor caminho declarado de um estado ao outro.
+
+    Sem caminho, devolve só o destino, e a recusa vem da Olaria, que nomeia a passagem não declarada.
+    """
+    caminhos: list[list[EstadoMudanca]] = [[p] for p in _PASSAGENS[de]]
+    vistos: set[EstadoMudanca] = set(_PASSAGENS[de])
+    while caminhos:
+        caminho = caminhos.pop(0)
+        if caminho[-1] == para:
+            return caminho
+        for proximo in _PASSAGENS[caminho[-1]]:
+            if proximo not in vistos:
+                vistos.add(proximo)
+                caminhos.append([*caminho, proximo])
+    return [para]
 
 
 def _objeto_da_ficha(resposta: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -324,21 +365,6 @@ def _extrair_altera(resposta: Mapping[str, Any]) -> frozenset[str]:
     if not isinstance(alvos, list):
         return frozenset()
     return frozenset(str(a).strip() for a in alvos if str(a).strip())
-
-
-def _extrair_estado_e_versao(resposta: Mapping[str, Any]) -> tuple[EstadoMudanca | None, str | None]:
-    versao = str(resposta.get("versao_ficha") or resposta.get("versao") or "").strip() or None
-    dados_obj = _objeto_da_ficha(resposta)
-    if dados_obj is None:
-        return None, versao
-    dados = dados_obj.get("dados") if isinstance(dados_obj.get("dados"), Mapping) else dados_obj
-    bruto_estado = dados.get("estado") if isinstance(dados, Mapping) else None
-    if isinstance(bruto_estado, list):
-        bruto_estado = bruto_estado[0] if bruto_estado else None
-    estado_str = str(bruto_estado or "").strip()
-    if estado_str in _ESTADOS_VALIDOS:
-        return estado_str, versao  # type: ignore[return-value]
-    return None, versao
 
 
 def _tratar_resposta_leitor_nao_ok(resp: Mapping[str, Any], chave: str) -> bool:
@@ -376,6 +402,18 @@ def _eh_chave_ja_existe(exc: ErroDev) -> bool:
     return "ficha-chave-ja-existe" in texto
 
 
+def _yaml_da_ficha(card: str, altera: frozenset[str]) -> bytes:
+    numero = _numero_do_card(card)
+    ficha: dict[str, Any] = {
+        "chave": _chave_mudanca(card),
+        "classe": "mudanca",
+        "dados": {"numero-do-card": f"card:{numero}"} if numero else {},
+    }
+    if altera:
+        ficha["ligacoes"] = {"altera": sorted(altera)}
+    return yaml.safe_dump({"fichas": [ficha]}, allow_unicode=True, sort_keys=False).encode("utf-8")
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigAdaptadorMudancas:
     """Configuração injetável do adaptador real de fichas `mudanca`."""
@@ -394,6 +432,7 @@ class AdaptadorMudancas:
         cfg = config if config is not None else ConfigAdaptadorMudancas()
         self._env = dict(os.environ if cfg.env is None else cfg.env)
         self._leitor = cfg.leitor if cfg.leitor is not None else ClienteLeitor(cfg.socket_leitor)
+        self._socket_leitor = cfg.socket_leitor
         self._escritor = cfg.escritor
         self._socket_escritor = cfg.socket_escritor
 
@@ -401,25 +440,48 @@ class AdaptadorMudancas:
         bruta = (_sujeito_ambiente(self._env) or "engenharia").strip()
         return bruta.removeprefix("claudinho-").removeprefix("claudinha-") or "engenharia"
 
-    def _ler_ficha(self, repositorio: str, card: str) -> tuple[EstadoMudanca | None, str | None]:
-        estado, versao, _ = self._ler_ficha_completa(repositorio, card)
-        return estado, versao
+    @cached_property
+    def _token(self) -> str:
+        # O descritor herdado se esgota na primeira leitura, e um ato pode gravar várias vezes.
+        return ler_token_descritor()
 
-    def _ler_ficha_completa(
-        self, repositorio: str, card: str
-    ) -> tuple[EstadoMudanca | None, str | None, frozenset[str]]:
-        chave = _chave_mudanca(repositorio, card)
-        ctx = ContextoChamada(
+    def _contexto_leitura(self) -> ContextoChamada:
+        return ContextoChamada(
             sujeito=_sujeito_ambiente(self._env) or self._cadeira(),
             sessao_id=self._env.get("PF_SESSAO") or None,
             ordem_id=self._env.get("PF_ORDEM_ID") or None,
             verbo="busca",
         )
+
+    def _passagens(self, card: str) -> list[EstadoMudanca]:
+        """Os estados por que a mudança passou, do mais novo ao mais antigo."""
         try:
-            resp = self._leitor.ler(ctx, [chave], classe="mudanca")
+            with Retrato(socket_path=self._socket_leitor, contexto=self._contexto_leitura()) as retrato:
+                linhas = retrato.consultar(_SQL_ESTADO, _chave_mudanca(card))
+        except Recusa as exc:
+            if exc.saida == _SAIDA_DEPENDENCIA:
+                raise MoradaSemResposta(exc.cura or exc.codigo) from exc
+            raise ErroDev(
+                exc.saida,
+                exc.codigo,
+                DetalheErro(
+                    onde=exc.onde,
+                    recebido=exc.recebido,
+                    regra=exc.regra,
+                    cura=exc.cura,
+                    proximo=exc.proximo,
+                ),
+            ) from exc
+        return [linha["estado"] for linha in linhas]
+
+    def _ler_ficha(self, card: str) -> tuple[str | None, frozenset[str]]:
+        """A versão da ficha, `None` quando ela não existe, e os componentes que ela liga por `altera`."""
+        chave = _chave_mudanca(card)
+        try:
+            resp = self._leitor.ler(self._contexto_leitura(), [chave], classe="mudanca")
         except ErroClienteLeitor as exc:
             if exc.saida == _SAIDA_NAO_ENCONTRADO:
-                return None, None, frozenset()
+                return None, frozenset()
             if exc.saida == _SAIDA_DEPENDENCIA:
                 raise MoradaSemResposta(exc.recusa.cura or exc.recusa.codigo) from exc
             raise ErroDev(
@@ -436,108 +498,90 @@ class AdaptadorMudancas:
         except OSError as exc:
             raise MoradaSemResposta(f"leitor único sem resposta: {exc}") from exc
         if isinstance(resp, Mapping) and _tratar_resposta_leitor_nao_ok(resp, chave):
-            return None, None, frozenset()
-        # O leitor único embrulha a leitura em `resultado`; a versão e o conteúdo moram lá (#4557).
+            return None, frozenset()
+        # O leitor único embrulha a leitura em `resultado`; a versão e o conteúdo moram lá.
         if isinstance(resp, Mapping) and isinstance(resp.get("resultado"), Mapping):
             resp = resp["resultado"]
-        estado, versao = _extrair_estado_e_versao(resp)
-        return estado, versao, _extrair_altera(resp)
+        versao = str(resp.get("versao_ficha") or resp.get("versao") or "").strip() or None
+        return versao, _extrair_altera(resp)
 
-    def estado(self, repositorio: str, card: str) -> EstadoMudanca | None:
-        """Lê o estado vigente da mudança do card no fichário, ou `None` se inexistente."""
-        est, _ = self._ler_ficha(repositorio, card)
-        return est
+    def estado(self, card: str) -> EstadoMudanca | None:
+        """O estado vigente da mudança do card, ou `None` antes da primeira passagem."""
+        passagens = self._passagens(card)
+        return passagens[0] if passagens else None
 
-    def transitar(
-        self, repositorio: str, card: str, de: EstadoMudanca | None, para: EstadoMudanca, pedido: str | None = None
-    ) -> EstadoMudanca:
-        """Persiste a transição da mudança pelo escritor único (idempotente por estado e pedido)."""
-        del de
-        atual, versao, altera = self._ler_ficha_completa(repositorio, card)
+    def ja_juntada(self, card: str) -> bool:
+        """Diz se a mudança do card já passou por `juntada`, mesmo que tenha voltado à escrita."""
+        return "juntada" in self._passagens(card)
+
+    def transitar(self, card: str, para: EstadoMudanca, pedido: str | None = None) -> None:
+        """Leva a mudança ao estado `para`, um evento por passagem declarada, criando a ficha se faltar."""
+        atual = self.estado(card)
         if atual == para:
-            return para
+            return
+        if atual is None and self._ler_ficha(card)[0] is None:
+            self._criar_ficha(card, pedido)
+        chave = _chave_mudanca(card)
         try:
-            self._gravar(repositorio, card, para, altera, versao, pedido)
-        except ErroDev as exc:
-            if versao is not None or not _eh_chave_ja_existe(exc):
+            for passo in _passos(atual, para):
+                pedido_id = _pedido_uuidv7(pedido, chave=chave, para=passo)
+                self._escrever(card, ["transitar", "mudanca", chave, passo], None, pedido_id)
+        except ErroDev:
+            # Outra bancada do mesmo card pode ter gravado a passagem entre a leitura e a escrita.
+            if self.estado(card) != para:
                 raise
-            atual, versao_atual, altera = self._ler_ficha_completa(repositorio, card)
-            if atual == para:
-                return para
-            if not versao_atual:
-                raise
-            self._gravar(repositorio, card, para, altera, versao_atual, None)
-        return para
-
-    def componentes(self, repositorio: str, card: str) -> frozenset[str]:
-        """Componentes que a mudança do card já liga por `altera`."""
-        return self._ler_ficha_completa(repositorio, card)[2]
 
     def ligar_componentes(
-        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+        self, card: str, componentes: frozenset[str], pedido: str | None = None
     ) -> frozenset[str]:
-        """Soma `componentes` à ligação `altera` da mudança, preservando o estado gravado."""
-        atual, versao, altera = self._ler_ficha_completa(repositorio, card)
+        """Soma `componentes` à ligação `altera` da mudança e devolve o conjunto gravado."""
+        versao, altera = self._ler_ficha(card)
+        if versao is None:
+            self.transitar(card, "escrita", pedido)
+            versao, altera = self._ler_ficha(card)
         todos = altera | componentes
-        if todos == altera:
-            return altera
-        try:
-            self._gravar(repositorio, card, atual or "escrita", todos, versao, pedido)
-        except ErroDev as exc:
-            if versao is not None or not _eh_chave_ja_existe(exc):
-                raise
-            atual, versao_atual, altera = self._ler_ficha_completa(repositorio, card)
-            todos = altera | componentes
-            if todos == altera:
-                return altera
-            if not versao_atual:
-                raise
-            self._gravar(repositorio, card, atual or "escrita", todos, versao_atual, None)
+        if todos != altera:
+            chave = _chave_mudanca(card)
+            argv = ["trocar", "mudanca", chave, versao or ""]
+            pedido_id = _pedido_uuidv7(pedido, chave=chave, para=",".join(sorted(todos)))
+            self._escrever(card, argv, _yaml_da_ficha(card, todos), pedido_id)
         return todos
 
-    def _gravar(
-        self,
-        repositorio: str,
-        card: str,
-        para: EstadoMudanca,
-        altera: frozenset[str],
-        versao: str | None,
-        pedido: str | None,
-    ) -> None:
-        chave = _chave_mudanca(repositorio, card)
-        card_limpo = card.strip().lstrip("#")
-        ficha: dict[str, Any] = {
-            "chave": chave,
-            "classe": "mudanca",
-            "dados": {"estado": para, "nome-do-repositorio": repositorio, "numero-do-card": card_limpo},
-        }
-        if altera:
-            ficha["ligacoes"] = {"altera": sorted(altera)}
-        payload_yaml = yaml.safe_dump({"fichas": [ficha]}, allow_unicode=True, sort_keys=False).encode("utf-8")
+    def _criar_ficha(self, card: str, pedido: str | None) -> None:
+        chave = _chave_mudanca(card)
+        try:
+            self._escrever(
+                card,
+                ["criar", "mudanca", chave],
+                _yaml_da_ficha(card, frozenset()),
+                _pedido_uuidv7(pedido, chave=chave, para="criar"),
+            )
+        except ErroDev as exc:
+            if not _eh_chave_ja_existe(exc):
+                raise
 
-        forma = "trocar" if versao else "criar"
-        pedido_id = _pedido_uuidv7(pedido, chave=chave, para=para)
-        argv_esc = [forma, "mudanca", chave, *([versao] if versao else []), "--pedido", pedido_id]
+    def _escrever(self, card: str, argv: list[str], payload: bytes | None, pedido_id: str) -> None:
+        argv_esc = [*argv, "--pedido", pedido_id]
         ctx = ContextoEscrita(
             verbo="dev",
             cadeira=self._cadeira(),
             sujeito=_sujeito_ambiente(self._env) or self._cadeira(),
             sessao_id=self._env.get("PF_SESSAO") or "",
             ordem_id=self._env.get("PF_ORDEM_ID") or self._env.get("PF_SESSAO") or "",
-            card=card_limpo,
-            token=ler_token_descritor(),
+            card=card.strip().lstrip("#"),
+            token=self._token,
         )
         try:
             if self._escritor is not None:
                 ped_esc = parsear_pedido(
-                    "dev", argv_esc, payload_yaml, politica=carregar_politica(), contexto=ctx
+                    "dev", argv_esc, payload, politica=carregar_politica(), contexto=ctx
                 )
-                self._escritor.enviar_escrita(ped_esc, argv_esc, payload_yaml)
+                self._escritor.enviar_escrita(ped_esc, argv_esc, payload)
             else:
                 executar_ato_escrever(
                     "dev",
                     argv_esc,
-                    payload_yaml,
+                    payload,
                     opcoes=OpcoesExecucao(contexto=ctx, socket_path=self._socket_escritor),
                 )
         except RecusaEscrita as exc:

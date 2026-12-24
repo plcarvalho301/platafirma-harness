@@ -22,6 +22,7 @@ from .bancada import (
     ResultadoOperacao,
     ServicoBancada,
     _limpar_card,
+    _mensagem_cita_card,
     criar_commit_resgate,
     tem_marcadores_conflito,
 )
@@ -191,8 +192,8 @@ class ServicoCaminho:
                 ),
             )
 
-        if self.bancada.mudancas is not None and self.bancada.mudancas.estado(repositorio, limpo) == "julgada":
-            self.bancada.mudancas.transitar(repositorio, limpo, "julgada", "escrita", pedido=pedido)
+        if self.bancada.mudancas is not None and self.bancada.mudancas.estado(limpo) == "julgada":
+            self.bancada.mudancas.transitar(limpo, "escrita", pedido=pedido)
 
         ponta_main = self.bancada.forge.buscar_main(wt, repositorio)
         reb = self.bancada._git_cmd(wt, ["rebase", ponta_main])
@@ -272,9 +273,7 @@ class ServicoCaminho:
             )
 
         if self.bancada.mudancas is not None:
-            estado_atual = self.bancada.mudancas.estado(repositorio, limpo)
-            if estado_atual != "julgada":
-                self.bancada.mudancas.transitar(repositorio, limpo, estado_atual, "julgada", pedido=pedido)
+            self.bancada.mudancas.transitar(limpo, "julgada", pedido=pedido)
 
         return ResultadoOperacao(
             primeira_linha=sha_cand,
@@ -359,7 +358,7 @@ class ServicoCaminho:
                 self.bancada.forge.empurrar_resgate(alvo.wt, alvo.repositorio, resgate_sha, ramo_resgate)
 
             if self.bancada.mudancas is not None:
-                self._transitar_para_juntada(alvo.repositorio, limpo, alvo.pedido)
+                self.bancada.mudancas.transitar(limpo, "juntada", pedido=alvo.pedido)
 
             if alvo.ramo and alvo.ramo not in ("HEAD", "main", "master"):
                 self.bancada.forge.apagar_ramo_remoto(alvo.wt, alvo.repositorio, alvo.ramo)
@@ -388,22 +387,35 @@ class ServicoCaminho:
             ) from exc
         return ramo_resgate
 
+    def _card_na_main(self, dir_git: Path, ponta_main: str, limpo: str) -> bool:
+        """Diz se a `main` deste repositório tem commit que cita o card, como `dev commitar` deixa todo commit."""
+        numero = limpo.rsplit(".", 1)[-1] if limpo.replace(".", "").isdigit() else limpo
+        proc = self.bancada._git_cmd(
+            dir_git, ["log", ponta_main, "--format=%B%x00", "--fixed-strings", f"--grep={numero}"]
+        )
+        return proc.returncode == 0 and any(
+            _mensagem_cita_card(mensagem, limpo) for mensagem in proc.stdout.split("\0")
+        )
+
     def _mesclar_ja_removida(self, repositorio: str, limpo: str) -> ResultadoOperacao | None:
-        if self.bancada.mudancas is None or self.bancada.mudancas.estado(repositorio, limpo) != "juntada":
-            return None
+        """Responde à repetição do `mesclar` que já fechou a bancada; `None` se ele não fechou neste repositório."""
         base = self.bancada.clone_base(repositorio)
-        tem_git = (base / ".git").exists()
-        ponta = self.bancada.forge.ponta_main_remota(base, repositorio) if tem_git else ""
-        if tem_git:
-            pendente = self._ramo_local_fora_da_main(base, repositorio, (f"fabrica/{limpo}", f"teste/{limpo}"), ponta)
-            if pendente is not None:
-                raise self._erro_commit_fora_da_main(
-                    repositorio,
-                    limpo,
-                    pendente[0],
-                    pendente[1],
-                    proximo=f"dev abrir bancada {repositorio} {limpo}",
-                )
+        if self.bancada.mudancas is None or not (base / ".git").exists():
+            return None
+        if not self.bancada.mudancas.ja_juntada(limpo):
+            return None
+        ponta = self.bancada.forge.buscar_main(base, repositorio)
+        if not self._card_na_main(base, ponta, limpo):
+            return None
+        pendente = self._ramo_local_fora_da_main(base, repositorio, (f"fabrica/{limpo}", f"teste/{limpo}"), ponta)
+        if pendente is not None:
+            raise self._erro_commit_fora_da_main(
+                repositorio,
+                limpo,
+                pendente[0],
+                pendente[1],
+                proximo=f"dev abrir bancada {repositorio} {limpo}",
+            )
         return ResultadoOperacao(
             primeira_linha=f"já juntada · {ponta}".strip(" ·"),
             dados={"sha": ponta, "estado": "juntada", "ja_juntada": True},
@@ -436,16 +448,13 @@ class ServicoCaminho:
         p = Path(caminho)
         return p if p.is_absolute() else (wt / p)
 
-    def _gravar_marca_mesclar(self, wt: Path, sha: str, pedido: str | None) -> None:
+    def _gravar_marca_mesclar(self, wt: Path, sha: str) -> None:
         arq = self._caminho_marca_mesclar(wt)
         if arq is None:
             return
         try:
             arq.parent.mkdir(parents=True, exist_ok=True)
-            arq.write_text(
-                json.dumps({"sha": sha, "pedido": pedido}, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            arq.write_text(json.dumps({"sha": sha}), encoding="utf-8")
         except OSError:
             return
 
@@ -458,7 +467,12 @@ class ServicoCaminho:
         except OSError:
             return
 
-    def _marca_mesclar_casa(self, wt: Path, sha: str, pedido: str | None) -> bool:
+    def _houve_juncao(self, wt: Path, sha: str) -> bool:
+        """Diz se o `mesclar` desta bancada já enviou `sha` à `main`, pela marca que ele grava antes do push.
+
+        O estado da mudança não serve de prova aqui, porque ele é do card inteiro e pode vir da junção
+        de outro repositório.
+        """
         arq = self._caminho_marca_mesclar(wt)
         if arq is None or not arq.is_file():
             return False
@@ -466,33 +480,7 @@ class ServicoCaminho:
             dados = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        if not isinstance(dados, dict) or dados.get("sha") != sha:
-            return False
-        pedido_gravado = dados.get("pedido")
-        return not (pedido_gravado and pedido and pedido_gravado != pedido)
-
-    def _transitar_para_juntada(self, repositorio: str, limpo: str, pedido: str | None) -> None:
-        """Avança a ficha `mudanca` até `juntada` respeitando as transições declaradas da shape."""
-        if self.bancada.mudancas is None:
-            return
-        estado_atual = self.bancada.mudancas.estado(repositorio, limpo)
-        if estado_atual == "juntada":
-            return
-        if estado_atual is None:
-            self.bancada.mudancas.transitar(repositorio, limpo, None, "escrita")
-            estado_atual = "escrita"
-        if estado_atual == "escrita":
-            self.bancada.mudancas.transitar(repositorio, limpo, "escrita", "julgada")
-            estado_atual = "julgada"
-        self.bancada.mudancas.transitar(repositorio, limpo, estado_atual, "juntada", pedido=pedido)
-
-    def _houve_juncao(self, alvo: _AlvoFecho, sha_ponta: str) -> bool:
-        """Evidência de junção anterior: marca local do push ou mudança em `julgada`/`juntada`."""
-        if self._marca_mesclar_casa(alvo.wt, sha_ponta, alvo.pedido):
-            return True
-        if self.bancada.mudancas is None:
-            return False
-        return self.bancada.mudancas.estado(alvo.repositorio, _limpar_card(alvo.card)) in ("julgada", "juntada")
+        return isinstance(dados, dict) and dados.get("sha") == sha
 
     def _convergir_juntada(self, alvo: _AlvoFecho, ponta_main: str) -> ResultadoOperacao:
         ramo_resgate = self._concluir_pos_push(alvo, ponta_main)
@@ -553,7 +541,7 @@ class ServicoCaminho:
         )
         if pendente is not None:
             raise self._erro_commit_fora_da_main(alvo.repositorio, alvo.card, pendente[0], pendente[1])
-        if self._houve_juncao(alvo, sha_ponta):
+        if self._houve_juncao(alvo.wt, sha_ponta):
             return self._convergir_juntada(alvo, ponta_main_remota)
         raise ErroDev(
             2,
@@ -588,7 +576,7 @@ class ServicoCaminho:
             "mesclar",
             card=limpo,
         )
-        self._gravar_marca_mesclar(alvo.wt, sha_ponta, alvo.pedido)
+        self._gravar_marca_mesclar(alvo.wt, sha_ponta)
         try:
             self.bancada.forge.empurrar_sha(alvo.wt, alvo.repositorio, sha_ponta, "main", forcar=False)
         except MainAndou as exc:

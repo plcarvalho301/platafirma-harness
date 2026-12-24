@@ -285,6 +285,7 @@ outros_verbos:
       - criar
       - trocar
       - ensaiar
+      - transitar
       classes:
       - mudanca
   tarefas:

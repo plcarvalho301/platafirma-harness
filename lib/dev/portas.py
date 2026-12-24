@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 
 from cliente_io.recusa import Recusa
 
-EstadoMudanca = Literal["escrita", "julgada", "juntada", "descartada"]
+EstadoMudanca = Literal["escrita", "julgada", "juntada", "descartada", "fechada"]
 VereditoPasse = Literal[
     "sim",
     "nao",
@@ -46,29 +46,26 @@ class PasseGuarda:
 
 
 class Mudancas(Protocol):
-    """Porta de leitura e transição de estado da ficha `mudanca` no fichário."""
+    """Porta de leitura e transição de estado da ficha `mudanca` no fichário.
 
-    def estado(self, repositorio: str, card: str) -> EstadoMudanca | None:
-        """Devolve o estado vigente da mudança do card no repositório, ou `None` se inexistente."""
+    Um card é uma mudança, em quantos repositórios ele mexer. O estado é do card inteiro, e o que vale
+    para um repositório só, como já ter chegado à `main` dele, se lê no git.
+    """
+
+    def estado(self, card: str) -> EstadoMudanca | None:
+        """Devolve o estado vigente da mudança do card, ou `None` se ela ainda não tem passagem gravada."""
         ...
 
-    def transitar(
-        self,
-        repositorio: str,
-        card: str,
-        de: EstadoMudanca | None,
-        para: EstadoMudanca,
-        pedido: str | None = None,
-    ) -> EstadoMudanca:
-        """Grava a transição de estado de forma idempotente pelo `pedido` e pelo estado-alvo."""
+    def ja_juntada(self, card: str) -> bool:
+        """Diz se a mudança já passou por `juntada`, mesmo que tenha voltado à escrita."""
         ...
 
-    def componentes(self, repositorio: str, card: str) -> frozenset[str]:
-        """Devolve os componentes que a mudança já liga por `altera` (vazio antes do primeiro commit)."""
+    def transitar(self, card: str, para: EstadoMudanca, pedido: str | None = None) -> None:
+        """Leva a mudança a `para`, com um evento por passagem; já estando nele, não grava nada."""
         ...
 
     def ligar_componentes(
-        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+        self, card: str, componentes: frozenset[str], pedido: str | None = None
     ) -> frozenset[str]:
         """Soma componentes à ligação `altera` da mudança e devolve o conjunto gravado."""
         ...

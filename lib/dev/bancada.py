@@ -1006,13 +1006,25 @@ class ServicoBancada:
         limpa = not bool(self._git_cmd(bancada, ["status", "--porcelain"]).stdout.strip())
         return sha, ramo, base_main, limpa
 
-    def _gravar_nascimento(self, repositorio: str, limpo: str, pedido: str | None) -> None:
-        """Grava a mudança em `escrita` (nascimento, ou `juntada` → `escrita` em novo lote)."""
+    def _gravar_nascimento(self, limpo: str, pedido: str | None) -> None:
+        """Leva a mudança do card a `escrita`, no nascimento ou na volta para novo lote."""
+        if self.mudancas is not None:
+            self.mudancas.transitar(limpo, "escrita", pedido=pedido)
+
+    def _gravar_descarte(self, repositorio: str, limpo: str, pedido: str | None) -> None:
+        """Grava o fim da bancada na mudança do card, que pode seguir noutro repositório.
+
+        Com bancada do mesmo card aberta noutro repositório, a mudança continua como está. Sem outra, ela
+        volta a `juntada` quando parte dela já chegou à `main`, e só vira `descartada` quando nada chegou.
+        """
         if self.mudancas is None:
             return
-        estado_atual = self.mudancas.estado(repositorio, limpo)
-        if estado_atual != "escrita":
-            self.mudancas.transitar(repositorio, limpo, estado_atual, "escrita", pedido=pedido)
+        outras = (b for b in (self.raiz / "wt").glob(f"*/{limpo}") if b.parent.name != repositorio)
+        if any((b / ".git").exists() for b in outras):
+            return
+        self.mudancas.transitar(
+            limpo, "juntada" if self.mudancas.ja_juntada(limpo) else "descartada", pedido=pedido
+        )
 
     def _desfazer_abertura(self, base: Path, wt: Path, ramo: str, *, ramo_novo: bool) -> None:
         """Remove a bancada e, se nasceu nesta chamada, o ramo, sem mascarar o erro original."""
@@ -1078,9 +1090,9 @@ class ServicoBancada:
         if existente is not None:
             sha, ramo, base_main, limpa = self._info_bancada(existente)
             validar_abertura_modo(self.raiz, limpo, modo_teste=modo_teste, ramo_existente=ramo)
-            if self.mudancas is not None and self.mudancas.estado(repositorio, limpo) in (None, "juntada"):
-                # A abertura anterior criou a bancada e caiu antes de gravar `escrita`: converge.
-                self._gravar_nascimento(repositorio, limpo, pedido)
+            if self.mudancas is not None and self.mudancas.estado(limpo) in (None, "juntada"):
+                # A abertura anterior caiu antes de gravar `escrita`, ou outro repositório do card foi juntado.
+                self._gravar_nascimento(limpo, pedido)
             return ResultadoOperacao(
                 primeira_linha=f"já aberta · {sha}",
                 linhas=(f"bancada: {existente}", f"ramo: {ramo}"),
@@ -1115,7 +1127,7 @@ class ServicoBancada:
             )
         self._prepara_exclude_escritor(wt)
         try:
-            self._gravar_nascimento(repositorio, limpo, pedido)
+            self._gravar_nascimento(limpo, pedido)
         except Exception:
             # Saída 3 não deixa estado: desfaz a bancada e o ramo criados nesta chamada.
             self._desfazer_abertura(base, wt, ramo, ramo_novo=not ja_ramo)
@@ -1573,7 +1585,7 @@ class ServicoBancada:
         st = self._git_cmd(wt, ["status", "--porcelain"]).stdout.splitlines()
         atras, a_frente = self._distancia_main(wt)
         mudanca = (
-            self.mudancas.estado(repositorio, _limpar_card(card))
+            self.mudancas.estado(_limpar_card(card))
             if self.mudancas is not None and card
             else None
         )
@@ -2043,7 +2055,7 @@ class ServicoBancada:
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
         if card and self.mudancas is not None:
-            self._ligar_componentes_ou_desfazer(wt, repositorio, card, alvos, sha_antes)
+            self._ligar_componentes_ou_desfazer(wt, card, alvos, sha_antes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),
@@ -2079,7 +2091,6 @@ class ServicoBancada:
     def _ligar_componentes_ou_desfazer(
         self,
         wt: Path,
-        repositorio: str,
         card: str,
         alvos: list[str],
         sha_antes: str,
@@ -2088,7 +2099,7 @@ class ServicoBancada:
         if not componentes or self.mudancas is None:
             return
         try:
-            self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+            self.mudancas.ligar_componentes(_limpar_card(card), componentes)
         except Exception:
             if sha_antes:
                 self._git_cmd(wt, ["reset", "--mixed", "-q", sha_antes])
@@ -2253,7 +2264,7 @@ class ServicoBancada:
         *,
         pedido: str | None = None,
     ) -> ResultadoOperacao:
-        """Guarda eventuais sobras num ramo de resgate no forge, grava `descartada` e remove a bancada."""
+        """Guarda eventuais sobras num ramo de resgate no forge, grava o descarte na mudança e remove a bancada."""
         self._recusar_mutacao_casa("descartar", repositorio)
         wt = self.resolver_bancada(repositorio, card)
         base = self.clone_base(repositorio)
@@ -2274,9 +2285,8 @@ class ServicoBancada:
             ramo_resgate = f"wip/{ident}-{carimbo}"
             self.forge.empurrar_resgate(wt, repositorio, resgate_sha, ramo_resgate)
 
-        if self.mudancas is not None and card:
-            limpo = _limpar_card(card)
-            self.mudancas.transitar(repositorio, limpo, self.mudancas.estado(repositorio, limpo), "descartada", pedido=pedido)
+        if card:
+            self._gravar_descarte(repositorio, _limpar_card(card), pedido)
 
         if self._git_cmd(base, ["worktree", "remove", "--force", str(wt)]).returncode != 0:
             shutil.rmtree(wt, ignore_errors=True)
