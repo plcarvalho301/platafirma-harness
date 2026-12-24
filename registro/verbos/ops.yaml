@@ -41,8 +41,8 @@ operacoes:
         resumo: telemetria em CSV
       - flag: "--cadeira <slug>"
         resumo: filtra por cadeira
-      - flag: "--fonte <particao|bruto>"
-        resumo: fonte da telemetria
+      - flag: "--fonte <nome>"
+        resumo: particao ou bruto
       - flag: "--por <chaves>"
         resumo: agrupa por dimensões
       - flag: "--latencia"
@@ -54,17 +54,17 @@ operacoes:
       - flag: "--incidente <id>"
         resumo: incidente aberto em investigar
       - flag: "--sessao <id>"
-        resumo: filtra por sessão (prefixo ou inteira)
+        resumo: filtra por sessão
       - flag: "--tool <verbo>"
-        resumo: filtra por verbo em casos e investigar
+        resumo: filtra por verbo
       - flag: "--classe <c>"
-        resumo: filtra por classe em investigar
-      - flag: "--hora <HH:MM-HH:MM>"
-        resumo: faixa de hora local em investigar
+        resumo: filtra por classe
+      - flag: "--hora <faixa>"
+        resumo: filtra por HH:MM-HH:MM
       - flag: "--limite <n>"
-        resumo: teto de linhas em eventos e investigar
+        resumo: teto de linhas
       - flag: "--limites"
-        resumo: limites efetivos de cada contêiner de pé
+        resumo: limites dos contêineres
       - flag: "--json"
         resumo: saída em JSON
     subcomandos:
