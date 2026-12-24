@@ -1,5 +1,5 @@
 verbo: expediente
-versao: "1.2.0"
+versao: "1.3.0"
 resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
 atendente: servico:verbos:comportamento
 capacidades:
@@ -138,7 +138,7 @@ operacoes:
       - opcao: "--nota <t>"
         resumo: Nota do dono, com as palavras dele. Repetível.
       - opcao: "--corpo <t>"
-        resumo: Acrescenta nota ao item, até 1500 tokens, como --stdin e --anexar.
+        resumo: Acrescenta texto ao corpo do item, como --stdin e --anexar. Corpo, notas e ponteiros somam até 1500 tokens; a gravação que não aumenta o item é sempre aceita.
       - opcao: "--anexar <t>"
         resumo: Acrescenta nota ao item, como --corpo.
       - opcao: "--substituir <t>"
@@ -187,6 +187,7 @@ operacoes:
       - item-inexistente
       - combinacao-invalida
       - campo-proibido-na-lousa
+      - corpo-excedido
   - nome: riscar
     ato_catalogo: apagar
     modo: escrita
@@ -329,6 +330,15 @@ codigos:
     regra: "verbo:expediente"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
     cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou --substituir, com o texto ou com --stdin, para trocar o corpo inteiro."
+    proximo: "expediente anotar --help"
+  - codigo: corpo-excedido
+    classe_saida: erro
+    saida: 2
+    atos:
+      - anotar
+    regra: "verbo:expediente"
+    diagnostico: "O item da lousa, somados corpo, notas e ponteiros, passa do teto de 1500 tokens e fica maior que o vigente."
+    cura: "Leia na recusa o tamanho medido e a conta de cada parte; troque o corpo inteiro com --substituir ou apague um trecho com --antes e --depois."
     proximo: "expediente anotar --help"
   - codigo: campo-proibido-na-lousa
     classe_saida: erro

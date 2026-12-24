@@ -36,7 +36,7 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from tokenizador import MedicaoTokens, medir_tokens
+from tokenizador import medir_tokens
 
 if __package__:
     from .sessao_valkey import (
@@ -191,7 +191,14 @@ _TIPO_ESPERADO_POR_COMANDO: dict[str, str] = {
 
 
 class CorpoExcedido(ValueError):
-    """Corpo do item excede o teto permitido em tokens na escrita."""
+    """Item da lousa passa do teto em tokens na escrita, com a conta de cada parte."""
+
+    def __init__(self, partes: Mapping[str, int], teto: int) -> None:
+        self.partes = dict(partes)
+        self.medido = sum(self.partes.values())
+        self.teto = teto
+        conta = ", ".join(f"{nome} {tokens}" for nome, tokens in self.partes.items())
+        super().__init__(f"o item ficaria com {self.medido} tokens, acima do teto de {teto} ({conta})")
 
 
 class PilhaProcessosExcedida(ValueError):
@@ -875,21 +882,29 @@ def _ordenar_rascunhos(itens: Iterable[RascunhoDeTrabalho]) -> list[RascunhoDeTr
     return sorted(itens, key=lambda r: (r.trabalho, r.nome))
 
 
-def validar_teto_corpo(
-    corpo: str,
+def medir_item(item: ItemDeTrabalho) -> dict[str, int]:
+    """Tokens de cada parte do item que entra na conta do teto."""
+    return {
+        "corpo": medir_tokens(item.corpo).tokens,
+        "notas": medir_tokens("\n".join(item.notas)).tokens,
+        "ponteiros": medir_tokens("\n".join(item.ponteiros)).tokens,
+    }
+
+
+def validar_teto_item(
+    item: ItemDeTrabalho,
+    atual: ItemDeTrabalho | None,
     *,
-    teto_tokens: int = TETO_CORPO_TOKENS,
-    teto: int | None = None,
-) -> MedicaoTokens:
-    """Valida o corpo do item em tokens usando `lib/tokenizador.py`."""
-    limite = teto if teto is not None else teto_tokens
-    medicao = medir_tokens(corpo)
-    if medicao.tokens > limite:
-        raise CorpoExcedido(
-            f"corpo excede o teto da lousa ({medicao.tokens}/{limite} tokens): "
-            "apague o que venceu antes de gravar"
-        )
-    return medicao
+    teto: int = TETO_CORPO_TOKENS,
+) -> None:
+    """Recusa o item acima do teto, salvo quando a escrita não o deixa maior que o vigente."""
+    partes = medir_item(item)
+    medido = sum(partes.values())
+    if medido <= teto:
+        return
+    if atual is not None and medido <= sum(medir_item(atual).values()):
+        return
+    raise CorpoExcedido(partes, teto)
 
 
 @dataclass(frozen=True)
@@ -925,7 +940,8 @@ def _trocar_trecho_corpo(atual: str, antes: str, depois: str | None, *, todos: b
     return atual.replace(antes, depois) if todos else atual.replace(antes, depois, 1)
 
 
-def editar_corpo(atual: str, edicao: EdicaoDeCorpo, *, teto: int = TETO_CORPO_TOKENS) -> str:
+def editar_corpo(atual: str, edicao: EdicaoDeCorpo) -> str:
+    """Aplica a edição ao corpo; o teto se confere no item inteiro, na gravação."""
     modos = sum(
         bool(cond)
         for cond in (
@@ -945,7 +961,6 @@ def editar_corpo(atual: str, edicao: EdicaoDeCorpo, *, teto: int = TETO_CORPO_TO
         novo = _anexar_corpo(atual, edicao.anexar)
     else:
         novo = _trocar_trecho_corpo(atual, edicao.antes or "", edicao.depois, todos=edicao.todos)
-    validar_teto_corpo(novo, teto=teto)
     return novo
 
 
@@ -1072,8 +1087,7 @@ def _aplicar_escrita_trabalho(
     *,
     versao_esperada: int | str | None,
 ) -> ItemDeTrabalho:
-    partes_texto = [p for p in (item.corpo, *item.notas, *item.ponteiros) if p]
-    validar_teto_corpo("\n".join(partes_texto))
+    validar_teto_item(item, atual)
     esperada = None if versao_esperada is None else str(versao_esperada).strip()
     if esperada:
         if atual is None:

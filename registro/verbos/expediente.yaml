@@ -165,7 +165,7 @@ operacoes:
       - flag: "--nota <t>"
         resumo: nota do dono a guardar no item com as palavras dele (repetível)
       - flag: "--corpo <t>"
-        resumo: acrescenta texto livre de nota até 1500 tokens ao item (como --stdin e --anexar; para trocar o corpo inteiro use --substituir ou --limpar)
+        resumo: acrescenta texto ao corpo (como --stdin e --anexar; para trocar o corpo inteiro use --substituir); corpo, notas e ponteiros somam até 1500 tokens
       - flag: "--substituir <t>"
         resumo: troca o corpo inteiro do item pelo texto informado; sem valor e com --stdin, pelo texto da entrada padrão
       - flag: "--versao <v>"
@@ -313,9 +313,34 @@ codigos:
     situacao: nao-cumpre-a-regra
     atos: [anotar]
     regra: "referencia:lousa"
-    diagnostico: "O conteúdo do item na lousa excede o teto de 1.500 tokens."
-    cura: "Reduza ou remova o que venceu antes de gravar."
-    proximo: "expediente ler"
+    diagnostico: "O item da lousa, somados corpo, notas e ponteiros, passa do teto de 1.500 tokens."
+    cura: "Troque o corpo inteiro com --substituir ou apague o que venceu com --antes e --depois."
+    proximo: "expediente anotar --help"
+    fatos:
+      medido:
+        obrigatorio: true
+        significado: "Tokens que o item teria depois da gravação."
+      teto:
+        obrigatorio: true
+        significado: "Teto de tokens do item."
+      corpo:
+        obrigatorio: true
+        significado: "Tokens do corpo já com a edição pedida."
+      notas:
+        obrigatorio: true
+        significado: "Tokens das notas do item."
+      ponteiros:
+        obrigatorio: true
+        significado: "Tokens dos ponteiros do item."
+    moldes:
+      - id: corpo-excedido-com-conta
+        exige_fatos: [medido, teto, corpo, notas, ponteiros]
+        cura: "O item ficaria com {medido} tokens, e o teto é {teto}. Entram na conta o corpo ({corpo}), as notas ({notas}) e os ponteiros ({ponteiros}). --corpo, --stdin e --anexar acrescentam ao corpo que já está no item: para trocar o corpo inteiro use --substituir, e para apagar um trecho use --antes e --depois."
+        proximo:
+          tipo: chama
+          verbo: "expediente"
+          ato: "anotar"
+          args: ["--help"]
   - codigo: memoria-fora
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia

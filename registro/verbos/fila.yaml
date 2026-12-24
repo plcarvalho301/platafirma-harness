@@ -382,11 +382,28 @@ codigos:
     proximo: "fila listar balde"
   - codigo: campo-fora-do-schema
     situacao: nao-cumpre-a-regra
-    atos: [enviar, trocar, tratar]
+    atos: [listar, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O campo ou valor informado diverge do schema do balde."
     cura: "Corrija ou remova o campo divergente conforme o schema do balde."
     proximo: "fila listar balde"
+    fatos:
+      recebido:
+        obrigatorio: true
+        significado: "Campo e valor que a chamada trouxe."
+      detalhe:
+        obrigatorio: true
+        significado: "Campo recusado e os valores, o formato ou o limite que o balde aceita nele."
+    moldes:
+      - id: campo-fora-do-schema-com-detalhe
+        atos: [listar, enviar, trocar, tratar]
+        exige_fatos: [recebido, detalhe]
+        cura: "Recebido: {recebido}. {detalhe}"
+        proximo:
+          tipo: chama
+          verbo: "fila"
+          ato: "listar"
+          args: ["balde"]
   - codigo: campo-obrigatorio-ausente
     situacao: falta-algo
     atos: [enviar]

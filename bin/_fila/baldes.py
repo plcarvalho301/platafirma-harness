@@ -30,7 +30,7 @@ if _LIB_DIR not in sys.path:
 import fichas_operacionais as fo  # noqa: E402
 from ajuda.servir import construir_recusa_flag  # noqa: E402
 from balde_guarda import CURA_PROIBICAO_TESTE_BALDE, detectar_mencao_teste_valor  # noqa: E402
-from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
+from cliente_io.recusa import Recusa, cortar, escrever_lista  # noqa: E402
 
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
 SERVICO_EVENTOS_CANONICO = "servico:eventos:eventos-api"
@@ -114,6 +114,11 @@ def _escrever_json(dado: object) -> None:
 
 
 def _recusar(erro: _ErroBalde, *, ato: str = "") -> int:
+    fatos = dict(erro.fatos)
+    if erro.codigo == "campo-fora-do-schema":
+        # O desfecho só leva à fita o que chega como fato: a cura calculada aqui diz campo e valores aceitos.
+        fatos.setdefault("recebido", cortar(erro.recebido))
+        fatos.setdefault("detalhe", erro.cura)
     return escrever_lista(
         [
             Recusa(
@@ -124,7 +129,7 @@ def _recusar(erro: _ErroBalde, *, ato: str = "") -> int:
                 regra=erro.regra,
                 cura=erro.cura,
                 proximo=erro.proximo,
-                fatos=erro.fatos,
+                fatos=fatos,
                 efeito=erro.efeito,
                 falha_crua=erro.falha_crua,
             )
@@ -940,7 +945,7 @@ def _validar_campo_lista_texto(
                 onde=onde,
                 recebido=f"{campo}={txt}",
                 regra=f"item de {campo!r} deve seguir o padrão {padrao!r}",
-                cura=f"Corrija o item {txt!r} em --dado {campo}=<valor> para o padrão exigido pelo schema.",
+                cura=f"Corrija o item em --dado {campo}=<valor> para o padrão {padrao}.",
                 proximo=f"{onde} --help",
             )
         if deduplicar:
@@ -1025,7 +1030,7 @@ def _validar_campo_lista_chave_ficha(
                 onde=onde,
                 recebido=f"{campo}={txt}",
                 regra=f"chave de ficha fora da sintaxe canônica em {campo!r}",
-                cura=f"Corrija a chave {txt!r} em --dado {campo}=<chave>.",
+                cura=f"Corrija a chave em --dado {campo}=<chave>: ela aceita só minúsculas sem acento, dígitos e os sinais _ . : / -.",
                 proximo=f"{onde} --help",
             )
         if padrao is not None and not re.fullmatch(str(padrao), txt):
@@ -1035,7 +1040,7 @@ def _validar_campo_lista_chave_ficha(
                 onde=onde,
                 recebido=f"{campo}={txt}",
                 regra=f"item de {campo!r} deve seguir o padrão {padrao!r}",
-                cura=f"Corrija a chave {txt!r} em --dado {campo}=<chave> para o padrão exigido pelo schema.",
+                cura=f"Corrija a chave em --dado {campo}=<chave> para o padrão {padrao}.",
                 proximo=f"{onde} --help",
             )
         if deduplicar:
@@ -1136,7 +1141,7 @@ def _validar_campo_escalar(
                 onde=onde,
                 recebido=f"{campo}={valor}",
                 regra=f"campo {campo!r} deve seguir o padrão {padrao!r}",
-                cura=f"Corrija --dado {campo}={valor} para o padrão exigido pelo schema.",
+                cura=f"Corrija --dado {campo}=<valor> para o padrão {padrao}.",
                 proximo=f"{onde} --help",
             )
     elif tipo == "chave_ficha":
@@ -1147,7 +1152,7 @@ def _validar_campo_escalar(
                 onde=onde,
                 recebido=f"{campo}={valor}",
                 regra=f"chave de ficha fora da sintaxe canônica em {campo!r}",
-                cura=f"Corrija a chave {valor!r} em --dado {campo}=<chave>.",
+                cura=f"Corrija a chave em --dado {campo}=<chave>: ela aceita só minúsculas sem acento, dígitos e os sinais _ . : / -.",
                 proximo=f"{onde} --help",
             )
         padrao = spec.get("padrao")
@@ -1158,7 +1163,7 @@ def _validar_campo_escalar(
                 onde=onde,
                 recebido=f"{campo}={valor}",
                 regra=f"campo {campo!r} deve seguir o padrão {padrao!r}",
-                cura=f"Corrija --dado {campo}={valor} para o padrão exigido pelo schema.",
+                cura=f"Corrija --dado {campo}=<chave> para o padrão {padrao}.",
                 proximo=f"{onde} --help",
             )
     return valor

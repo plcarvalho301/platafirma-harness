@@ -12,8 +12,8 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _REPO_REAL = Path(__file__).resolve().parents[2]
@@ -36,6 +36,7 @@ from cliente_io.lousa import (  # noqa: E402
     estado_eh_terminal,
     ler_estados_de_cards,
     lousa_da_cadeira,
+    medir_item,
     normalizar_card,
     sanear_itens_da_lousa,
 )
@@ -108,6 +109,7 @@ class _DadosRecusa:
     regra: str
     cura: str
     proximo: str
+    fatos: Mapping[str, object] = field(default_factory=dict)
 
 
 def _escrever(texto: str) -> None:
@@ -129,6 +131,7 @@ def _recusar(dados: _DadosRecusa) -> int:
                 regra=dados.regra,
                 cura=dados.cura,
                 proximo=dados.proximo,
+                fatos=dados.fatos,
             )
         ],
         verbo="expediente",
@@ -489,20 +492,21 @@ def _item_para_json(item: ItemDeTrabalho) -> dict[str, object]:
     dado: dict[str, object] = item.como_dict()
     dado["blocos"] = _blocos_do_item(item)
     dado["corpo_tokens"] = corpo_tokens
+    dado["item_tokens"] = sum(medir_item(item).values())
     dado["teto_corpo_tokens"] = TETO_CORPO_TOKENS
     dado["teto_corpo"] = TETO_CORPO_TOKENS
     return dado
 
 
 def _formatar_cabecalho_item(item: ItemDeTrabalho) -> str:
-    corpo_tokens = medir_tokens(item.corpo).tokens
+    item_tokens = sum(medir_item(item).values())
     partes = [item.chave, f"v{item.versao}"]
     if item.ponteiros:
         partes.append(f"[{len(item.ponteiros)} ponteiro(s)]")
     if item.notas:
         partes.append(f"[{len(item.notas)} nota(s)]")
-    if item.corpo:
-        partes.append(f"(corpo: {corpo_tokens}/{TETO_CORPO_TOKENS} tokens)")
+    if item_tokens:
+        partes.append(f"(item: {item_tokens}/{TETO_CORPO_TOKENS} tokens)")
     return " ".join(partes)
 
 
@@ -726,6 +730,22 @@ def _construir_item_novo(
     return item, None
 
 
+def _recusar_corpo_excedido(chave: str, erro: CorpoExcedido) -> int:
+    """Recusa com o tamanho medido, o teto e a conta de cada parte do item."""
+    return _recusar(
+        _DadosRecusa(
+            saida=2,
+            codigo="corpo-excedido",
+            onde="expediente anotar",
+            recebido=chave,
+            regra=f"referencia:lousa · teto de {erro.teto} tokens no item",
+            cura=str(erro),
+            proximo="expediente anotar --help",
+            fatos={"medido": erro.medido, "teto": erro.teto, **erro.partes},
+        )
+    )
+
+
 def _anotar_novo(
     args: argparse.Namespace,
     pedido: _PedidoAnotar,
@@ -743,17 +763,7 @@ def _anotar_novo(
     try:
         gravado = lousa.gravar_trabalho(pedido.cadeira, item)
     except CorpoExcedido as erro:
-        return _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="corpo-excedido",
-                onde="expediente anotar",
-                recebido=pedido.chave,
-                regra=f"referencia:lousa · teto de {TETO_CORPO_TOKENS} tokens no item",
-                cura=str(erro),
-                proximo="expediente anotar --help",
-            )
-        )
+        return _recusar_corpo_excedido(pedido.chave, erro)
     except Fora as erro:
         return _recusar_fora("expediente anotar", pedido.chave, erro)
     _imprimir_item(gravado, como_json=bool(args.como_json), com_corpo=True)
@@ -793,17 +803,7 @@ def _anotar_existente(
     except ConflitoDeVersao as erro:
         return _recusar_conflito_lousa(args.versao, existente.chave, erro)
     except CorpoExcedido as erro:
-        return _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="corpo-excedido",
-                onde="expediente anotar",
-                recebido=existente.chave,
-                regra=f"referencia:lousa · teto de {TETO_CORPO_TOKENS} tokens no item",
-                cura=str(erro),
-                proximo=f"expediente ler {existente.chave}",
-            )
-        )
+        return _recusar_corpo_excedido(existente.chave, erro)
     except ValueError as erro:
         return _recusar(
             _DadosRecusa(

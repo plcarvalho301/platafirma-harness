@@ -284,9 +284,9 @@ operacoes:
     operacao: a definição do conceito no tesauro
     resumo: define conceito no tesauro do acervo
     uso:
-      - "acervo definir <slug> [<args>...]"
+      - "acervo definir biblioteca conceito <slug> [--rotulo <t>] [--definicao <t>] [--natureza <n>] [--estatuto <e>] [--pai <slug>] [--tipo <t>] [--garantia <g>] [--motivo <m>] [--apply] [--json]"
       - "acervo definir tesauro <papel|lastro|evidencia|rotulo|conceito> <codigo> [<args>...] [--json]"
-    exemplo: "acervo definir codigo-de-saida"
+    exemplo: "acervo definir biblioteca conceito codigo-de-saida --natureza modelo --motivo \"reclassifica\""
 
   - nome: relacionar
     ato_catalogo: escrever
@@ -294,9 +294,9 @@ operacoes:
     operacao: a ligação no tesauro
     resumo: liga conceitos ou obras no tesauro do acervo
     uso:
-      - "acervo relacionar <origem> <destino> [<args>...]"
+      - "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]"
       - "acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]"
-    exemplo: "acervo relacionar obra <id>"
+    exemplo: "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo \"liga os dois\""
 
   - nome: desrelacionar
     ato_catalogo: escrever
@@ -304,9 +304,9 @@ operacoes:
     operacao: a retirada da ligação no tesauro
     resumo: desfaz relação entre conceitos ou obras no tesauro
     uso:
-      - "acervo desrelacionar <origem> <destino> [<args>...]"
+      - "acervo desrelacionar biblioteca relacao <id> [--apply] [--json]"
       - "acervo desrelacionar tesauro <origem> <destino> --tipo <t> [--json]"
-    exemplo: "acervo desrelacionar obra <id>"
+    exemplo: "acervo desrelacionar biblioteca relacao <id>"
 
   - nome: derivar
     ato_catalogo: escrever
@@ -314,8 +314,8 @@ operacoes:
     operacao: a classificação derivada da obra
     resumo: gera derivações de classificação de obras
     uso:
-      - "acervo derivar <alvo> [<args>...]"
-    exemplo: "acervo derivar biblioteca"
+      - "acervo derivar biblioteca obra <obra> --de <origem> [--motivo <m>] [--apply] [--json]"
+    exemplo: "acervo derivar biblioteca obra <obra> --de <origem>"
 
   - nome: desderivar
     ato_catalogo: escrever
@@ -323,8 +323,8 @@ operacoes:
     operacao: a remoção da classificação derivada da obra
     resumo: remove derivações de classificação de obras
     uso:
-      - "acervo desderivar <alvo> [<args>...]"
-    exemplo: "acervo desderivar biblioteca"
+      - "acervo desderivar biblioteca obra <obra> --de <origem> [--apply] [--json]"
+    exemplo: "acervo desderivar biblioteca obra <obra> --de <origem>"
 
   - nome: empacotar
     ato_catalogo: ler
@@ -332,8 +332,8 @@ operacoes:
     operacao: o empacotamento da obra
     resumo: empacota dados de obra para classificação ou transcrição
     uso:
-      - "acervo empacotar <alvo> [<args>...]"
-    exemplo: "acervo empacotar biblioteca obra <id>"
+      - "acervo empacotar biblioteca obra [<destino>]"
+    exemplo: "acervo empacotar biblioteca obra"
 
   - nome: espelhar
     ato_catalogo: escrever
@@ -341,9 +341,10 @@ operacoes:
     operacao: a geração do espelho de leitura da obra
     resumo: gera espelho de leitura de obra no acervo
     uso:
-      - "acervo espelhar <alvo> [<args>...]"
+      - "acervo espelhar biblioteca obra <obra> [--metodo <slug>] [--apply] [--json]"
+      - "acervo espelhar biblioteca lote [--ordem <lista>] [--medida --replicas <n>] [--apply] [--json]"
       - "acervo espelhar lote <lote_id> [--paralelo-replicas] [--json]"
-    exemplo: "acervo espelhar biblioteca obra <id>"
+    exemplo: "acervo espelhar biblioteca obra <obra>"
 
   - nome: recortar
     ato_catalogo: escrever
@@ -351,8 +352,8 @@ operacoes:
     operacao: o recorte das seções da obra
     resumo: recorta seções da impressão de uma obra
     uso:
-      - "acervo recortar <alvo> [<args>...]"
-    exemplo: "acervo recortar biblioteca obra <id>"
+      - "acervo recortar biblioteca obra <obra> [--apply] [--json]"
+    exemplo: "acervo recortar biblioteca obra <obra>"
 
   - nome: promover
     ato_catalogo: escrever
@@ -360,7 +361,7 @@ operacoes:
     operacao: a entrada da impressão da obra em serviço
     resumo: promove impressão ou transcrição selada para serviço
     uso:
-      - "acervo promover <alvo> [<args>...]"
+      - "acervo promover biblioteca obra <obra> --impressao <id> [--json]"
       - "acervo promover lote <lote_id> [--fechar] [--json]"
     exemplo: "acervo promover biblioteca obra <obra> --impressao <id>"
 
@@ -379,8 +380,8 @@ operacoes:
     operacao: a conversão do arquivo da obra
     resumo: converte arquivo original de obra para formato de leitura
     uso:
-      - "acervo converter <alvo> [<args>...]"
-    exemplo: "acervo converter biblioteca obra <id>"
+      - "acervo converter biblioteca obra <obra,...> --bancada <pasta> [--metodo <slug>] [--refazer] [--json]"
+    exemplo: "acervo converter biblioteca obra <obra> --bancada <pasta>"
 
   - nome: recolher
     ato_catalogo: escrever
@@ -388,8 +389,8 @@ operacoes:
     operacao: o recolhimento dos arquivos temporários de transcrição
     resumo: recolhe artefatos temporários de transcrição no balde
     uso:
-      - "acervo recolher <alvo> [<args>...]"
-    exemplo: "acervo recolher biblioteca"
+      - "acervo recolher biblioteca espelho [<obra>] [--apply] [--json]"
+    exemplo: "acervo recolher biblioteca espelho"
 
   - nome: repor
     ato_catalogo: escrever
@@ -397,8 +398,8 @@ operacoes:
     operacao: a reposição do arquivo da obra
     resumo: repõe arquivo de obra no balde de armazenamento
     uso:
-      - "acervo repor <alvo> [<args>...]"
-    exemplo: "acervo repor biblioteca obra <id>"
+      - "acervo repor biblioteca espelho [<obra>] [--apply] [--json]"
+    exemplo: "acervo repor biblioteca espelho"
 
   - nome: reparar
     ato_catalogo: escrever
@@ -424,10 +425,10 @@ operacoes:
     operacao: a retirada do conceito ou da revisão da wiki
     resumo: retira conceito do tesauro ou revisão da wiki (obra não se retira; use reparar ou apagar)
     uso:
-      - "acervo retirar biblioteca conceito <slug> [--motivo <m>]"
-      - "acervo retirar casa revisao <revid> --motivo <m>"
+      - "acervo retirar biblioteca conceito <slug> [--em <slug>] --motivo <m> [--apply]"
+      - "acervo retirar casa revisao <revid>... --motivo <m> [--apply]"
       - "acervo retirar tesauro <rotulo|papel|lastro|evidencia> <codigo> [<args>...] [--json]"
-    exemplo: "acervo retirar biblioteca conceito <slug>"
+    exemplo: "acervo retirar biblioteca conceito <slug> --motivo \"sem uso\""
 
   - nome: restaurar
     ato_catalogo: escrever
@@ -435,8 +436,8 @@ operacoes:
     operacao: a restauração da revisão da wiki
     resumo: restaura revisão da wiki (obra não tem estado retirado)
     uso:
-      - "acervo restaurar casa revisao <revid>"
-    exemplo: "acervo restaurar casa revisao <revid>"
+      - "acervo restaurar casa revisao <revid>... --motivo <m> [--apply]"
+    exemplo: "acervo restaurar casa revisao <revid> --motivo \"volta ao histórico\""
 
   - nome: apagar
     ato_catalogo: apagar
@@ -464,8 +465,8 @@ operacoes:
     operacao: o extrato do acervo
     resumo: gera extrato estruturado do acervo
     uso:
-      - "acervo extrato [<args>...]"
-    exemplo: "acervo extrato"
+      - "acervo extrato --todas [<destino>]"
+    exemplo: "acervo extrato --todas"
 
   - nome: exportar
     ato_catalogo: escrever
@@ -473,7 +474,7 @@ operacoes:
     operacao: a exportação do acervo
     resumo: exporta projeções do acervo para o repositório
     uso:
-      - "acervo exportar [<args>...]"
+      - "acervo exportar [--bancada <chave>]"
       - "acervo exportar tesauro --saida <pasta> [--formato <vault|json|ambos>] [--incluir-rascunho] [--json]"
     exemplo: "acervo exportar"
 
@@ -483,8 +484,9 @@ operacoes:
     operacao: o cuidado dos arquivos guardados do acervo
     resumo: opera e varre objetos no balde MinIO do acervo
     uso:
-      - "acervo balde varrer [<args>...]"
-    exemplo: "acervo balde varrer"
+      - "acervo balde varrer <bucket> [--limite <n>] [--retomar] [--prefixo <p>] [--teto-s <n>] [--json]"
+      - "acervo balde <listar|ler|copiar|mover|apagar> <bucket|sha256> [<args>...] [--apply]"
+    exemplo: "acervo balde varrer firma"
 
   - nome: criar
     ato_catalogo: escrever
