@@ -97,8 +97,8 @@ class AvisoQueAlcanca:
     def descrever_correcao(self) -> str:
         """Oração que diz em que versão a falha se resolve."""
         if self.correcao_informada:
-            return f"corrigido na {self.corrigida}"
-        return f"o fabricante não diz a versão que corrige; vale a última publicada, {self.corrigida}"
+            return f"a correção está na {self.corrigida}"
+        return f"o fabricante não diz a versão que corrige, e vale a última publicada, {self.corrigida}"
 
 
 @dataclass(frozen=True, slots=True)
