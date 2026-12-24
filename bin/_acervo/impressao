@@ -20,7 +20,7 @@ HARNESS_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HARNESS_DIR))
 sys.path.insert(0, str(HARNESS_DIR / "lib"))
 
-from cliente_io.recusa import Recusa, escrever  # noqa: E402
+from cliente_io.recusa import Recusa, escrever
 
 try:
     from recuperacao.adaptadores.motor_acervo_rest import BASE as DEFAULT_BASE
