@@ -129,6 +129,22 @@ def _erro(
     return _escrever_recusa(rec, verbo="ops", ato=ato)
 
 
+# Atos daqui que declaram rotina, pelo nome que têm no verbo.
+ATOS_DE_DECLARACAO = {"declarar": "criar", "trocar": "trocar", "ensaiar": "ensaiar"}
+
+
+def _recusar_declaracao(msg: str, ato: str) -> int:
+    """Erro do pedido que leva a quem chamou o campo da rotina a corrigir."""
+    texto = msg.strip().rstrip(".")
+    return _erro(
+        msg,
+        2,
+        ato=ATOS_DE_DECLARACAO[ato],
+        codigo_desfecho="rotina-mal-declarada",
+        fatos={"orientacao": f"{texto[:1].upper()}{texto[1:]}."},
+    )
+
+
 def _bin() -> Path:
     return Path(os.environ.get("PF_BIN") or _AQUI)
 
@@ -611,60 +627,56 @@ def _validar_declaracao(
 ) -> tuple[dict, str, str, dict | None, str]:
     """Valida entrada, calendário e recursão antes de tocar no acervo ou em disco."""
     if not units.SLUG.fullmatch(slug):
-        raise Falha(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2)
+        raise Falha(2, f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)")
     autor = _autor(autor_arg)
     if not autor:
-        raise Falha("sem autor: passe --autor <cadeira> ou rode com PF_CADEIRA", 2)
+        raise Falha(2, "sem autor: passe --autor <cadeira> ou rode com PF_CADEIRA")
     merito_codigos = _parse_saidas_merito(saidas_merito)
     if mesa_para and not merito_codigos:
-        raise Falha("--mesa-para exige --saidas-merito <codigos>", 2)
+        raise Falha(2, "--mesa-para exige --saidas-merito <codigos>")
     destino_mesa = (mesa_para or dono).strip() if merito_codigos else None
     if destino_mesa and not REF.fullmatch(destino_mesa):
-        raise Falha(f"--mesa-para inválido: {destino_mesa!r}", 2)
+        raise Falha(2, f"--mesa-para inválido: {destino_mesa!r}")
     try:
         tokens = shlex.split(roda)
     except ValueError as e:
-        raise Falha(f"--roda mal formado: {e}", 2) from e
+        raise Falha(2, f"--roda mal formado: {e}") from e
     if not tokens:
-        raise Falha('--roda pede "<verbo> [args]" ou pipeline:<slug> [args]', 2)
+        raise Falha(2, '--roda pede "<verbo> [args]" ou pipeline:<slug> [args]')
     if tokens[0].startswith("agente:"):
         raise Falha(
+            2,
             "--roda não aceita agente:<slug>; para mandar trabalho a uma cadeirinha, use "
             "ops despachar delegacao <slug>, com os parâmetros que ops listar fichario delegacao mostra",
-            2,
         )
     if tokens[0].startswith("pipeline:"):
         ref = tokens[0].split(":", 1)[1]
         if not units.SLUG.fullmatch(ref):
-            raise Falha(f"--roda pipeline:<slug> exige slug em kebab-case: {ref!r}", 2)
+            raise Falha(2, f"--roda pipeline:<slug> exige slug em kebab-case: {ref!r}")
         entra_por = _resolver_entra_por_pipeline(ref)
         roda_tipo, roda_ref, roda_args = "verbo", entra_por, ["despachar", "pipeline", ref, *tokens[1:]]
     else:
         roda_tipo, roda_ref, roda_args = "verbo", tokens[0], tokens[1:]
     tipo, _, arg = trigger.partition(":")
     if tipo == "evento":
-        raise Falha(
-            "trigger evento:<tipo> ainda não liga: a ligação na fila é de story nova, e declaração "
-            "que nunca roda não se grava",
-            4,
-        )
+        raise Falha(2, f"--trigger {trigger!r}: gatilho por evento ainda não liga; use timer:<calendário> ou manual")
     if tipo not in ("timer", "manual") or (tipo == "manual" and ":" in trigger):
-        raise Falha(f"--trigger {trigger!r}: use timer:<calendário> ou manual", 2)
+        raise Falha(2, f"--trigger {trigger!r}: use timer:<calendário> ou manual")
     slo_iso = None
     if tipo == "timer":
         if not arg.strip():
-            raise Falha("--trigger timer pede o calendário: timer:<calendário systemd>", 2)
+            raise Falha(2, "--trigger timer pede o calendário: timer:<calendário systemd>")
         if not slo:
-            raise Falha("timer pede --slo (a janela máxima sem fim): 1d, 6h, 30m, 90s ou ISO 8601", 2)
+            raise Falha(2, "timer pede --slo (a janela máxima sem fim): 1d, 6h, 30m, 90s ou ISO 8601")
         try:
             units.gera_unit({"slug": slug, "trigger_tipo": "timer", "trigger_arg": arg})
         except ValueError as e:
-            raise Falha(str(e), 2) from e
+            raise Falha(2, f"--trigger {trigger!r}: {e}") from e
     if slo:
         try:
             slo_iso = units.duracao_para_iso(slo)
         except ValueError as e:
-            raise Falha(str(e), 2) from e
+            raise Falha(2, f"--slo {slo!r}: {e}") from e
     base_ref = os.path.basename(roda_ref)
     eh_auto_rodar = base_ref == "rotina" and roda_args[:1] == ["rodar"]
     eh_ops_desp_auto = (
@@ -674,10 +686,7 @@ def _validar_declaracao(
         and roda_args[1].partition(":")[0] == "rotina"
     )
     if roda_tipo == "verbo" and (eh_auto_rodar or eh_ops_desp_auto):
-        raise Falha(
-            "--roda não pode disparar rotina recursivamente; cada disparo subiria outra, sem freio",
-            4,
-        )
+        raise Falha(2, "--roda não pode disparar rotina recursivamente; cada disparo subiria outra, sem freio")
     if tipo == "timer":
         _valida_calendario(arg)
     corpo = {
@@ -1246,6 +1255,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ns, sobra = p.parse_known_args(resto)
     except _ErroParseRotina as exc:
+        if ato in ATOS_DE_DECLARACAO:
+            faltam = str(exc).removeprefix("the following arguments are required: ")
+            return _recusar_declaracao(f"opção que falta ou está incompleta: {faltam}", ato)
         return _erro(str(exc), 2)
     if sobra:
         return _erro(f"argumento inesperado em rotina ({ato}): {sobra[0]}", 2)
@@ -1273,6 +1285,8 @@ def main(argv: list[str] | None = None) -> int:
             return ato_desligar(ns.slug, ns.autor)
         return ato_caidas()
     except Falha as f:
+        if f.codigo == 2 and ato in ATOS_DE_DECLARACAO:
+            return _recusar_declaracao(f.msg, ato)
         return _erro(f.msg, f.codigo)
 
 

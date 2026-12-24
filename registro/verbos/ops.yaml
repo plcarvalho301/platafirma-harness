@@ -741,6 +741,18 @@ codigos:
       proxima_chamada:
         obrigatorio: true
         significado: "A mesma chamada já corrigida, com marcador no que falta preencher."
+  - codigo: rotina-mal-declarada
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, ensaiar]
+    frase: "A rotina não foi declarada; nada foi alterado."
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Um campo da declaração da rotina falta ou está fora do formato aceito."
+    cura: "{orientacao}"
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Campo recusado, valor recebido e forma aceita."
   - codigo: peca-inexistente
     situacao: nao-cumpre-a-regra
     atos: [despachar]
