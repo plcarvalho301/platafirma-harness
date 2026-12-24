@@ -1,4 +1,4 @@
-"""Coleta diária e verificação offline do gabarito móvel de dependências (card #4894).
+"""Coleta diária e verificação offline do gabarito móvel de dependências.
 
 Separa em duas etapas desacopladas (como `apt update` vs verificação local):
 1. Coleta diária (`coletar_gabarito_movel`): consulta somente leitura em fontes oficiais
@@ -8,7 +8,10 @@ Separa em duas etapas desacopladas (como `apt update` vs verificação local):
 2. Verificação offline (`avaliar_gabarito_movel`): sem abrir rede, confronta:
    (a) dependências travadas na casa × fichas `dependencia-externa` na Olaria;
    (b) fichas `dependencia-externa` e pinos em uso × gabarito móvel datado (versões
-       mais atualizadas fora da quarentena, versões recolhidas `yanked` e avisos OSV).
+       mais atualizadas fora da quarentena, versões recolhidas `yanked` e avisos OSV);
+   (c) versão-alvo das dependências acompanhadas no próprio fabricante × avisos que ele
+       publicou (`avisos_do_fabricante`). Elas ficam fora de `dependencias`, porque a casa só
+       as troca por correção de segurança, e versão nova sozinha não é divergência.
 """
 from __future__ import annotations
 
@@ -25,6 +28,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from avisos_do_fabricante import (
+    FONTES_DE_AVISOS,
+    Confronto,
+    VersaoNaoEntendida,
+    chave_da_versao,
+    confrontar_versao,
+    descrever_avisos,
+    descrever_ultima_publicada,
+    ler_avisos,
+)
+from cliente_io.recusa import Recusa, escrever
 from projecoes.compilador import (
     _abrir_cliente_leitor,
     _contexto_compilador,
@@ -34,6 +48,8 @@ from projecoes.compilador import (
 VERSAO_FORMATO_GABARITO = 1
 QUARENTENA_DIAS_PADRAO = 7
 MAX_IDADE_GABARITO_H_PADRAO = 48.0
+# A coleta roda meia hora antes da verificação: passar de 24 h quer dizer que a rodada do dia falhou.
+MAX_IDADE_AVISOS_H = 24.0
 TIMEOUT_HTTP_PADRAO_S = 15.0
 
 _PYPI_JSON = "https://pypi.org/pypi/{nome}/json"
@@ -380,6 +396,15 @@ def coletar_gabarito_movel(
     if not entradas and erros:
         raise ErroGabaritoIndisponivel(f"nenhuma dependência coletada; erros: {erros[:3]}")
 
+    versoes_alvo = {f["chave"]: f["versao_alvo"] for f in fichas}
+    avisos_do_fabricante = {
+        chave: {
+            **ler_avisos(fonte, timeout_s=timeout_s, agora=agora),
+            "versao_no_ar": versoes_alvo.get(chave, ""),
+        }
+        for chave, fonte in FONTES_DE_AVISOS.items()
+    }
+
     retrato = {
         "versao_formato": VERSAO_FORMATO_GABARITO,
         "coletado_em": ts.isoformat(),
@@ -389,6 +414,7 @@ def coletar_gabarito_movel(
         "total_avisos_osv": sum(len(v) for v in avisos_osv.values()),
         "dependencias": entradas,
         "avisos_osv": avisos_osv,
+        "avisos_do_fabricante": avisos_do_fabricante,
         "erros": erros,
     }
     alvo_arq = destino or caminho_gabarito_movel()
@@ -590,6 +616,104 @@ def _avaliar_fichas_contra_gabarito(
     return itens
 
 
+def _olhar_avisos(
+    bloco: Mapping[str, Any], versao: str, ts_agora: datetime
+) -> tuple[Confronto, list[tuple[str, str]]]:
+    """Confronta a versão com o bloco e devolve também cada motivo de não ter olhado tudo, com a cura."""
+    recoletar = "rode `ops despachar pipeline dependencias-coleta` e verifique de novo"
+    faltas: list[tuple[str, str]] = []
+    lido_em = _parse_iso(str(bloco.get("lido_em") or ""))
+    if lido_em is None:
+        faltas.append((str(bloco.get("motivo") or "o retrato não traz a leitura dos avisos"), recoletar))
+    elif ts_agora - lido_em > timedelta(hours=MAX_IDADE_AVISOS_H):
+        faltas.append((f"a última leitura tem mais de {MAX_IDADE_AVISOS_H:g} h", recoletar))
+    try:
+        confronto = confrontar_versao(bloco, versao)
+    except VersaoNaoEntendida as exc:
+        faltas.append((f"versao-alvo da ficha: {exc}", "corrija a versao-alvo da ficha na Olaria"))
+        return Confronto((), ()), faltas
+    faltas.extend(
+        (f"a faixa do aviso {identificador} não foi entendida", "leia o aviso na página do fabricante")
+        for identificador in confronto.nao_lidos
+    )
+    return confronto, faltas
+
+
+def _avaliar_avisos_do_fabricante(
+    retrato: Mapping[str, Any],
+    por_chave: Mapping[str, Mapping[str, str]],
+    *,
+    arq: Path,
+    ts_agora: datetime,
+    motor: str,
+) -> list[Any]:
+    """Um item por dependência acompanhada no fabricante, sempre, mesmo quando não deu para olhar."""
+    from verificador.tipos import Apontamento, VereditoItem
+
+    blocos = retrato.get("avisos_do_fabricante") or {}
+    itens: list[VereditoItem] = []
+    for chave, fonte in FONTES_DE_AVISOS.items():
+        bloco = blocos.get(chave) or {}
+        versao = por_chave.get(chave, {}).get("versao_alvo", "")
+        confronto, faltas = _olhar_avisos(bloco, versao, ts_agora)
+        lido_em = _parse_iso(str(bloco.get("lido_em") or ""))
+        leitura = f"avisos lidos em {lido_em:%d/%m/%Y às %H:%M} UTC" if lido_em else "avisos sem leitura"
+        chave_item = f"dependencias:gabarito:{chave}"
+        linhas = [
+            (
+                "DP7",
+                "aviso",
+                f"{fonte.nome} no ar {versao or 'desconhecido'}; {descrever_ultima_publicada(bloco)}; {leitura}",
+                "nenhuma: é o estado do dia, e versão nova sozinha não pede troca",
+            ),
+            *(
+                (
+                    "DP2",
+                    "bloqueante",
+                    f"aviso do fabricante alcança a versão no ar: {linha}",
+                    f"leve a {aviso.corrigida} ao ar e atualize a versao-alvo de {chave}",
+                )
+                for aviso, linha in zip(confronto.alcancam, descrever_avisos(confronto.alcancam), strict=True)
+            ),
+            *(
+                ("DP0", "bloqueante", f"não consegui olhar os avisos do {fonte.nome}: {motivo}", cura)
+                for motivo, cura in faltas
+            ),
+        ]
+        if confronto.alcancam:
+            resultado, constatacao = "nao", "divergente"
+        elif faltas:
+            resultado, constatacao = "nao-sei", "inconclusivo"
+        else:
+            resultado, constatacao = "sim", "conforme"
+        itens.append(
+            VereditoItem(
+                alvo=chave_item,
+                resultado=resultado,
+                constatacao=constatacao,
+                apontamentos=tuple(
+                    Apontamento(
+                        item=codigo,
+                        alvo=chave_item,
+                        lugar=str(arq),
+                        exigencia=exigencia,
+                        severidade=severidade,
+                        cura=cura,
+                    )
+                    for codigo, severidade, exigencia, cura in linhas
+                ),
+                motor=motor,
+                servido={
+                    "ficha": chave,
+                    "versao_alvo": versao,
+                    "ultima_publicada": bloco.get("ultima_publicada") or "",
+                    "lido_em": bloco.get("lido_em") or "",
+                },
+            )
+        )
+    return itens
+
+
 def avaliar_gabarito_movel(
     *,
     coletados: Sequence[tuple[str, str, Sequence[Any]]],
@@ -598,7 +722,7 @@ def avaliar_gabarito_movel(
     max_idade_h: float = MAX_IDADE_GABARITO_H_PADRAO,
     agora: datetime | None = None,
 ) -> list[Any]:
-    """Confronta offline (a) locks da casa × fichas Olaria e (b) fichas × gabarito móvel."""
+    """Confronta offline locks da casa × fichas, fichas × gabarito móvel e fichas × avisos do fabricante."""
     arq = caminho_gabarito or caminho_gabarito_movel()
     try:
         retrato = json.loads(arq.read_text(encoding="utf-8"))
@@ -634,11 +758,91 @@ def avaliar_gabarito_movel(
         arq=arq,
         motor=motor,
     )
-    return [*itens_casa, *itens_gab]
+    itens_avisos = _avaliar_avisos_do_fabricante(
+        retrato, por_chave, arq=arq, ts_agora=ts_agora, motor=motor
+    )
+    return [*itens_casa, *itens_gab, *itens_avisos]
+
+
+def _resumir_avisos(bloco: Mapping[str, Any], versao: str) -> dict[str, Any]:
+    """Resposta de uma versão contra o bloco, com a mesma forma na rodada diária e na comparação avulsa."""
+    resumo: dict[str, Any] = {
+        "nome": bloco["nome"],
+        "versao": versao,
+        "ultima_publicada": bloco["ultima_publicada"],
+        "ultima_publicada_em": bloco["ultima_publicada_em"],
+        "avisos_lidos": len(bloco["avisos"]),
+        "alcancam": [],
+        "nao_lidos": [],
+        "motivo": bloco["motivo"],
+    }
+    if bloco["motivo"]:
+        return resumo
+    try:
+        confronto = confrontar_versao(bloco, versao)
+    except VersaoNaoEntendida as exc:
+        return {**resumo, "motivo": str(exc)}
+    return {**resumo, "alcancam": descrever_avisos(confronto.alcancam), "nao_lidos": list(confronto.nao_lidos)}
+
+
+def _linha_dos_avisos(resumo: Mapping[str, Any]) -> str:
+    inicio = f"{resumo['nome']} {resumo['versao'] or 'sem versão'}, {descrever_ultima_publicada(resumo)}"
+    if resumo["motivo"]:
+        return f"{inicio}, não consegui olhar os avisos: {resumo['motivo']}"
+    linha = f"{inicio}, {resumo['avisos_lidos']} aviso(s) lido(s), {len(resumo['alcancam'])} alcança(m) a versão"
+    if resumo["nao_lidos"]:
+        linha += f", {len(resumo['nao_lidos'])} com faixa não entendida ({', '.join(resumo['nao_lidos'])})"
+    return linha
+
+
+def _comparar_versao_cli(versao: str, *, como_json: bool) -> int:
+    """Mostra os avisos que alcançam a versão dada, sem gravar o retrato."""
+    onde = "ops despachar pipeline dependencias-coleta"
+    try:
+        chave_da_versao(versao)
+    except VersaoNaoEntendida:
+        recusa = Recusa(
+            2,
+            "parametro-invalido",
+            onde=onde,
+            recebido=f"comparar_versao={versao}",
+            regra="comparar_versao exige um número de versão",
+            cura="informe --param comparar_versao=<número>, como 32.8.2",
+        )
+        escrever(recusa, verbo="ops", ato="despachar")
+        return recusa.saida
+    resumos = [
+        _resumir_avisos(ler_avisos(fonte, timeout_s=TIMEOUT_HTTP_PADRAO_S), versao)
+        for fonte in FONTES_DE_AVISOS.values()
+    ]
+    sem_resposta = [r for r in resumos if r["motivo"]]
+    if sem_resposta:
+        recusa = Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde=onde,
+            recebido="; ".join(_linha_dos_avisos(r) for r in sem_resposta),
+            regra="a comparação precisa dos avisos publicados pelo fabricante",
+            cura="repita a chamada quando o fabricante responder",
+        )
+        escrever(recusa, verbo="ops", ato="despachar")
+        return recusa.saida
+    if como_json:
+        sys.stdout.write(json.dumps(resumos, ensure_ascii=False) + "\n")
+        return 0
+    for resumo in resumos:
+        linhas = [f"dependencias-coleta: {_linha_dos_avisos(resumo)}", *(f"  - {a}" for a in resumo["alcancam"])]
+        sys.stdout.write("\n".join(linhas) + "\n")
+    return 0
 
 
 def executar_coleta_cli(params: Mapping[str, Any], *, como_json: bool = False) -> int:
-    """Ponto de entrada para `ops despachar pipeline dependencias-coleta`."""
+    """Ponto de entrada para `ops despachar pipeline dependencias-coleta`.
+
+    Com `comparar_versao`, só lê os avisos do fabricante e mostra os que alcançam aquela versão.
+    """
+    if "comparar_versao" in params:
+        return _comparar_versao_cli(str(params["comparar_versao"]).strip(), como_json=como_json)
     quarentena = int(params.get("quarentena_dias") or QUARENTENA_DIAS_PADRAO)
     destino_str = str(params.get("destino") or "").strip()
     destino = Path(destino_str) if destino_str else caminho_gabarito_movel()
@@ -654,12 +858,17 @@ def executar_coleta_cli(params: Mapping[str, Any], *, como_json: bool = False) -
         "total_coletadas": retrato["total_coletadas"],
         "total_avisos_osv": retrato["total_avisos_osv"],
         "total_erros": len(retrato["erros"]),
+        "avisos_do_fabricante": [
+            _resumir_avisos(bloco, bloco["versao_no_ar"]) for bloco in retrato["avisos_do_fabricante"].values()
+        ],
     }
     if como_json:
         sys.stdout.write(json.dumps(resumo, ensure_ascii=False) + "\n")
     else:
+        no_fabricante = "; ".join(f"no ar: {_linha_dos_avisos(r)}" for r in resumo["avisos_do_fabricante"])
         sys.stdout.write(
             f"dependencias-coleta: {resumo['total_coletadas']}/{resumo['total_fichas']} fichas coletadas, "
-            f"{resumo['total_avisos_osv']} aviso(s) OSV, {resumo['total_erros']} erro(s) -> {destino}\n"
+            f"{resumo['total_avisos_osv']} aviso(s) OSV, {resumo['total_erros']} erro(s); {no_fabricante} "
+            f"-> {destino}\n"
         )
     return 0
