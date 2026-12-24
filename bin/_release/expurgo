@@ -6,7 +6,7 @@ importado por `bin/_release/conferir/conferir.py` para `release conferir fossil`
 
 Regra de layout declarado:
   - Raiz de PF_RELEASE_RAIZ (/opt/platafirma):
-      current/, venv/, terceiros/, projecoes/, ferramentas/ e as famílias declaradas em registro/familias.json.
+      current/, venv/, terceiros/, projecoes/, ferramentas/, release/ (golden da release) e as famílias declaradas em registro/familias.json.
   - current/:
       <curto> de cada família declarada, politica-acesso, venv/ e ferramentas/.
   - current/venv/:
@@ -410,7 +410,7 @@ def diagnosticar_fosseis(
                 venvs_protegidos.add(_normalizar(ent))
 
     # 2. Raiz de PF_RELEASE_RAIZ
-    permitidos_raiz = {"current", "venv", "terceiros", "projecoes", "ferramentas"} | fams_decl
+    permitidos_raiz = {"current", "venv", "terceiros", "projecoes", "ferramentas", "release"} | fams_decl
     if raiz.is_dir():
         for ent in sorted(raiz.iterdir(), key=lambda p: p.name):
             if ent.name in permitidos_raiz:

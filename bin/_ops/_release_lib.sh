@@ -3039,14 +3039,13 @@ gravar_release_unica() {  # $1=repo $2=sha
     return 0
   fi
   [ -z "$err_det" ] || printf 'release-ficha: AVISO — %s\n' "$err_det" >&2
-  local resumo_linha="" estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf
+  local resumo_linha="" estado_rf stacks_csv stacks_js motivo_rf
   resumo_linha="$("$py" - "$out" <<'PY' 2>/dev/null || true
 import json, sys
 d = json.loads(sys.argv[1])
 stacks = [str(s) for s in (d.get("stacks") or []) if str(s).strip()]
-reconc = [str(s) for s in (d.get("reconciliadas") or []) if str(s).strip()]
 mot = str(d.get("motivo") or "").replace("\t", " ").replace("\n", " ").strip()
-print(f"{d.get('estado') or 'linha-pendente'}|{'1' if d.get('criada') else '0'}|{','.join(stacks)}|{','.join(reconc)}|{json.dumps(stacks, ensure_ascii=False)}|{mot}")
+print(f"{d.get('estado') or 'linha-pendente'}|{','.join(stacks)}|{json.dumps(stacks, ensure_ascii=False)}|{mot}")
 PY
 )"
   if [ -z "$resumo_linha" ]; then
@@ -3055,19 +3054,12 @@ PY
     printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi
-  IFS='|' read -r estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf <<<"$resumo_linha"
+  IFS='|' read -r estado_rf stacks_csv stacks_js motivo_rf <<<"$resumo_linha"
   RELEASE_FICHA_DESFECHO="${estado_rf:-linha-pendente}"
   RELEASE_FICHA_MOTIVO="$motivo_rf"
   RELEASE_FICHA_STACKS_JSON="${stacks_js:-[]}"
   if [ "$RELEASE_FICHA_DESFECHO" = "concluida" ]; then
-    local acao_rf="atualizada" sufixo_rec=""
-    [ "$criada_rf" = "1" ] && acao_rf="criada"
-    [ -z "$reconc_csv" ] || sufixo_rec="; reconciliadas: $reconc_csv"
-    if [ -n "$stacks_csv" ]; then
-      printf 'release-ficha: release:casa %s (stacks: %s%s)\n' "$acao_rf" "$stacks_csv" "$sufixo_rec"
-    elif [ -n "$reconc_csv" ]; then
-      printf 'release-ficha: release:casa %s (reconciliadas: %s)\n' "$acao_rf" "$reconc_csv"
-    fi
+    [ -z "$stacks_csv" ] || printf 'release:   golden de release:casa atualizado (stacks: %s)\n' "$stacks_csv"
   else
     printf 'release-ficha: AVISO — linha pendente em release:casa (%s); reconcilia na próxima promoção\n' "${RELEASE_FICHA_MOTIVO:-Olaria indisponível}" >&2
   fi

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Grava linha a linha a ficha única `release:casa` e acerta as fichas de imagem ao fim da promoção."""
+"""Grava o golden de `release:casa` ao fim da promoção e põe o fichário de acordo com ele.
+
+O golden diz a revisão de cada fonte e as imagens de cada stack. A ficha só aponta as stacks,
+e por isso só muda quando uma stack entra na release ou sai dela.
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,19 +15,27 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 _PASTA_ATUAL = str(Path(__file__).resolve().parent)
-if _PASTA_ATUAL not in sys.path:
-    sys.path.insert(0, _PASTA_ATUAL)
+_PASTA_LIB = str(Path(__file__).resolve().parents[2] / "lib")
+for _pasta in (_PASTA_LIB, _PASTA_ATUAL):
+    if _pasta not in sys.path:
+        sys.path.insert(0, _pasta)
 
+from cliente_io.escritor_borda import gerar_uuidv7  # noqa: E402 -- lib do repositório
 from fichas_de_imagem import (  # noqa: E402 -- módulo irmão no diretório bin/_release
     ErroFichasDeImagem,
     acertar_fichas_de_imagem,
+)
+from golden_da_release import (  # noqa: E402 -- lib do repositório
+    CHAVE_RELEASE_DA_CASA,
+    ErroGoldenDaRelease,
+    Linhas,
+    trocar_linhas,
 )
 from imagens_da_stack import (  # noqa: E402 -- módulo irmão no diretório bin/_release
     EstadoHost,
@@ -32,71 +44,27 @@ from imagens_da_stack import (  # noqa: E402 -- módulo irmão no diretório bin
 )
 
 OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
-CHAVE_RELEASE_UNICA = "release:casa"
 CLASSE_RELEASE = "release"
 MAX_TENTATIVAS_CONFLITO = 3
 TIMEOUT_OLARIA_S = 15.0
+_PRAZO_SONDA_MS = 5000
 _HTTP_OK = 200
 _TAMANHO_SHA = 40
 
 
 class ErroOlaria(RuntimeError):
-    """Falha ao conversar com a Olaria durante a gravação da release única."""
+    """Falha ao conversar com a Olaria durante a gravação da release."""
 
 
 @dataclass(frozen=True)
-class ContextoGravacao:
-    """Dependências e limites da gravação otimista de `release:casa`."""
+class Promocao:
+    """O que acabou de subir: a revisão de um repositório, por inteiro ou para uma stack só."""
 
-    prod_raiz: Path | None = None
-    instancia_dir: Path | None = None
-    pendentes_arquivo: Path | None = None
-    cliente: ClienteOlaria | None = None
-    topologia: Sequence[Mapping[str, Any]] | None = None
-    estado_host: EstadoHost | None = None
-    reconciliar: bool = True
-    reconstruidas: Sequence[str] = ()
-    max_tentativas: int = MAX_TENTATIVAS_CONFLITO
-    env: Mapping[str, str] | None = None
-
-
-@dataclass(frozen=True)
-class _EstadoPreparado:
-    topo: list[dict[str, Any]]
-    stacks_prom: list[str]
-    pendentes: dict[str, dict[str, Any]]
-    arq_pend: Path
-    host: EstadoHost
-    linhas_novas: dict[str, dict[str, Any]]
-    linhas_rec: dict[str, dict[str, Any]]
-    reconciliadas: list[str]
-
-
-@dataclass(frozen=True)
-class _Rodada:
-    ok: bool
-    criada: bool
-    codigo: str
-    motivo: str
-    linhas: Mapping[str, Mapping[str, Any]]
-
-
-def garantir_lib_no_path() -> None:
-    """Inclui `lib/` do repositório no `sys.path` quando ausente."""
-    lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
-    if lib_dir not in sys.path:
-        sys.path.insert(0, lib_dir)
-
-
-def _novo_uuidv7() -> str:
-    garantir_lib_no_path()
-    from cliente_io.escritor_borda import gerar_uuidv7
-
-    return gerar_uuidv7()
-
-
-def _agora_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    repo: str
+    sha: str
+    stack: str = ""
+    # Stacks feitas de outro repositório que tiveram contêiner recriado: só as imagens delas mudam.
+    recriadas: frozenset[str] = frozenset()
 
 
 def ler_chave_olaria(env: Mapping[str, str], instancia_dir: Path) -> str:
@@ -200,47 +168,37 @@ class ClienteOlaria:
 
     def novo_pedido(self) -> str:
         """Devolve um identificador novo de gravação, em UUID versão 7."""
-        return _novo_uuidv7()
+        return gerar_uuidv7()
 
     def ler_release_casa(self) -> tuple[dict[str, Any] | None, str]:
         """Lê `release:casa` e sua versão, ou `(None, '')` quando ainda não existe."""
         status, corpo = self.post(
             "/ler",
-            {"classe": CLASSE_RELEASE, "chaves": [CHAVE_RELEASE_UNICA], "fichas": True},
+            {"classe": CLASSE_RELEASE, "chaves": [CHAVE_RELEASE_DA_CASA], "fichas": True},
         )
         if status == _HTTP_OK:
             versao = str(corpo.get("versao") or "").strip()
-            ficha = _extrair_ficha_de_yaml(str(corpo.get("yaml") or ""), CHAVE_RELEASE_UNICA)
+            ficha = _extrair_ficha_de_yaml(str(corpo.get("yaml") or ""), CHAVE_RELEASE_DA_CASA)
             if not versao and isinstance(ficha, Mapping):
                 versao = str(ficha.get("versao") or "").strip()
             return ficha, versao
         if "ficha-inexistente" in _codigos_erro(corpo):
             return None, ""
-        raise ErroOlaria(f"falha ao ler {CHAVE_RELEASE_UNICA}: {_resumo_erro(status, corpo)}")
+        raise ErroOlaria(f"falha ao ler {CHAVE_RELEASE_DA_CASA}: {_resumo_erro(status, corpo)}")
 
-    def criar_release_casa(self, ficha: Mapping[str, Any]) -> tuple[bool, str, str]:
-        """Cria `release:casa` via `POST /criar`."""
-        texto = _serializar_ficha_yaml(ficha)
-        status, corpo = self.post("/criar", {"yaml": texto}, pedido=_novo_uuidv7())
+    def gravar_release_casa(self, ficha: Mapping[str, Any], versao: str) -> bool:
+        """Cria a ficha (sem `versao`) ou a troca; `False` quando outra gravação chegou antes."""
+        corpo: dict[str, Any] = {"yaml": _serializar_ficha_yaml(ficha)}
+        rota, conflito = "/criar", "ficha-chave-ja-existe"
+        if versao:
+            rota, conflito = "/trocar", "versao-diferente"
+            corpo |= {"versao": versao, "classe": CLASSE_RELEASE, "chave": CHAVE_RELEASE_DA_CASA}
+        status, resposta = self.post(rota, corpo, pedido=self.novo_pedido())
         if status == _HTTP_OK:
-            return True, "", ""
-        if "ficha-chave-ja-existe" in _codigos_erro(corpo):
-            return False, "ficha-chave-ja-existe", _resumo_erro(status, corpo)
-        raise ErroOlaria(f"criar {CHAVE_RELEASE_UNICA} recusado: {_resumo_erro(status, corpo)}")
-
-    def trocar_release_casa(self, ficha: Mapping[str, Any], versao: str) -> tuple[bool, str, str]:
-        """Atualiza `release:casa` via `POST /trocar` com controle otimista de versão."""
-        texto = _serializar_ficha_yaml(ficha)
-        status, corpo = self.post(
-            "/trocar",
-            {"yaml": texto, "versao": versao, "classe": CLASSE_RELEASE, "chave": CHAVE_RELEASE_UNICA},
-            pedido=_novo_uuidv7(),
-        )
-        if status == _HTTP_OK:
-            return True, "", ""
-        if "versao-diferente" in _codigos_erro(corpo):
-            return False, "versao-diferente", _resumo_erro(status, corpo)
-        raise ErroOlaria(f"trocar {CHAVE_RELEASE_UNICA} recusado: {_resumo_erro(status, corpo)}")
+            return True
+        if conflito in _codigos_erro(resposta):
+            return False
+        raise ErroOlaria(f"{CHAVE_RELEASE_DA_CASA} recusada: {_resumo_erro(status, resposta)}")
 
 
 def _decodificar_json_resposta(bruto: bytes) -> dict[str, Any]:
@@ -276,26 +234,19 @@ def _extrair_ficha_de_yaml(texto_yaml: str, chave_alvo: str) -> dict[str, Any] |
     return None
 
 
-def _stack_eh_servida(st: Mapping[str, Any]) -> bool:
-    reversao = st.get("reversao") if isinstance(st.get("reversao"), Mapping) else {}
-    via = str(reversao.get("via") or st.get("via_atualizacao") or "").strip().lower()
-    return via != "teste"
-
-
 def _coletar_estado_host(prod_raiz: Path, env: Mapping[str, str]) -> EstadoHost:
-    garantir_lib_no_path()
     try:
         from verificador.sondas_host import ConfigSondasHost, SondasHost
     except ImportError:
         return EstadoHost(_ler_releases_fallback(prod_raiz))
     sondas = SondasHost(ConfigSondasHost(release_raiz=prod_raiz, env=dict(env)))
     try:
-        releases = sondas.ler_releases_servidas(5000)
+        releases = sondas.ler_releases_servidas(_PRAZO_SONDA_MS)
     except Exception:  # noqa: BLE001 -- degrada para leitura direta de current no host
         releases = _ler_releases_fallback(prod_raiz)
     try:
-        conteineres = sondas.listar_conteineres(5000)
-        digest_por_etiqueta = sondas.digest_por_etiqueta(5000)
+        conteineres = sondas.listar_conteineres(_PRAZO_SONDA_MS)
+        digest_por_etiqueta = sondas.digest_por_etiqueta(_PRAZO_SONDA_MS)
     except Exception as exc:  # noqa: BLE001 -- Docker indisponível não impede gravação das revisões
         print(f"Docker sem resposta, linhas sem imagens: {exc}", file=sys.stderr)
         conteineres, digest_por_etiqueta = [], {}
@@ -317,393 +268,174 @@ def _ler_releases_fallback(prod_raiz: Path) -> dict[str, dict[str, Any]]:
         except OSError:
             continue
         if len(sha) == _TAMANHO_SHA:
-            reg = {"familia": entrada.name, "sha": sha}
-            out[entrada.name] = reg
-            out[entrada.name.removeprefix("platafirma-")] = reg
+            out[entrada.name] = {"familia": entrada.name, "sha": sha}
     return out
 
 
-def _montar_linha(
-    slug: str,
-    sha: str,
-    st: Mapping[str, Any] | None,
+def _via(st: Mapping[str, Any]) -> str:
+    reversao = st.get("reversao") if isinstance(st.get("reversao"), Mapping) else {}
+    return str(reversao.get("via") or st.get("via_atualizacao") or "").strip().lower()
+
+
+def _le_a_arvore_do_host(st: Mapping[str, Any]) -> bool:
+    """A stack fora de contêiner roda da árvore corrente e muda assim que ela troca."""
+    return not st.get("compose") or _via(st) in {"unit", "up"}
+
+
+def stacks_da_promocao(promocao: Promocao, topologia: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Stacks cuja linha muda: as feitas do repositório que subiu.
+
+    Quando a promoção pediu uma stack só, ficam ela e as que leem direto a árvore trocada.
+    """
+    return sorted(
+        str(st["slug"])
+        for st in topologia
+        if promocao.repo in (st.get("fontes") or ())
+        and _via(st) != "teste"
+        and (not promocao.stack or st["slug"] == promocao.stack or _le_a_arvore_do_host(st))
+    )
+
+
+def _sha_no_host(repo: str, host: EstadoHost) -> str:
+    release = host.releases.get(repo) or host.releases.get(repo.removeprefix("platafirma-")) or {}
+    return str(release.get("sha") or "").strip().lower()
+
+
+def _imagens(
+    st: Mapping[str, Any],
+    linha: Mapping[str, Any],
     host: EstadoHost,
     topologia: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    revisao = sha.strip().lower()
-    linha: dict[str, Any] = {"alvo": f"stack:{slug}", "revisao": revisao}
-    digests = [img.digest for img in imagens_da_stack(st or {"slug": slug}, revisao, host, topologia)]
-    if digests:
-        linha["imagens"] = digests
-    return linha
+) -> list[Imagem]:
+    revisao = str((linha.get("fontes") or {}).get(st.get("repo")) or "")
+    return imagens_da_stack(st, revisao, host, topologia)
 
 
-def _extrair_linhas(ficha: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    if not isinstance(ficha, Mapping):
-        return {}
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
-        return {}
-    bruto = ligs.get("declara")
-    if bruto is None:
-        return {}
-    itens = bruto if isinstance(bruto, list) else [bruto]
-    linhas: dict[str, dict[str, Any]] = {}
-    for item in itens:
-        if isinstance(item, str) and item.strip():
-            linhas[item.strip()] = {"alvo": item.strip()}
-        elif isinstance(item, Mapping):
-            alvo = str(item.get("alvo") or "").strip()
-            if alvo:
-                linhas[alvo] = dict(item)
+def _linhas_trocadas(
+    vigentes: Linhas,
+    promocao: Promocao,
+    topologia: Sequence[Mapping[str, Any]],
+    host: EstadoHost,
+) -> Linhas:
+    """As linhas vigentes com as da promoção trocadas e as que faltavam tiradas do host."""
+    promovidas = set(stacks_da_promocao(promocao, topologia))
+    linhas: Linhas = {}
+    for st in topologia:
+        slug = str(st["slug"])
+        vigente = vigentes.get(slug)
+        if _via(st) == "teste" or not st.get("fontes"):
+            continue
+        if vigente is not None and slug not in promovidas | promocao.recriadas:
+            linhas[slug] = vigente
+            continue
+        anteriores = (vigente or {}).get("fontes") or {}
+        fontes = {repo: anteriores.get(repo) or _sha_no_host(repo, host) for repo in st["fontes"]}
+        if slug in promovidas:
+            fontes[promocao.repo] = promocao.sha.strip().lower()
+        linha: dict[str, Any] = {"fontes": {repo: sha for repo, sha in fontes.items() if sha}}
+        digests = [img.digest for img in _imagens(st, linha, host, topologia)]
+        if digests:
+            linha["imagens"] = digests
+        linhas[slug] = linha
     return linhas
 
 
-def _montar_ficha_release(
-    ficha_atual: Mapping[str, Any] | None,
-    linhas: Mapping[str, Mapping[str, Any]],
-) -> dict[str, Any]:
-    dados_atuais = ficha_atual.get("dados") if isinstance(ficha_atual, Mapping) else None
-    dados = dict(dados_atuais) if isinstance(dados_atuais, Mapping) else {}
-    dados.setdefault("rotulo", "Release da casa")
-    ligs_atuais = ficha_atual.get("ligacoes") if isinstance(ficha_atual, Mapping) else None
-    ligs = dict(ligs_atuais) if isinstance(ligs_atuais, Mapping) else {}
-    ligs["declara"] = [dict(linhas[k]) for k in sorted(linhas)]
-    return {
-        "classe": CLASSE_RELEASE,
-        "chave": CHAVE_RELEASE_UNICA,
-        "dados": dados,
-        "ligacoes": ligs,
-    }
-
-
-def _carregar_pendentes(caminho: Path) -> dict[str, dict[str, Any]]:
-    if not caminho.is_file():
-        return {}
-    try:
-        bruto = json.loads(caminho.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    pend = bruto.get("pendentes") if isinstance(bruto, Mapping) else None
-    if not isinstance(pend, Mapping):
-        return {}
-    return {str(k): dict(v) for k, v in pend.items() if isinstance(v, Mapping) and str(k).strip()}
-
-
-def _salvar_pendentes(caminho: Path, pendentes: Mapping[str, Mapping[str, Any]]) -> None:
-    if not pendentes:
-        try:
-            caminho.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    tmp = caminho.with_name(f".{caminho.name}.{os.getpid()}.tmp")
-    payload = {"atualizado_em": _agora_iso(), "pendentes": dict(sorted(pendentes.items()))}
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, caminho)
-
-
-def _registrar_pendentes_locais(
-    caminho: Path,
-    repo: str,
-    sha: str,
-    stacks: Sequence[str],
-    motivo: str,
-) -> None:
-    atuais = _carregar_pendentes(caminho)
-    agora = _agora_iso()
-    for slug in stacks:
-        atuais[slug] = {"repo": repo, "sha": sha, "motivo": motivo, "registrado_em": agora}
-    try:
-        _salvar_pendentes(caminho, atuais)
-    except OSError:
-        pass
-
-
-def _linhas_servidas_no_host(prep: _EstadoPreparado) -> dict[str, dict[str, Any]]:
-    linhas: dict[str, dict[str, Any]] = {}
-    for st in prep.topo:
-        if not _stack_eh_servida(st):
-            continue
-        slug = str(st.get("slug") or "").strip()
-        repo_st = str(st.get("repo") or "").strip()
-        if not slug or not repo_st:
-            continue
-        rel = prep.host.releases.get(repo_st) or prep.host.releases.get(repo_st.removeprefix("platafirma-"))
-        sha_st = str((rel or {}).get("sha") or "").strip().lower()
-        if not sha_st:
-            continue
-        linhas[f"stack:{slug}"] = _montar_linha(slug, sha_st, st, prep.host, prep.topo)
-    return linhas
-
-
-def _completar_imagens(
-    linhas: Mapping[str, Mapping[str, Any]],
-    prep: _EstadoPreparado,
-) -> dict[str, dict[str, Any]]:
-    """Põe as imagens na linha gravada sem elas; a linha que já as tem não muda."""
-    por_chave = {f"stack:{s['slug']}": s for s in prep.topo if s.get("slug")}
-    completas: dict[str, dict[str, Any]] = {}
-    for chave, linha in linhas.items():
-        st = por_chave.get(chave)
-        if linha.get("imagens") or st is None:
-            completas[chave] = dict(linha)
-        else:
-            slug = chave.removeprefix("stack:")
-            completas[chave] = _montar_linha(slug, str(linha.get("revisao") or ""), st, prep.host, prep.topo)
-    return completas
-
-
-def _imagens_no_ar(
-    linhas: Mapping[str, Mapping[str, Any]],
-    prep: _EstadoPreparado,
-) -> dict[str, list[Imagem]]:
-    """As imagens de cada stack da release, ou nada quando o Docker não respondeu."""
-    if not prep.host.conteineres:
-        return {}
-    por_chave = {f"stack:{s['slug']}": s for s in prep.topo if s.get("slug")}
-    return {
-        chave: imagens_da_stack(por_chave[chave], str(linha.get("revisao") or ""), prep.host, prep.topo)
-        for chave, linha in linhas.items()
-        if chave in por_chave
-    }
+def _apontar_stacks_na_ficha(cli: ClienteOlaria, linhas: Linhas) -> None:
+    """Põe na ficha a ligação `declara` para cada stack do golden, e nada além do alvo."""
+    apontadas = [f"stack:{slug}" for slug in sorted(linhas)]
+    for _ in range(MAX_TENTATIVAS_CONFLITO):
+        ficha, versao = cli.ler_release_casa()
+        atual = ficha or {}
+        ligacoes = dict(atual.get("ligacoes") or {})
+        if ligacoes.get("declara") == apontadas:
+            return
+        nova = {
+            "classe": CLASSE_RELEASE,
+            "chave": CHAVE_RELEASE_DA_CASA,
+            "dados": {"rotulo": "Release da casa", **(atual.get("dados") or {})},
+            "ligacoes": {**ligacoes, "declara": apontadas},
+        }
+        if cli.gravar_release_casa(nova, versao):
+            return
+    raise ErroOlaria(f"{CHAVE_RELEASE_DA_CASA} mudou a cada tentativa de gravar")
 
 
 def _acertar_imagens(
     cli: ClienteOlaria,
-    linhas: Mapping[str, Mapping[str, Any]],
-    prep: _EstadoPreparado,
-) -> dict[str, Any]:
-    """Acerta as fichas de imagem; a falha vai ao aviso, porque a release já está gravada."""
-    try:
-        return asdict(acertar_fichas_de_imagem(cli, _imagens_no_ar(linhas, prep)))
-    except (ErroOlaria, ErroFichasDeImagem) as exc:
-        aviso = f"{exc}; a próxima promoção completa"
-        print(aviso, file=sys.stderr)
-        return {"aviso": aviso}
-
-
-def _linhas_reconciliacao(
-    pendentes: Mapping[str, Mapping[str, Any]],
-    stacks_prom: set[str],
-    topo: Sequence[Mapping[str, Any]],
+    linhas: Linhas,
+    topologia: Sequence[Mapping[str, Any]],
     host: EstadoHost,
-) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    por_slug = {str(s["slug"]): s for s in topo if s.get("slug")}
-    extras: dict[str, dict[str, Any]] = {}
-    reconciliadas: list[str] = []
-    for slug, info in sorted(pendentes.items()):
-        if slug in stacks_prom:
-            continue
-        st = por_slug.get(slug)
-        repo_st = str((st or {}).get("repo") or info.get("repo") or "").strip()
-        rel = host.releases.get(repo_st) or host.releases.get(repo_st.removeprefix("platafirma-"))
-        sha_st = str((rel or {}).get("sha") or info.get("sha") or "").strip().lower()
-        if not sha_st:
-            continue
-        extras[f"stack:{slug}"] = _montar_linha(slug, sha_st, st, host, topo)
-        reconciliadas.append(slug)
-    return extras, reconciliadas
-
-
-def _preparar_estado(
-    repo: str,
-    sha: str,
-    stacks_explicitas: Sequence[str],
-    ctx: ContextoGravacao,
-    ambiente: Mapping[str, str],
-) -> _EstadoPreparado:
-    raiz = ctx.prod_raiz or Path((ambiente.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip())
-    inst = ctx.instancia_dir or Path((ambiente.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
-    arq_pend = ctx.pendentes_arquivo or (inst / "var" / "release" / "release_pendentes.json")
-    topo = list(ctx.topologia) if ctx.topologia is not None else carregar_stacks_projecao(raiz, ambiente)
-    por_slug = {str(s["slug"]): s for s in topo if s.get("slug")}
-
-    if stacks_explicitas:
-        stacks_prom = sorted({s.strip() for s in stacks_explicitas if s.strip()})
-    else:
-        stacks_prom = sorted(
-            str(s["slug"])
-            for s in topo
-            if str(s.get("repo") or "").strip() == repo and _stack_eh_servida(s)
-        )
-    pendentes = _carregar_pendentes(arq_pend) if ctx.reconciliar else {}
-    # A promoção também recria serviço de stack de outro repositório, como a cópia da Taipa na core: a
-    # linha dela leva a imagem nova com a revisão que a própria stack tem no ar.
-    pendentes.update({slug: {} for slug in ctx.reconstruidas})
-    host = ctx.estado_host if ctx.estado_host is not None else _coletar_estado_host(raiz, ambiente)
-
-    linhas_novas = {
-        f"stack:{slug}": _montar_linha(slug, sha, por_slug.get(slug), host, topo) for slug in stacks_prom
-    }
-    linhas_rec, reconciliadas = _linhas_reconciliacao(pendentes, set(stacks_prom), topo, host)
-    return _EstadoPreparado(
-        topo=topo,
-        stacks_prom=stacks_prom,
-        pendentes=pendentes,
-        arq_pend=arq_pend,
-        host=host,
-        linhas_novas=linhas_novas,
-        linhas_rec=linhas_rec,
-        reconciliadas=reconciliadas,
-    )
-
-
-def _resultado_sucesso(
-    repo: str,
-    sha: str,
-    prep: _EstadoPreparado,
-    *,
-    criada: bool,
-    tentativas: int,
-    imagens: Mapping[str, Any],
 ) -> dict[str, Any]:
-    _limpar_pendentes_gravados(prep.arq_pend, prep.pendentes, set(prep.stacks_prom) | set(prep.reconciliadas))
-    return {
-        "estado": "concluida",
-        "chave": CHAVE_RELEASE_UNICA,
-        "repo": repo,
-        "revisao": sha,
-        "stacks": prep.stacks_prom,
-        "reconciliadas": prep.reconciliadas,
-        "criada": criada,
-        "tentativas": tentativas,
-        "imagens": dict(imagens),
-    }
-
-
-def _tentar_gravar_uma_vez(
-    cli: ClienteOlaria,
-    prep: _EstadoPreparado,
-) -> _Rodada:
-    """Executa uma rodada ler -> criar|trocar de `release:casa`."""
-    ficha_atual, versao = cli.ler_release_casa()
-    linhas = _linhas_servidas_no_host(prep) if ficha_atual is None else _extrair_linhas(ficha_atual)
-    linhas = _completar_imagens({**linhas, **prep.linhas_rec, **prep.linhas_novas}, prep)
-    ficha_nova = _montar_ficha_release(ficha_atual, linhas)
-    if ficha_atual is None:
-        ok, codigo, motivo = cli.criar_release_casa(ficha_nova)
-    elif not versao:
-        ok, codigo, motivo = False, "", "leitura de release:casa voltou sem versão"
-    else:
-        ok, codigo, motivo = cli.trocar_release_casa(ficha_nova, versao)
-    return _Rodada(ok=ok, criada=ficha_atual is None, codigo=codigo, motivo=motivo, linhas=linhas)
-
-
-def gravar_release_unica(
-    *,
-    repo: str,
-    sha: str,
-    stacks_explicitas: Sequence[str] = (),
-    ctx: ContextoGravacao | None = None,
-) -> dict[str, Any]:
-    """Cria ou atualiza `release:casa` trocando apenas as linhas das stacks promovidas."""
-    cfg = ctx or ContextoGravacao()
-    ambiente = dict(os.environ if cfg.env is None else cfg.env)
-    prep = _preparar_estado(repo, sha, stacks_explicitas, cfg, ambiente)
-
-    if not prep.stacks_prom and not prep.pendentes:
-        return {
-            "estado": "concluida",
-            "chave": CHAVE_RELEASE_UNICA,
-            "repo": repo,
-            "revisao": sha,
-            "stacks": [],
-            "reconciliadas": [],
-            "criada": False,
-            "tentativas": 0,
-            "motivo": "nenhuma stack servida para o repositório",
+    # Sem resposta do Docker a lista de imagens vem vazia, e acertar por ela apagaria as fichas.
+    no_ar = (
+        {
+            f"stack:{st['slug']}": _imagens(st, linhas[st["slug"]], host, topologia)
+            for st in topologia
+            if st["slug"] in linhas
         }
-
-    inst = cfg.instancia_dir or Path((ambiente.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
-    cli = cfg.cliente or ClienteOlaria(
-        url=(ambiente.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip(),
-        chave=ler_chave_olaria(ambiente, inst),
-        sujeito=(ambiente.get("PF_CADEIRA") or ambiente.get("PF_SUJEITO") or "ti").strip(),
+        if host.conteineres
+        else {}
     )
+    return asdict(acertar_fichas_de_imagem(cli, no_ar))
 
-    teto = max(1, int(cfg.max_tentativas))
-    ultimo_motivo = ""
-    for tentativa in range(1, teto + 1):
-        try:
-            rodada = _tentar_gravar_uma_vez(cli, prep)
-        except ErroOlaria as exc:
-            ultimo_motivo = str(exc)
-            break
-        if rodada.ok:
-            imagens = _acertar_imagens(cli, rodada.linhas, prep)
-            return _resultado_sucesso(
-                repo, sha, prep, criada=rodada.criada, tentativas=tentativa, imagens=imagens
-            )
-        ultimo_motivo = rodada.motivo
-        if rodada.codigo not in ("ficha-chave-ja-existe", "versao-diferente"):
-            break
 
-    motivo_final = ultimo_motivo or "conflito de versão esgotou o limite de tentativas"
-    _registrar_pendentes_locais(prep.arq_pend, repo, sha, prep.stacks_prom, motivo_final)
-    de_outro_repo = [slug for slug in cfg.reconstruidas if slug not in prep.stacks_prom]
-    _registrar_pendentes_locais(prep.arq_pend, "", "", de_outro_repo, motivo_final)
-    return {
-        "estado": "linha-pendente",
-        "chave": CHAVE_RELEASE_UNICA,
-        "repo": repo,
-        "revisao": sha,
-        "stacks": prep.stacks_prom,
-        "reconciliadas": [],
-        "criada": False,
-        "tentativas": teto,
-        "motivo": motivo_final,
+def gravar_release(promocao: Promocao, env: Mapping[str, str]) -> dict[str, Any]:
+    """Grava as linhas da promoção no golden e acerta no fichário a release e as imagens.
+
+    Devolve `estado` `concluida`, ou `linha-pendente` com o `motivo` quando o golden ou a ficha
+    não se gravou. A ficha se refaz inteira do golden, e por isso a promoção seguinte completa.
+    """
+    raiz = Path((env.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip())
+    instancia = Path((env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
+    topologia = carregar_stacks_projecao(raiz, env)
+    host = _coletar_estado_host(raiz, env)
+    resultado: dict[str, Any] = {
+        "estado": "concluida",
+        "chave": CHAVE_RELEASE_DA_CASA,
+        "repo": promocao.repo,
+        "revisao": promocao.sha,
+        "stacks": stacks_da_promocao(promocao, topologia),
     }
-
-
-def _limpar_pendentes_gravados(
-    caminho: Path,
-    pendentes: Mapping[str, Mapping[str, Any]],
-    gravadas: set[str],
-) -> None:
-    if not pendentes:
-        return
-    restantes = {k: v for k, v in pendentes.items() if k not in gravadas}
+    if not topologia:
+        return {**resultado, "estado": "linha-pendente", "motivo": "projeção de stacks ilegível"}
+    cli = ClienteOlaria(
+        url=(env.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip(),
+        chave=ler_chave_olaria(env, instancia),
+        sujeito=(env.get("PF_CADEIRA") or env.get("PF_SUJEITO") or "ti").strip(),
+    )
     try:
-        _salvar_pendentes(caminho, restantes)
-    except OSError:
-        pass
+        linhas = trocar_linhas(
+            lambda vigentes: _linhas_trocadas(vigentes, promocao, topologia, host), raiz=raiz
+        )
+        _apontar_stacks_na_ficha(cli, linhas)
+    except (ErroGoldenDaRelease, ErroOlaria) as exc:
+        return {**resultado, "estado": "linha-pendente", "motivo": str(exc)}
+    try:
+        resultado["imagens"] = _acertar_imagens(cli, linhas, topologia, host)
+    except (ErroOlaria, ErroFichasDeImagem) as exc:
+        print(f"{exc}; a próxima promoção completa", file=sys.stderr)
+    return resultado
 
 
-def _parsear_args(argv: Sequence[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Grava linha a linha a ficha única release:casa na Olaria.")
-    p.add_argument("--repo", required=True, help="Repositório/família promovida (ex.: platafirma-harness)")
-    p.add_argument("--sha", required=True, help="Revisão promovida (SHA)")
-    p.add_argument("--stacks", default="", help="Lista opcional de stacks separadas por vírgula")
-    p.add_argument(
+def main(argv: Sequence[str] | None = None) -> int:
+    """Ponto de entrada da promoção: imprime em JSON o resultado da gravação."""
+    parser = argparse.ArgumentParser(description="Grava o golden e a ficha de release:casa.")
+    parser.add_argument("--repo", required=True, help="Repositório promovido (ex.: platafirma-harness)")
+    parser.add_argument("--sha", required=True, help="Revisão promovida")
+    parser.add_argument("--stack", default="", help="Stack pedida, quando a promoção é de uma só")
+    parser.add_argument(
         "--reconstruidas",
         default="",
         help="Stacks de outros repositórios recriadas nesta promoção, separadas por vírgula",
     )
-    p.add_argument("--pendentes-arquivo", default="", help="Caminho opcional do registro local de pendências")
-    p.add_argument("--sem-reconciliar", action="store_true", help="Não reconcilia pendências anteriores")
-    p.add_argument("--max-tentativas", type=int, default=MAX_TENTATIVAS_CONFLITO)
-    return p.parse_args(list(argv))
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """Ponto de entrada CLI do gravador da ficha única `release:casa`."""
-    args = _parsear_args(sys.argv[1:] if argv is None else argv)
-    stacks = [s.strip() for s in args.stacks.split(",") if s.strip()] if args.stacks else []
-    ctx = ContextoGravacao(
-        reconciliar=not args.sem_reconciliar,
-        reconstruidas=sorted({s.strip() for s in args.reconstruidas.split(",") if s.strip()}),
-        pendentes_arquivo=Path(args.pendentes_arquivo) if args.pendentes_arquivo else None,
-        max_tentativas=args.max_tentativas,
-    )
-    resultado = gravar_release_unica(
+    args = parser.parse_args(argv)
+    promocao = Promocao(
         repo=args.repo.strip(),
         sha=args.sha.strip(),
-        stacks_explicitas=stacks,
-        ctx=ctx,
+        stack=args.stack.strip(),
+        recriadas=frozenset(s.strip() for s in args.reconstruidas.split(",") if s.strip()),
     )
-    print(json.dumps(resultado, ensure_ascii=False))
+    print(json.dumps(gravar_release(promocao, os.environ), ensure_ascii=False))
     return 0
 
 

@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 from busca.catalogo_db import SQL_FICHA_INTEIRA
 from cliente_io.recusa import Recusa
+from golden_da_release import CHAVE_RELEASE_DA_CASA, ErroGoldenDaRelease, ler_linhas
 from topologia import carregar_topologia_projecao, stack_do_container
 
 from ..agregador import agregar_vereditos
@@ -87,20 +88,8 @@ _ENV_GATE_CHAVES = frozenset(
 
 _ESTADO_SERVICO_DECLARADO = "declarado"
 _PREFIXO_FAMILIA = "platafirma-"
-_RELEASE_UNICA_CHAVE = "release:casa"
 _MODOS_SUBIDA_SEM_DAEMON = frozenset({"executor-dos-verbos", "cliente-do-agente", "cron", "posto"})
 _QUANDO_VIVE_TRANSITORIO = frozenset({"durante-a-chamada", "durante-o-evento", "no-horario"})
-
-_SQL_LINHAS_DA_RELEASE = """
-SELECT t.chave_humana AS alvo,
-       coalesce(l.atributos, '{}'::jsonb) AS atributos
-  FROM casa.ligacao l
-  JOIN casa.propriedade p ON p.id = l.propriedade
-  JOIN casa.ficha t ON t.uuid = l.para
- WHERE l."de" = $1::uuid
-   AND p.slug = 'declara'
- ORDER BY l.posicao NULLS LAST, t.chave_humana
-"""
 
 _SQL_LISTAR_CLASSE = """
 SELECT f.uuid::text AS uuid,
@@ -286,6 +275,22 @@ def _servico_declarado(ficha_svc: FichaProducao) -> bool:
     return estado == _ESTADO_SERVICO_DECLARADO
 
 
+def _linhas_do_golden(chave_release: str) -> tuple[dict[str, Any], ...]:
+    try:
+        linhas = ler_linhas(chave_release)
+    except ErroGoldenDaRelease as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="morada:servido",
+            recebido=chave_release,
+            regra=_REGRA_PRODUCAO,
+            cura=str(exc),
+            proximo="ops listar arvore-da-release release",
+        ) from exc
+    return tuple({"alvo": f"stack:{slug}", **linha} for slug, linha in linhas.items())
+
+
 def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProducao]:
     try:
         linhas = retrato.consultar(_SQL_LISTAR_CLASSE, classe)
@@ -305,21 +310,7 @@ def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProduc
         if det and isinstance(det[0].get("ficha"), Mapping):
             extra_attrs: dict[str, tuple[dict[str, Any], ...]] | None = None
             if classe == "release":
-                try:
-                    linhas_release = retrato.consultar(_SQL_LINHAS_DA_RELEASE, uuid_f)
-                except Recusa as exc:
-                    raise traduzir_recusa_retrato(exc) from exc
-                if linhas_release:
-                    extra_attrs = {
-                        "declara": tuple(
-                            {
-                                "alvo": str(ln.get("alvo") or "").strip(),
-                                **(dict(ln["atributos"]) if isinstance(ln.get("atributos"), Mapping) else {}),
-                            }
-                            for ln in linhas_release
-                            if str(ln.get("alvo") or "").strip()
-                        )
-                    }
+                extra_attrs = {"declara": _linhas_do_golden(chave)}
             out[chave] = _converter_ficha_crua(
                 chave,
                 classe,
@@ -905,6 +896,29 @@ def _stacks_da_release(ficha_rel: FichaProducao) -> list[tuple[str, dict[str, An
     return [(alvo, por_alvo[alvo]) for alvo in sorted(por_alvo)]
 
 
+def _fontes_da_linha(attrs: Mapping[str, Any]) -> dict[str, str]:
+    fontes = attrs.get("fontes")
+    if not isinstance(fontes, Mapping):
+        return {}
+    return {str(repo): str(sha or "").strip().lower() for repo, sha in fontes.items()}
+
+
+def _revisao_dos_conteineres(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    repo: str,
+    ctx: ContextoProducao,
+) -> dict[str, str] | None:
+    """Revisão da árvore de `repo` de que os contêineres da stack subiram; `None` sem contêiner."""
+    for conteiner in _conteineres_da_stack(slug_stack, ficha_stack, ctx):
+        achado = re.search(
+            rf"/{re.escape(repo)}/([0-9a-f]{{40}})/", str(conteiner.get("config_files") or "")
+        )
+        if achado:
+            return {"familia": repo, "sha": achado.group(1)}
+    return None
+
+
 def _digests_da_linha(attrs: Mapping[str, Any], ctx: ContextoProducao) -> list[str]:
     bruto = attrs.get("imagens") if attrs.get("imagens") is not None else attrs.get("digests")
     itens = bruto if isinstance(bruto, list | tuple) else ([bruto] if bruto is not None else [])
@@ -935,14 +949,14 @@ def _linha_da_stack(
     slug_stack: str,
     ctx: ContextoProducao,
 ) -> tuple[str, list[str]] | None:
-    ficha_unica = ctx.fichas_release.get(_RELEASE_UNICA_CHAVE)
+    ficha_unica = ctx.fichas_release.get(CHAVE_RELEASE_DA_CASA)
     if ficha_unica is None:
         return None
     alvo_esperado = f"stack:{slug_stack}"
     for alvo, attrs in _stacks_da_release(ficha_unica):
         if alvo == alvo_esperado:
-            sha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
-            return sha, _digests_da_linha(attrs, ctx)
+            repo = _repositorio_da_stack(slug_stack, ctx.fichas_stack.get(alvo), ctx)
+            return _fontes_da_linha(attrs).get(repo, ""), _digests_da_linha(attrs, ctx)
     return None
 
 
@@ -2181,10 +2195,11 @@ def _verificar_release_unica(
     for alvo_stack, attrs in _stacks_da_release(ficha_rel):
         st_slug = alvo_stack.removeprefix("stack:")
         ficha_st = ctx.fichas_stack.get(alvo_stack)
-        fam = _repositorio_da_stack(st_slug, ficha_st, ctx)
-        rel_serv = releases.get(fam) or releases.get(st_slug) or releases.get(f"platafirma-{st_slug}")
-        sha_linha = str(attrs.get("revisao") or attrs.get("sha") or "").strip().lower()
-        itens.extend(_checar_sha_release_servido(f"release:{st_slug}:{sha_linha}" if sha_linha else chave_alvo, fam, sha_linha, rel_serv, ctx))
+        for repo, sha in _fontes_da_linha(attrs).items():
+            servida = _revisao_dos_conteineres(st_slug, ficha_st, repo, ctx) or releases.get(repo)
+            itens.extend(
+                _checar_sha_release_servido(f"release:{st_slug}:{sha}", repo, sha, servida, ctx)
+            )
         digests_linha = _digests_da_linha(attrs, ctx)
         try:
             itens.extend(
@@ -2208,7 +2223,7 @@ def _verificar_release_unica(
 def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem]:
     ficha_rel = ctx.fichas_release.get(chave_alvo)
     if ficha_rel is not None and (
-        chave_alvo == _RELEASE_UNICA_CHAVE or _stacks_da_release(ficha_rel)
+        chave_alvo == CHAVE_RELEASE_DA_CASA or _stacks_da_release(ficha_rel)
     ):
         return _verificar_release_unica(chave_alvo, ficha_rel, ctx)
 
