@@ -257,6 +257,7 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("lousa", "persona", "listar", ("--json",)),
     ("lousa", "fila", "status", ("--todas", "--json")),
     ("lousa", "sessao", "listar", ("--json",)),
+    ("lousa", "tarefas", "listar-tudo", ("--campos", "id,titulo", "--json")),
     ("lousa", "expediente", "ler", ("lousa", "--cadeira", "engenharia", "--json")),
     ("lousa", "busca", "listar", ("desenho", "--json")),
     ("fichario", "busca", "ler", ("shape:shape", "--fichas", "--json")),
@@ -439,6 +440,9 @@ def _envelope_raro_lousa(
         if estado == "vazio":
             return _envelope_ok({"sessoes": []})
         return _envelope_ok({"sessoes": [{"cadeira": "engenharia", "ativa": True}]})
+    if verbo == "tarefas" and ato == "listar-tudo":
+        titulos = [] if estado == "vazio" else [{"id": 5201, "titulo": "Conferir a renderização local das telas"}]
+        return _envelope_ok({"itens": titulos})
     if verbo == "expediente" and ato == "ler":
         if estado == "vazio":
             return _envelope_ok([])
