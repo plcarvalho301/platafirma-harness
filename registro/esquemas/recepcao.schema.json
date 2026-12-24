@@ -670,6 +670,7 @@
           "enum": [
             "porta-humana",
             "porta-delegacao-loopback",
+            "cadeirinha-senior-loopback",
             "cadeira-delegada-loopback"
           ]
         },

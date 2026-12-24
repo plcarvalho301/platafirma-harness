@@ -404,7 +404,7 @@ def _bloco_abertura_da_senior(
         "chapeu": chapeu_slug,
         "instrumento": instrumento,
         "forca_do_parecer": forca or None,
-        "modo": str(abertura_delegada.get("modo") or "cadeira-delegada"),
+        "modo": str(abertura_delegada.get("modo") or "cadeirinha-senior"),
         "sessao_id": abertura_delegada.get("sessao_id"),
         "origem_sessao": abertura_delegada.get("origem_sessao"),
     }

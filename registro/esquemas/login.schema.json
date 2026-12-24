@@ -56,6 +56,7 @@
             "cliente-publico-mcp-cli",
             "portao-web-confidencial",
             "porta-delegacao-loopback",
+            "cadeirinha-senior-loopback",
             "cadeira-delegada-loopback",
             "borda-mtls"
           ]
@@ -231,7 +232,7 @@
         {
           "if": {
             "properties": {
-              "perfil": { "enum": ["porta-delegacao-loopback", "cadeira-delegada-loopback"] }
+              "perfil": { "enum": ["porta-delegacao-loopback", "cadeirinha-senior-loopback", "cadeira-delegada-loopback"] }
             },
             "required": ["perfil"]
           },
@@ -1118,6 +1119,7 @@
             "servidor-autorizacao",
             "portao-web",
             "porta-delegacao",
+            "cadeirinha-senior",
             "cadeira-delegada",
             "borda-mtls"
           ]
@@ -1198,6 +1200,7 @@
             "servidor-autorizacao",
             "portao-web",
             "porta-delegacao",
+            "cadeirinha-senior",
             "cadeira-delegada",
             "borda-mtls"
           ]
@@ -1228,6 +1231,7 @@
                 "sem_token",
                 "credencial_humana",
                 "subsessao_invalida",
+                "senioridade_recusada",
                 "forma_recusada",
                 "cabecalho_tunel",
                 "revogado",
