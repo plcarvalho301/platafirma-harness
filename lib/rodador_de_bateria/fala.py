@@ -19,7 +19,6 @@ import os
 import re
 import statistics
 import subprocess
-import sys
 import time
 import unicodedata
 import urllib.error
@@ -35,12 +34,11 @@ import yaml
 import acervo_token
 import fichas_operacionais
 import motor_enderecos
-import raizes
 from verificador.emissao import fechar_bateria
 from verificador.tipos import QuesitoResolvido, ResultadoJulgamento
 
 from . import CorteCriterio, ErroDependencia, ErroEntrada
-from .armazenamento import raiz_bateria, validar_id_rodada
+from .armazenamento import _validar_id_rodada, raiz_bateria
 from .fontes import ler_documento_casa
 
 _SERVICO_MOTOR = "motor:harness:rodador-de-bateria"
@@ -68,16 +66,15 @@ _RE_NEGACAO = re.compile(
 
 # Script executado dentro do contêiner motor-busca para vetorização em sombra.
 _SCRIPT_SOMBRA_EMBED = r"""
-import json, math, sys, time
+import json, sys, time
 import torch
-import torch.nn.functional as F
 from sentence_transformers import SentenceTransformer
 import transformers
 
 payload = json.loads(sys.stdin.read())
 modelo = payload["modelo"]
-exemplos = payload["exemplos"]       # list[str]
-textos = payload["textos"]           # list[str]
+exemplos = payload["exemplos"]
+textos = payload["textos"]
 variante_forcada = payload.get("variante") or ""
 medir_latencia_n = int(payload.get("medir_latencia_n") or 30)
 
@@ -150,7 +147,6 @@ if pref_q != pref_p:
 if pref_q and pref_q != pref_p:
     candidatas.append(("simetrico_query", pref_q, pref_q))
 
-# Deduplica variantes com o mesmo par (prefixo_fala, prefixo_exemplo)
 vistas = set()
 variantes = []
 for nome_v, pf, pe in candidatas:
@@ -173,7 +169,6 @@ def enc(lista, pref):
         show_progress_bar=False,
     )
 
-# Warmup e medição de latência por fala isolada (1 texto por chamada, como na abertura de turno)
 _ = enc(exemplos[:4] or ["aquecimento"], variantes[0][1])
 if dev == "cuda":
     torch.cuda.synchronize()
@@ -388,7 +383,6 @@ def _casar_degraus_1_2(
 ) -> tuple[str, str, str]:
     """Devolve (classe, degrau, trecho) pelos degraus 1 (literal) e 2 (molde)."""
     norm_oracoes = [_normalizar(o) for o in oracoes]
-    # Degrau 1: frase literal (a mais longa vence)
     achados_1: list[tuple[int, str, str]] = []
     for classe in _CLASSES_PEDIDO:
         for frase in frases_literais.get(classe) or ():
@@ -405,7 +399,6 @@ def _casar_degraus_1_2(
             return achados_1[0][1], "literal", achados_1[0][2]
         return "empate", "literal", achados_1[0][2]
 
-    # Degrau 2: moldes regex (o trecho casado mais longo vence)
     achados_2: list[tuple[int, str, str]] = []
     for classe in _CLASSES_PEDIDO:
         for padrao in moldes.get(classe) or ():
@@ -462,13 +455,12 @@ def _cosseno_lote(vetores_a: list[list[float]], vetores_b: list[list[float]]) ->
 
 def _vetorizar_servido(exemplos: list[str], textos: list[str], medir_latencia_n: int = 30) -> dict[str, Any]:
     base_url = os.environ.get("MOTOR_ACERVO_URL") or motor_enderecos.busca()
-    tok = acervo_token.token()
+    tok = acervo_token.ler_token_acervo()
     if not tok:
         raise ErroDependencia("token-ausente", "token do motor de busca não encontrado no armário")
 
     t_ini = time.perf_counter()
     vecs_ex = _post_embeds_servido(base_url, tok, exemplos)
-    # Mede latência por turno individual nos primeiros N textos
     latencias: list[float] = []
     vecs_txt: list[list[float]] = []
     for idx, texto in enumerate(textos):
@@ -479,7 +471,6 @@ def _vetorizar_servido(exemplos: list[str], textos: list[str], medir_latencia_n:
             vecs_txt.append(v)
         else:
             break
-    # O restante vai em lotes de 32 para rapidez
     resto = textos[len(vecs_txt):]
     for i in range(0, len(resto), 32):
         vecs_txt.extend(_post_embeds_servido(base_url, tok, resto[i:i + 32]))
@@ -632,7 +623,6 @@ def _metricas_predicoes(
             c1_acertos += 1
             c3_sem_troca += 1
         elif pred == "nenhuma":
-            # Não ouviu, mas não trocou para a classe errada
             c3_sem_troca += 1
 
     c2_acertos = sum(1 for c in negativos if predicoes[c.id][0] == "nenhuma")
@@ -797,7 +787,6 @@ def executar_bateria_fala(
     if modo_efetivo not in ("servido", "sombra"):
         raise ErroEntrada("modo-invalido", f"modo inválido {modo_efetivo!r} (use servido ou sombra)")
 
-    # Monta a lista plana de exemplos de sentido e o índice por classe
     exemplos_flat: list[str] = []
     indices_por_classe: dict[str, list[int]] = {c: [] for c in _CLASSES_PEDIDO}
     for classe in _CLASSES_PEDIDO:
@@ -805,7 +794,6 @@ def executar_bateria_fala(
             indices_por_classe[classe].append(len(exemplos_flat))
             exemplos_flat.append(ex)
 
-    # Prepara textos limpos (fala inteira + orações ativas) e resultado dos degraus 1+2
     textos_unicos: list[str] = []
     indice_texto: dict[str, int] = {}
 
@@ -826,7 +814,6 @@ def executar_bateria_fala(
         mapa_inteira[caso.id] = [_registrar_texto(limpo)] if limpo else []
         mapa_oracoes[caso.id] = [_registrar_texto(o) for o in oracoes]
 
-    # Vetoriza via servido ou sombra
     if modo_efetivo == "servido":
         bruto = _vetorizar_servido(exemplos_flat, textos_unicos)
     else:
@@ -839,7 +826,6 @@ def executar_bateria_fala(
             trust_remote_code=trust_remote_code,
         )
 
-    # Calibração estritamente na fatia ajuste (varrendo variante, unidade, agregador e limiar)
     melhor_cfg: dict[str, Any] | None = None
     melhor_chave: tuple[float, float, float] = (-1.0, -1.0, -1.0)
     resumo_variantes_ajuste: list[dict[str, Any]] = []
@@ -851,7 +837,7 @@ def executar_bateria_fala(
         for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
             for agregador in ("max", "top2"):
                 sc_ajuste = _scores_por_caso(ajuste, mapa_u, sims, indices_por_classe, exemplos_flat, agregador)
-                for passo in range(30, 191):  # 0.150 a 0.950 passo 0.005
+                for passo in range(30, 191):
                     limiar = round(passo * 0.005, 3)
                     preds = {}
                     for c in ajuste:
@@ -900,21 +886,23 @@ def executar_bateria_fala(
     )
     limiar_sel = melhor_cfg["limiar"]
 
-    # 1) Linha de base: apenas degraus 1 + 2 (sem embedder)
     preds_12 = {
-        c.id: (deg12_por_caso[c.id][0], deg12_por_caso[c.id][1], 1.0 if deg12_por_caso[c.id][0] != "nenhuma" else 0.0, deg12_por_caso[c.id][2])
+        c.id: (
+            deg12_por_caso[c.id][0],
+            deg12_por_caso[c.id][1],
+            1.0 if deg12_por_caso[c.id][0] != "nenhuma" else 0.0,
+            deg12_por_caso[c.id][2],
+        )
         for c in avaliacao
     }
     met_12 = _metricas_predicoes(avaliacao, preds_12)
 
-    # 2) Degrau 3 isolado (embedder puro)
     preds_d3 = {}
     for c in avaliacao:
         pred, sc, ex = _prever_degrau3(sc_eval[c.id], limiar_sel)
         preds_d3[c.id] = (pred, "sentido", sc, ex)
     met_d3 = _metricas_predicoes(avaliacao, preds_d3)
 
-    # 3) Motor completo: degrau 1 -> degrau 2 -> degrau 3 (só quando 1+2 deu nenhuma)
     preds_3d = {}
     for c in avaliacao:
         c12, d12, tr12 = deg12_por_caso[c.id]
@@ -925,10 +913,21 @@ def executar_bateria_fala(
             preds_3d[c.id] = (pred, "sentido" if pred != "nenhuma" else "nenhum", sc, ex)
     met_3d = _metricas_predicoes(avaliacao, preds_3d)
 
-    # Diagnóstico de separação na avaliação (sem vazar na decisão): AUC-ROC
-    pos_scores = [max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0]) for c in avaliacao if c.esperado in _CLASSES_PEDIDO]
-    neg_scores = [max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0]) for c in avaliacao if c.esperado == "nenhuma"]
-    eng_scores = [max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0]) for c in avaliacao if c.bloco == "enganoso"]
+    pos_scores = [
+        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
+        for c in avaliacao
+        if c.esperado in _CLASSES_PEDIDO
+    ]
+    neg_scores = [
+        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
+        for c in avaliacao
+        if c.esperado == "nenhuma"
+    ]
+    eng_scores = [
+        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
+        for c in avaliacao
+        if c.bloco == "enganoso"
+    ]
     auc_geral = _auc_roc(pos_scores, neg_scores)
     auc_contra_enganoso = _auc_roc(pos_scores, eng_scores)
 
@@ -940,7 +939,7 @@ def executar_bateria_fala(
     latencias = bruto.get("latencias_ms") or []
     ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     slug_mod = re.sub(r"[^a-zA-Z0-9._-]+", "-", bruto["rotulo"]).strip("-").lower()[:40] or "embedder"
-    rid = validar_id_rodada(rodada_id) if rodada_id else f"{ts_id}-{slug_mod}"
+    rid = _validar_id_rodada(rodada_id) if rodada_id else f"{ts_id}-{slug_mod}"
 
     relatorio: dict[str, Any] = {
         "bateria": definicao.slug,
