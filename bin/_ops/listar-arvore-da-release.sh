@@ -28,9 +28,11 @@ ops_listar_arvore_da_release() {
   local familias_json="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-$raiz/projecoes}/current/familias.json}"
 
   if [ "${#pos[@]}" -eq 0 ] || [ "${pos[0]}" = "release" ]; then
-    "$py" - "$raiz" "$pontos" "$familias_json" "$como_json" <<'PY'
+    PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" - "$raiz" "$pontos" "$familias_json" "$como_json" <<'PY'
 import json, sys
 from pathlib import Path
+from golden_da_release import ErroGoldenDaRelease, ler_linhas
 
 raiz = Path(sys.argv[1])
 pontos = Path(sys.argv[2])
@@ -49,7 +51,7 @@ if familias_arq.is_file():
 if not familias and raiz.is_dir():
     familias = sorted(
         p.name for p in raiz.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros", "projecoes")
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros", "projecoes", "release")
     )
 
 itens = []
@@ -69,7 +71,11 @@ for fam in familias:
     itens.append({"familia": fam, "estado": "no ar", "sha": sha, "no_ar_desde": desde})
 
 if como_json:
-    print(json.dumps({"releases": itens, "total": len(itens)}, ensure_ascii=False))
+    try:
+        stacks = ler_linhas(raiz=raiz)
+    except ErroGoldenDaRelease as exc:
+        sys.exit(str(exc))
+    print(json.dumps({"releases": itens, "total": len(itens), "stacks": stacks}, ensure_ascii=False))
 else:
     for it in itens:
         if it["sha"] is None:

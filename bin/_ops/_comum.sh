@@ -111,11 +111,12 @@ PY
   exit "$saida_num"
 }
 
-# Família (repo) da stack pela projeção de stacks (política 0012).
+# Repositório da stack pela projeção de stacks (política 0012): com revisão, a fonte que a tem; sem
+# revisão, o da composição.
 # PLATAFIRMA_TOPOLOGIA aponta um JSON da topologia no lugar da projeção (teste e ensaio).
 # Sai 1 sem imprimir quando a projeção não responde ou não conhece a stack.
-ops_familia_da_stack() {
-  local stack="$1" json="" py proj_stacks
+ops_repositorio_da_stack() {  # $1=stack $2=revisão (opcional)
+  local stack="$1" revisao="${2:-}" json="" py proj_stacks
   proj_stacks="${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json"
   if [ -n "${PLATAFIRMA_TOPOLOGIA:-}" ]; then
     [ -r "$PLATAFIRMA_TOPOLOGIA" ] || return 1
@@ -127,31 +128,13 @@ ops_familia_da_stack() {
   fi
   [ -n "$json" ] || return 1
   py="$(_ops_python 2>/dev/null)" || return 1
-  printf '%s' "$json" | "$py" -c '
-import json, sys
-stack = sys.argv[1]
-try:
-    dados = json.load(sys.stdin)
-except ValueError:
-    sys.exit(1)
-if isinstance(dados, dict) and "stacks" in dados:
-    proc = dados.get("procedencia")
-    if isinstance(proc, dict) and proc.get("versao_formato") != 1:
-        sys.exit(1)
-    itens = dados["stacks"]
-else:
-    itens = dados if isinstance(dados, list) else [dados]
-for item in itens:
-    if isinstance(item, dict) and item.get("slug") == stack and item.get("repo"):
-        print(item["repo"])
-        sys.exit(0)
-sys.exit(1)
-' "$stack"
+  PF_RELEASE_RAIZ="$PF_RELEASE_RAIZ" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m fontes_da_stack "$stack" "$revisao" <<<"$json"
 }
 
 # Resolve `release:<stack>:<sha>`, `release:<stack>` ou `<familia>` para `<familia>|<sha>`.
-# A stack vira família por `platafirma-<stack>` na projeção de famílias e, quando o slug da
-# stack difere do sufixo do repositório, pela projeção de stacks.
+# A família da stack sai da projeção de stacks; nome que não é de stack nenhuma vale como sufixo
+# de repositório (`platafirma-<nome>`).
 ops_resolver_alvo_release() {
   local bruto="$1"
   local fam="" sha=""
@@ -165,12 +148,11 @@ ops_resolver_alvo_release() {
       fam="$resto"
     fi
     if [[ "$fam" != platafirma-* ]] && [ "$fam" != "abertura" ]; then
-      if [ -f "$fam_arq" ] && \
-         grep -q "\"platafirma-$fam\"" "$fam_arq" 2>/dev/null; then
+      local da_topologia=""
+      if da_topologia="$(ops_repositorio_da_stack "$fam" "$sha")" && [ -n "$da_topologia" ]; then
+        fam="$da_topologia"
+      elif [ -f "$fam_arq" ] && grep -q "\"platafirma-$fam\"" "$fam_arq" 2>/dev/null; then
         fam="platafirma-$fam"
-      else
-        local da_topologia=""
-        da_topologia="$(ops_familia_da_stack "$fam")" && [ -n "$da_topologia" ] && fam="$da_topologia"
       fi
     fi
   else

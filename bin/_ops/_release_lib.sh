@@ -895,6 +895,28 @@ for n in ordem:
   return 0
 }
 
+# Stack que a chamada pediu; vazia quando pediu o repositório, e então sobem todas as stacks dele.
+STACK_PEDIDA=""
+
+# Com stack pedida, só ela sobe: os contêineres das vizinhas seguem na árvore de que subiram.
+limitar_a_stack_pedida() {  # $1=stack ou repositório da chamada
+  local pedida="$1" nome s
+  STACK_PEDIDA=""
+  [[ "$pedida" != platafirma-* ]] || return 0
+  ops_repositorio_da_stack "$pedida" >/dev/null || return 0
+  STACK_PEDIDA="$pedida"
+  for nome in STACKS_PROMOVER STACKS_FORA STACKS_CATALOGO STACKS_TESTE; do
+    local -n lista="$nome"
+    local -a ficam=()
+    for s in "${lista[@]}"; do
+      [ "$s" != "$pedida" ] || ficam+=("$s")
+    done
+    lista=("${ficam[@]}")
+    unset -n lista
+  done
+  return 0
+}
+
 espelho_de() { printf '%s/%s/%s' "$PROD_RAIZ" "$1" "$ESPELHO"; }
 
 # O espelho so tem tres leituras legitimas: sha, tag e ramo do ORIGIN (refs/remotes/origin/*).
@@ -1513,7 +1535,7 @@ sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo
   fi
   sub_out="$( ( env -u PF_PROMOCAO_NA_FILA -u PF_EXPURGO_PRESERVAR \
     PF_PIPELINE_PROMOCAO=0 PF_PROMOCAO_NO_PIPELINE=0 PF_RELEASE_POSTO=0 \
-    "$ops_bin" promover arvore-da-release "release:platafirma-posto:$novo_sha" ) 7>&- 8>&- 9>&- 10>&- 2>&1 )" || rc_sub=$?
+    "$ops_bin" promover arvore-da-release "release:porta:$novo_sha" ) 7>&- 8>&- 9>&- 10>&- 2>&1 )" || rc_sub=$?
   if [ "$rc_sub" -ne 0 ]; then
     printf 'posto:     ERRO — promoção de platafirma-posto %s falhou (exit %s): %s\n' \
       "${novo_sha:0:7}" "$rc_sub" "$(printf '%s\n' "$sub_out" | tail -n 5 | tr '\n' ' ')" >&2
@@ -3029,7 +3051,7 @@ gravar_release_unica() {  # $1=repo $2=sha
   err_rf="$(mktemp)"
   out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
     PF_PROJECOES_DIR="$PROJECOES_DIR" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" "$script" --repo "$repo" --sha "$sha" --reconstruidas "$reconstruidas" 2>"$err_rf")" || rc=$?
+    "$py" "$script" --repo "$repo" --sha "$sha" --stack "$STACK_PEDIDA" --reconstruidas "$reconstruidas" 2>"$err_rf")" || rc=$?
   err_det="$(tail -n 1 "$err_rf" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
   rm -f "$err_rf"
   if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
@@ -3430,6 +3452,7 @@ cmd_promover() {
       exit "$rc"
     fi
   fi
+  limitar_a_stack_pedida "$stack_ref"
   local tem_stack=$(( ${#STACKS_PROMOVER[@]} + ${#STACKS_FORA[@]} ))
   if [ "$tem_stack" -gt 0 ] && [ -z "$rev" ]; then
     printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: ops promover %s <sha|tag>\n' \

@@ -86,7 +86,7 @@ _promover_eh_familia_conhecida() {
   if [ -r "$FAMILIAS" ] && jq -e --arg f "$cand" '(.familias // .) | has($f)' "$FAMILIAS" >/dev/null 2>&1; then
     return 0
   fi
-  [ -d "$PROD_RAIZ/$cand" ] && [ "$cand" != "current" ] && [ "$cand" != "venv" ] && [ "$cand" != "terceiros" ] && [ "$cand" != "projecoes" ]
+  [ -d "$PROD_RAIZ/$cand" ] && [ "$cand" != "current" ] && [ "$cand" != "venv" ] && [ "$cand" != "terceiros" ] && [ "$cand" != "projecoes" ] && [ "$cand" != "release" ]
 }
 
 _promover_eh_multi_alvo() {

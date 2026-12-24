@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from fontes_da_stack import fontes_da_stack, repositorio_da_revisao
+
 SAIDA_OK = 0
 SAIDA_INEXISTENTE = 1
 SAIDA_USO = 2
@@ -221,7 +223,7 @@ def _resolver_token_alvo(
             stack_ref, rev = resto, ""
         stack_ref = stack_ref.strip()
         rev = rev.strip()
-        familia = _resolver_familia_por_stack(stack_ref, familias_validas, stacks_por_slug)
+        familia = _resolver_familia_por_stack(stack_ref, rev, familias_validas, stacks_por_slug)
         if not familia:
             raise ErroValidacaoLote(
                 "alvo-desconhecido",
@@ -256,6 +258,7 @@ def _resolver_token_alvo(
 
 def _resolver_familia_por_stack(
     stack_ref: str,
+    rev: str,
     familias_validas: Mapping[str, str],
     stacks_por_slug: Mapping[str, Mapping[str, Any]],
 ) -> str:
@@ -263,15 +266,11 @@ def _resolver_familia_por_stack(
         return ""
     if stack_ref in familias_validas:
         return stack_ref
+    fontes = [r for r in fontes_da_stack(stacks_por_slug.get(stack_ref) or {}) if r in familias_validas]
+    if fontes:
+        return repositorio_da_revisao(fontes, rev)
     cand = f"platafirma-{stack_ref}"
-    if cand in familias_validas:
-        return cand
-    info = stacks_por_slug.get(stack_ref)
-    if isinstance(info, Mapping):
-        repo = str(info.get("repo") or "").strip()
-        if repo and repo in familias_validas:
-            return repo
-    return ""
+    return cand if cand in familias_validas else ""
 
 
 def parsear_e_validar_alvos(
@@ -638,7 +637,7 @@ def _carregar_familias_e_stacks(
 
     if not familias and prod_raiz.is_dir():
         for d in sorted(prod_raiz.iterdir()):
-            if d.is_dir() and d.name not in {"current", "venv", "terceiros", "projecoes"} and not d.name.startswith("."):
+            if d.is_dir() and d.name not in {"current", "venv", "terceiros", "projecoes", "release"} and not d.name.startswith("."):
                 familias[d.name] = ""
 
     stacks_arq = Path(os.environ.get("PLATAFIRMA_TOPOLOGIA") or (projecoes_dir / "current" / "stacks.json"))
