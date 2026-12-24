@@ -737,7 +737,7 @@ def _colher_bancada_casa(
     )
 
 
-def _compilar_taipa_bancada(
+def _obter_taipa_bancada(
     wt_ui: Path,
     card: str,
     *,
@@ -745,11 +745,14 @@ def _compilar_taipa_bancada(
     env: Mapping[str, str],
     deadline: float,
 ) -> Path:
-    """Compila a Taipa da bancada numa pasta temporária, sem escrever na bancada.
+    """Devolve a Taipa de `dist/` ou, sem ela, compila a da bancada numa pasta temporária.
 
-    Usa o Dockerfile da biblioteca, que não roda o contrato nem a régua de front: a conferência
+    Não escreve na bancada. Usa o Dockerfile da biblioteca, que não roda o contrato nem a régua de front: a conferência
     visual abre a tela também com o ajuste pela metade. O que não mudou sai do cache do Docker.
     """
+    compilada = wt_ui / "dist"
+    if compilada.is_dir():
+        return compilada
     recebido = f"platafirma-ui/{card}"
     destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-taipa-")))
     prazo_s = _prazo_restante_ms(deadline, recebido) / 1000.0
@@ -823,9 +826,7 @@ def _colher_bancada(
             f"platafirma-ui/{card}",
             f"bancada do card '{card}' ausente em {wt_ui}",
         )
-    dir_taipa = wt_ui / "dist"
-    if not dir_taipa.is_dir():
-        dir_taipa = _compilar_taipa_bancada(wt_ui, card, pilha=pilha, env=env, deadline=deadline)
+    dir_taipa = _obter_taipa_bancada(wt_ui, card, pilha=pilha, env=env, deadline=deadline)
     _exigir_ativos_taipa(dir_taipa, f"bancada:platafirma-ui/{card}")
     cab_cand = wt_ui / "cabecalhos.conf"
     arq_cab = cab_cand if cab_cand.is_file() else None
