@@ -140,7 +140,7 @@ def _associar_conteineres(chaves: list[str], refs: dict[str, list[str]]) -> list
 
 MIN_SHA_TAG_LEN = 7
 _RE_SHA_HEX = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_NAO_FAMILIAS_RAIZ = frozenset({"current", "venv", "terceiros", "projecoes", "ferramentas"})
+_NAO_FAMILIAS_RAIZ = frozenset({"current", "venv", "terceiros", "projecoes", "ferramentas", "release"})
 
 
 def _shas_por_familia() -> dict[str, str]:

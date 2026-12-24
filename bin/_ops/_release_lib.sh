@@ -1382,7 +1382,9 @@ ler_etapa_pendente() {  # $1=repo $2=sha ; preenche ETAPA_PENDENTE e ETAPA_ATUAL
   return 0
 }
 
-# ---- passo pós-promoção: regenerar e promover platafirma-posto (#4861) ----
+# ---- passo pós-promoção: regenerar o posto e publicá-lo ----
+# O posto roda na máquina de quem opera e não tem linha na release. A porta lê o manifesto dele para
+# conferir o carimbo na abertura, e por isso a árvore nova sobe como fonte da stack da porta.
 _posto_fontes_mudaram() {  # $1=repo $2=sha_anterior $3=sha_novo ; 0 se alguma fonte do posto mudou
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   if [ -z "$sha_ant" ] || [ "$sha_ant" = "$sha_novo" ]; then
