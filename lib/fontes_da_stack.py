@@ -63,12 +63,14 @@ def repositorio_da_revisao(fontes: Sequence[str], revisao: str, raiz: Path | Non
 
 
 def revisao_dos_conteineres(conteineres: Iterable[Mapping[str, Any]], repo: str) -> str:
-    """Revisão da árvore de `repo` de que os contêineres subiram; vazia quando nenhum a mostra.
+    """Revisão da árvore de `repo` de que rodam os contêineres de pé; vazia quando nenhum a mostra.
 
-    Subir de novo só recria o contêiner que mudou, e por isso vale o criado por último.
+    Subir de novo só recria o contêiner que mudou, e por isso vale o criado por último. O parado não
+    conta: a stack sob demanda sobe da imagem da release, e não do contêiner que ficou.
     """
     na_arvore = re.compile(rf"/{re.escape(repo)}/([0-9a-f]{{40}})/")
-    for conteiner in sorted(conteineres, key=lambda c: str(c.get("criado_em") or ""), reverse=True):
+    de_pe = [c for c in conteineres if c.get("ativo")]
+    for conteiner in sorted(de_pe, key=lambda c: str(c.get("criado_em") or ""), reverse=True):
         achado = na_arvore.search(str(conteiner.get("config_files") or ""))
         if achado:
             return achado.group(1)
