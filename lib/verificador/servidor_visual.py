@@ -50,6 +50,7 @@ from .tipos import (
 )
 from .vistas_leitura import (
     HORA_CONTRATUAL_VELHO,
+    UUID_DIAGRAMA_CONTRATUAL,
     UUID_FIGURA_CONTRATUAL,
     ClienteVistasLeitura,
 )
@@ -903,6 +904,8 @@ def abrir_servidor_das_telas(
         if alvo_chave == "tela:fichario":
             return ROTAS_SUBVISTA_FICHARIO[subvista or "catalogo"]
         if alvo_chave == "tela:figuras":
+            if subvista == "diagrama":
+                return f"/figuras/{UUID_DIAGRAMA_CONTRATUAL}"
             if estado == "cheio":
                 if not uuid_figura_vivo["buscado"]:
                     uuid_figura_vivo["buscado"] = True

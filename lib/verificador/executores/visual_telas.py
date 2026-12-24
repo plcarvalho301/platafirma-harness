@@ -1209,7 +1209,7 @@ class ProvedorServidorDasTelas:
     def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
         subvistas: tuple[str | None, ...] = (
             tuple(recorte.subvistas)
-            if alvo_chave == "tela:fichario" and recorte.subvistas
+            if alvo_chave in ("tela:fichario", "tela:figuras") and recorte.subvistas
             else (None,)
         )
         itens: list[CombinacaoVisual] = []
@@ -1217,7 +1217,7 @@ class ProvedorServidorDasTelas:
             rota_base = {
                 "tela:hub": "/",
                 "tela:lousa": "/lousa/",
-                "tela:fichario": ROTAS_SUBVISTA_FICHARIO[subvista or "catalogo"],
+                "tela:fichario": ROTAS_SUBVISTA_FICHARIO.get(subvista or "catalogo", "/fichario/"),
                 "tela:figuras": "/figuras/",
             }.get(alvo_chave, "/")
             for largura in recorte.larguras:

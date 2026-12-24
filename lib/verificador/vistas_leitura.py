@@ -853,7 +853,11 @@ class ClienteVistasLeitura:
             )
             return st, resp
 
-        if estado == "cheio":
+        # O diagrama de exemplo não está no banco: responde por envelope também no estado cheio.
+        eh_diagrama_de_exemplo = vista == "figuras" and any(
+            arg.startswith(f"desenho:{UUID_DIAGRAMA_CONTRATUAL}") for arg in args
+        )
+        if estado == "cheio" and not eh_diagrama_de_exemplo:
             import anyio
 
             return await anyio.to_thread.run_sync(

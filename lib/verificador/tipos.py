@@ -63,10 +63,12 @@ ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
     }
 )
 SUBVISTAS_FICHARIO = tuple(ROTAS_SUBVISTA_FICHARIO)
+SUBVISTAS_FIGURAS = ("figura", "diagrama")
 SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "tela:rastreador": SUBVISTAS_RASTREADOR,
         "tela:fichario": SUBVISTAS_FICHARIO,
+        "tela:figuras": SUBVISTAS_FIGURAS,
     }
 )
 TELAS_SUBVISTA_OBRIGATORIA = frozenset({"tela:rastreador"})
@@ -262,7 +264,9 @@ SLUGS_LINT_DETECTORES_EXTRA = frozenset(
 
 
 _RE_EXEMPLO_PF = re.compile(r"^pf-[a-z0-9][a-z0-9-]*$")
-_TODAS_SUBVISTAS_TELA = frozenset(SUBVISTAS_RASTREADOR) | frozenset(SUBVISTAS_FICHARIO)
+_TODAS_SUBVISTAS_TELA = frozenset(
+    subvista for subvistas in SUBVISTAS_POR_TELA.values() for subvista in subvistas
+)
 
 
 def exemplo_visual_valido(valor: str) -> bool:

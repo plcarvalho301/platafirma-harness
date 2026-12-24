@@ -730,7 +730,7 @@ def _validar_alvos_e_filtros_tela(
         elif subvistas:
             raise _recusa_recorte(
                 ",".join(subvistas),
-                f"{alvo} não admite --recorte subvista=... (sub-vistas valem apenas em tela:rastreador e tela:fichario)",
+                f"{alvo} não admite --recorte subvista=... (sub-vistas valem apenas em {', '.join(SUBVISTAS_POR_TELA)})",
             )
     _validar_estados_aplicaveis(alvos, exemplos, estados)
 
