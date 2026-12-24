@@ -86,19 +86,23 @@ def conferir_manifesto_portao_1(manifesto: list[str], staging: str | Path) -> tu
     arquivos_staging.sort()
     manifesto_norm = sorted(manifesto)
 
-    if len(manifesto_norm) != len(arquivos_staging):
-        return (
-            False,
-            f"PORTÃO 1: contagem de rclone lsf ({len(manifesto_norm)}) diverge do staging ({len(arquivos_staging)}) — lote incompleto",
-        )
+    set_m = set(manifesto_norm)
+    set_s = set(arquivos_staging)
+    dif_falta = sorted(set_m - set_s)
+    dif_sobra = sorted(set_s - set_m)
 
-    # Compara caminhos relativos
-    if set(manifesto_norm) != set(arquivos_staging):
-        dif_falta = set(manifesto_norm) - set(arquivos_staging)
-        dif_sobra = set(arquivos_staging) - set(manifesto_norm)
+    if len(manifesto_norm) != len(arquivos_staging) or dif_falta or dif_sobra:
+        detalhes: list[str] = []
+        if dif_falta:
+            amostra = ", ".join(dif_falta[:3]) + (f" (+{len(dif_falta) - 3})" if len(dif_falta) > 3 else "")
+            detalhes.append(f"faltam {len(dif_falta)}: {amostra}")
+        if dif_sobra:
+            amostra = ", ".join(dif_sobra[:3]) + (f" (+{len(dif_sobra) - 3})" if len(dif_sobra) > 3 else "")
+            detalhes.append(f"sobram {len(dif_sobra)}: {amostra}")
+        sufixo = f" ({'; '.join(detalhes)})" if detalhes else ""
         return (
             False,
-            f"PORTÃO 1: arquivos divergentes entre rclone e staging (faltam: {len(dif_falta)}, sobram: {len(dif_sobra)})",
+            f"PORTÃO 1: contagem de rclone lsf ({len(manifesto_norm)}) diverge do staging ({len(arquivos_staging)}){sufixo}",
         )
 
     return True, f"PORTÃO 1 aprovado: {len(arquivos_staging)} arquivo(s) conferidos no staging"

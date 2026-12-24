@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -233,14 +234,18 @@ def _resolver_gdrive(caminho: str) -> str:
     # ID resolvido: usa o próprio ID como raiz do remote para o copy
     return f"gdrive,root_folder_id={fid}:"
 
+def _criar_pasta_entrada_limpa(raiz: str | Path, prefixo: str) -> str:
+    os.makedirs(raiz, exist_ok=True)
+    return tempfile.mkdtemp(prefix=f"{prefixo}-", dir=str(raiz))
+
+
 def aterrissar_origem(origem: str) -> str:
     # Etapa 1 do runbook ingestao-do-drive, como ato do verbo: espelha uma
     # pasta do Drive para $PLATAFIRMA_INSTANCIA/var/entrada e devolve o caminho local (o --lote).
     remote = _resolver_gdrive(origem)
     slug = _slug_origem(origem)
     data = time.strftime("%Y%m%d")
-    entrada = os.path.join(str(instancia() / "var" / "entrada"), f"drive-{data}-{slug}")
-    os.makedirs(entrada, exist_ok=True)
+    entrada = _criar_pasta_entrada_limpa(instancia() / "var" / "entrada", f"drive-{data}-{slug}")
     sys.stderr.write(f"ingerir: espelhando {origem} -> {entrada}\n")
     try:
         r = subprocess.run(
@@ -279,8 +284,7 @@ def aterrissar_drive(pasta: str | None) -> str:
     data = time.strftime("%Y%m%d")
     # PF_ENTRADA_RAIZ só existe para o teste não escrever no staging real; sem ela, ~/AI/entrada.
     staging_raiz = os.environ.get("PF_ENTRADA_RAIZ") or os.path.expanduser("~/AI/entrada")
-    staging = os.path.join(staging_raiz, f"drive-{data}-{rotulo}")
-    os.makedirs(staging, exist_ok=True)
+    staging = _criar_pasta_entrada_limpa(staging_raiz, f"drive-{data}-{rotulo}")
     sys.stderr.write(f"ingerir: espelhando {remote} -> {staging}\n")
     try:
         # copy descendo em subpastas (#4120 item 1; rclone sync sai do verbo)
@@ -833,6 +837,9 @@ def _recusar_atomico(
 ) -> None:
     from cliente_io.recusa import Recusa, escrever_lista
 
+    fatos_eff = dict(fatos) if fatos else {}
+    if cura and "motivo" not in fatos_eff:
+        fatos_eff["motivo"] = cura
     sys.exit(escrever_lista([Recusa(
         saida=saida,
         codigo=codigo,
@@ -841,7 +848,7 @@ def _recusar_atomico(
         regra=_REGRA_PIPELINE_INGESTAO,
         cura=cura,
         proximo=proximo,
-        fatos=fatos or {},
+        fatos=fatos_eff,
     )], verbo="acervo", ato="ingerir"))
 
 
@@ -960,8 +967,7 @@ def _aterrissar_origem_atomico(origem: str) -> tuple[str, str]:
     remote = _resolver_gdrive_atomico(origem)
     slug = _slug_origem(origem)
     data = time.strftime("%Y%m%d")
-    entrada = os.path.join(str(instancia() / "var" / "entrada"), f"drive-{data}-{slug}")
-    os.makedirs(entrada, exist_ok=True)
+    entrada = _criar_pasta_entrada_limpa(instancia() / "var" / "entrada", f"drive-{data}-{slug}")
     try:
         r = subprocess.run(
             ["rclone", "copy", remote, entrada, "--drive-acknowledge-abuse"],

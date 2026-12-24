@@ -211,6 +211,8 @@ DECLARE
     v_var jsonb;
     v_doc jsonb;
     v_ver bigint;
+    v_max_usado bigint;
+    v_seq_atual bigint;
 BEGIN
     SELECT p INTO v_p FROM _pf_in LIMIT 1;
 
@@ -227,7 +229,27 @@ BEGIN
             v_p->>'nota_historica'
         )
         RETURNING codigo INTO v_cod;
+
+        SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END
+          INTO v_seq_atual
+          FROM tesauro.conceito_codigo_seq;
+        PERFORM setval(
+            'tesauro.conceito_codigo_seq',
+            GREATEST(COALESCE(v_seq_atual, 0), substring(v_cod FROM 2)::bigint),
+            true
+        );
     ELSE
+        SELECT GREATEST(
+            COALESCE((SELECT max(substring(codigo FROM 2)::bigint) FROM tesauro.conceito), 0),
+            COALESCE((SELECT max(substring(conceito FROM 2)::bigint) FROM tesauro.evento WHERE conceito ~ '^c[0-9]{5,}$'), 0)
+        ) INTO v_max_usado;
+        SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END
+          INTO v_seq_atual
+          FROM tesauro.conceito_codigo_seq;
+        IF v_max_usado > COALESCE(v_seq_atual, 0) THEN
+            PERFORM setval('tesauro.conceito_codigo_seq', v_max_usado, true);
+        END IF;
+
         INSERT INTO tesauro.conceito (
             comunidade, pergunta_competencia, familia, natureza, estatuto, nota_historica
         ) VALUES (

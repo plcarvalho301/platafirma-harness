@@ -917,6 +917,20 @@ codigos:
     diagnostico: "A conferência do Portão 1 ou da integridade de entrada reprovou o lote."
     cura: "Confira o manifesto e os arquivos da pasta de origem antes de repetir."
     proximo: "acervo ingerir --help"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Contagens ou arquivos que divergiram na conferência de entrada."
+    moldes:
+      - id: portao-entrada-com-motivo
+        atos: [ingerir, despachar, pipeline]
+        exige_fatos: [motivo]
+        cura: "{motivo}. Confira o manifesto e os arquivos da pasta de origem antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ingerir"
+          args: ["--help"]
   - codigo: conversor-nao-saudavel
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
