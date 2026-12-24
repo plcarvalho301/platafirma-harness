@@ -808,8 +808,8 @@ codigos:
   - codigo: shape-com-mae-sem-relacao
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
-    diagnostico: "A classe {classe} declara mãe sem informar relacao_com_mae."
-    cura: "Declare relacao_com_mae como generica, restritiva, composicao ou mais-amplo."
+    diagnostico: "A classe {classe} declara mãe sem dizer se herda dela."
+    cura: "Diga a mãe por herda-de, quando a filha herda as exigências dela, ou por agrupa-se-em, quando só fica embaixo."
     proximo: ""
   - codigo: shape-afrouxa-a-mae
     situacao: nao-cumpre-a-regra
@@ -820,14 +820,14 @@ codigos:
   - codigo: shape-herda-alem-do-tipo
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
-    diagnostico: "A classe filha declara restrição não autorizada pelo tipo de relação com a mãe."
-    cura: "Ajuste as restrições ou o tipo de relação com a mãe."
+    diagnostico: "A classe filha muda o tipo, o dicionário, as categorias ou o destino do que herda da mãe."
+    cura: "Mantenha o que vem da mãe e só estreite o destino para uma descendente dele."
     proximo: ""
   - codigo: shape-com-duas-maes-genericas
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
-    diagnostico: "A classe {classe} declara mais de uma mãe genérica."
-    cura: "Deixe uma única mãe genérica e passe a outra para composição."
+    diagnostico: "A classe {classe} declara mais de uma mãe."
+    cura: "Deixe uma mãe só em herda-de."
     proximo: ""
   - codigo: ligacao-fora-da-lista
     situacao: nao-cumpre-a-regra
