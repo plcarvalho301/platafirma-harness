@@ -1,5 +1,5 @@
 verbo: seg
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
 atendente: servico:verbos:seguranca
 capacidades:
@@ -8,21 +8,35 @@ forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "seg verificar perimetro --json"
+  - "seg verificar pdp --json"
+  - "seg listar concessao"
 operacoes:
   - nome: verificar
     ato_catalogo: verificar
     modo: leitura
-    resumo: Verifica alcance, avaliador de política, sessões órfãs, identidades, casco, isolação e segredos exigidos.
+    resumo: Verifica alcance, avaliador de política, sessões órfãs, política, identidades, casco, isolação e segredos exigidos.
     forma:
-      - "seg verificar <alvo> [--json]"
-    exemplo: "seg verificar perimetro --json"
+      - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
+    opcoes:
+      - opcao: "--regua <regua>"
+        resumo: Confere o alvo pela régua informada.
+        se_nao_mandar: Usa a régua padrão da classe do alvo.
+      - opcao: "--json"
+        resumo: Devolve o veredito em JSON.
+        se_nao_mandar: Devolve o veredito em texto.
+    exemplo: "seg verificar pdp --json"
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Controle ou superfície de perímetro verificada.
+          significado: Controle ou superfície de perímetro verificada; a chamada aceita mais de um.
+          valores: [alcance, pdp, sessao-orfa, politica, identidade, casco, isolacao, segredo]
           pode_faltar: false
+        - nome: regua
+          tipo: string
+          significado: Chave da régua que confere o alvo.
+          pode_faltar: true
+          se_faltar: Vale a régua padrão da classe do alvo.
       credencial: "Concessão de verificação em controles."
       antes: []
     contrapartida:
@@ -35,7 +49,638 @@ operacoes:
       repeticao: so-le
     recusas:
       - forma-invalida
+      - flag-desconhecida
       - acesso-negado
+
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê as concessões de um sujeito, o histórico delas ou o vocabulário de acesso.
+    forma:
+      - "seg ler concessao <sujeito> [--historico] [--json]"
+      - "seg ler vocabulario [<eixo>] [--json]"
+    opcoes:
+      - opcao: "--historico"
+        resumo: Traz todos os atos de concessão e de revogação do sujeito.
+        se_nao_mandar: Traz só as concessões vigentes.
+      - opcao: "--json"
+        resumo: Devolve o resultado em JSON.
+        se_nao_mandar: Devolve uma tabela em texto.
+    exemplo: "seg ler concessao G48UFN"
+    obrigacao:
+      manda:
+        - nome: classe
+          tipo: string
+          significado: O que se lê.
+          valores: [concessao, vocabulario]
+          pode_faltar: false
+        - nome: sujeito
+          tipo: string
+          significado: Contração, UUID ou identificador de login do sujeito.
+          pode_faltar: true
+          se_faltar: A leitura de concessao recusa a chamada.
+        - nome: eixo
+          tipo: string
+          significado: Eixo do vocabulário a ler, como dominio, papel ou tema.
+          pode_faltar: true
+          se_faltar: Voltam todos os eixos.
+      credencial: "Concessão de leitura em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: linhas
+          tipo: array
+          significado: Concessões do sujeito ou valores do vocabulário, um por linha.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - alvo-invalido
+      - sujeito-inexistente
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista as concessões vigentes, o histórico de um sujeito ou o vocabulário de acesso.
+    forma:
+      - "seg listar concessao [<sujeito>] [--historico] [--json]"
+      - "seg listar vocabulario [<eixo>] [--json]"
+    opcoes:
+      - opcao: "--historico"
+        resumo: Lista todos os atos de concessão e de revogação do sujeito informado.
+        se_nao_mandar: Lista só as concessões vigentes.
+      - opcao: "--json"
+        resumo: Devolve o resultado em JSON.
+        se_nao_mandar: Devolve uma tabela em texto.
+    exemplo: "seg listar vocabulario"
+    obrigacao:
+      manda:
+        - nome: classe
+          tipo: string
+          significado: O que se lista.
+          valores: [concessao, vocabulario]
+          pode_faltar: false
+        - nome: sujeito
+          tipo: string
+          significado: Contração, UUID ou identificador de login do sujeito.
+          pode_faltar: true
+          se_faltar: Voltam as concessões vigentes de todos os sujeitos.
+        - nome: eixo
+          tipo: string
+          significado: Eixo do vocabulário a listar, como dominio, papel ou tema.
+          pode_faltar: true
+          se_faltar: Voltam todos os eixos.
+      credencial: "Concessão de leitura em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: linhas
+          tipo: array
+          significado: Concessões ou valores do vocabulário, um por linha.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - alvo-invalido
+      - sujeito-inexistente
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: ensaiar
+    ato_catalogo: escrever
+    modo: leitura
+    resumo: Mostra o plano de desligamento de um sujeito sem executar nenhum passo.
+    forma:
+      - "seg ensaiar sujeito <sujeito>"
+    exemplo: "seg ensaiar sujeito G48UFN"
+    obrigacao:
+      manda:
+        - nome: sujeito
+          tipo: string
+          significado: Nome do sujeito na projeção de acesso.
+          pode_faltar: false
+      credencial: "Concessão de escrita em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: plano
+          tipo: string
+          significado: O que o desligamento faria no provedor de identidade, na projeção de sujeitos, nas regras de acesso e nos segredos.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - alvo-invalido
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: decidir
+    modo: leitura
+    resumo: Avalia se um sujeito pode executar uma ação sobre um ou mais recursos.
+    forma:
+      - "seg decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--json]"
+    opcoes:
+      - opcao: "--sujeito <id>"
+        resumo: Avalia o sujeito informado.
+        se_nao_mandar: Avalia quem chama.
+      - opcao: "--papel <p>"
+        resumo: Avalia um sujeito hipotético com este papel; pede --dominio junto.
+        se_nao_mandar: Vale o papel gravado do sujeito.
+      - opcao: "--dominio <d>"
+        resumo: Avalia um sujeito hipotético com este domínio; pede --papel junto.
+        se_nao_mandar: Vale o domínio gravado do sujeito.
+      - opcao: "--dominio-recurso <d>"
+        resumo: Troca o domínio do recurso avaliado.
+        se_nao_mandar: Vale o domínio do tipo do recurso.
+      - opcao: "--tema <t>"
+        resumo: Informa o tema da avaliação.
+        se_nao_mandar: Avalia sem tema.
+      - opcao: "--habilitacao <g>"
+        resumo: Informa o grau de habilitação do sujeito hipotético.
+        se_nao_mandar: Vale publico.
+      - opcao: "--veto <v>"
+        resumo: Acrescenta um veto ao sujeito hipotético.
+        se_nao_mandar: Avalia sem veto.
+      - opcao: "--sigilo <g>"
+        resumo: Informa o grau de sigilo do recurso.
+        se_nao_mandar: Vale publico.
+      - opcao: "--json"
+        resumo: Devolve o veredito em JSON.
+        se_nao_mandar: Devolve o veredito em texto.
+    exemplo: "seg decidir sessao_abrir sessao:fabrica"
+    obrigacao:
+      manda:
+        - nome: acao
+          tipo: string
+          significado: Ação que se quer executar.
+          pode_faltar: false
+        - nome: recurso
+          tipo: array
+          significado: Um ou mais recursos, cada um na forma tipo:chave.
+          pode_faltar: false
+      credencial: "Concessão de leitura em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: veredito
+          tipo: string
+          significado: PERMITIDO ou NEGADO para cada recurso, com a regra que decidiu.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - argumento-ausente
+      - forma-invalida
+      - valor-fora-da-lista
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: conceder
+    modo: escrita
+    resumo: Grava uma concessão ou um veto para um sujeito, com fundamento.
+    forma:
+      - "seg conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
+    opcoes:
+      - opcao: "--sujeito <id>"
+        resumo: Informa o sujeito por nome, no lugar do primeiro argumento.
+        se_nao_mandar: Vale o primeiro argumento.
+      - opcao: "--eixo <eixo>"
+        resumo: Informa o eixo por nome, no lugar do segundo argumento.
+        se_nao_mandar: Vale o segundo argumento.
+      - opcao: "--valor <valor>"
+        resumo: Informa o valor por nome, no lugar do terceiro argumento.
+        se_nao_mandar: Vale o terceiro argumento.
+      - opcao: "--fundamento <texto>"
+        resumo: Diz por que o acesso é dado; é obrigatória.
+      - opcao: "--ate <AAAA-MM-DD>"
+        resumo: Marca o fim da vigência.
+        se_nao_mandar: A concessão vale até ser revogada.
+      - opcao: "--veto"
+        resumo: Grava um veto no lugar da concessão.
+        se_nao_mandar: Grava uma concessão.
+    exemplo: "seg conceder G48UFN dominio plataforma --fundamento \"cadeira de seguranca\""
+    obrigacao:
+      manda:
+        - nome: sujeito
+          tipo: string
+          significado: Contração, UUID ou identificador de login de quem recebe o acesso.
+          pode_faltar: false
+        - nome: eixo
+          tipo: string
+          significado: Eixo da concessão, como dominio, papel ou tema.
+          pode_faltar: false
+        - nome: valor
+          tipo: string
+          significado: Valor do eixo, que precisa existir no vocabulário de acesso.
+          pode_faltar: false
+        - nome: fundamento
+          tipo: string
+          significado: Motivo da concessão, que fica gravado no ato.
+          limites: "10 caracteres ou mais"
+          pode_faltar: false
+        - nome: ate
+          tipo: string
+          formato: data AAAA-MM-DD
+          significado: Data em que a concessão deixa de valer.
+          pode_faltar: true
+          se_faltar: A concessão vale até ser revogada.
+      credencial: "Concessão de escrita em controles; o autor gravado é sempre quem chama."
+      antes:
+        - O valor do eixo existe no vocabulário de acesso.
+    contrapartida:
+      volta:
+        - nome: ato
+          tipo: string
+          formato: uuid
+          significado: Identificador do ato gravado, usado para revogar.
+          pode_faltar: false
+      muda: Grava um ato novo no registro de concessões. Repetir a chamada não aumenta o acesso, mas grava outro ato, que se revoga à parte.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - argumento-ausente
+      - flag-desconhecida
+      - flag-por-removida
+      - forma-invalida
+      - sem-sujeito
+      - sujeito-inexistente
+      - acesso-negado
+
+  - nome: revogar
+    modo: escrita
+    resumo: Revoga um ato de concessão pelo identificador dele, com fundamento.
+    forma:
+      - "seg revogar <ato-uuid> --fundamento <texto>"
+    opcoes:
+      - opcao: "--fundamento <texto>"
+        resumo: Diz por que o acesso é retirado; é obrigatória.
+    exemplo: "seg revogar <ato-uuid> --fundamento \"fim da designacao\""
+    obrigacao:
+      manda:
+        - nome: ato
+          tipo: string
+          formato: uuid
+          significado: Identificador do ato de concessão a revogar.
+          pode_faltar: false
+        - nome: fundamento
+          tipo: string
+          significado: Motivo da revogação, que fica gravado no ato.
+          limites: "10 caracteres ou mais"
+          pode_faltar: false
+      credencial: "Concessão de escrita em controles; o autor gravado é sempre quem chama."
+      antes:
+        - O ato de concessão existe no registro.
+    contrapartida:
+      volta:
+        - nome: ato
+          tipo: string
+          formato: uuid
+          significado: Identificador do ato de revogação e do ato que ele revoga.
+          pode_faltar: false
+      muda: Grava um ato de revogação, e a concessão apontada deixa de valer. Repetir a chamada não muda o acesso, mas grava outro ato.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - argumento-ausente
+      - flag-desconhecida
+      - flag-por-removida
+      - forma-invalida
+      - sem-sujeito
+      - acesso-negado
+
+  - nome: importar
+    modo: escrita
+    resumo: Leva o vocabulário da política de acesso servida para o registro de concessões.
+    forma:
+      - "seg importar [politica]"
+    exemplo: "seg importar politica"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de escrita em controles."
+      antes:
+        - A política de acesso está no ar e é válida.
+    contrapartida:
+      volta:
+        - nome: vocabulario
+          tipo: array
+          significado: Vocabulário gravado depois da importação e os valores que ela extinguiu.
+          pode_faltar: false
+      muda: Atualiza domínios, papéis e temas do registro. Papel e tema que saíram da política ficam extintos; domínio que saiu só é apontado.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - flag-desconhecida
+      - flag-por-removida
+      - forma-invalida
+      - acesso-negado
+
+  - nome: desligar
+    modo: escrita
+    resumo: Desliga um sujeito de vez; o ensaio do mesmo plano é seg ensaiar sujeito.
+    forma:
+      - "seg desligar <sujeito>"
+    exemplo: "seg desligar G48UFN"
+    obrigacao:
+      manda:
+        - nome: sujeito
+          tipo: string
+          significado: Nome do sujeito na projeção de acesso.
+          pode_faltar: false
+      credencial: "Concessão de escrita em controles; o autor gravado é sempre quem chama."
+      antes:
+        - O plano foi lido com seg ensaiar sujeito.
+    contrapartida:
+      volta:
+        - nome: relato
+          tipo: string
+          significado: Cada passo feito e, quando houver, o que ficou pendente.
+          pode_faltar: false
+      muda: Desabilita o cliente no provedor de identidade, tira o sujeito e as regras dele dos arquivos de acesso na bancada e apaga os segredos declarados. Não tem volta.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - flag-desconhecida
+      - flag-por-removida
+      - forma-invalida
+      - sem-sujeito
+      - acesso-negado
+
+  - nome: oscap
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Avalia o casco do servidor com OpenSCAP, lista as falhas de uma avaliação ou repassa argumentos à ferramenta.
+    forma:
+      - "seg oscap avaliar <perfil>"
+      - "seg oscap falhas <log>"
+      - "seg oscap -- <args-nativos>..."
+    exemplo: "seg oscap avaliar cis_level1_server"
+    obrigacao:
+      manda:
+        - nome: perfil
+          tipo: string
+          significado: Perfil de endurecimento a avaliar.
+          pode_faltar: true
+          se_faltar: A forma avaliar recusa a chamada.
+        - nome: log
+          tipo: string
+          significado: Caminho do log de uma avaliação já feita.
+          pode_faltar: true
+          se_faltar: A forma falhas recusa a chamada.
+      credencial: "Concessão de verificação em controles."
+      antes:
+        - A régua do servidor foi derivada com seg ssg derivar.
+    contrapartida:
+      volta:
+        - nome: contagem
+          tipo: string
+          significado: Quantas regras passaram, falharam ou não foram avaliadas, com o caminho do relatório.
+          pode_faltar: true
+          se_faltar: A chamada foi falhas ou repasse, e volta a saída dela.
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: isolacao
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Mede no servidor se cada conta segregada está isolada.
+    forma:
+      - "seg isolacao medir [<conta>...]"
+    exemplo: "seg isolacao medir"
+    obrigacao:
+      manda:
+        - nome: conta
+          tipo: array
+          significado: Contas a medir.
+          pode_faltar: true
+          se_faltar: Mede todas as contas segregadas.
+      credencial: "Concessão de verificação em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: medicao
+          tipo: string
+          significado: Resultado de cada conta, com a evidência da quebra quando houver.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - flag-desconhecida
+      - isolamento-quebrado
+      - medicao-incompleta
+      - acesso-negado
+
+  - nome: ssg
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Gera a régua de endurecimento do servidor a partir de um datastream de segurança.
+    forma:
+      - "seg ssg derivar <datastream>"
+    exemplo: "seg ssg derivar ssg-ubuntu2404-ds.xml"
+    obrigacao:
+      manda:
+        - nome: datastream
+          tipo: string
+          significado: Nome ou caminho do datastream de origem.
+          pode_faltar: false
+      credencial: "Concessão de escrita em controles."
+      antes:
+        - O datastream de origem está instalado no servidor.
+    contrapartida:
+      volta:
+        - nome: destino
+          tipo: string
+          significado: Caminho da régua gerada.
+          pode_faltar: false
+      muda: Grava a régua derivada e substitui a anterior do mesmo datastream.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: keycloak
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Refaz a sessão administrativa do provedor de identidade ou repassa um comando nativo a ele.
+    forma:
+      - "seg keycloak entrar"
+      - "seg keycloak -- <args-nativos>..."
+    exemplo: "seg keycloak entrar"
+    obrigacao:
+      manda:
+        - nome: args-nativos
+          tipo: array
+          significado: Argumentos do cliente administrativo, depois da barra dupla.
+          pode_faltar: true
+          se_faltar: Só a forma entrar é aceita.
+      credencial: "Concessão de escrita em controles."
+      antes:
+        - O provedor de identidade está no ar.
+    contrapartida:
+      volta:
+        - nome: saida
+          tipo: string
+          significado: Confirmação da sessão ou a saída do comando nativo.
+          pode_faltar: false
+      muda: A forma entrar renova a sessão administrativa. O repasse faz no provedor o que o comando nativo mandar, sem desfazer automático, e repetir o repasse repete o efeito dele.
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: openssl
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Repassa um comando ao OpenSSL com o provedor de criptografia pós-quântica carregado.
+    forma:
+      - "seg openssl -- <args-nativos>..."
+    exemplo: "seg openssl -- list -providers"
+    obrigacao:
+      manda:
+        - nome: args-nativos
+          tipo: array
+          significado: Argumentos do OpenSSL, depois da barra dupla.
+          pode_faltar: false
+      credencial: "Concessão de leitura em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: saida
+          tipo: string
+          significado: Saída do OpenSSL.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - flag-desconhecida
+      - acesso-negado
+
+  - nome: segredo
+    ato_catalogo: escrever
+    modo: leitura|escrita
+    resumo: Lê, lista, resume, grava, gera, importa, rotaciona, confere e apaga segredos do cofre, e cuida das fichas deles no fichário.
+    forma:
+      - "seg segredo ler <stack>/<nome>|<nome>"
+      - "seg segredo listar [<stack>]"
+      - "seg segredo resumo [<stack>]"
+      - "seg segredo fichas [--json]"
+      - "seg segredo ficha <chave|stack:nome> [--json]"
+      - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
+      - "seg segredo fichar transitar <chave|stack:nome> <estado> [--pedido <uuid7>] [--json]"
+      - "seg segredo gravar <stack>/<nome>"
+      - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
+      - "seg segredo importar <stack> --de <caminho.env>"
+      - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
+      - "seg segredo exigidos [<stack>]"
+      - "seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]"
+    opcoes:
+      - opcao: "--bytes <n>"
+        resumo: Diz quantos bytes aleatórios gerar sorteia no formato hex.
+        se_nao_mandar: Sorteia 32 bytes.
+      - opcao: "--hex"
+        resumo: Grava em hexadecimal o segredo que gerar sorteia.
+        se_nao_mandar: Vale o formato de --formato, que é hex quando também falta.
+      - opcao: "--formato <hex|token-ntfy|bcrypt>"
+        resumo: Escolhe o formato do segredo que gerar sorteia.
+        se_nao_mandar: Grava em hex.
+      - opcao: "--entregar <caminho>"
+        resumo: Grava a senha sorteada em arquivo na memória do servidor; só vale com --formato bcrypt.
+        se_nao_mandar: Só o resumo criptográfico fica gravado, e a senha se perde.
+      - opcao: "--de <caminho.env>"
+        resumo: Diz de que arquivo importar lê os segredos; é obrigatória nele.
+      - opcao: "--keycloak-client <id>"
+        resumo: Rotaciona o segredo deste cliente no provedor de identidade.
+        se_nao_mandar: A forma rotacionar pede --postgres.
+      - opcao: "--postgres <banco> <papel>"
+        resumo: Rotaciona a senha deste papel no banco.
+        se_nao_mandar: A forma rotacionar pede --keycloak-client.
+      - opcao: "--confirmar"
+        resumo: Apaga de vez o que apagar apontou.
+        se_nao_mandar: Só mostra o que seria apagado.
+      - opcao: "--pedido <uuid7>"
+        resumo: Chave que deixa repetir fichar sem gravar a ficha duas vezes.
+        se_nao_mandar: O verbo gera uma chave para a chamada.
+      - opcao: "--json"
+        resumo: Devolve em JSON o resultado de fichas, ficha e fichar.
+        se_nao_mandar: Devolve texto.
+    exemplo: "seg segredo exigidos"
+    obrigacao:
+      manda:
+        - nome: forma
+          tipo: string
+          significado: O que fazer com o segredo ou com a ficha dele.
+          valores: [ler, listar, resumo, fichas, ficha, fichar, gravar, gerar, importar, rotacionar, exigidos, apagar]
+          pode_faltar: false
+        - nome: alvo
+          tipo: string
+          significado: Segredo como stack/nome, stack inteira ou chave da ficha, conforme a forma.
+          pode_faltar: true
+          se_faltar: As formas listar, resumo, fichas e exigidos valem para todas as stacks; as outras recusam a chamada, e fichar toma a chave do YAML.
+        - nome: conteudo
+          tipo: string
+          significado: Valor do segredo em gravar, ou YAML com os metadados da ficha em fichar, pela entrada padrão.
+          pode_faltar: true
+          se_faltar: As formas gravar e fichar com criar, trocar ou ensaiar recusam a chamada.
+        - nome: estado
+          tipo: string
+          significado: Estado para o qual fichar transitar leva a ficha.
+          valores: [vigente, exposto, destruido]
+          pode_faltar: true
+          se_faltar: A forma fichar transitar recusa a chamada.
+        - nome: pedido
+          tipo: string
+          formato: uuid7
+          significado: Chave de repetição de fichar.
+          pode_faltar: true
+          se_faltar: O verbo gera uma chave para a chamada.
+      credencial: "Concessão de escrita em controles; o valor de um segredo só se lê de dentro do processo que o usa."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: resultado
+          tipo: string
+          significado: Lista, ficha, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
+          pode_faltar: false
+      muda: As formas ler, listar, resumo, fichas, ficha, exigidos e fichar ensaiar não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta. A forma fichar grava só metadados, e só ela aceita a chave de repetição.
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - argumento-ausente
+      - argumento-excedente
+      - forma-invalida
+      - flag-desconhecida
+      - chave-inexistente
+      - alvo-inexistente
+      - chave-invalida
+      - classe-fora-do-verbo
+      - conteudo-vazio
+      - conteudo-parcial
+      - conteudo-recusado
+      - yaml-invalido
+      - arquivo-ilegivel
+      - pedido-invalido
+      - pedido-com-conteudo-diferente
+      - em-curso
+      - versao-ausente
+      - versao-invalida
+      - versao-divergente
+      - ja-existe
+      - ficha-estado-fora-da-transicao
+      - segredo-recusado
+      - dependencia-indisponivel
+      - resposta-perdida
+      - acesso-negado
+      - indeterminavel
+variantes_flag:
+  "--dry-run": "ensaiar"
+  "--ensaio": "ensaiar"
 codigos:
   - codigo: acesso-negado
     classe_saida: bloqueio
@@ -44,3 +689,198 @@ codigos:
     regra: "verbo:seg"
     diagnostico: "A política de acesso negou a ação de segurança à conta chamadora."
     cura: "A concessão exigida não pertence à conta atual; devolva a decisão ao dono."
+  - codigo: forma-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada não segue nenhuma das formas do ato."
+    cura: "Leia as formas do ato em seg <ato> --help e refaça a chamada por uma delas."
+  - codigo: flag-desconhecida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada traz uma opção que o ato não aceita."
+    cura: "Retire a opção ou troque-a por uma das listadas em seg <ato> --help."
+  - codigo: argumento-ausente
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "Falta um argumento obrigatório do ato."
+    cura: "Informe o argumento apontado na recusa."
+  - codigo: argumento-excedente
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada traz mais argumentos do que o ato aceita."
+    cura: "Retire o argumento apontado na recusa."
+  - codigo: valor-fora-da-lista
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O valor informado não está entre os que o ato aceita."
+    cura: "Use um dos valores listados na recusa."
+  - codigo: flag-por-removida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A opção --por foi retirada, porque o autor gravado é sempre quem chama."
+    cura: "Retire --por da chamada."
+  - codigo: alvo-invalido
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O alvo foge do formato do ato ou aponta classe que ele não atende."
+    cura: "Informe um alvo como os das formas do ato."
+  - codigo: sem-sujeito
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "A chamada de escrita chegou sem o sujeito autenticado."
+    cura: "Chame pela porta, que autentica quem chama."
+  - codigo: sujeito-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "O sujeito informado não está no registro de identidades."
+    cura: "Confira a contração, o UUID ou o identificador de login em seg listar concessao."
+  - codigo: isolamento-quebrado
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#como-se-confere"
+    diagnostico: "Uma conta segregada alcança o que devia estar fora do alcance dela."
+    cura: "Leia a evidência da conta apontada e acerte a permissão dela."
+  - codigo: medicao-incompleta
+    classe_saida: indeterminavel
+    saida: 5
+    regra: "verbo:seg#como-se-confere"
+    diagnostico: "A medição do isolamento parou antes do fim."
+    cura: "Repita a medição; ela só lê."
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "A ficha de segredo pedida não existe no fichário."
+    cura: "Procure a chave em seg segredo fichas."
+  - codigo: alvo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha apontada na chamada ou numa ligação do YAML não existe no fichário."
+    cura: "Confira a chave da ficha de segredo e a das fichas que ela aponta."
+  - codigo: chave-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chave da ficha foge da forma de uma ficha de segredo."
+    cura: "Escreva a chave como segredo:<stack>:<nome>, em minúsculas."
+  - codigo: classe-fora-do-verbo
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O YAML traz ficha de outra classe, e seg só grava fichas de segredo."
+    cura: "Grave fichas de outras classes pelo verbo casa."
+  - codigo: conteudo-vazio
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada não trouxe nenhuma ficha de segredo no YAML."
+    cura: "Envie o YAML da ficha pela entrada padrão ou por arquivo."
+  - codigo: conteudo-parcial
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O YAML enviado está marcado como recorte parcial de leitura."
+    cura: "Leia a ficha inteira e envie o YAML completo."
+  - codigo: conteudo-recusado
+    classe_saida: engano
+    saida: 1
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A Olaria recusou o YAML ou uma condição da ficha; nada foi alterado."
+    cura: "Ajuste a ficha pelo código e pela regra da Olaria, que voltam na recusa."
+  - codigo: yaml-invalido
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O YAML enviado tem erro de sintaxe ou não descreve uma ficha."
+    cura: "Conserte o YAML no ponto que a recusa aponta."
+  - codigo: arquivo-ilegivel
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O arquivo YAML informado não pôde ser lido."
+    cura: "Confira o caminho e a permissão do arquivo, ou envie o YAML pela entrada padrão."
+  - codigo: pedido-invalido
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O valor de --pedido não é um UUIDv7."
+    cura: "Informe um UUIDv7 em --pedido ou omita a opção."
+  - codigo: pedido-com-conteudo-diferente
+    classe_saida: erro
+    saida: 2
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O mesmo --pedido já gravou outra mudança."
+    cura: "Use outro --pedido para esta mudança ou reenvie a original sem alterar nada."
+  - codigo: em-curso
+    classe_saida: indeterminavel
+    saida: 5
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Uma chamada anterior com o mesmo --pedido ainda está gravando."
+    cura: "Leia a ficha. Se a mudança não entrou, repita com o mesmo --pedido."
+  - codigo: versao-ausente
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "Trocar uma ficha de segredo exige a versão lida."
+    cura: "Leia a ficha com seg segredo ficha e informe a versão da primeira linha."
+  - codigo: versao-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A versão informada não tem a forma da versão de uma ficha."
+    cura: "Copie a versão da primeira linha de seg segredo ficha."
+  - codigo: versao-divergente
+    classe_saida: erro
+    saida: 2
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A ficha mudou depois da versão informada."
+    cura: "Leia a ficha de novo, refaça a mudança sobre ela e envie com a versão nova."
+  - codigo: ja-existe
+    classe_saida: erro
+    saida: 2
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Já existe uma ficha de segredo com essa chave."
+    cura: "Escolha outra chave, ou leia a ficha existente e use seg segredo fichar trocar com a versão dela."
+  - codigo: ficha-estado-fora-da-transicao
+    classe_saida: erro
+    saida: 2
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A classe segredo não tem transição do estado atual da ficha para o estado pedido; nada foi alterado."
+    cura: "Veja as transições em busca ler shape:segredo e passe a ficha a um estado que o atual alcança."
+  - codigo: segredo-recusado
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    regra: "verbo:seg#o-que-e"
+    diagnostico: "A ficha trouxe um campo de valor de segredo, e a ficha guarda só metadados."
+    cura: "Tire o valor do YAML da ficha; o valor se grava no cofre, com seg segredo gravar."
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "Um serviço de que o ato depende não respondeu; nada foi alterado."
+    cura: "Confira o serviço em ops listar instancia antes de repetir."
+  - codigo: resposta-perdida
+    classe_saida: indeterminavel
+    saida: 5
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A gravação da ficha foi enviada, e a resposta não voltou."
+    cura: "Leia a ficha. Se a mudança não entrou, repita com o mesmo --pedido."
+  - codigo: indeterminavel
+    classe_saida: indeterminavel
+    saida: 5
+    regra: "verbo:seg"
+    diagnostico: "A chamada parou antes de devolver um resultado conclusivo."
+    cura: "Leia o estado do alvo e repita só se a mudança não entrou."

@@ -28,7 +28,7 @@ for _p in (_LIB, _BIN):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from cliente_io.recusa import Recusa
+from cliente_io.recusa import Recusa, escrever, escrever_lista
 from cliente_io.retrato import Retrato
 
 _REGRA_FICHA = "verbo:seg §segredo ficha"
@@ -55,6 +55,12 @@ _SECOES_CATALOGO = frozenset(
 _FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar", "transitar"})
 _FORMAS_ENSAIO = frozenset({"criar", "trocar"})
 _POS_TRANSITAR = 2
+_SAIDA_QUEBRA = 3
+_SAIDA_BLOQUEIO = 4
+_SAIDA_INCERTA = 5
+_RE_PASSAGEM = re.compile(
+    r"(?:falta (?P<falta>\S+) para )?(?P<atual>\(inicial\)|\S+) -> (?P<destino>\S+)"
+)
 
 _SQL_LISTAR_FICHAS_SEGREDO = """
 SELECT f.chave_humana AS chave,
@@ -168,18 +174,79 @@ class PedidoFicharSegredo:
     para: str | None = None
 
 
+def _declarado(codigo: str) -> bool:
+    """Diz se a tabela de desfechos de `seg segredo` traz o código."""
+    from desfechante import Fatos, resolver
+
+    try:
+        return resolver(Fatos("seg", "segredo", "nenhum", codigo=codigo)).codigo == codigo
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _escrever_recusa(rec: Recusa, erro: TextIO) -> int:
-    payload = {
-        "codigo": rec.codigo,
-        "onde": rec.onde,
-        "recebido": rec.recebido,
-        "regra": rec.regra,
-        "cura": rec.cura,
-        "proximo": rec.proximo,
-    }
-    erro.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    erro.flush()
-    return rec.saida
+    """Entrega à porta a recusa que saiu antes de qualquer escrita na Olaria."""
+    if rec.saida == _SAIDA_INCERTA or (
+        rec.saida == _SAIDA_QUEBRA and not _declarado(rec.codigo)
+    ):
+        rec = Recusa(
+            _SAIDA_QUEBRA,
+            "dependencia-indisponivel",
+            onde=rec.onde,
+            recebido=rec.codigo,
+            fatos={"dependencia": "leitura do fichário", "ato": "segredo"},
+        )
+    return escrever(rec, fluxo=erro, verbo="seg", ato="segredo")
+
+
+def _fatos_da_transicao(recebido: str, chave: str) -> dict[str, str]:
+    """Lê `<atual> -> <destino>` ou `falta <dado> para <atual> -> <destino>`, como a Olaria devolve."""
+    achado = _RE_PASSAGEM.fullmatch(recebido.strip())
+    if achado is None:
+        return {"chave": chave}
+    fatos = {"chave": chave, "destino": achado["destino"]}
+    if achado["falta"]:
+        fatos["falta"] = achado["falta"]
+    else:
+        fatos["atual"] = "nenhum" if achado["atual"] == "(inicial)" else achado["atual"]
+    return fatos
+
+
+def _recusa_do_escritor(err: Any, ped: PedidoFicharSegredo, chave: str) -> Recusa:
+    """Traduz a recusa do escritor para um código que `seg` declara.
+
+    O escritor devolve `conteudo-recusado` e guarda o código da Olaria no começo da regra.
+    Só a saída 5 de uma escrita deixa dúvida sobre a ficha; toda outra recusa vem antes de gravar.
+    """
+    codigo, saida = str(err.codigo), int(err.saida)
+    regra, recebido = str(err.regra or ""), str(err.recebido or "")
+    fatos: dict[str, str] = {}
+    original, separador, _ = regra.partition(": ")
+    if codigo == "conteudo-recusado" and separador and _declarado(original):
+        codigo = original
+    if codigo == "ficha-estado-fora-da-transicao":
+        fatos = _fatos_da_transicao(recebido, chave)
+    incerta = saida == _SAIDA_INCERTA and ped.forma != "ensaiar"
+    ensaio_sem_resposta = saida == _SAIDA_INCERTA and not incerta
+    if ensaio_sem_resposta or (saida == _SAIDA_QUEBRA and not _declarado(codigo)):
+        codigo, saida = "dependencia-indisponivel", _SAIDA_QUEBRA
+        fatos = {"dependencia": "escrita no fichário", "ato": "segredo"}
+    elif not _declarado(codigo):
+        regra = regra or codigo
+        codigo = {_SAIDA_BLOQUEIO: "acesso-negado", _SAIDA_INCERTA: "indeterminavel"}.get(
+            saida, "conteudo-recusado"
+        )
+    if codigo == "conteudo-recusado" and regra:
+        fatos = {"detalhe": regra.rstrip(".")}
+    return Recusa(
+        saida,
+        codigo,
+        onde=f"seg segredo fichar {ped.forma}",
+        recebido=recebido,
+        fatos=fatos,
+        efeito="desconhecido" if incerta else "nenhum",
+        pedido=ped.pedido,
+    )
 
 
 def normalizar_chave_segredo(alvo: str) -> str:
@@ -347,6 +414,7 @@ def _validar_ficha_segredo(
                 "grave o valor no cofre com 'seg segredo gravar <stack>/<nome>'"
             ),
             proximo="",
+            fatos={"campo": sensivel},
         )
     chave = str(item.get("chave") or "").strip()
     classe_raw = str(item.get("classe") or classe_envelope or "").strip()
@@ -443,14 +511,18 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
     try:
         docs = [d for d in yaml.safe_load_all(texto) if d is not None]
     except yaml.YAMLError as exc:
+        # A mensagem do leitor de YAML cita o trecho enviado, que pode trazer um valor de segredo.
+        marca = getattr(exc, "problem_mark", None)
+        lugar = f"linha {marca.line + 1}, coluna {marca.column + 1}" if marca is not None else ""
         raise Recusa(
             2,
             "yaml-invalido",
             onde="yaml",
-            recebido=str(exc)[:180],
+            recebido=lugar,
             regra=_REGRA_FICHAR,
-            cura="corrija a sintaxe YAML da entrada e tente novamente",
+            cura="conserte a sintaxe YAML da entrada no ponto indicado",
             proximo=f"seg segredo fichar {forma} -",
+            fatos={"lugar": lugar} if lugar else {},
         ) from exc
 
     chaves: list[str] = []
@@ -779,9 +851,8 @@ def fichar_segredo(
             opcoes=opcoes_repasse if opcoes_repasse is not None else OpcoesRepasse(),
         )
     except RecusaEscrita as exc:
-        erro.write(exc.como_linha_json() + "\n")
-        erro.flush()
-        return exc.saida
+        recusas = [_recusa_do_escritor(err, ped, ped.chave or chaves[0]) for err in exc.erros]
+        return escrever_lista(recusas, fluxo=erro, verbo="seg", ato="segredo")
     return _emitir_sucesso_fichar(ped, chaves, res.fornada or res.versao, pedido_id, saida=saida)
 
 
@@ -846,7 +917,7 @@ def main(
             return _escrever_recusa(
                 Recusa(
                     2,
-                    "argumento-inesperado",
+                    "argumento-excedente",
                     onde="args",
                     recebido=" ".join(pos),
                     regra=_REGRA_FICHA,
