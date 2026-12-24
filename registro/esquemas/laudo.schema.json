@@ -29,7 +29,6 @@
         "alvo",
         "resultado",
         "fechou_por",
-        "giros",
         "metodo"
       ],
       "properties": {
@@ -103,7 +102,6 @@
           "modo",
           "metodo",
           "chave",
-          "giro",
           "apontamentos"
         ],
         "properties": {
