@@ -1,4 +1,5 @@
-# Pipeline que confere o ar de uma família: lê a release servida e confere os serviços dela.
+# Pipeline que confere o ar de uma família: lê a release servida e confere cada stack dela.
+# O passo devolve o veredito de cada peça; a guarda para a execução quando ele não é sim.
 versao_esquema: 2
 pipeline: conferir-ar
 entra_por: ops
@@ -6,7 +7,7 @@ parametros:
   - nome: familia
     tipo: texto
     obrigatorio: true
-tempo_maximo: 60
+tempo_maximo: 180
 cache_vereditos: nenhum
 instrucoes:
   - id: ler-estado-release
@@ -25,16 +26,16 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
-  - id: conferir-servicos
+  - id: conferir-stacks
     verbo: ops
     ato: verificar
-    substrato: "repositorio:{familia}"
+    substrato: "release:{familia}"
     args:
       - instancia
-      - "servico:{familia}"
+      - "release:{familia}"
       - --regua
       - checklist:declarado
-    tempo_maximo: 30
+    tempo_maximo: 120
     em_saida:
       "0": segue
       "1": para
@@ -43,3 +44,18 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
+    guardas:
+      - id: ar-conforme
+        verbo: ops
+        substrato: "release:{familia}"
+        servico: servico:verbos:ops
+        reguas:
+          - checklist:declarado
+        args:
+          - instancia
+          - "release:{familia}"
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: para

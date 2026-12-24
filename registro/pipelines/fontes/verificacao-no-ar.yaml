@@ -1,5 +1,5 @@
-# Pipeline da rotina de verificação no ar (story #4513, peça 4420.p10, regra 4420.r24).
-# Fica na bancada até autorização expressa do dono na homologação (Políticas 0004 e 0007).
+# Pipeline da verificação no ar: confere cada stack do repositório promovido na revisão pedida.
+# O passo devolve o veredito de cada peça; a guarda para a execução quando ele não é sim.
 versao_esquema: 2
 pipeline: verificacao-no-ar
 entra_por: ops
@@ -13,16 +13,15 @@ parametros:
 tempo_maximo: 900
 cache_vereditos: nenhum
 instrucoes:
-  - id: conferir-servico
+  - id: conferir-stacks
     verbo: ops
     ato: verificar
     substrato: "release:{repositorio}:{sha}"
     args:
       - instancia
-      - "servico:{repositorio}"
+      - "release:{repositorio}:{sha}"
       - --regua
       - checklist:declarado
-      - --json
     tempo_maximo: 600
     em_saida:
       "0": segue
@@ -32,3 +31,18 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
+    guardas:
+      - id: ar-conforme
+        verbo: ops
+        substrato: "release:{repositorio}:{sha}"
+        servico: servico:verbos:ops
+        reguas:
+          - checklist:declarado
+        args:
+          - instancia
+          - "release:{repositorio}:{sha}"
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: para
