@@ -1,8 +1,9 @@
-"""Casca de repasse do verbo `casa` ao escritor único (cards #4913 e #4914).
+"""Casca de repasse do verbo `casa` ao escritor único.
 
 Repassa `criar`, `trocar`, `ensaiar`, `gravar`, `retirar`, `recompor`,
 `renomear`, `apagar`, `transitar`, `nomes` e `gerar` ao escritor único sem
-validar, normalizar nem reescrever conteúdo. Mantém `verificar` na camada comum
+validar, normalizar nem reescrever conteúdo. Em `publicar`, o desenho do draw.io
+que chega sem imagem ganha uma antes do repasse (`desenho.py`). Mantém `verificar` na camada comum
 de verificação e ajuda sob demanda em `ajuda.servir`.
 """
 from __future__ import annotations
@@ -15,6 +16,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from cliente_io.escritor_tipos import ResultadoEscrita
+
+    from .desenho import DesenhoPreparado
 
 _LIMITE_LEITURA_BYTES = 1_048_577
 _MARCAS_AJUDA_FLAG = frozenset({"--help", "-h", "--ajuda"})
@@ -824,7 +827,7 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
         return _preparar_entrada_nomes(resto)
     if ato == "publicar":
         if not resto:
-            _recusar_arg_ausente_casa("publicar", "--tipo <figura|diagrama> --titulo <texto>", "com o SVG do draw.io ou o HTML em stdin")
+            _recusar_arg_ausente_casa("publicar", "--tipo <figura|diagrama> --titulo <texto>", "com o SVG, o <mxfile> ou as células do draw.io em stdin")
         return ["publicar", *resto], _ler_stdin_limitado_bruto(forcar=False)
     pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
     if caminho_yaml is not None and caminho_yaml != "-":
@@ -888,12 +891,22 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     from cliente_io.escritor import OpcoesRepasse, repassar_escrita
     from cliente_io.escritor_borda import desligar_core_dump, ler_token_descritor
     from cliente_io.escritor_tipos import ContextoEscrita, ErroEscrita, RecusaEscrita
+    from cliente_io.recusa import Recusa
 
     desligar_core_dump()
+    prazo_ns = _prazo_ns_escritor(env)
+    preparado: DesenhoPreparado | None = None
     try:
         argv_escritor, stdin_bytes = _preparar_entrada_escritor(ato, resto)
+        if ato == "publicar":
+            from .desenho import preparar
+
+            preparado = preparar(argv_escritor, stdin_bytes or b"", env)
+            argv_escritor, stdin_bytes = preparado.argv, preparado.conteudo
     except _RecusaBordaCasa as exc:
         return _saida_recusa_borda(ato, exc.recusa)
+    except Recusa as exc:
+        return _saida_recusa_borda(ato, exc)
     except RecusaEscrita as exc:
         return _saida_recusa_escrita(ato, exc)
     except OSError as exc:
@@ -920,7 +933,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
             sessao_id=env.get("PF_SESSAO") or "",
             ordem_id=env.get("PF_ORDEM_ID") or env.get("PF_SESSAO") or "",
             card=env.get("PF_CARD") or "",
-            prazo_ns=_prazo_ns_escritor(env),
+            prazo_ns=prazo_ns,
             token=token,
         )
         sock_env = (env.get("PF_ESCRITOR_SOCKET") or "").strip()
@@ -932,14 +945,18 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     if "--json" in argv_escritor:
         import json
 
-        return Saida(0, json.dumps(res.como_dict(), ensure_ascii=False) + "\n", "")
+        dados = res.como_dict()
+        if preparado is not None and (preparado.mudancas or preparado.setas_soltas):
+            dados["redesenho"] = {**preparado.mudancas, "setas soltas": list(preparado.setas_soltas)}
+        return Saida(0, json.dumps(dados, ensure_ascii=False) + "\n", "")
     if res.forma == "gerar":
         fornada_id = res.fornada or "?"
         modelo = res.modelo or ""
         if modelo and not modelo.endswith("\n"):
             modelo += "\n"
         return Saida(0, f"# shape · fornada {fornada_id} · modelo\n{modelo}", "")
-    return Saida(0, _texto_resultado(res), "")
+    recibo = preparado.linhas_do_recibo() if preparado is not None else ""
+    return Saida(0, _texto_resultado(res) + recibo, "")
 
 
 def _verificar_casa(resto: list[str], env: dict[str, str] | None = None) -> Saida:

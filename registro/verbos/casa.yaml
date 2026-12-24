@@ -280,17 +280,20 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a publicação da figura
-    resumo: publica figura ou diagrama (draw.io em SVG ou HTML depreciado; teto 1.048.576 bytes) e devolve desenho:<id>, versão gravada e formato
+    resumo: publica figura ou diagrama (draw.io em SVG, <mxfile> ou células soltas, ou HTML depreciado; teto 1.048.576 bytes) e devolve desenho:<id>, versão gravada, formato e o que mudou no desenho
     uso:
       - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
       - "casa publicar --id <id> --titulo <texto> [--formato html|drawio] [--versao <n>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --id <id> --formato drawio --versao <n> [--tirar <identificador>]... [--titulo <texto>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--tipo <figura|diagrama>"
         resumo: tipo do desenho novo (figura datada ou diagrama vivo)
       - flag: "--titulo <texto>"
         resumo: título curto afirmando o que o desenho mostra
       - flag: "--formato <html|drawio>"
-        resumo: formato na entrada padrão (drawio recebe SVG do draw.io com o diagrama; html é padrão depreciado, sucessora --formato drawio)
+        resumo: formato na entrada padrão (drawio recebe o SVG do draw.io com o diagrama, o <mxfile> inteiro ou, com --id e --versao, só as células que mudam, em que o atributo omitido fica como está; html é padrão depreciado, sucessora --formato drawio)
+      - flag: "--tirar <identificador>"
+        resumo: tira do desenho aberto a caixa ou a seta com esse identificador, com o que está dentro dela e as setas presas; repetível, com ou sem células na entrada
       - flag: "--versao <n>"
         resumo: inteiro da versão aberta do desenho (obrigatório em drawio sobre --id existente)
       - flag: "--pergunta <texto>"
@@ -1053,6 +1056,60 @@ codigos:
     diagnostico: "O formato, a versão ou os argumentos enviados em casa publicar são inválidos."
     cura: "Use --formato drawio ou html e passe em --versao o número inteiro da versão aberta do desenho."
     proximo: "casa publicar --help"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "O que a chamada trouxe de errado no desenho ou nas opções."
+    moldes:
+      - id: publicar-com-motivo
+        exige_fatos: [motivo]
+        cura: "Corrija a chamada: {motivo}."
+        proximo:
+          tipo: chama
+          verbo: "casa"
+          ato: "publicar"
+          args: ["--help"]
+  - codigo: desenho-nao-redesenhado
+    situacao: nao-cumpre-a-regra
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "O serviço de redesenho leu o desenho e não o aceitou."
+    cura: "Corrija o desenho enviado e repita a chamada."
+    proximo: "casa publicar --help"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Motivo que o serviço de redesenho deu."
+    moldes:
+      - id: redesenho-com-motivo
+        exige_fatos: [motivo]
+        cura: "Corrija o desenho enviado e repita a chamada: {motivo}."
+        proximo:
+          tipo: chama
+          verbo: "casa"
+          ato: "publicar"
+          args: ["--help"]
+  - codigo: redesenho-sem-resposta
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [publicar]
+    regra: "verbo:casa#publicacao-de-desenhos"
+    diagnostico: "O serviço que redesenha a imagem não respondeu; nada foi gravado."
+    cura: "Nada foi gravado. Confira a stack editor-de-diagramas e repita a mesma chamada."
+    proximo: "ops ler instancia stack:editor-de-diagramas"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Como o serviço de redesenho falhou."
+    moldes:
+      - id: redesenho-parado-com-motivo
+        exige_fatos: [motivo]
+        cura: "Nada foi gravado, porque o serviço de redesenho falhou: {motivo}. Confira a stack editor-de-diagramas e repita a mesma chamada."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "stack:editor-de-diagramas"]
   - codigo: tamanho-excedido
     situacao: nao-cumpre-a-regra
     atos: [publicar]
