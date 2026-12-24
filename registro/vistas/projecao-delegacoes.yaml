@@ -3,7 +3,7 @@ versao: "1.0.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada projecoes/current/delegacoes/ (Política 0012) com um YAML por cadeirinha pronta, um da cadeira delegada e o índice, derivados de cadeirinha, perfil, modelo e instrucao.
+resumo: Projeção compilada projecoes/current/delegacoes/ (Política 0012) com um YAML por cadeirinha pronta, um da sênior e o índice, derivados de cadeirinha, perfil, modelo e instrucao.
 lugar: "projecoes/current/delegacoes/"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/delegacoes.py"

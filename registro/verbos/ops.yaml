@@ -109,8 +109,8 @@ operacoes:
           - flag: "--desfechos"
             resumo: parcelas de cada desfecho das cadeirinhas, por papel e senioridade
           - flag: "--papel <ler|escrever|julgar>"
-            resumo: filtra pelo papel da cadeirinha
-          - flag: "--senioridade <junior|pleno>"
+            resumo: filtra pelo papel da cadeirinha; a sênior não tem papel
+          - flag: "--senioridade <junior|pleno|senior>"
             resumo: filtra pela senioridade da cadeirinha
           - flag: "--desde <data>"
             resumo: início da janela dos desfechos (AAAA-MM-DD)
@@ -177,16 +177,16 @@ operacoes:
     ato_catalogo: despachar
     escrita: true
     operacao: o disparo da rotina
-    resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou rotina
+    resumo: despacha cadeirinha júnior, pleno ou sênior, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou rotina
     uso:
       - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
-      - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar rotina <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrucao, e o alvo é obrigatório quando ela grava. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a senioridade decide: a júnior e a pleno se montam na hora com papel e instrucao, e o alvo é obrigatório quando gravam; a sênior abre a cadeira dita, com ofício, voz e postura, e recebe a tarefa. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"

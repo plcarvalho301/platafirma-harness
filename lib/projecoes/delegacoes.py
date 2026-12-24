@@ -2,8 +2,9 @@
 
 Cruza a ficha da cadeirinha, a ficha do perfil que ela veste e a fonte operacional em
 `registro/delegacoes/fontes/<slug>.yaml`, e materializa em `projecoes/<digest>/delegacoes/`
-um `<slug>.yaml` por cadeirinha, um `cadeira.yaml` vindo do bloco `cadeira` de `formas.yaml`
-e um `indice.json` com a lista, os máximos por papel e senioridade e os tetos padrão.
+um `<slug>.yaml` por cadeirinha, um `senior.yaml` vindo do bloco `senior` de `formas.yaml`
+e um `indice.json` com a lista, os máximos por papel e senioridade e os tetos padrão. A senioridade
+decide a abertura: a sênior abre a cadeira inteira, e a júnior e a pleno recebem só o encargo.
 
 Só entra a cadeirinha que declara `senioridade` e só o perfil que declara `maximos`. As fichas
 da classe `delegacao` não são lidas. Todos os desvios voltam de uma vez; um só já barra a
@@ -62,6 +63,9 @@ SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
     "parou-no-teto",
     "faltou-informacao",
 )
+SENIORIDADE_SENIOR = "senior"
+BLOCO_JUNIOR_E_PLENO = "junior_e_pleno"
+# A porta e a tela ainda leem a forma: ela sai daqui depois que as duas lerem a senioridade (#5325).
 FORMA_CADEIRA = "cadeira"
 FORMA_CADEIRINHA = "cadeirinha"
 FONTE_FORMAS = "formas"
@@ -517,8 +521,8 @@ def superficie_do_recorte(
     }, erros
 
 
-def _superficie_da_cadeira(ins: _Insumos) -> dict[str, Any]:
-    """Todos os verbos servidos: a cadeira delegada alcança o mesmo que quem a chamou.
+def _superficie_da_senior(ins: _Insumos) -> dict[str, Any]:
+    """Todos os verbos servidos: a sênior alcança o mesmo que quem a chamou.
 
     A recusa de delegar de novo é da porta, no pré-voo do despacho, e não um recorte daqui.
     """
@@ -540,10 +544,10 @@ def _recorte_somente_leitura(superficie: Mapping[str, Any]) -> bool:
 
 
 def _modelos_das_formas(ins: _Insumos) -> tuple[Mapping[str, Any], ...]:
-    """Catálogo de modelos declarados em formas.yaml (cadeira e cadeirinha)."""
+    """Catálogo de modelos declarados nos dois blocos de formas.yaml."""
     return (
-        *(ins.formas[FORMA_CADEIRA].get("modelos") or ()),
-        *(ins.formas[FORMA_CADEIRINHA].get("modelos") or ()),
+        *(ins.formas[SENIORIDADE_SENIOR].get("modelos") or ()),
+        *(ins.formas[BLOCO_JUNIOR_E_PLENO].get("modelos") or ()),
     )
 
 
@@ -737,6 +741,16 @@ def _fechar_artefato(corpo: Mapping[str, Any], fichas: Sequence[str], fonte: str
     }
 
 
+def _conferir_modelos_da_fonte(
+    slug: str, aceitos: Sequence[str], fonte: Mapping[str, Any]
+) -> list[ErroDelegacaoItem]:
+    na_fonte = {str(m["modelo"]) for m in fonte["modelos"]}
+    if set(aceitos) == na_fonte:
+        return []
+    so_ficha, so_fonte = sorted(set(aceitos) - na_fonte), sorted(na_fonte - set(aceitos))
+    return [ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}")]
+
+
 def _compilar_cadeirinha(
     slug: str,
     ficha: Mapping[str, Any],
@@ -756,10 +770,7 @@ def _compilar_cadeirinha(
         erros.append(ErroDelegacaoItem(slug, "recorte", REGRA_FONTE, "ficha sem recorte"))
 
     aceitos = _alvos_da_classe(ficha, "usa", "llm")
-    na_fonte = [str(m["modelo"]) for m in fonte["modelos"]]
-    if set(aceitos) != set(na_fonte):
-        so_ficha, so_fonte = sorted(set(aceitos) - set(na_fonte)), sorted(set(na_fonte) - set(aceitos))
-        erros.append(ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}"))
+    erros.extend(_conferir_modelos_da_fonte(slug, aceitos, fonte))
     linhas_teto = _linhas(ficha, "teto")
     teto, err_teto = _ler_teto(slug, "teto", linhas_teto)
     chave_inst, texto_inst, parametros, err_inst = _ler_encargo(slug, ficha, ins)
@@ -800,7 +811,7 @@ def _compilar_cadeirinha(
     if erros or ficha_perfil is None:
         return None, erros
 
-    contexto_local = _inteiro(linhas_teto[0].get("contexto-local")) or ins.formas[FORMA_CADEIRINHA]["teto"].get("num_ctx")
+    contexto_local = _inteiro(linhas_teto[0].get("contexto-local")) or ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"].get("num_ctx")
     modelo, conta = _modelo_padrao(modelos)
     corpo: dict[str, Any] = {
         "delegacao": slug,
@@ -848,23 +859,48 @@ def _compilar_cadeirinha(
     return _fechar_artefato(corpo, [*fichas, *([chave_inst] if chave_inst else [])], slug, ins), []
 
 
-def _compilar_cadeira(ins: _Insumos) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
-    bloco = ins.formas[FORMA_CADEIRA]
-    modelos, erros = _compilar_modelos(FONTE_FORMAS, bloco["modelos"], ins, ferramentas_local=False)
+def _compilar_senior(
+    ins: _Insumos,
+    slug: str = SENIORIDADE_SENIOR,
+    ficha: Mapping[str, Any] | None = None,
+    fonte: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
+    """A sênior: abre a cadeira dita no despacho, no alcance de quem chamou.
+
+    Sem ficha, sai inteira do bloco `senior` de formas.yaml. A cadeirinha pronta que declara senioridade
+    sênior troca dele o rótulo, a frase, os modelos e o teto, e acrescenta a instrução dela às peças.
+    """
+    bloco = ins.formas[SENIORIDADE_SENIOR]
+    declarados = (fonte or bloco)["modelos"]
+    modelos, erros = _compilar_modelos(slug if ficha else FONTE_FORMAS, declarados, ins, ferramentas_local=False)
+    pre_voo = bloco["pre_voo"]
+    teto = {k: v for k, v in bloco["teto"].items() if k != "num_ctx"}
+    pecas = list(pre_voo.get("pecas") or ())
+    rotulo, frase = slug, str(bloco["frase"])
+    if ficha is not None and fonte is not None:
+        rotulo, frase = _escalar(ficha, "rotulo", slug), _escalar(ficha, "frase", frase)
+        erros.extend(_conferir_modelos_da_fonte(slug, _alvos_da_classe(ficha, "usa", "llm"), fonte))
+        if _linhas(ficha, "recorte"):
+            erros.append(ErroDelegacaoItem(slug, "recorte", REGRA_FONTE, "a sênior alcança o mesmo que quem a chamou"))
+        if linhas_teto := _linhas(ficha, "teto"):
+            teto_da_ficha, err_teto = _ler_teto(slug, "teto", linhas_teto)
+            teto.update(teto_da_ficha)
+            erros.extend(err_teto)
+        pecas.extend(f"instrucao:{inst}" for inst in _alvos_da_classe(ficha, "usa", "instrucao"))
     if erros:
         return None, erros
     modelo, conta = _modelo_padrao(modelos)
-    pre_voo = bloco["pre_voo"]
-    teto = {k: v for k, v in bloco["teto"].items() if k != "num_ctx"}
     corpo: dict[str, Any] = {
-        "delegacao": FORMA_CADEIRA,
-        "chave": f"delegacao:{FORMA_CADEIRA}",
-        "rotulo": FORMA_CADEIRA,
+        "delegacao": slug,
+        "chave": f"delegacao:{slug}",
+        "rotulo": rotulo,
         "estado": "declarada",
         "forma": FORMA_CADEIRA,
+        "senioridade": SENIORIDADE_SENIOR,
+        "frase": frase,
         "ator": {
             "tipo": "especialista",
-            "chave": None,
+            "chave": f"cadeirinha:{slug}" if ficha else None,
             "slug": None,
             "rotulo": "especialista em cadeira",
             "dinamico": True,
@@ -875,17 +911,18 @@ def _compilar_cadeira(ins: _Insumos) -> tuple[dict[str, Any] | None, list[ErroDe
         "modelos": modelos,
         "modelo": modelo,
         "conta_pagadora": conta,
-        "superficie": _superficie_da_cadeira(ins),
-        "teto": {**teto, **_limites_locais(bloco["modelos"], bloco["teto"].get("num_ctx"))},
+        "superficie": _superficie_da_senior(ins),
+        "teto": {**teto, **_limites_locais(declarados, bloco["teto"].get("num_ctx"))},
         "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
         "fecho": {"saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO)},
         "pre_voo": {
             "skills": list(pre_voo.get("skills") or ()),
-            "pecas": list(pre_voo.get("pecas") or ()),
+            "pecas": pecas,
             "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
         },
     }
-    return _fechar_artefato(corpo, [m["chave"] for m in modelos], FONTE_FORMAS, ins), []
+    fichas = [*([f"cadeirinha:{slug}"] if ficha else []), *(m["chave"] for m in modelos)]
+    return _fechar_artefato(corpo, fichas, slug if ficha else FONTE_FORMAS, ins), []
 
 
 def _gravar_atomico(destino: Path, payload: bytes) -> None:
@@ -931,7 +968,7 @@ def _modelos_do_maximo(
     linhas, erros = _compilar_modelos(
         onde, declarados, ins, ferramentas_local=_recorte_somente_leitura(superficie)
     )
-    return linhas, _limites_locais(declarados, ins.formas[FORMA_CADEIRINHA]["teto"].get("num_ctx")), erros
+    return linhas, _limites_locais(declarados, ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"].get("num_ctx")), erros
 
 
 def _bloco_maximos(ins: _Insumos) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
@@ -988,10 +1025,17 @@ def _montar_indice(
         }
         for slug, art in sorted(compiladas.items())
     ]
+    teto_do_encargo, teto_da_senior = (ins.formas[b]["teto"] for b in (BLOCO_JUNIOR_E_PLENO, SENIORIDADE_SENIOR))
     conteudo = {
         "delegacoes": lista,
         "maximos": list(maximos),
-        "padroes": {forma: dict(ins.formas[forma]["teto"]) for forma in (FORMA_CADEIRINHA, FORMA_CADEIRA)},
+        "padroes": {
+            "junior": dict(teto_do_encargo),
+            "pleno": dict(teto_do_encargo),
+            SENIORIDADE_SENIOR: dict(teto_da_senior),
+            FORMA_CADEIRINHA: dict(teto_do_encargo),
+            FORMA_CADEIRA: dict(teto_da_senior),
+        },
         "totais": {"delegacoes": len(lista)},
     }
     return {
@@ -1057,12 +1101,16 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
     )
 
     compiladas: dict[str, dict[str, Any]] = {}
-    cadeira, err_cadeira = _compilar_cadeira(insumos)
-    erros.extend(err_cadeira)
-    if cadeira is not None:
-        compiladas[FORMA_CADEIRA] = cadeira
+    senior, err_senior = _compilar_senior(insumos)
+    erros.extend(err_senior)
+    if senior is not None:
+        compiladas[SENIORIDADE_SENIOR] = senior
     for slug in sorted(set(prontas) & set(fontes)):
-        art, err_item = _compilar_cadeirinha(slug, prontas[slug], fontes[slug], insumos)
+        ficha, fonte = prontas[slug], fontes[slug]
+        if _escalar(ficha, "senioridade") == SENIORIDADE_SENIOR:
+            art, err_item = _compilar_senior(insumos, slug, ficha, fonte)
+        else:
+            art, err_item = _compilar_cadeirinha(slug, ficha, fonte, insumos)
         erros.extend(err_item)
         if art is not None:
             compiladas[slug] = art

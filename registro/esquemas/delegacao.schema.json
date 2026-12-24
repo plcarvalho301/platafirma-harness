@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.local/esquemas/delegacao.schema.json",
   "title": "FonteDeDelegacao",
-  "description": "Esquema estrito (versão 2) das fontes em registro/delegacoes/fontes/. A fonte <slug>.yaml completa a ficha cadeirinha:<slug> com o que a execução precisa e não repete o que a ficha declara; formas.yaml traz o teto padrão das duas formas e os modelos da cadeira delegada.",
+  "description": "Esquema estrito (versão 2) das fontes em registro/delegacoes/fontes/. A fonte <slug>.yaml completa a ficha cadeirinha:<slug> com o que a execução precisa e não repete o que a ficha declara; formas.yaml traz, por senioridade, o teto padrão e os modelos.",
   "oneOf": [
     {"$ref": "#/$defs/fonte_cadeirinha"},
     {"$ref": "#/$defs/fonte_formas"}
@@ -39,7 +39,7 @@
       "description": "O arquivo formas.yaml.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["versao_esquema", "cadeirinha", "cadeira"],
+      "required": ["versao_esquema", "junior_e_pleno", "senior"],
       "properties": {
         "versao_esquema": {"$ref": "#/$defs/versao_esquema"},
         "contas": {
@@ -56,7 +56,8 @@
             }
           }
         },
-        "cadeirinha": {
+        "junior_e_pleno": {
+          "description": "A cadeirinha júnior e a pleno, que recebem só o encargo.",
           "type": "object",
           "additionalProperties": false,
           "required": ["teto"],
@@ -65,12 +66,17 @@
             "teto": {"$ref": "#/$defs/teto"}
           }
         },
-        "cadeira": {
-          "description": "A cadeira delegada. Não aceita recorte: ela alcança o mesmo que quem a chamou.",
+        "senior": {
+          "description": "A cadeirinha sênior, que abre a cadeira dita no despacho. Não aceita recorte: ela alcança o mesmo que quem a chamou.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["instrumento_de_delegacao", "forca_do_parecer", "modelos", "teto", "pre_voo"],
+          "required": ["frase", "instrumento_de_delegacao", "forca_do_parecer", "modelos", "teto", "pre_voo"],
           "properties": {
+            "frase": {
+              "description": "A linha do cardápio: o que ela faz e quando chamá-la.",
+              "type": "string",
+              "minLength": 1
+            },
             "instrumento_de_delegacao": {"const": "pedido-de-parecer"},
             "forca_do_parecer": {"enum": ["facultativa", "obrigatoria", "vinculante"]},
             "modelos": {"$ref": "#/$defs/modelos"},
@@ -134,7 +140,7 @@
       }
     },
     "teto": {
-      "description": "O teto padrão da forma. Bater qualquer limite encerra a execução.",
+      "description": "O teto padrão da senioridade. Bater qualquer limite encerra a execução.",
       "type": "object",
       "additionalProperties": false,
       "required": ["turnos", "chamadas", "tempo_maximo"],
@@ -150,7 +156,7 @@
       }
     },
     "pre_voo": {
-      "description": "O que a cadeira delegada recebe antes de começar.",
+      "description": "O que a sênior recebe antes de começar.",
       "type": "object",
       "additionalProperties": false,
       "required": ["parametros_obrigatorios"],

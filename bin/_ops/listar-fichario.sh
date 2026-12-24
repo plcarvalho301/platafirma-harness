@@ -40,6 +40,10 @@ def _fmt_parametros(item):
     return ", ".join(item.get("parametros_obrigatorios") or ["tarefa"])
 
 
+def _eh_senior(item):
+    return item["senioridade"] == "senior"
+
+
 def _fmt_alcance(superficie):
     return ", ".join(superficie["verbos"]) or "nenhum verbo"
 
@@ -52,14 +56,15 @@ def _fmt_teto(teto):
     return f"{teto['turnos']} turnos, {teto['chamadas']} chamadas, {teto['tempo_maximo']} s"
 
 
-delegacoes = dados["delegacoes"]
-prontas = [d for d in delegacoes if d["forma"] == "cadeirinha"]
+prontas = sorted(dados["delegacoes"], key=_eh_senior)
 
 print(f"cadeirinhas ({len(prontas)}):")
 print("CADEIRINHA\tFORMA\tPAPEL\tSENIORIDADE\tPARAMETROS\tMODELOS\tALCANCE\tGRAVA\tFRASE")
 for item in prontas:
-    colunas = [item["slug"], "pronta", item["papel"], item["senioridade"], _fmt_parametros(item), _fmt_modelos(item)]
-    print("\t".join([*colunas, _fmt_alcance(item), _fmt_grava(item), item["frase"]]))
+    papel = item.get("papel") or "—"
+    alcance = "o de quem chamou" if _eh_senior(item) else _fmt_alcance(item)
+    colunas = [item["slug"], "pronta", papel, item["senioridade"], _fmt_parametros(item), _fmt_modelos(item)]
+    print("\t".join([*colunas, alcance, _fmt_grava(item), item["frase"]]))
 
 print("\nfeita na hora, sem chave, com papel, senioridade e instrucao (alvo quando grava), até estes máximos:")
 print("PAPEL\tSENIORIDADE\tMODELOS\tALCANCE\tGRAVA\tTETO\tRESUMO")
@@ -68,13 +73,6 @@ for par in dados["maximos"]:
     colunas = [par["papel"], par["senioridade"]]
     modelos = _fmt_modelos({"modelos": par["modelos_aceitos"]})
     print("\t".join([*colunas, modelos, alcance, grava, _fmt_teto(par["teto"]), par["resumo"]]))
-
-for item in delegacoes:
-    if item["forma"] == "cadeira":
-        print("\ncadeira delegada:")
-        print("CADEIRA\tPARAMETROS\tMODELOS\tFRASE")
-        frase = "A cadeira inteira, com ofício e persona, no alcance de quem chamou; chame para parecer."
-        print("\t".join([item["slug"], _fmt_parametros(item), _fmt_modelos(item), frase]))
 PY
   return 0
 }

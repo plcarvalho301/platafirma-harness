@@ -22,6 +22,7 @@ from . import (
     SAIDA_DEPENDENCIA,
     SAIDA_OK,
     SAIDA_USO,
+    SENIORIDADE_SENIOR,
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
     normalizar_uso,
@@ -80,7 +81,7 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
 def _tarefa_da_cadeirinha(projecao: Mapping[str, Any], tarefa: str) -> str:
     """Tira da tarefa os parâmetros que a instrução montada já traz, para não irem duas vezes."""
     obrigatorios = set(projecao.get("parametros_obrigatorios") or ())
-    if projecao.get("forma") != "cadeirinha" or not obrigatorios:
+    if projecao.get("senioridade") == SENIORIDADE_SENIOR or not obrigatorios:
         return tarefa
     try:
         dados = json.loads(tarefa)

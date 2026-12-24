@@ -34,6 +34,7 @@ from .cliente import (
 )
 from .execucao import (
     PAPEIS,
+    SENIORIDADE_SENIOR,
     SENIORIDADES,
     ler_desfechos_delegacao,
     ler_execucao,
@@ -67,6 +68,8 @@ REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 REGRA_DELEGACAO_UNICA = "2026.4777.r1"
 CHAVE_FEITA_NA_HORA = "feita-na-hora"
+# Nome da sênior no despacho até 24/12/2026; segue aceito até o pedaço 11 do #5325.
+CHAVE_ANTIGA_DA_SENIOR = "cadeira"
 CLASSES_DESPACHO_ACEITAS: frozenset[str] = frozenset({"pipeline", "delegacao"})
 
 _RE_KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -506,7 +509,7 @@ def converter_chamada_despachar(
         )
 
     if posicionais == ["delegacao"]:
-        # Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrução.
+        # Sem chave, a senioridade dita nos parâmetros escolhe quem roda.
         alvo_classe, chave_bruta = "delegacao", CHAVE_FEITA_NA_HORA
     elif len(posicionais) == 1:
         chave_bruta = posicionais[0].strip()
@@ -540,6 +543,8 @@ def converter_chamada_despachar(
 
     parametros_stdin = _decodificar_parametros_stdin(verbo_limpo, stdin_texto)
     parametros = {**estado_flags["params_cli"], **parametros_stdin}
+    if alvo_classe == "delegacao":
+        chave_norm, parametros = _escolher_pela_senioridade(chave_norm, parametros)
     return PedidoBordaDespachar(
         verbo=verbo_limpo,
         alvo_classe=alvo_classe,
@@ -550,6 +555,18 @@ def converter_chamada_despachar(
         prazo_espera_s=prazo_espera_s,
         como_json=bool(estado_flags["como_json"]),
     )
+
+
+def _escolher_pela_senioridade(chave: str, parametros: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """A sênior abre a cadeira dita, pela projeção dela; a júnior e a pleno sem chave se montam na hora."""
+    ditos = dict(parametros)
+    if chave == CHAVE_ANTIGA_DA_SENIOR:
+        return SENIORIDADE_SENIOR, ditos
+    senior = str(ditos.get("senioridade") or "").strip() == SENIORIDADE_SENIOR
+    if senior and chave in (CHAVE_FEITA_NA_HORA, SENIORIDADE_SENIOR):
+        del ditos["senioridade"]
+        return SENIORIDADE_SENIOR, ditos
+    return chave, ditos
 
 
 _VALORES_DO_FILTRO = {"--papel": PAPEIS, "--senioridade": SENIORIDADES}
@@ -1087,7 +1104,7 @@ def _formatar_texto_desfechos(dados: Mapping[str, Any]) -> str:
         geral = [{"papel": "todos", "senioridade": "todas", **dados["totais"]}] if len(grupos) > 1 else []
         for g in (*grupos, *geral):
             campos = (
-                g["papel"],
+                g["papel"] or "—",
                 g["senioridade"],
                 g["total"],
                 g["faltou_informacao"],

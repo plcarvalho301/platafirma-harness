@@ -93,7 +93,7 @@ MODO_ARQ_TRAVA = stat.S_IRUSR | stat.S_IWUSR
 _VERSAO_MCP_CANONICA = "2026-07-28"
 _CODIGO_TETO_ATINGIDO = "teto-atingido"
 _MOTIVO_SUBSESSAO_REVOGADA = "subsessao-revogada"
-_FORMA_CADEIRINHA = "cadeirinha"
+_SENIORIDADES_COM_RECORTE = frozenset({"junior", "pleno"})
 _HOSTS_LOOPBACK: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 _ATOS_CATALOGO_LEITURA: frozenset[str] = frozenset({"ler", "verificar"})
 _ATOS_OPERACAO_LEITURA: frozenset[str] = frozenset(
@@ -290,12 +290,12 @@ def _validar_ferramentas_locais(
     if not verbos:
         return (), "", ""
 
-    forma = str(projecao.get("forma") or "").strip()
-    if forma != _FORMA_CADEIRINHA:
+    senioridade = str(projecao.get("senioridade") or "").strip()
+    if senioridade not in _SENIORIDADES_COM_RECORTE:
         raise ErroDelegacao(
             SAIDA_RECUSA,
             "ollama-ferramentas-vedadas",
-            f"adaptador Ollama só habilita ferramentas em cadeirinha (forma={forma or 'ausente'})",
+            f"adaptador Ollama só habilita ferramentas na júnior e na pleno (senioridade={senioridade or 'ausente'})",
         )
 
     atos_cat = [str(a).strip() for a in (superficie.get("atos_catalogo") or ()) if str(a).strip()]

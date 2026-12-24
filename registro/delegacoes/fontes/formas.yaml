@@ -4,7 +4,8 @@ contas:
   claude-cli:
     api: {id: agente-consultado, regime: federacao}
     plano: {id: assinatura-claude, regime: plano}
-cadeirinha:
+# A senioridade decide a abertura: a júnior e a pleno recebem só o encargo, e a sênior abre a cadeira.
+junior_e_pleno:
   modelos:
     - modelo: qwen
       executor: ollama
@@ -21,7 +22,8 @@ cadeirinha:
     chamadas: 300
     tempo_maximo: 900
     num_ctx: 12288
-cadeira:
+senior:
+  frase: "Sênior: abre a cadeira dita, com ofício, voz e postura, no alcance de quem chamou; chame quando a tarefa pede a posição de um ofício."
   instrumento_de_delegacao: pedido-de-parecer
   forca_do_parecer: obrigatoria
   modelos:

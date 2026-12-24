@@ -385,7 +385,7 @@ def despachar_caso(
     else:
         inst = instrucao_leitor if instrucao_leitor is not None else ler_documento_casa(_INSTRUCAO_LEITOR_CHAVE)
         tarefa = _montar_tarefa_leitura_direta(caso, instrucao_leitor=inst, cache_fontes=cache_fontes)
-        args = ["despachar", "delegacao", "cadeira", "--json"]
+        args = ["despachar", "delegacao", "senior", "--json"]
         entrada = json.dumps(
             {"cadeira": "ia", "modelo": modelo_slug, "tarefa": tarefa},
             ensure_ascii=False,
@@ -445,11 +445,11 @@ def despachar_caso(
 
 
 def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
-    """Mede o gasto fixo de abertura de uma cadeira delegada no Neon sem fonte."""
+    """Mede o gasto fixo de abertura de uma cadeirinha sênior no Neon sem fonte."""
     args = [
         "despachar",
         "delegacao",
-        "cadeira",
+        "senior",
         "--param",
         "cadeira=ia",
         "--param",

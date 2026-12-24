@@ -33,6 +33,9 @@ DESFECHOS_FECHO: tuple[str, ...] = (
 # A linha final em que a delegação declara a saída; a última que aparece no texto vale.
 RE_DESFECHO = re.compile(rf"(?im)^\s*(?:DESFECHO|FECHO)\s*:\s*({'|'.join(DESFECHOS_FECHO)})\s*$")
 
+# O degrau que abre a cadeira inteira; a júnior e a pleno recebem só o encargo.
+SENIORIDADE_SENIOR = "senior"
+
 CODIGO_CREDITO = "credito"
 CAMPOS_USO: tuple[str, ...] = ("entrada", "saida", "turnos", "custo_usd", "variacao_uso")
 
@@ -93,6 +96,7 @@ __all__ = [
     "SAIDA_OK",
     "SAIDA_RECUSA",
     "SAIDA_USO",
+    "SENIORIDADE_SENIOR",
     "ErroDelegacao",
     "ResultadoExecucaoDelegacao",
     "normalizar_uso",

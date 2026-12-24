@@ -4,7 +4,7 @@ sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
 leitura_do_que_entra: recusa-o-desconhecido
-resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e, em formas.yaml, o teto padrão das duas formas de delegação e as contas que o despacho pode escolher por executor, compilados em projecoes/current/delegacoes/.
+resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e, em formas.yaml, o teto padrão de cada senioridade e as contas que o despacho pode escolher por executor, compilados em projecoes/current/delegacoes/.
 lugar: "platafirma-harness@registro/delegacoes/fontes/<slug>.yaml"
 forma_canonica:
   - "platafirma-harness@registro/esquemas/delegacao.schema.json"

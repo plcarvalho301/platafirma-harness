@@ -3,11 +3,11 @@
 Compõe o prompt de sistema da delegação diretamente a partir da projeção compilada
 (`projecoes/current/delegacoes/<slug>.yaml`), sem passar por `expediente abrir` nem
 alterar `shape:roteiro`:
-- cadeirinha: só a instrução padrão, os parâmetros, com a régua citada pela chave já aberta, o
+- júnior e pleno: só a instrução padrão, os parâmetros, com a régua citada pela chave já aberta, o
   que a senioridade manda fazer diante do não previsto e o fecho, por `montar_instrucao`, que o
   compilador da projeção também chama;
-- cadeira: ofício, persona, chapéu opcional e instrumento/força, lidos pelo leitor único,
-  mais superfície, peças, skills e fecho.
+- sênior: a cadeira dita no despacho, com ofício, persona, chapéu opcional e instrumento/força, lidos
+  pelo leitor único, mais superfície, peças, skills e fecho.
 
 O fecho tem três saídas: `concluiu`, `parou-no-teto` e `faltou-informacao`. A peça que o despacho
 cita e a Olaria não tem é recusada: a delegação trabalharia sem ela e responderia como se a tivesse.
@@ -36,6 +36,7 @@ from . import (
     SAIDA_DEPENDENCIA,
     SAIDA_OK,
     SAIDA_USO,
+    SENIORIDADE_SENIOR,
     ErroDelegacao,
 )
 
@@ -373,7 +374,7 @@ def _bloco_ator_especialista(
     return "\n".join(linhas), ator_res
 
 
-def _bloco_abertura_cadeira_delegada(
+def _bloco_abertura_da_senior(
     abertura_delegada: Mapping[str, Any],
     projecao: Mapping[str, Any],
     parametros: Mapping[str, Any],
@@ -406,7 +407,7 @@ def _bloco_abertura_cadeira_delegada(
     return roteiro, ator_res
 
 
-def _bloco_instrucao_cadeira_delegada(
+def _bloco_instrucao_da_senior(
     ler_ficha: LeitorFichaFn,
     pecas_lidas: list[str],
 ) -> str:
@@ -638,29 +639,21 @@ def montar_contexto(
     projecao = carregar_projecao_delegacao(slug, projecoes_dir=opts.projecoes_dir)
     _validar_parametros_obrigatorios(projecao, params)
 
-    ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
-    tipo_ator = str(ator.get("tipo") or "")
     ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
-    if tipo_ator == "cadeirinha":
+    if projecao.get("senioridade") != SENIORIDADE_SENIOR:
         return _contexto_cadeirinha(projecao, params, ler_ficha)
-    if tipo_ator != "especialista":
-        raise ErroDelegacao(
-            SAIDA_USO,
-            "ator-nao-suportado",
-            f"tipo de ator não suportado no montador: {tipo_ator!r}",
-        )
 
     ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
     pecas_lidas: list[str] = []
 
     if isinstance(abertura_delegada, Mapping) and str(abertura_delegada.get("roteiro") or "").strip():
-        bloco_ator, ator_res = _bloco_abertura_cadeira_delegada(
+        bloco_ator, ator_res = _bloco_abertura_da_senior(
             abertura_delegada, projecao, params, pecas_lidas
         )
     else:
         bloco_ator, ator_res = _bloco_ator_especialista(projecao, params, ler_ficha, pecas_lidas)
 
-    bloco_instrucao = _bloco_instrucao_cadeira_delegada(ler_ficha, pecas_lidas)
+    bloco_instrucao = _bloco_instrucao_da_senior(ler_ficha, pecas_lidas)
     blocos = [
         bloco_ator,
         bloco_instrucao,

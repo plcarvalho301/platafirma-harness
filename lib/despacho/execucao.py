@@ -40,7 +40,10 @@ CAMPOS_DELEGACAO = (
     "limites",
 )
 PAPEIS = ("ler", "escrever", "julgar")
-SENIORIDADES = ("junior", "pleno")
+SENIORIDADE_SENIOR = "senior"
+SENIORIDADES = ("junior", "pleno", SENIORIDADE_SENIOR)
+# Até 24/12/2026 o registro dizia a sênior só pela forma, sem a senioridade.
+FORMA_ANTIGA_DA_SENIOR = "cadeira"
 VEZES_PARA_CANDIDATA = 2
 DESFECHO_AUSENTE = "sem-desfecho-declarado"
 _CONTAGEM_POR_DESFECHO = {
@@ -297,6 +300,14 @@ def _ordem_do_par(par: tuple[str, str]) -> tuple[int, int, str, str]:
     )
 
 
+def _par_da_execucao(reg: Mapping[str, Any]) -> tuple[str, str]:
+    """Papel e senioridade de quem rodou; a sênior não veste papel, e o dela sai vazio."""
+    senioridade = str(reg.get("senioridade") or "")
+    if not senioridade and reg.get("forma") == FORMA_ANTIGA_DA_SENIOR:
+        senioridade = SENIORIDADE_SENIOR
+    return str(reg.get("papel") or ""), senioridade
+
+
 def ler_desfechos_delegacao(
     verbo_entrada: str,
     *,
@@ -308,8 +319,8 @@ def ler_desfechos_delegacao(
 ) -> dict[str, Any]:
     """Parcelas de cada desfecho das cadeirinhas encerradas na janela, por papel e senioridade.
 
-    A execução sem papel ou senioridade (cadeira delegada ou registro antigo) fica fora da conta e
-    aparece à parte, para não distorcer a comparação entre júnior e pleno.
+    A júnior ou a pleno sem papel e o registro antigo sem senioridade ficam fora da conta e aparecem
+    à parte, para não distorcer a comparação entre os degraus.
     """
     dias = [
         dia
@@ -319,8 +330,8 @@ def ler_desfechos_delegacao(
     por_par: dict[tuple[str, str], list[str]] = {}
     ignoradas = 0
     for reg in _delegacoes_encerradas(dias, verbo_entrada, diretorio_oplog):
-        par = (str(reg.get("papel") or ""), str(reg.get("senioridade") or ""))
-        if not all(par):
+        par = _par_da_execucao(reg)
+        if not all(par) and par[1] != SENIORIDADE_SENIOR:
             ignoradas += 1
         elif (not papel or par[0] == papel) and (not senioridade or par[1] == senioridade):
             por_par.setdefault(par, []).append(str(reg.get("desfecho") or DESFECHO_AUSENTE))
