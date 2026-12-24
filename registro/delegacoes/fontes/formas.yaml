@@ -12,9 +12,9 @@ cadeirinha:
       preco: {entrada: 1.50, saida: 7.50, cache: 0.075, lido_em: "2026-12-23"}
       conta_pagadora: {id: conta-google, regime: plano}
   teto:
-    turnos: 25
-    chamadas: 40
-    tempo_maximo: 300
+    turnos: 60
+    chamadas: 300
+    tempo_maximo: 900
     num_ctx: 12288
 cadeira:
   instrumento_de_delegacao: pedido-de-parecer
