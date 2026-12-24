@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from stack_declara import servicos_declarados
+from stack_declara import stacks_por_componente, stacks_por_servico
 from suite.vinculo import normalizar_componente
 
 ARQUIVOS_RAIO_TOTAL = frozenset(
@@ -60,6 +60,7 @@ class _IndiceMapa:
     compoe_por_comp: dict[str, set[str]]
     pais_por_comp: dict[str, set[str]]
     stacks_por_servico: dict[str, set[str]]
+    stacks_por_componente: dict[str, set[str]]
     bibs_por_comp: dict[str, set[str]]
     bibs_por_srv: dict[str, set[str]]
     prefixos_por_bib: dict[str, list[str]]
@@ -222,10 +223,7 @@ def _indexar_componentes_mapa(
     return prefixos, compoe, pais
 
 
-def _indexar_servicos_e_stacks(
-    fichas_stack: Sequence[Mapping[str, Any]],
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    stacks_por_srv: dict[str, set[str]] = {}
+def _indexar_stacks_por_biblioteca(fichas_stack: Sequence[Mapping[str, Any]]) -> dict[str, set[str]]:
     stacks_por_bib: dict[str, set[str]] = {}
     for ficha_st in fichas_stack:
         if not isinstance(ficha_st, Mapping):
@@ -236,9 +234,7 @@ def _indexar_servicos_e_stacks(
         for bib in extrair_ligacoes_saida(ficha_st, ("importa",)):
             if bib.startswith("biblioteca:"):
                 stacks_por_bib.setdefault(bib, set()).add(chave_st)
-        for declarado in servicos_declarados(ficha_st):
-            stacks_por_srv.setdefault(declarado, set()).add(chave_st)
-    return stacks_por_srv, stacks_por_bib
+    return stacks_por_bib
 
 
 def _indexar_bibliotecas(
@@ -277,13 +273,16 @@ def _indexar_mapa_alcance(
     repositorio: str = "",
 ) -> _IndiceMapa:
     prefixos_comp, compoe_comp, pais_comp = _indexar_componentes_mapa(fichas_comp, repositorio)
-    stacks_srv, stacks_bib = _indexar_servicos_e_stacks(fichas_stack)
+    stacks_bib = _indexar_stacks_por_biblioteca(fichas_stack)
     bibs_comp, bibs_srv, prefixos_bib = _indexar_bibliotecas(fichas_bib, repositorio, stacks_bib)
     return _IndiceMapa(
         prefixos_por_comp=prefixos_comp,
         compoe_por_comp=compoe_comp,
         pais_por_comp=pais_comp,
-        stacks_por_servico=stacks_srv,
+        stacks_por_servico={srv: set(sts) for srv, sts in stacks_por_servico(fichas_stack).items()},
+        stacks_por_componente={
+            _norm_comp(comp): set(sts) for comp, sts in stacks_por_componente(fichas_stack).items()
+        },
         bibs_por_comp=bibs_comp,
         bibs_por_srv=bibs_srv,
         prefixos_por_bib=prefixos_bib,
@@ -295,12 +294,13 @@ def _expandir_componente(comp: str, indice: _IndiceMapa) -> tuple[set[str], set[
     cadeia = cadeia_componentes_pai(comp, indice.pais_por_comp)
     servicos: set[str] = set()
     bibliotecas: set[str] = set()
+    stacks: set[str] = set()
     for c in cadeia:
         servicos.update(indice.compoe_por_comp.get(c, ()))
         bibliotecas.update(indice.bibs_por_comp.get(c, ()))
+        stacks.update(indice.stacks_por_componente.get(c, ()))
     for srv in servicos:
         bibliotecas.update(indice.bibs_por_srv.get(srv, ()))
-    stacks: set[str] = set()
     for srv in servicos:
         stacks.update(indice.stacks_por_servico.get(srv, ()))
     for bib in bibliotecas:
@@ -371,7 +371,7 @@ def calcular_alcance_mapa(
 
     for comp in sorted(comps_mud):
         srvs_c, bibs_c, sts_c = _expandir_componente(comp, indice)
-        if exigir_compoe and not srvs_c and not bibs_c:
+        if exigir_compoe and not srvs_c and not bibs_c and not sts_c:
             motivos.append(f"componente-sem-compoe:{comp}")
         servicos_alc.update(srvs_c)
         bibs_alc.update(bibs_c)

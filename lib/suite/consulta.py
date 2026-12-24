@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from stack_declara import servicos_declarados
+from stack_declara import componentes_declarados, servicos_declarados
 from suite.admissao import SERVICOS_CONHECIDOS_PREFIXO, OlariaIndisponivelErro
 from suite.alcance import (
     cadeia_componentes_pai,
@@ -871,6 +871,8 @@ def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -
                 continue
             if servicos_do_comp.intersection(servicos_declarados(ficha_st)):
                 return "consome"
+            if chaves_comp.intersection(componentes_declarados(ficha_st)):
+                return "consome"
 
     ficha_comp = leitor.ler_ficha("componente", componente)
     if isinstance(ficha_comp, dict):
@@ -951,6 +953,7 @@ def _coletar_vinculos_com_componente(raiz: Path) -> list[VinculoArquivo]:
 
 def _componentes_da_stack(leitor: Any, chave_stack: str) -> set[str]:
     servicos_stack: set[str] = set()
+    comps_declarados: set[str] = set()
     ficha_st = leitor.ler_ficha("stack", chave_stack)
     bibs_importadas: set[str] = set()
     if isinstance(ficha_st, Mapping):
@@ -958,6 +961,7 @@ def _componentes_da_stack(leitor: Any, chave_stack: str) -> set[str]:
             a for a in extrair_ligacoes_saida(ficha_st, ("importa",)) if a.startswith("biblioteca:")
         )
         servicos_stack.update(servicos_declarados(ficha_st))
+        comps_declarados.update(normalizar_componente(c) or c for c in componentes_declarados(ficha_st))
 
     comps_de_bib: set[str] = set()
     if bibs_importadas:
@@ -987,7 +991,7 @@ def _componentes_da_stack(leitor: Any, chave_stack: str) -> set[str]:
     for ch_comp in compoe_por_comp:
         cadeia = cadeia_componentes_pai(ch_comp, pais_por_comp)
         srvs = set().union(*(compoe_por_comp.get(c, set()) for c in cadeia))
-        if srvs & servicos_stack:
+        if srvs & servicos_stack or comps_declarados.intersection(cadeia):
             pertencentes.add(ch_comp)
     return pertencentes
 

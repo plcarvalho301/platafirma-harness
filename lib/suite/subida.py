@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from stack_declara import servicos_declarados
+from stack_declara import componentes_declarados, servicos_declarados
 from suite.admissao import OlariaIndisponivelErro
 from suite.alcance import (
     ARQUIVOS_RAIO_TOTAL,
@@ -462,6 +462,7 @@ def _consumidores_pelo_mapa(
             alvos_expostos.update(_extrair_ligacoes_saida(ficha_srv, _LIGACOES_EXPOSICAO))
 
     servicos_de_importadoras: set[str] = set()
+    componentes_de_importadoras: set[str] = set()
     if bibliotecas_alcancadas:
         for ficha_st in dados.fichas_stack:
             if not isinstance(ficha_st, Mapping):
@@ -469,6 +470,9 @@ def _consumidores_pelo_mapa(
             importadas = set(_extrair_ligacoes_saida(ficha_st, ("importa",)))
             if importadas & bibliotecas_alcancadas:
                 servicos_de_importadoras.update(servicos_declarados(ficha_st))
+                componentes_de_importadoras.update(
+                    _normalizar_chave_componente(c) for c in componentes_declarados(ficha_st)
+                )
 
     servicos_consumidores: set[str] = set()
     for ficha_srv in dados.fichas_srv:
@@ -496,7 +500,7 @@ def _consumidores_pelo_mapa(
         if comp in componentes_alterados:
             continue
         compoe = set(_extrair_ligacoes_saida(ficha, ("compoe",)))
-        if compoe & servicos_consumidores:
+        if compoe & servicos_consumidores or comp in componentes_de_importadoras:
             dependentes.add(comp)
     return dependentes
 

@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from stack_declara import stack_por_servico, stacks_por_componente, stacks_por_servico
+
 VERSAO_FORMATO: int = 1
 TETO_GATILHO_CHARS: int = 1024
 VERBOS_COM_GATILHO: frozenset[str] = frozenset(
@@ -48,14 +50,6 @@ _MODO_DIR_PUBLICO = (
 )
 _BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
 _VIAS_GATILHO: frozenset[str] = frozenset({"tool-na-porta", "skill-no-harness"})
-_RE_BIBLIOTECA = re.compile(r"\bbiblioteca\b", re.IGNORECASE)
-_RE_CASA = re.compile(r"\bcasa\b", re.IGNORECASE)
-_RE_ESCADA_BUSCA = (
-    ("buscar", re.compile(r"\bbuscar\b", re.IGNORECASE)),
-    ("consultar", re.compile(r"\bconsultar\b", re.IGNORECASE)),
-    ("listar", re.compile(r"\blistar\b", re.IGNORECASE)),
-    ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
-)
 _PREFIXO_FAMILIA = "platafirma-"
 _CLASSES_BASE = (
     "shape",
@@ -360,14 +354,12 @@ def _indexar_repos_por_stack(
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_componente: Sequence[Mapping[str, Any]],
 ) -> dict[str, str]:
-    """Deriva o repositório de cada stack pelos componentes que compõem os serviços que ela declara."""
-    stacks_por_servico: dict[str, list[str]] = {}
-    for ficha in fichas_stack:
-        slug = _slug_da_ficha(ficha, "stack")
-        if not slug:
-            continue
-        for servico in _alvos_ligacao(ficha, "declara"):
-            stacks_por_servico.setdefault(servico, []).append(slug)
+    """Deriva o repositório de cada stack pelos componentes que ela alcança.
+
+    A stack alcança o componente que compõe um serviço dela e o que ela declara direto.
+    """
+    por_servico = stacks_por_servico(fichas_stack)
+    por_componente = stacks_por_componente(fichas_stack)
 
     contagem: dict[str, dict[str, int]] = {}
     for ficha_comp in fichas_componente:
@@ -379,10 +371,12 @@ def _indexar_repos_por_stack(
         if not repos:
             continue
         repo = repos[0]
-        for srv in _alvos_ligacao(ficha_comp, "compoe"):
-            for stack_slug in stacks_por_servico.get(srv, ()):
-                mapa = contagem.setdefault(stack_slug, {})
-                mapa[repo] = mapa.get(repo, 0) + 1
+        alcancadas = [st for srv in _alvos_ligacao(ficha_comp, "compoe") for st in por_servico.get(srv, ())]
+        chave_comp = f"componente:{_slug_da_ficha(ficha_comp, 'componente')}"
+        alcancadas += [st for st in por_componente.get(chave_comp, ()) if st not in alcancadas]
+        for chave_stack in alcancadas:
+            mapa = contagem.setdefault(chave_stack.removeprefix("stack:"), {})
+            mapa[repo] = mapa.get(repo, 0) + 1
 
     resolvidos: dict[str, str] = {}
     for stack_slug, mapa in contagem.items():
@@ -526,8 +520,15 @@ def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, 
 _CANAL_HUB_DA_CASA = "canal:hub-da-casa"
 
 
-def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Compila a lista ordenada de telas do menu do hub a partir das fichas de `tela`."""
+def compilar_telas(
+    fichas_tela: Sequence[Mapping[str, Any]],
+    fichas_stack: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Compila a lista ordenada de telas do menu do hub a partir das fichas de `tela`.
+
+    A stack de cada tela é a que declara o serviço que a implementa.
+    """
+    stack_do_servico = stack_por_servico(fichas_stack)
     telas: list[dict[str, Any]] = []
     for ficha in fichas_tela:
         slug = _slug_da_ficha(ficha, "tela")
@@ -553,13 +554,10 @@ def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         familia = str(
             _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "familia", padrao="")) or ""
         ).strip()
-        stack = str(_escalar(_primeiro_campo(ficha, "stack", padrao="")) or "").strip()
-        if not stack:
-            alvos_stack = _alvos_ligacao(ficha, "mora-em") or [
-                alvo for alvo in _alvos_ligacao(ficha, "faz-parte-de") if alvo.startswith("stack:")
-            ]
-            if alvos_stack:
-                stack = alvos_stack[0].removeprefix("stack:")
+        stack = next(
+            (stack_do_servico[srv] for srv in _alvos_ligacao(ficha, "implementado-por") if srv in stack_do_servico),
+            "",
+        ).removeprefix("stack:")
         telas.append(
             {
                 "id": slug,
@@ -649,31 +647,6 @@ def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[s
             )
     itens.sort(key=lambda item: (item["familia"], item["destino"], item["nome"]))
     return itens
-
-
-def _validar_substrato_busca(chave_ficha: str, texto: str) -> None:
-    """Garante que `gatilho:busca` separa biblioteca e casa na primeira linha antes da escadinha."""
-    primeira_linha = texto.splitlines()[0] if texto else ""
-    m_bib = _RE_BIBLIOTECA.search(primeira_linha)
-    m_casa = _RE_CASA.search(primeira_linha)
-    if m_bib is None or m_casa is None:
-        raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: primeira linha deve separar substrato (biblioteca e casa) antes da escadinha"
-        )
-    posicoes: list[int] = []
-    for nome_ato, padrao in _RE_ESCADA_BUSCA:
-        achado = padrao.search(texto)
-        if achado is None:
-            raise ErroCompilacaoProjecao(
-                f"{chave_ficha}: escadinha incompleta (ato {nome_ato!r} ausente no texto)"
-            )
-        posicoes.append(achado.start())
-    inicio_escada = min(posicoes)
-    if m_bib.start() >= inicio_escada or m_casa.start() >= inicio_escada:
-        raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: separação de substrato (biblioteca e casa) deve vir antes da escadinha "
-            "(buscar, consultar, listar, ler)"
-        )
 
 
 def _extrair_campos_gatilho(ficha: Mapping[str, Any], chave_ficha: str) -> tuple[str, str, bool]:
@@ -768,8 +741,6 @@ def compilar_gatilhos(
                 raise ErroCompilacaoProjecao(
                     f"{chave_ficha}: destino de porta duplicado {verbo_slug!r}"
                 )
-            if verbo_slug == "busca" or slug == "busca":
-                _validar_substrato_busca(chave_ficha, texto)
             verbos[verbo_slug] = {
                 "ficha": chave_ficha,
                 "verbo": verbo_slug,
@@ -1067,6 +1038,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/esquemas/verbo.schema.json",
         "registro/esquemas/fluxos-rastreador.schema.json",
         "lib/tokenizador.py",
+        "lib/stack_declara.py",
     ):
         arq = arvore_harness / rel
         if arq.is_file():
@@ -1774,7 +1746,12 @@ def _montar_pacotes_json(
         ),
         ("familias", "familias.json", ["classe:repositorio"], compilar_familias(por_classe.get("repositorio", ()))),
         ("bancos", "bancos.json", ["classe:substrato"], compilar_bancos(por_classe.get("substrato", ()))),
-        ("telas", "telas.json", ["classe:tela"], compilar_telas(por_classe.get("tela", ()))),
+        (
+            "telas",
+            "telas.json",
+            ["classe:tela", "classe:stack"],
+            compilar_telas(por_classe.get("tela", ()), por_classe.get("stack", ())),
+        ),
         ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
         (
             "gatilhos",
