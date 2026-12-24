@@ -1165,6 +1165,10 @@ def cmd_ler(rc, eu: str, args):
         args.remetente = args.remetente_opt
 
     pend = bool(getattr(args, "penduradas", False))
+    if args.remetente and not (args.desde or pend):
+        # Filtrar na entrega moveria o ponteiro das cartas que o filtro esconde. O recorte por
+        # remetente percorre as cartas vivas e deixa a caixa como estava.
+        args.tudo = True
     frio = args.tudo or args.desde or pend
 
     if alvo == "--todas":
@@ -1182,15 +1186,6 @@ def cmd_ler(rc, eu: str, args):
         if p != DONO:
             _colher_respostas_do_dono(rc, p)
         return novas(rc, p)
-
-    if args.remetente and not frio:
-        if json_mode:
-            _falha_json("filtrar por remetente so vale em leitura fria (--tudo ou --desde)", 2)
-        sys.stderr.write(
-            "erro: filtrar por remetente so vale em leitura fria (--tudo ou --desde).\n"
-            "  no modo normal a leitura entrega (move o ponteiro), e filtrar esconderia carta ja entregue.\n"
-        )
-        sys.exit(2)
 
     rem_filtro = (canoniza_persona(args.remetente) or args.remetente) if args.remetente else None
 

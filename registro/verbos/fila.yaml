@@ -41,7 +41,7 @@ operacoes:
       - flag: "--id <msgid>"
         resumo: abre uma carta específica pelo identificador
       - flag: "--remetente <slug>"
-        resumo: filtra pelo remetente (aceita --de <slug>)
+        resumo: filtra as cartas vivas pelo remetente, sem mover o ponteiro (aceita --de <slug>)
       - flag: "--para <slug>"
         resumo: filtra pelo destinatário nas enviadas
       - flag: "--todas"
