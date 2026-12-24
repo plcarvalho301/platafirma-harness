@@ -589,7 +589,8 @@ def _parser_anotar() -> _ParserLousa:
     parser.add_argument("--antes", dest="antes")
     parser.add_argument("--depois", dest="depois")
     parser.add_argument("--todos", action="store_true")
-    parser.add_argument("--substituir", dest="substituir")
+    # Sem valor, o texto que troca o corpo vem de --stdin.
+    parser.add_argument("--substituir", dest="substituir", nargs="?", const=True)
     parser.add_argument("--limpar", action="store_true")
     parser.add_argument("--stdin", action="store_true")
     parser.add_argument("--versao", dest="versao")
@@ -607,6 +608,18 @@ def _recusa_sem_alteracao() -> _DadosRecusa:
         recebido="(sem alteração)",
         regra="expediente anotar exige ao menos um ponteiro ou uma nota do dono",
         cura="Informe ao menos --ponteiro, --nota, --corpo ou --stdin.",
+        proximo="expediente anotar --help",
+    )
+
+
+def _recusa_substituir_sem_texto() -> _DadosRecusa:
+    return _DadosRecusa(
+        saida=2,
+        codigo="argumento-ausente",
+        onde="expediente anotar --substituir",
+        recebido="(sem texto)",
+        regra="--substituir troca o corpo inteiro e exige o texto novo no valor da opção ou em --stdin",
+        cura="Envie `--substituir <texto>`, ou `--substituir --stdin` com o texto na entrada padrão.",
         proximo="expediente anotar --help",
     )
 
@@ -844,10 +857,12 @@ def anotar(argv: Sequence[str], *, cadeira: str, sessao_id: str = "") -> int:
                 onde="expediente anotar",
                 recebido=conflito_corpo,
                 regra="Use apenas uma forma de edição do corpo por chamada: --corpo e --stdin acrescentam ao item, e --substituir troca o corpo inteiro.",
-                cura="Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro.",
+                cura="Envie só --corpo ou --stdin para acrescentar ao item, ou --substituir, com o texto ou com --stdin, para trocar o corpo inteiro.",
                 proximo="expediente anotar --help",
             )
         )
+    if args.substituir is True and not args.stdin:
+        return _recusar(_recusa_substituir_sem_texto())
     chave_alvo = _extrair_chave_alvo(args)
     if not chave_alvo:
         return _recusar(

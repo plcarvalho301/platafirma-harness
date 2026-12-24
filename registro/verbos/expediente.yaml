@@ -156,7 +156,7 @@ operacoes:
     resumo: grava ponteiros e notas do dono em um item da lousa da cadeira da sessão
     uso:
       - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] [--versao <v>] [--sessao-id <uuid>] [--json]"
-      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
+      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--substituir --stdin|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--card <n>"
         resumo: chave card:<n> (também --turno <id> ou --chave <k>)
@@ -166,6 +166,8 @@ operacoes:
         resumo: nota do dono a guardar no item com as palavras dele (repetível)
       - flag: "--corpo <t>"
         resumo: acrescenta texto livre de nota até 1500 tokens ao item (como --stdin e --anexar; para trocar o corpo inteiro use --substituir ou --limpar)
+      - flag: "--substituir <t>"
+        resumo: troca o corpo inteiro do item pelo texto informado; sem valor e com --stdin, pelo texto da entrada padrão
       - flag: "--versao <v>"
         resumo: versão otimista esperada (saída 1 se divergir)
       - flag: "--sessao-id <uuid>"
@@ -291,7 +293,7 @@ codigos:
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
-    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro."
+    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou --substituir, com o texto ou com --stdin, para trocar o corpo inteiro."
     proximo: "expediente anotar --help"
   - codigo: argumento-ausente
     situacao: falta-algo

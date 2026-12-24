@@ -128,7 +128,7 @@ operacoes:
     resumo: Grava ponteiros e notas do dono em um item da lousa da cadeira da sessão, sem tocar o ciclo da sessão.
     forma:
       - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] [--versao <v>] [--sessao-id <uuid>] [--json]"
-      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
+      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--substituir --stdin|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
     opcoes:
       - opcao: "--card <n>"
         resumo: Aponta o item card:<n>, no lugar da chave posicional.
@@ -142,7 +142,7 @@ operacoes:
       - opcao: "--anexar <t>"
         resumo: Acrescenta nota ao item, como --corpo.
       - opcao: "--substituir <t>"
-        resumo: Troca o corpo inteiro do item.
+        resumo: Troca o corpo inteiro do item pelo texto informado; sem valor e com --stdin, pelo texto da entrada padrão.
       - opcao: "--antes <a> --depois <d>"
         resumo: Troca só o trecho informado do corpo.
       - opcao: "--limpar"
@@ -328,7 +328,7 @@ codigos:
       - anotar
     regra: "verbo:expediente"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
-    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou só --substituir para trocar o corpo inteiro."
+    cura: "Envie só --corpo ou --stdin para acrescentar ao item, ou --substituir, com o texto ou com --stdin, para trocar o corpo inteiro."
     proximo: "expediente anotar --help"
   - codigo: campo-proibido-na-lousa
     classe_saida: erro
