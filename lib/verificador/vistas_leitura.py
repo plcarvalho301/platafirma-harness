@@ -14,6 +14,7 @@ do servidor das telas (`tela:hub`, `tela:lousa`, `tela:fichario` e `tela:figuras
 """
 from __future__ import annotations
 
+import html
 import json
 import subprocess
 import threading
@@ -34,6 +35,16 @@ TETO_LOTE_VISTAS = 12
 SUBCOMANDOS_LEITURA_DUAL = frozenset({"listar", "ler"})
 ATOS_PROIBIDOS_CANAL = frozenset({("motor", "trocar")})
 UUID_FIGURA_CONTRATUAL = "01900000-0000-7000-8000-000000000001"
+UUID_DIAGRAMA_CONTRATUAL = "01900000-0000-7000-8000-000000000002"
+_DIAGRAMA_CONTRATUAL = (
+    '<mxfile><diagram id="p1" name="Leitura"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+    '<mxCell id="tela" value="Tela" vertex="1" parent="1">'
+    '<mxGeometry x="20" y="20" width="120" height="60" as="geometry"/></mxCell>'
+    '<mxCell id="porta" value="Porta" vertex="1" parent="1">'
+    '<mxGeometry x="260" y="20" width="120" height="60" as="geometry"/></mxCell>'
+    '<mxCell id="le" value="lê" edge="1" parent="1" source="tela" target="porta">'
+    '<mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>'
+)
 HORA_CONTRATUAL_VELHO = "11:45"
 
 _ENV_CLAVE_REMOVIDAS = (
@@ -251,6 +262,7 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("fichario", "busca", "consultar", ("tela", "--json")),
     ("fichario", "tarefas", "insumo", ("listar", "--abertos", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_FIGURA_CONTRATUAL}", "--json")),
+    ("figuras", "busca", "ler", (f"desenho:{UUID_DIAGRAMA_CONTRATUAL}", "--json")),
 )
 
 
@@ -473,17 +485,32 @@ def _envelope_raro_fichario(
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista fichario")
 
 
+def _svg_diagrama_contratual() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100" viewBox="0 0 400 100" '
+        f'content="{html.escape(_DIAGRAMA_CONTRATUAL)}">'
+        '<g fill="none" stroke="#333333"><rect x="20" y="20" width="120" height="60"/>'
+        '<rect x="260" y="20" width="120" height="60"/><path d="M140 50H260"/></g>'
+        '<g text-anchor="middle"><text x="80" y="55">Tela</text><text x="320" y="55">Porta</text>'
+        '<text x="200" y="42">lê</text></g></svg>'
+    )
+
+
 def _envelope_raro_figuras(
     verbo: str,
     ato: str,
+    args: Sequence[str],
     *,
     estado: str,
 ) -> tuple[int, dict[str, Any]]:
     if estado == "erro":
         return _envelope_erro_servico("serviço de figuras indisponível (envelope contratual de erro)")
     if verbo == "busca" and ato == "ler":
+        alvo = _extrair_subcomando_posicional(args) or ""
+        em_drawio = alvo.startswith(f"desenho:{UUID_DIAGRAMA_CONTRATUAL}")
+        ident = UUID_DIAGRAMA_CONTRATUAL if em_drawio else UUID_FIGURA_CONTRATUAL
         desenho = {
-            "id": UUID_FIGURA_CONTRATUAL,
+            "id": ident,
             "tipo": "diagrama",
             "versao": 1,
             "formato": "html",
@@ -494,14 +521,25 @@ def _envelope_raro_figuras(
             "ficha": "componente:verificador",
             "conteudo": _html_figura_contratual(),
         }
+        if em_drawio:
+            desenho |= {
+                "formato": "drawio",
+                "conteudo": _DIAGRAMA_CONTRATUAL,
+                "ligacoes": [
+                    {"origem": "Tela", "destino": "Porta", "rotulo": "lê", "pagina": "Leitura", "solta": False}
+                ],
+            }
+        so_imagem = em_drawio and alvo.endswith("!imagem")
         return _envelope_ok(
             {
-                "chave": f"desenho:{UUID_FIGURA_CONTRATUAL}",
-                "chave_canonica": f"desenho:{UUID_FIGURA_CONTRATUAL}",
+                "chave": f"desenho:{ident}{'!imagem' if so_imagem else ''}",
+                "chave_canonica": f"desenho:{ident}",
                 "classe": "desenho",
                 "morada": "banco",
                 "versao": "1",
-                "conteudo": json.dumps(desenho, ensure_ascii=False),
+                "conteudo": (
+                    _svg_diagrama_contratual() if so_imagem else json.dumps(desenho, ensure_ascii=False)
+                ),
             }
         )
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista figuras")
@@ -749,7 +787,7 @@ class ClienteVistasLeitura:
         elif vista == "fichario":
             st, resp = _envelope_raro_fichario(verbo, ato, args, estado=estado)
         elif vista == "figuras":
-            st, resp = _envelope_raro_figuras(verbo, ato, estado=estado)
+            st, resp = _envelope_raro_figuras(verbo, ato, args, estado=estado)
         else:
             st, resp = _envelope_erro_servico(f"vista '{vista}' sem envelope contratual")
         self._registrar_leitura(
