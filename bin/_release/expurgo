@@ -673,14 +673,14 @@ def executar_expurgo(
         mod = _carregar_modulo_imagens()
         if mod is not None:
             try:
-                em_uso_img, inativas = mod._coletar(instancia=inst)
-                if inativas:
-                    rc_img = mod._executar_prune(inativas, em_uso_img)
-                    if rc_img == 0:
-                        for img in inativas:
-                            print(f"expurgo:   imagem {img['referencia']}")
-                        removidos += len(inativas)
-            except (RuntimeError, LookupError) as exc:
+                with mod.trava_da_limpeza(inst):
+                    em_uso_img, inativas = mod._coletar(instancia=inst)
+                    rc_img = mod._executar_prune(inativas, em_uso_img) if inativas else 0
+                if inativas and rc_img == 0:
+                    for img in inativas:
+                        print(f"expurgo:   imagem {img['referencia']}")
+                    removidos += len(inativas)
+            except (RuntimeError, LookupError, OSError) as exc:
                 print(f"expurgo:   aviso imagens: {exc}", file=sys.stderr)
 
     _anotar_marca(inst, f"resumo familia={familia or 'todas'} removidos={removidos} mantidos={mantidos}")

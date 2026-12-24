@@ -23,13 +23,14 @@ import os
 import secrets
 import signal
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 DIR_RESERVAS = ".em-promocao"
+TRAVA_IMAGENS = ".imagens.lock"
 SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_ERRO_IO = 3
@@ -300,6 +301,22 @@ def abrir_reserva(
         venvs=venvs_norm,
         imagens=imagens_norm,
     )
+
+
+@contextlib.contextmanager
+def travar_imagens(pontos_dir: Path) -> Iterator[None]:
+    """Separa no tempo a limpeza de imagens e a reserva delas, sob `$pontos_dir/.imagens.lock`.
+
+    A limpeza segura a trava da leitura das reservas até apagar. Quem reserva espera a limpeza em
+    curso acabar, grava a reserva e só então confere o disco; a limpeza seguinte já lê a reserva.
+    """
+    pontos_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(pontos_dir / TRAVA_IMAGENS, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def coletar_protegidos(pontos_dir: Path) -> ProtegidosEmPromocao:

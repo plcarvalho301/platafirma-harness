@@ -39,6 +39,7 @@ from ops_dev_sonda_mcp import (
     gerar_credencial_oidc_dev,
     servidor_jwks_dev,
 )
+from ops_promocao_reservas import ReservaAtiva, abrir_reserva, travar_imagens
 
 SAIDA_OK = 0
 SAIDA_USO = 2
@@ -1207,6 +1208,25 @@ def _garantir_imagens_locais_dev(
         )
 
 
+def _reservar_imagens_dev(
+    ctx: ContextoComposeDev,
+    compose_dev: Mapping[str, Any],
+    servicos_ativos: Sequence[str],
+) -> ReservaAtiva:
+    """Reserva as imagens da subida, para a limpeza de outra promoção não as apagar antes do contêiner."""
+    servicos = compose_dev.get("services") or {}
+    imagens: list[str] = []
+    for nome in servicos_ativos:
+        imagem = str(servicos[nome].get("image") or "").strip()
+        if not imagem:
+            continue
+        # A limpeza compara pelo nome com etiqueta, como o Docker lista.
+        tem_etiqueta = ":" in imagem.rsplit("/", 1)[-1]
+        imagens.append(imagem if tem_etiqueta else f"{imagem}:latest")
+    with travar_imagens(ctx.pontos_dir):
+        return abrir_reserva(ctx.pontos_dir, f"{ctx.stack}-dev", ctx.sha, imagens=imagens)
+
+
 def subir_compose_dev(
     ctx: ContextoComposeDev,
     compose_json: Mapping[str, Any],
@@ -1247,28 +1267,29 @@ def subir_compose_dev(
         cmd.extend(["--profile", pf])
     cmd.extend(["up", "-d", "--no-build", "--force-recreate"])
 
-    _garantir_imagens_locais_dev(projeto_dev, compose_json, compose_dev, servicos_ativos)
+    with _reservar_imagens_dev(ctx, compose_dev, servicos_ativos):
+        _garantir_imagens_locais_dev(projeto_dev, compose_json, compose_dev, servicos_ativos)
 
-    with _travar_ipam_dev(ctx.pontos_dir):
-        derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
-        # Depois do derrubar, para o bloco da subida anterior desta stack voltar a contar como livre.
-        atribuir_subredes_dev(compose_dev, subredes_em_uso_docker())
-        _gravar_estado_compose(estado_arq, ctx, servicos_ativos)
+        with _travar_ipam_dev(ctx.pontos_dir):
+            derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
+            # Depois do derrubar, para o bloco da subida anterior desta stack voltar a contar como livre.
+            atribuir_subredes_dev(compose_dev, subredes_em_uso_docker())
+            _gravar_estado_compose(estado_arq, ctx, servicos_ativos)
 
-        if not servicos_ativos:
-            _emitir_linha(f"ensaio-dev: {projeto_dev} sem serviços ativos após filtro ({ctx.sha[:7]})")
-            if not ctx.manter:
-                estado_arq.unlink(missing_ok=True)
-            return SAIDA_OK
+            if not servicos_ativos:
+                _emitir_linha(f"ensaio-dev: {projeto_dev} sem serviços ativos após filtro ({ctx.sha[:7]})")
+                if not ctx.manter:
+                    estado_arq.unlink(missing_ok=True)
+                return SAIDA_OK
 
-        res = subprocess.run(
-            cmd,
-            input=json.dumps(compose_dev, ensure_ascii=False),
-            text=True,
-            capture_output=True,
-            timeout=TIMEOUT_COMPOSE_S,
-            check=False,
-        )
+            res = subprocess.run(
+                cmd,
+                input=json.dumps(compose_dev, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                timeout=TIMEOUT_COMPOSE_S,
+                check=False,
+            )
     prazo_efetivo = ctx.prazo_s if ctx.prazo_s is not None else float(
         os.environ.get("PF_DEV_TIMEOUT_S", str(TIMEOUT_SAUDE_PADRAO_S))
     )
