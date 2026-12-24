@@ -45,7 +45,8 @@ operacoes:
     modo: "leitura|escrita"
     resumo: Lê cartas da caixa ou item de balde declarado.
     forma:
-      - "fila ler [<persona>] [--penduradas] [--json]"
+      - "fila ler [<persona>] [--todas] [--remetente <slug>] [--para <slug>] [--ids] [--json]"
+      - "fila ler [<persona>] (--penduradas | --tudo [<remetente>] | --desde <data> [<remetente>] | --enviadas [<destinatario>] | --id <msgid>) [--ids] [--json]"
       - "fila ler balde <slug> <chave> [--historico] [--json]"
     exemplo: "fila ler engenharia --penduradas"
     obrigacao:
@@ -54,13 +55,13 @@ operacoes:
           tipo: string
           significado: Slug da cadeira ou substrato balde.
           pode_faltar: true
-      credencial: "Concessão de leitura sobre mensagem ou balde."
+      credencial: "Concessão de leitura sobre mensagem ou balde. A tela sem cadeira na sessão lê só com <persona> e --tudo."
       antes: []
     contrapartida:
       volta:
         - nome: cartas
           tipo: array
-          significado: Mensagens ou item e histórico do balde lidos.
+          significado: Mensagens ou item e histórico do balde lidos. Em JSON, cada mensagem traz pede_acao, que diz se ela espera ato da cadeira.
           pode_faltar: false
       muda: "Move o ponteiro de leitura da caixa quando lida sem --penduradas ou --tudo."
       repeticao: repete-sem-efeito-novo

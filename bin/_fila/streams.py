@@ -257,7 +257,7 @@ def resolve_eu(args) -> str:
     return canon if canon else eu
 
 
-def _tem_cadeira(args) -> bool:
+def _tem_cadeira(args: argparse.Namespace) -> bool:
     """Diz se a chamada traz cadeira, por `--eu` ou pela sessao da porta."""
     return bool(
         (
@@ -268,7 +268,7 @@ def _tem_cadeira(args) -> bool:
     )
 
 
-def _resolver_identidade_status(args) -> str:
+def _resolver_identidade_status(args: argparse.Namespace) -> str:
     """Resolve identidade para `fila status`, liberando face (`PF_SUJEITO`) com alvo explícito."""
     if _tem_cadeira(args):
         return resolve_eu(args)
@@ -286,7 +286,7 @@ def _resolver_identidade_status(args) -> str:
     return resolve_eu(args)
 
 
-def _rele_caixa_nomeada(args) -> bool:
+def _rele_caixa_nomeada(args: argparse.Namespace) -> bool:
     """Diz se a chamada e `ler <cadeira> --tudo`, a leitura que deixa a caixa como estava.
 
     `--penduradas` fica fora porque reconcilia a caixa (XACK+XDEL), e o `ler` sem recorte
@@ -297,14 +297,14 @@ def _rele_caixa_nomeada(args) -> bool:
     return not (args.penduradas or args.desde or args.enviadas or args.todas or args.msgid)
 
 
-def _resolver_identidade_ler(args) -> str:
+def _resolver_identidade_ler(args: argparse.Namespace) -> str:
     """Resolve identidade para `fila ler`: a face (`PF_SUJEITO` sem cadeira) so rele a caixa que nomeia."""
     if not _tem_cadeira(args) and os.environ.get("PF_SUJEITO", "").strip() and _rele_caixa_nomeada(args):
         return LEITOR
     return resolve_eu(args)
 
 
-def so_leitura(eu: str, args):
+def so_leitura(eu: str, args: argparse.Namespace) -> None:
     """LEITOR mede profundidade e rele a caixa nomeada. Outra leitura pode consumir (XACK) e
     enviar escreve: os dois movem estado, e leitura automatica nao move estado de ninguem."""
     if eu == LEITOR and args.verbo != "status" and not _rele_caixa_nomeada(args):
