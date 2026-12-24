@@ -113,7 +113,7 @@ PERSONAS_PARTICIPANTES: tuple = ()
 DONO = "dono"
 # Identidade de leitura automatica: processo sem sessao, sem caixa e sem mesa.
 # Nao entra no roster do ledger de proposito — assim nunca e destinatario valido.
-# Pode so medir profundidade (status); qualquer outro verbo e negado em so_leitura().
+# Pode medir profundidade (status) e reler a caixa nomeada (`ler <cadeira> --tudo`); o resto e negado em so_leitura().
 LEITOR = "sonda"
 GRUPO = "cadeira"
 # O contestar: `--ref` leva o indicador contestado e o
@@ -257,16 +257,20 @@ def resolve_eu(args) -> str:
     return canon if canon else eu
 
 
-def _resolver_identidade_status(args) -> str:
-    """Resolve identidade para `fila status`, liberando face (`PF_SUJEITO`) com alvo explícito."""
-    tem_cadeira = bool(
+def _tem_cadeira(args) -> bool:
+    """Diz se a chamada traz cadeira, por `--eu` ou pela sessao da porta."""
+    return bool(
         (
             getattr(args, "eu", None)
             or os.environ.get("PF_CADEIRA", "")
             or os.environ.get("PLATAFIRMA_CADEIRA", "")
         ).strip()
     )
-    if tem_cadeira:
+
+
+def _resolver_identidade_status(args) -> str:
+    """Resolve identidade para `fila status`, liberando face (`PF_SUJEITO`) com alvo explícito."""
+    if _tem_cadeira(args):
         return resolve_eu(args)
     if os.environ.get("PF_SUJEITO", "").strip():
         if getattr(args, "todas", False) or getattr(args, "persona", None):
@@ -282,11 +286,29 @@ def _resolver_identidade_status(args) -> str:
     return resolve_eu(args)
 
 
-def so_leitura(eu: str, verbo: str, json_mode: bool = False):
-    """LEITOR mede profundidade e nada mais. Ler consome (XACK) e enviar escreve —
-    os dois movem estado, e leitura automatica nao move estado de ninguem."""
-    if eu == LEITOR and verbo != "status":
-        _sair_recusa(4, "nao-autorizado", f"fila {verbo}", eu, ato=verbo)
+def _rele_caixa_nomeada(args) -> bool:
+    """Diz se a chamada e `ler <cadeira> --tudo`, a leitura que deixa a caixa como estava.
+
+    `--penduradas` fica fora porque reconcilia a caixa (XACK+XDEL), e o `ler` sem recorte
+    move o ponteiro e apaga a carta informativa. Um msgid no lugar da cadeira nao nomeia caixa.
+    """
+    if args.verbo != "ler" or not args.tudo or not args.persona or _eh_msgid(args.persona):
+        return False
+    return not (args.penduradas or args.desde or args.enviadas or args.todas or args.msgid)
+
+
+def _resolver_identidade_ler(args) -> str:
+    """Resolve identidade para `fila ler`: a face (`PF_SUJEITO` sem cadeira) so rele a caixa que nomeia."""
+    if not _tem_cadeira(args) and os.environ.get("PF_SUJEITO", "").strip() and _rele_caixa_nomeada(args):
+        return LEITOR
+    return resolve_eu(args)
+
+
+def so_leitura(eu: str, args):
+    """LEITOR mede profundidade e rele a caixa nomeada. Outra leitura pode consumir (XACK) e
+    enviar escreve: os dois movem estado, e leitura automatica nao move estado de ninguem."""
+    if eu == LEITOR and args.verbo != "status" and not _rele_caixa_nomeada(args):
+        _sair_recusa(4, "nao-autorizado", f"fila {args.verbo}", eu, ato=args.verbo)
 
 
 RETENCAO_INDICE_SEG = 8 * 86400
@@ -1036,6 +1058,8 @@ def cmd_status(rc, eu: str, args):
 def _carta_json(m: dict, chaves: tuple) -> dict:
     item = {k: m.get(k, "") for k in chaves}
     item["idade_seg"] = _idade_seg_do_msgid(m.get("msgid", ""))
+    # Tipo fora da lista conta como quem pede acao: a tela nao esconde carta que nao sabe classificar.
+    item["pede_acao"] = not _eh_informativa(m.get("tipo", ""))
     return item
 
 
@@ -2771,7 +2795,12 @@ def main():
             )
         cmd_contestar(rc, args)
         return
-    eu = _resolver_identidade_status(args) if args.verbo == "status" else resolve_eu(args)
+    if args.verbo == "status":
+        eu = _resolver_identidade_status(args)
+    elif args.verbo == "ler":
+        eu = _resolver_identidade_ler(args)
+    else:
+        eu = resolve_eu(args)
     rc = r_conn()
     try:
         rc.ping()
@@ -2785,7 +2814,7 @@ def main():
             falha_crua={"origem": "rede", "parte": "valkey"},
         )
 
-    so_leitura(eu, args.verbo, _json_mode(args))
+    so_leitura(eu, args)
 
     if args.verbo == "status":
         cmd_status(rc, eu, args)

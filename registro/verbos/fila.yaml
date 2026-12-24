@@ -33,7 +33,7 @@ operacoes:
       - flag: "--penduradas"
         resumo: lista cartas ainda não tratadas sem mover o ponteiro
       - flag: "--tudo [<remetente>]"
-        resumo: percorre as cartas vivas (não tratadas) sem mover o ponteiro
+        resumo: percorre as cartas vivas (não tratadas) sem mover o ponteiro; com <persona>, atende também a tela sem cadeira na sessão
       - flag: "--desde <data>"
         resumo: filtra cartas vivas a partir de AAAA-MM-DD ou AAAAMMDDTHHMMSS
       - flag: "--enviadas"
@@ -49,7 +49,7 @@ operacoes:
       - flag: "--ids"
         resumo: imprime apenas um msgid por linha
       - flag: "--json"
-        resumo: emite a saída estruturada em JSON
+        resumo: emite a lista de cartas em JSON; pede_acao diz se a carta espera ato da cadeira
     subcomandos:
       - balde
     subcomandos_detalhe:
