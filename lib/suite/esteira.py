@@ -1080,7 +1080,7 @@ def entidade_disponivel_no_host(chave: str) -> bool:
     classe = inferir_classe_entidade(chave, papel="exige")
     if classe == "host":
         return chave == "host:casa" and isolamento_disponivel_no_host()
-    if classe in ("modelo", "llm", "embedder", "reranker", "extrator"):
+    if classe in ("llm", "embedder", "reranker", "extrator"):
         return _modelo_disponivel_no_host(chave)
     return _servico_ativo_no_host(chave)
 

@@ -29,7 +29,7 @@ _RE_IMPORT_JS = re.compile(
     r"""(?:import\s+(?:[^'"]+?\s+from\s+)?['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|require\s*\(\s*['"]([^'"]+)['"]\s*\))"""
 )
 
-DESTINOS_EXIGE = frozenset({"servico", "modelo", "llm", "embedder", "reranker", "extrator", "host"})
+DESTINOS_EXIGE = frozenset({"servico", "llm", "embedder", "reranker", "extrator", "host"})
 SERVICOS_CONHECIDOS_PREFIXO = frozenset({"olaria", "casa-db", "rag"})
 
 

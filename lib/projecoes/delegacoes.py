@@ -198,24 +198,6 @@ def _indexar(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict
     return {slug: dict(item) for item in fichas if (slug := _slug_ficha(item, classe))}
 
 
-def _indexar_modelos(por_classe: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, dict[str, Any]]:
-    modelos: dict[str, dict[str, Any]] = {}
-    for classe in ("modelo", "llm"):
-        for slug, ficha in _indexar(classe, por_classe.get(classe, ())).items():
-            if not str(ficha.get("chave") or "").strip():
-                ficha["chave"] = f"{classe}:{slug}"
-            modelos[slug] = ficha
-    return modelos
-
-
-def _slug_modelo(valor: Any) -> str:
-    texto = str(valor or "").strip()
-    for prefixo in ("llm:", "modelo:"):
-        if texto.startswith(prefixo):
-            return texto.removeprefix(prefixo)
-    return texto
-
-
 def _valores(ficha: Mapping[str, Any], campo: str) -> list[Any]:
     dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
     valor = dados.get(campo, ficha.get(campo))
@@ -253,18 +235,9 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome: str) -> list[str]:
     return saida
 
 
-def _alvos_da_classe(
-    ficha: Mapping[str, Any],
-    ligacao: str,
-    classe: str | tuple[str, ...],
-) -> list[str]:
-    prefixos = tuple(f"{c}:" for c in ((classe,) if isinstance(classe, str) else classe))
-    achados: list[str] = []
-    for alvo in _alvos_ligacao(ficha, ligacao):
-        for prefixo in prefixos:
-            if alvo.startswith(prefixo):
-                achados.append(alvo.removeprefix(prefixo))
-                break
+def _alvos_da_classe(ficha: Mapping[str, Any], ligacao: str, classe: str) -> list[str]:
+    prefixo = f"{classe}:"
+    achados = [a.removeprefix(prefixo) for a in _alvos_ligacao(ficha, ligacao) if a.startswith(prefixo)]
     return list(dict.fromkeys(achados))
 
 
@@ -598,16 +571,15 @@ def _compilar_modelos(
             continue
         vistos.add(mod)
         if ficha is None:
-            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"llm:{mod} ou modelo:{mod} ausente na Olaria"))
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"llm:{mod} ausente na Olaria"))
             continue
-        chave = str(ficha.get("chave") or f"llm:{mod}").strip()
         digest = _escalar(ficha, "digest") or None
         local = item["executor"] == EXECUTOR_LOCAL
         if local and digest is None:
-            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"{chave} local sem digest na ficha"))
+            erros.append(ErroDelegacaoItem(slug, onde, REGRA_FONTE, f"llm:{mod} local sem digest na ficha"))
             continue
         linha: dict[str, Any] = {
-            "chave": chave,
+            "chave": f"llm:{mod}",
             "slug": mod,
             "rotulo": _escalar(ficha, "rotulo", mod),
             "digest": digest,
@@ -679,7 +651,7 @@ def _ler_maximos(papel: str, ficha: Mapping[str, Any], senioridade: str) -> _Max
         (str(r.get("verbo") or "").removeprefix("verbo:"), str(r.get("ato") or ""))
         for r in da_senioridade("recorte-maximo")
     }
-    return _Maximos(teto, tuple(_slug_modelo(m["modelo"]) for m in modelos), tuple(sorted(recorte)))
+    return _Maximos(teto, tuple(str(m["modelo"]).removeprefix("llm:") for m in modelos), tuple(sorted(recorte)))
 
 
 def _conferir_maximos(
@@ -778,7 +750,7 @@ def _compilar_cadeirinha(
     if not recorte and slug not in CADEIRINHAS_SEM_INSTRUCAO:
         erros.append(ErroDelegacaoItem(slug, "recorte", REGRA_FONTE, "ficha sem recorte"))
 
-    aceitos = _alvos_da_classe(ficha, "usa", ("llm", "modelo"))
+    aceitos = _alvos_da_classe(ficha, "usa", "llm")
     na_fonte = [str(m["modelo"]) for m in fonte["modelos"]]
     if set(aceitos) != set(na_fonte):
         so_ficha, so_fonte = sorted(set(aceitos) - set(na_fonte)), sorted(set(na_fonte) - set(aceitos))
@@ -1021,7 +993,7 @@ def _montar_indice(
         "versao_formato": VERSAO_FORMATO_DELEGACOES,
         "procedencia": {
             "versao_formato": VERSAO_FORMATO_DELEGACOES,
-            "ficha": ["classe:cadeirinha", "classe:perfil", "classe:llm", "classe:modelo", "classe:instrucao"],
+            "ficha": ["classe:cadeirinha", "classe:perfil", "classe:llm", "classe:instrucao"],
             "fornada": ins.fornada,
             "revisao": ins.revisao,
             "compilado_em": ins.compilado_em,
@@ -1069,7 +1041,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         formas_por_verbo=formas_por_verbo,
         detalhes_por_verbo=detalhes_por_verbo,
         perfis={slug: ficha for slug, ficha in perfis.items() if _linhas(ficha, "maximos")},
-        modelos=_indexar_modelos(pedido.por_classe),
+        modelos=_indexar("llm", pedido.por_classe.get("llm", ())),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
         substratos=_indexar("substrato", pedido.por_classe.get("substrato", ())),
         instrucoes=_indexar("instrucao", pedido.por_classe.get("instrucao", ())),

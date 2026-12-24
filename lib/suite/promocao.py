@@ -11,7 +11,7 @@ from suite.executor import ApontamentoTeste, ErroExecutorTestes, VereditoTeste
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import VinculoArquivo, ler_vinculo
 
-EXIGE_CLASSES_PROMOCAO = frozenset({"host", "servico", "modelo", "llm", "embedder", "reranker", "extrator"})
+EXIGE_CLASSES_PROMOCAO = frozenset({"host", "servico", "llm", "embedder", "reranker", "extrator"})
 _PREFIXOS_CONFIG = ("configuracao:", "configuracao-")
 _RE_COMENTARIO_CAB = re.compile(r"^\s*(?:#|//)\s*(.*?)\s*$")
 _RE_LADO_CAB = re.compile(r"^lado\s*:\s*(.+?)\s*$", re.IGNORECASE)

@@ -88,12 +88,6 @@ SHAPES_PADRAO: dict[str, dict[str, Any]] = {
             {"para": "declarado"},
         ],
     },
-    "modelo": {
-        "slug": "modelo",
-        "capacidade": "capacidade:motores",
-        "estados": [],
-        "transicoes": [],
-    },
     "llm": {
         "slug": "llm",
         "capacidade": "capacidade:motores",
@@ -225,7 +219,6 @@ def inferir_classe_entidade(chave: str, *, papel: str = "alvo") -> str:
         ("embedder-", "embedder"),
         ("reranker-", "reranker"),
         ("extrator-", "extrator"),
-        ("modelo-", "modelo"),
         ("host-", "host"),
         ("servico-", "servico"),
     ):
