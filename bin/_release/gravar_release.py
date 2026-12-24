@@ -26,18 +26,18 @@ for _pasta in (_PASTA_LIB, _PASTA_ATUAL):
     if _pasta not in sys.path:
         sys.path.insert(0, _pasta)
 
-from cliente_io.escritor_borda import gerar_uuidv7  # noqa: E402 -- lib do repositório
-from fichas_de_imagem import (  # noqa: E402 -- módulo irmão no diretório bin/_release
+from cliente_io.escritor_borda import gerar_uuidv7
+from fichas_de_imagem import (
     ErroFichasDeImagem,
     acertar_fichas_de_imagem,
 )
-from golden_da_release import (  # noqa: E402 -- lib do repositório
+from golden_da_release import (
     CHAVE_RELEASE_DA_CASA,
     ErroGoldenDaRelease,
     Linhas,
     trocar_linhas,
 )
-from imagens_da_stack import (  # noqa: E402 -- módulo irmão no diretório bin/_release
+from imagens_da_stack import (
     EstadoHost,
     Imagem,
     imagens_da_stack,
