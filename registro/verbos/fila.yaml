@@ -184,7 +184,7 @@ operacoes:
       - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     flags:
       - flag: "--tipo <tipo>"
-        resumo: tipo da carta (padrão pedido; afirmacao em componente:eventos)
+        resumo: tipo da carta (padrão pedido; duvida pede resposta e nada mais; em componente:eventos, o padrão é afirmacao)
       - flag: "--assunto <texto>"
         resumo: primeira linha ou assunto da mensagem
       - flag: "--corpo <texto>"
@@ -309,7 +309,7 @@ codigos:
     atos: [enviar, tratar]
     regra: "verbo:fila#o-que-expoe"
     diagnostico: "O tipo de carta {tipo} não consta no vocabulário da malha."
-    cura: "Escolha um dos oito tipos válidos de carta na malha."
+    cura: "Escolha um dos tipos válidos de carta na malha."
     proximo: "fila tipos"
   - codigo: ref-ausente
     situacao: falta-algo

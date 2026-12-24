@@ -10,6 +10,7 @@ TIPOS_VALIDOS: frozenset[str] = frozenset({
     "handoff",
     "recusa",
     "contestacao",
+    "duvida",
 })
 
 # Cartas informativas nao pedem ato/volta da cadeira destinataria (#4432):

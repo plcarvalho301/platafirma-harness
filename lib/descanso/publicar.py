@@ -50,7 +50,7 @@ EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
 ENUNCIADO_MAXIMO = 32768
 TEXTO_MAXIMO = 512
 # O dicionário tipo-de-mensagem da mensageria (decisão 5274).
-TIPOS = ("afirmacao", "negativa", "pedido", "recusa", "contestacao", "decisao")
+TIPOS = ("afirmacao", "negativa", "pedido", "recusa", "contestacao", "decisao", "duvida", "handoff")
 RELACOES = ("atualiza", "corrige", "retrata")
 FORMA_CHAVE = "<classe>:<slug> ou <cadeira> (ex.: capacidade:busca, chapeu:busca, ia)"
 ESQUEMA_JSON = (

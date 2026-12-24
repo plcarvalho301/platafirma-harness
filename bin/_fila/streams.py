@@ -2067,7 +2067,6 @@ EVENTOS_RETRY_ESPERA_S = 0.2
 _MAPA_TIPO_EVENTOS: dict[str, str] = {
     "resposta": "afirmacao",
     "minuta": "afirmacao",
-    "handoff": "afirmacao",
     "demanda": "pedido",
 }
 _RE_CHAVE_FICHA = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9][a-z0-9_.:/-]*$")

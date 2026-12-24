@@ -427,7 +427,7 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
         + campo_destino
         + '<label papel="metadado">Tipo <select name="tipo" papel="texto" required>'
         + "".join(f'<option value="{t}">{t}</option>' for t in
-                   ("decisao", "resposta", "pedido", "minuta", "demanda", "handoff", "recusa"))
+                   ("decisao", "resposta", "pedido", "duvida", "minuta", "demanda", "handoff", "recusa"))
         + "</select></label>"
         '<label papel="metadado">Assunto <input type="text" name="assunto" papel="texto" required></label>'
         '<label papel="metadado">Corpo <textarea name="corpo" papel="texto" required></textarea></label>'
