@@ -281,32 +281,6 @@
         }
       }
     },
-    "executor_manual": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "tipo",
-        "alvo",
-        "prazo_espera"
-      ],
-      "properties": {
-        "tipo": {
-          "type": "string",
-          "enum": [
-            "cadeira",
-            "pessoa"
-          ]
-        },
-        "alvo": {
-          "type": "string",
-          "minLength": 1
-        },
-        "prazo_espera": {
-          "type": "integer",
-          "minimum": 1
-        }
-      }
-    },
     "guarda": {
       "type": "object",
       "additionalProperties": false,
@@ -431,9 +405,6 @@
         },
         "fecho": {
           "$ref": "#/$defs/chamada_fecho"
-        },
-        "executor": {
-          "$ref": "#/$defs/executor_manual"
         },
         "guardas": {
           "type": "array",
