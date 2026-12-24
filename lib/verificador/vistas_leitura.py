@@ -486,10 +486,13 @@ def _envelope_raro_fichario(
 
 
 def _svg_diagrama_contratual() -> str:
+    # As cores vem em par claro e escuro, na forma que o draw.io exporta com o tema automatico.
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100" viewBox="0 0 400 100" '
-        f'content="{html.escape(_DIAGRAMA_CONTRATUAL)}">'
-        '<g fill="none" stroke="#333333"><rect x="20" y="20" width="120" height="60"/>'
+        f'style="color-scheme: light dark;" content="{html.escape(_DIAGRAMA_CONTRATUAL)}">'
+        '<style type="text/css">rect, path { stroke: light-dark(#000000, #ffffff); } '
+        'text { fill: light-dark(#000000, #ffffff); }</style>'
+        '<g fill="none"><rect x="20" y="20" width="120" height="60"/>'
         '<rect x="260" y="20" width="120" height="60"/><path d="M140 50H260"/></g>'
         '<g text-anchor="middle"><text x="80" y="55">Tela</text><text x="320" y="55">Porta</text>'
         '<text x="200" y="42">lê</text></g></svg>'
