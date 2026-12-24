@@ -594,6 +594,35 @@ def ato_ver(sessao_id: str, saida: Saida) -> int:
 
 
 # ------------------------------------------------------------------ ato: listar
+_RE_CHAVE_VINCULO = re.compile(r"sessao:\{([^{}]+)\}:vinculo")
+
+
+def _sid_da_chave(chave: str) -> str | None:
+    """Id da sessao na chave `sessao:{<id>}:vinculo` (expediente) ou `sessao:<id>` (sessao abrir)."""
+    achado = _RE_CHAVE_VINCULO.fullmatch(chave)
+    return _uuid_valido(achado.group(1) if achado else chave.split(":", 1)[1])
+
+
+def _le_viva(rc, sid: str) -> dict[str, Any] | None:
+    """Vinculo, chapeu vestido e prazo restante da sessao; o vinculo vence a chave antiga."""
+    from cliente_io.sessao_valkey import chave_chapeu_sessao, chave_vinculo_sessao  # noqa: PLC0415
+
+    chave_vinculo = chave_vinculo_sessao(sid)
+    vinculo = _desserializar_hash(rc.hgetall(chave_vinculo) or {})
+    ch = {**(_le_chave(rc, sid) or {}), **vinculo}
+    if not ch:
+        return None
+    try:
+        copia = json.loads(rc.get(chave_chapeu_sessao(sid)) or "{}")
+    except ValueError:
+        copia = {}
+    vestido = copia.get("chapeu") if isinstance(copia, dict) else None
+    ch["chapeu"] = vestido or ch.get("chapeu") or None
+    ttl = rc.ttl(chave_vinculo if vinculo else f"sessao:{sid}")
+    ch["ttl_s"] = ttl if ttl >= 0 else None
+    return ch
+
+
 def ato_listar(cadeira: str | None, saida: Saida) -> int:
     rc_mem, motivo = _msgmem()
     if rc_mem is None:
@@ -601,15 +630,16 @@ def ato_listar(cadeira: str | None, saida: Saida) -> int:
     filtro = _sufixo(cadeira) if cadeira else None
     linhas = []
     try:
-        for chave in rc_mem.scan_iter(match="sessao:*", count=200):
-            sid = chave.split(":", 1)[1]
-            if not _uuid_valido(sid):
-                continue
-            ch = _le_chave(rc_mem, sid) or {}
-            if filtro and ch.get("cadeira") != filtro:
+        # A mesma sessao pode ter a chave antiga e a do vinculo: o conjunto lista cada uma uma vez.
+        chaves = rc_mem.scan_iter(match="sessao:*", count=200)
+        for sid in {s for s in map(_sid_da_chave, chaves) if s}:
+            ch = _le_viva(rc_mem, sid)
+            if ch is None or (filtro and ch.get("cadeira") != filtro):
                 continue
             linhas.append({"sessao_id": sid, "cadeira": ch.get("cadeira"),
-                           "sujeito": ch.get("sujeito"), "aberto_em": ch.get("aberto_em"),
+                           "sujeito": ch.get("sujeito"), "superficie": ch.get("superficie"),
+                           "chapeu": ch["chapeu"], "aberto_em": ch.get("aberto_em"),
+                           "ttl_s": ch["ttl_s"],
                            "canonizada": ch.get("canonizada", True),
                            **({"origem_sessao": ch["origem_sessao"]} if ch.get("origem_sessao") else {})})
     except Exception as e:  # noqa: BLE001
@@ -625,7 +655,8 @@ def ato_listar(cadeira: str | None, saida: Saida) -> int:
     for l in linhas:
         suj = str(l.get("sujeito") or "")
         print(f"{l['sessao_id']}  {l.get('cadeira') or '-':<20} "
-              f"{suj[:8] if _uuid_valido(suj) else (suj or '-'):<10} {l.get('aberto_em') or '-'}"
+              f"{suj[:8] if _uuid_valido(suj) else (suj or '-'):<10} {l.get('aberto_em') or '-'}  "
+              f"{l.get('chapeu') or '-'}"
               + ("" if l.get("canonizada", True) else "  [nao canonizada]"))
     return 0
 
