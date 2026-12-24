@@ -40,7 +40,7 @@ _ATOS_ESCRITOR = frozenset(
 )
 _ATOS_SEM_ENTRADA = frozenset({"retirar", "renomear", "apagar", "transitar", "gerar"})
 _ATOS_ENVELOPE = frozenset({"criar", "trocar", "recompor", "ensaiar"})
-_ATOS_COM_ALVO = _ATOS_ENVELOPE | {"gravar"}
+_ATOS_COM_ALVO = _ATOS_ENVELOPE | {"gravar", "retirar"}
 _ONDE_GENERICO = "olaria"
 _CODIGOS_DE_QUANTIDADE = frozenset({"ficha-abaixo-do-minimo", "ficha-acima-do-maximo"})
 # A Olaria conta a falta como {"<propriedade>": n, "minimo": m}; a propriedade vem primeiro.
@@ -254,6 +254,9 @@ def _fatos_da_recusa(
         proximo = str(getattr(err, "proximo", ""))
         if proximo.startswith(_LER_AREA_DA_CASA):
             fatos["caminho"] = proximo.removeprefix(_LER_AREA_DA_CASA)
+    if codigo == "alvo-inexistente" and argv[:1] == ["gravar"]:
+        # A cura do escritor depende do caso: número sem documento ou edição de arquivo que não existe.
+        fatos["detalhe"] = str(getattr(err, "cura", "")).rstrip(".")
     achado = _RE_PROPRIEDADE_CONTADA.search(recebido) if codigo in _CODIGOS_DE_QUANTIDADE else None
     if achado is not None:
         fatos["propriedade"] = achado[1]

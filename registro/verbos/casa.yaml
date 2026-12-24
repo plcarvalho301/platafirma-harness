@@ -1041,6 +1041,33 @@ codigos:
     diagnostico: "A ficha ou a classe apontada na chamada não existe no fichário."
     cura: "Confira a chave da ficha a trocar ou do destino da ligação. Para ficha nova, use a forma criar."
     proximo: "busca listar {classe}"
+  - codigo: alvo-inexistente
+    situacao: nao-existe
+    atos: [gravar, retirar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O documento apontado na chamada não existe em platafirma-casa."
+    cura: "Confira a chave do documento e repita a chamada com a chave certa."
+    proximo: "busca listar {classe}"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave do documento que não existe."
+      classe:
+        obrigatorio: false
+        significado: "Classe do documento que não existe."
+      detalhe:
+        obrigatorio: false
+        significado: "Cura que o escritor deu para a gravação recusada."
+    moldes:
+      - id: documento-inexistente-com-cura-do-escritor
+        atos: [gravar]
+        exige_fatos: [chave, classe, detalhe]
+        cura: "O documento {chave} não existe: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "listar"
+          args: ["{classe}"]
   - codigo: versao-divergente
     situacao: nao-cumpre-a-regra
     atos: [trocar, recompor, ensaiar, gravar]
@@ -1244,6 +1271,17 @@ codigos:
     diagnostico: "O alvo e a régua informados em casa verificar não são compatíveis."
     cura: "Confira os alvos e réguas na ajuda; com --laudo vai uma só: gabarito:ontologia-integridade, gabarito:ontologia-percurso, gabarito:ontologia-fidelidade ou gabarito:processos."
     proximo: "casa verificar --help"
+    fatos:
+      regua_do_laudo:
+        obrigatorio: false
+        significado: "Gabarito pedido sem --laudo que só vale com ele."
+    moldes:
+      - id: regua-so-vale-com-laudo
+        exige_fatos: [regua_do_laudo]
+        cura: "O {regua_do_laudo} só vale com o laudo. Repita a chamada com --laudo."
+        proximo:
+          tipo: refaz
+          acrescentar: ["--laudo"]
   - codigo: flag-invalida
     situacao: nao-cumpre-a-regra
     atos: [verificar]

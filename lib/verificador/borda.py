@@ -1013,6 +1013,18 @@ def converter_chamada(
             contexto=contexto,
         )
 
+    if verbo_limpo == "casa" and REGUA_LAUDO_PROCESSOS in estado.reguas:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=REGUA_LAUDO_PROCESSOS,
+            regra=_REGRA_BORDA,
+            cura=f"{REGUA_LAUDO_PROCESSOS} só vale com --laudo",
+            proximo=f"casa verificar <processo> --laudo --regua {REGUA_LAUDO_PROCESSOS}",
+            fatos={"regua_do_laudo": REGUA_LAUDO_PROCESSOS},
+            args=tuple(args),
+        )
     if estado.com_juiz:
         raise Recusa(
             2,

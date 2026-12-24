@@ -146,6 +146,7 @@ operacoes:
       muda: "Grava o documento na área de platafirma-casa pelo escritor único."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - alvo-inexistente
       - versao-invalida
       - versao-divergente
       - forma-invalida
@@ -367,10 +368,11 @@ codigos:
       - trocar
       - recompor
       - ensaiar
+      - gravar
       - verificar
     regra: "verbo:casa#o-que-trava"
-    diagnostico: "A ficha ou a classe apontada na chamada não existe no fichário."
-    cura: "Confira a chave da ficha ou do destino da ligação. Para ficha nova, use a forma criar."
+    diagnostico: "A ficha, a classe ou o documento apontado na chamada não existe."
+    cura: "Confira a chave da ficha, do documento ou do destino da ligação. Para ficha nova, use a forma criar; para documento numerado novo, informe a chave com o número e o trecho."
     proximo: "busca listar <classe>"
   - codigo: versao-divergente
     classe_saida: erro
