@@ -74,6 +74,7 @@ _CLASSES_COMPOSTAS = (
     "persona",
     "motor",
     "modelo",
+    "llm",
     "instrucao",
     "fluxo-de-valor",
     "ciclo",
@@ -1398,6 +1399,7 @@ def _compilar_delegacoes_composto(
             "ficha": [
                 "classe:perfil",
                 "classe:cadeirinha",
+                "classe:llm",
                 "classe:modelo",
                 "classe:instrucao",
             ],
