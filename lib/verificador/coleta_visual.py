@@ -791,6 +791,22 @@ def _obter_taipa_bancada(
     return dir_taipa
 
 
+def _montar_servidor_telas_bancada(wt_ui: Path, dir_taipa: Path, destino: Path) -> Path:
+    """Monta o servidor das telas da bancada como a imagem dele: módulos, telas e envelope de diagramas.
+
+    A carga do servidor grava bytecode ao lado do módulo; na pasta temporária, a bancada fica limpa.
+    """
+    (destino / "ativos").mkdir(parents=True)
+    for modulo in (wt_ui / "taipa" / "servidor-das-telas").glob("*.py"):
+        shutil.copy2(modulo, destino / modulo.name)
+    if (wt_ui / "app").is_dir():
+        shutil.copytree(wt_ui / "app", destino / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    envelope = dir_taipa / "pf-ui.diagrama.json"
+    if envelope.is_file():
+        shutil.copy2(envelope, destino / "ativos" / "envelope-diagrama.json")
+    return destino
+
+
 def _colher_bancada(
     pedido: PedidoVerificacao,
     alvo: AlvoVerificado,
@@ -873,7 +889,8 @@ def _colher_bancada(
         )
 
     if alvo.chave in _TELAS_SERVIDOR:
-        dir_srv = wt_ui / "taipa" / "servidor-das-telas"
+        tmp_srv = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-srv-")))
+        dir_srv = _montar_servidor_telas_bancada(wt_ui, dir_taipa, tmp_srv / "servidor-das-telas")
         estado_app = _validar_carga_servidor_telas(dir_srv, alvo_chave=alvo.chave, env=env)
         arqs_hash.append(dir_srv / "app.py")
         arq_hub: Path | None = None
