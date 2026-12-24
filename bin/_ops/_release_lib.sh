@@ -1673,6 +1673,31 @@ apurar_stacks_pendentes() {  # $1=repo $2=sha
 
 STACKS_DE_PE=()
 STACKS_RECONSTRUIDAS=()   # stacks de outros repositórios com serviço recriado nesta promoção; a ficha da release regrava a linha delas
+
+# Roda a composição de uma cópia da Taipa no prazo da troca. Lê taipa_img, taipa_ver, limite_s,
+# ajudante_bin, outf e errf de reconstruir_copias_taipa.
+_compor_copia_taipa() {  # $1=stack $2..=argumentos da composição
+  local st="$1"; shift
+  local -a cmd=("$ajudante_bin" compose "$st" "$@")
+  if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+    cmd=(timeout "$limite_s" "${cmd[@]}")
+  fi
+  TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" "${cmd[@]}" >>"$outf" 2>>"$errf"
+}
+
+# Diz se a imagem recém-construída tem as mesmas camadas e a mesma configuração da que o contêiner
+# usa. Compara o conteúdo, e não o identificador, que muda a cada construção. Sem leitura, responde
+# que não, e o serviço se recria.
+_conteiner_ja_tem_a_imagem() {  # $1=id do contêiner
+  local cid="$1" nome em_uso conteudo='{{json .RootFS}} {{json .Config}}' antes depois
+  nome="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null)" || return 1
+  em_uso="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" || return 1
+  case "$nome" in ''|sha256:*) return 1 ;; esac
+  antes="$(docker image inspect --format "$conteudo" "$em_uso" 2>/dev/null)" || return 1
+  depois="$(docker image inspect --format "$conteudo" "$nome" 2>/dev/null)" || return 1
+  [ -n "$antes" ] && [ "$antes" = "$depois" ]
+}
+
 reconstruir_copias_taipa() {  # $1=sha $2=ajudante_bin ; reconstrói cópias lugar-unico após promover platafirma-ui
   local sha="$1" ajudante_bin="$2"
   local ui_arv="$PROD_RAIZ/platafirma-ui/$sha"
@@ -1787,30 +1812,20 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
     running_id="$(TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
       "$ajudante_bin" compose "$st_c" ps -q --status running "$serv_c" 2>/dev/null || true)"
     rc_c=0
-    if [ -n "$running_id" ]; then
-      printf 'taipa:     %s/%s → reconstruindo e reiniciando cópia (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
-      if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
-        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
-          timeout "$limite_s" "$ajudante_bin" compose "$st_c" up -d --build --force-recreate --no-deps --wait "$serv_c" \
-          >"$outf" 2>"$errf" || rc_c=$?
-      else
-        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
-          "$ajudante_bin" compose "$st_c" up -d --build --force-recreate --no-deps --wait "$serv_c" \
-          >"$outf" 2>"$errf" || rc_c=$?
-      fi
+    : >"$outf"; : >"$errf"
+    # A imagem se constrói com o serviço antigo ainda atendendo; só a cópia que mudou o recria.
+    printf 'taipa:     %s/%s → construindo a cópia (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
+    cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c build $serv_c"
+    _compor_copia_taipa "$st_c" build "$serv_c" || rc_c=$?
+    if [ "$rc_c" -eq 0 ] && [ -z "$running_id" ]; then
+      printf 'taipa:     %s/%s parado — imagem construída, serviço não iniciado\n' "$st_c" "$serv_c"
+    elif [ "$rc_c" -eq 0 ] && [ "${PF_STACK_RECRIAR:-0}" != "1" ] && _conteiner_ja_tem_a_imagem "${running_id%%$'\n'*}"; then
+      printf 'taipa:     %s/%s com a cópia inalterada — serviço mantido de pé\n' "$st_c" "$serv_c"
+      running_id=""
+    elif [ "$rc_c" -eq 0 ]; then
+      printf 'taipa:     %s/%s com a cópia mudada → recriando o serviço\n' "$st_c" "$serv_c"
       cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c up -d --build --force-recreate --no-deps --wait $serv_c"
-    else
-      printf 'taipa:     %s/%s parado → reconstruindo imagem sem iniciar (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
-      if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
-        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
-          timeout "$limite_s" "$ajudante_bin" compose "$st_c" build "$serv_c" \
-          >"$outf" 2>"$errf" || rc_c=$?
-      else
-        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
-          "$ajudante_bin" compose "$st_c" build "$serv_c" \
-          >"$outf" 2>"$errf" || rc_c=$?
-      fi
-      cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c build $serv_c"
+      _compor_copia_taipa "$st_c" up -d --no-build --force-recreate --no-deps --wait "$serv_c" || rc_c=$?
     fi
     cat "$outf"
     cat "$errf" >&2
