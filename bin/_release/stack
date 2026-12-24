@@ -541,6 +541,24 @@ imagem_pinada() {
   return 0
 }
 
+# Reserva as imagens da subida de desenvolvimento até este processo acabar, para a limpeza de outra
+# promoção não as apagar entre a construção e o contêiner. A reserva mora nos pontos da release,
+# onde a limpeza a lê, e não nos desta stack. Quem a segura sai quando a entrada dele fecha.
+reservar_imagens_dev() {
+  local nome _img; local -a imagens=()
+  while IFS=$'\t' read -r nome _img; do
+    [ -z "$nome" ] || imagens+=(--imagem "${STACK}-dev-${nome}:latest")
+  done < <(servicos_de_build)
+  coproc RESERVA_DEV {
+    exec python3 "$LIB_HARNESS/ops_promocao_reservas.py" segurar --esperar-stdin \
+      --pontos "$PLATAFIRMA_INSTANCIA/var/release" --familia "${STACK}-dev" --sha "$SHA" \
+      "${imagens[@]+"${imagens[@]}"}"
+  }
+  # A primeira linha só sai com a reserva gravada.
+  read -r _img <&"${RESERVA_DEV[0]:-}" \
+    || echo "aviso: subida de ${STACK}-dev sem reserva das imagens; a limpeza de outra promoção pode apagá-las" >&2
+}
+
 # Garante que toda imagem `platafirma/ui:<versao>` referenciada em COPY --from dos Dockerfiles
 # da stack existe no daemon Docker local antes de `compose build` (DTs 1471 e 1488). Se faltar,
 # reconstroi via bin/_release/biblioteca a partir de platafirma-ui/current quando a versao bater.
@@ -1090,6 +1108,7 @@ case "$ATO" in
     PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" python3 -m ops_dev_implantacao \
       tem-declaracao "${COMPOSE_FILE_ARGS[@]}" || exit $?
     verificar_bibliotecas_importadas || exit $?
+    reservar_imagens_dev
     if imagem_pinada; then
       garantir_imagens || exit $?
     elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then

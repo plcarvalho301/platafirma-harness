@@ -290,7 +290,8 @@ def abrir_reserva(
         venvs=venvs_norm,
         imagens=imagens_norm,
     )
-    fd = _gravar_travado_atomico(reservas_dir, destino, payload)
+    with travar_imagens(pontos_dir):
+        fd = _gravar_travado_atomico(reservas_dir, destino, payload)
     return ReservaAtiva(
         pontos_dir=pontos_dir,
         caminho=destino,
