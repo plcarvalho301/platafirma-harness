@@ -170,6 +170,15 @@ operacoes:
 variantes:
   pesquisar: coletar
 codigos:
+  - codigo: ato-reservado-ao-dono
+    classe_saida: erro
+    saida: 2
+    atos:
+      - coletar
+    regra: "politica:0007-isolamento-por-conta"
+    diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
+    cura: "Colete na conta isolada e posicione o lote assinado na saída com busca coletar publicar-lote."
+    proximo: "busca coletar publicar-lote --trabalho <slug>"
   - codigo: termo-nao-casou
     classe_saida: fez
     saida: 0
