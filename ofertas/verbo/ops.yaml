@@ -82,7 +82,7 @@ codigos:
     diagnostico: "O arquivo informado não existe na árvore da release servida."
     cura: "Liste os arquivos disponíveis na árvore da release."
     proximo: "ops listar arvore-da-release --help"
-  - codigo: chave-inexistente
+  - codigo: log-inexistente
     classe_saida: engano
     saida: 1
     atos:

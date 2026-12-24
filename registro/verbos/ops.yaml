@@ -503,7 +503,7 @@ codigos:
     diagnostico: "A execução {execucao} não foi encontrada."
     cura: "Confira a chave da execução devolvida no despacho."
     proximo: "ops ler --help"
-  - codigo: chave-inexistente
+  - codigo: log-inexistente
     situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:ops#codigos-de-saida"
