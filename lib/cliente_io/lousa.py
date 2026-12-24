@@ -2723,6 +2723,66 @@ def _normalizar_transicoes(bruto: Mapping[str, object] | None) -> dict[str, obje
     return {str(k).strip().lstrip("#"): v for k, v in bruto.items() if str(k).strip().lstrip("#")}
 
 
+_CODIGO_CARD_TERMINAL = "card-terminal"
+
+
+def _codigo_do_desfecho(caminho: Path) -> str:
+    """Devolve o código do desfecho que o verbo filho gravou em `caminho`, ou vazio quando não há."""
+    try:
+        dado = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(dado, Mapping):
+        return ""
+    sessao = dado.get("sessao")
+    desfecho = sessao.get("desfecho") if isinstance(sessao, Mapping) else None
+    for bloco in (desfecho, dado.get("fita")):
+        if isinstance(bloco, Mapping):
+            codigo = str(bloco.get("codigo") or "").strip()
+            if codigo:
+                return codigo
+    return ""
+
+
+def _recusa_de_card_terminal(proc: subprocess.CompletedProcess[str], arq_desfecho: Path) -> bool:
+    """Informa se o verbo tarefas recusou a leitura porque o card está em estado terminal."""
+    if _codigo_do_desfecho(arq_desfecho) == _CODIGO_CARD_TERMINAL:
+        return True
+    return f"tarefas ({_CODIGO_CARD_TERMINAL})" in (proc.stderr or "")
+
+
+def _estado_de_um_card(
+    card: str,
+    prefixo: list[str],
+    arq_desfecho: Path,
+    timeout_s: float,
+) -> tuple[dict[str, str] | None, str | None]:
+    """Devolve o estado do card lido no rastreador, ou o aviso de por que não foi possível ler.
+
+    O verbo tarefas recusa a leitura de card em estado terminal com `card-terminal`. Essa recusa
+    é a resposta que o saneamento da lousa procura, e por isso vira estado terminal em vez de aviso.
+    O desfecho do filho vai para um arquivo próprio, sem tocar no desfecho de quem chamou.
+    """
+    env_filho = {**os.environ, "PF_DESFECHO_ARQUIVO": str(arq_desfecho)}
+    try:
+        proc = subprocess.run(
+            [*prefixo, "ler", card, "--cabecalho"],
+            capture_output=True,
+            text=True,
+            env=env_filho,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as erro:
+        return None, f"rastreador indisponível ao consultar card #{card}: {erro}"
+    if proc.returncode == 0:
+        return extrair_info_de_cabecalho(proc.stdout), None
+    if _recusa_de_card_terminal(proc, arq_desfecho):
+        return {"estado_fase": "terminal"}, None
+    motivo = (proc.stderr or proc.stdout).strip()[:160] or f"exit {proc.returncode}"
+    return None, f"rastreador não respondeu para card #{card}: {motivo}"
+
+
 def _consultar_tarefas_cards(
     cards_unicos: list[str],
     exe: Path,
@@ -2731,29 +2791,13 @@ def _consultar_tarefas_cards(
 ) -> dict[str, object]:
     resultado: dict[str, object] = {}
     prefixo = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
-    env_filho = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
-    for card in cards_unicos:
-        try:
-            proc = subprocess.run(
-                [*prefixo, "ler", card, "--cabecalho"],
-                capture_output=True,
-                text=True,
-                env=env_filho,
-                timeout=timeout_s,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as erro:
-            if avisos is not None:
-                avisos.append(f"rastreador indisponível ao consultar card #{card}: {erro}")
-            continue
-        if proc.returncode != 0:
-            motivo = (proc.stderr or proc.stdout).strip()[:160] or f"exit {proc.returncode}"
-            if avisos is not None:
-                avisos.append(f"rastreador não respondeu para card #{card}: {motivo}")
-            continue
-        info = extrair_info_de_cabecalho(proc.stdout)
-        if info:
-            resultado[card] = info
+    with tempfile.TemporaryDirectory(prefix="pf-lousa-desfecho-") as pasta:
+        for indice, card in enumerate(cards_unicos):
+            info, aviso = _estado_de_um_card(card, prefixo, Path(pasta) / f"{indice}.json", timeout_s)
+            if aviso is not None and avisos is not None:
+                avisos.append(aviso)
+            if info:
+                resultado[card] = info
     return resultado
 
 
