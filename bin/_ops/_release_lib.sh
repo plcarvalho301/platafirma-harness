@@ -1557,6 +1557,7 @@ apurar_stacks_pendentes() {  # $1=repo $2=sha
 }
 
 STACKS_DE_PE=()
+STACKS_RECONSTRUIDAS=()   # stacks de outros repositórios com serviço recriado nesta promoção; a ficha da release regrava a linha delas
 reconstruir_copias_taipa() {  # $1=sha $2=ajudante_bin ; reconstrói cópias lugar-unico após promover platafirma-ui
   local sha="$1" ajudante_bin="$2"
   local ui_arv="$PROD_RAIZ/platafirma-ui/$sha"
@@ -1712,6 +1713,7 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
       rm -f "$errf" "$outf"
       return 5
     fi
+    [ -z "$running_id" ] || STACKS_RECONSTRUIDAS+=("$st_c")
   done <<<"$copias"
   rm -f "$errf" "$outf"
   return 0
@@ -3022,11 +3024,12 @@ gravar_release_unica() {  # $1=repo $2=sha
     printf 'release-ficha: AVISO — %s\n' "$RELEASE_FICHA_MOTIVO" >&2
     return 0
   fi
-  local err_rf err_det=""
+  local err_rf err_det="" reconstruidas=""
+  [ "${#STACKS_RECONSTRUIDAS[@]}" -eq 0 ] || reconstruidas="$(IFS=,; printf '%s' "${STACKS_RECONSTRUIDAS[*]}")"
   err_rf="$(mktemp)"
   out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
     PF_PROJECOES_DIR="$PROJECOES_DIR" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" "$script" --repo "$repo" --sha "$sha" 2>"$err_rf")" || rc=$?
+    "$py" "$script" --repo "$repo" --sha "$sha" --reconstruidas "$reconstruidas" 2>"$err_rf")" || rc=$?
   err_det="$(tail -n 1 "$err_rf" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
   rm -f "$err_rf"
   if [ "$rc" -ne 0 ] || [ -z "$out" ]; then

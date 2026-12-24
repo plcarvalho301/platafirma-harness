@@ -1780,6 +1780,43 @@ _unit_sem_arquivo() {  # $1=unit (.service)
   ! e_unit "$1" && [ "$(systemctl --user show -p ActiveState --value -- "$1" 2>/dev/null)" = active ]
 }
 
+# Links de unit da conta cujo arquivo saiu da release, um por linha.
+_links_sem_destino() {  # $@=units
+  local u l
+  for u in "$@"; do
+    for l in "$HOME/.local/share/systemd/user/$u" "$HOME"/.local/share/systemd/user/*.wants/"$u" \
+      "$INFRA_UNITS_DIR/$u" "$INFRA_UNITS_DIR"/*.wants/"$u"; do
+      if [ -L "$l" ] && [ ! -e "$l" ]; then printf '%s\n' "$l"; fi
+    done
+  done
+}
+
+# Temporizador que saiu da release e deixou links na conta: o systemd segue tentando abrir o arquivo,
+# e a conferência dos temporizadores não tem o que ler.
+_remover_temporizador_sem_arquivo() {  # $1=nome sem sufixo $2=ver
+  local nome="$1" ver="$2" decl l ficou=0
+  local -a links=()
+  mapfile -t links < <(_links_sem_destino "$nome.timer" "$nome.service")
+  printf 'temporizador: %s\narquivo:      nenhum (saiu da release)\n' "$nome.timer"
+  printf 'link:         %s\n' "${links[@]}"
+  if decl=$(_declarado_em "$nome"); then
+    echo "ops: $nome é declarado ($decl); tire da declaração e suba de novo" >&2
+    exit 2
+  fi
+  if [ "$ver" = 1 ]; then
+    echo "removível: sim — sem --ver, o temporizador para e os links sem destino dele saem"
+    return 0
+  fi
+  e_unit "$nome.timer" || systemctl --user stop -- "$nome.timer" >/dev/null 2>&1 || true
+  for l in "${links[@]}"; do
+    rm -f -- "$l" 2>/dev/null || { echo "infra: o link $l ficou: sem escrita desta conta" >&2; ficou=1; }
+  done
+  systemctl --user daemon-reload 2>/dev/null || true
+  systemctl --user reset-failed -- "$nome.timer" "$nome.service" >/dev/null 2>&1 || true
+  [ "$ficou" = 0 ] || exit 4
+  echo "removido: $nome.timer e os links sem destino dele; o registro segue no journal"
+}
+
 _remover_unit_sem_arquivo() {  # $1=unit (.service) $2=ver
   local u="$1" ver="$2" decl l
   printf 'unit:        %s\nestado:      active\narquivo:     nenhum (saiu da release)\n' "$u"
@@ -1792,24 +1829,24 @@ _remover_unit_sem_arquivo() {  # $1=unit (.service) $2=ver
     return 0
   fi
   systemctl --user stop -- "$u" 2>/dev/null || { echo "infra: erro: systemctl --user stop falhou em $u — nada removido" >&2; exit 1; }
-  for l in "$HOME/.local/share/systemd/user/$u" "$HOME"/.local/share/systemd/user/*.wants/"$u" \
-    "$INFRA_UNITS_DIR/$u" "$INFRA_UNITS_DIR"/*.wants/"$u"; do
-    if [ -L "$l" ] && [ ! -e "$l" ]; then
-      rm -f -- "$l" 2>/dev/null || echo "infra: AVISO — o link $l ficou: sem escrita desta conta" >&2
-    fi
-  done
+  while IFS= read -r l; do
+    rm -f -- "$l" 2>/dev/null || echo "infra: AVISO — o link $l ficou: sem escrita desta conta" >&2
+  done < <(_links_sem_destino "$u")
   systemctl --user daemon-reload 2>/dev/null || true
   systemctl --user reset-failed -- "$u" >/dev/null 2>&1 || true
   echo "removida: $u parada; o registro segue no journal"
 }
 
 _remover_um_alvo() {
-  local alvo="$1" ver="$2"
+  local alvo="$1" ver="$2" nome
+  nome="${alvo%.service}"
+  nome="${nome%.timer}"
   if e_conteiner "$alvo"; then _remover_conteiner "$alvo" "$ver"; return; fi
   if e_rede "$alvo"; then _remover_rede "$alvo" "$ver"; return; fi
   if e_volume "$alvo"; then _remover_volume "$alvo" "$ver"; return; fi
   if e_unit "${alvo%.service}.service"; then _remover_unit "${alvo%.service}.service" "$ver"; return; fi
   if _unit_sem_arquivo "${alvo%.service}.service"; then _remover_unit_sem_arquivo "${alvo%.service}.service" "$ver"; return; fi
+  if [ -n "$(_links_sem_destino "$nome.timer" "$nome.service")" ]; then _remover_temporizador_sem_arquivo "$nome" "$ver"; return; fi
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR) — '$alvo' não foi achado nem removido" >&2
     exit 3

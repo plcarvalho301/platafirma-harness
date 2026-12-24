@@ -49,6 +49,8 @@ _SETUPS_UNIT_CHECK: Mapping[str, tuple[str, str]] = {
     "leitor": ("leitor-escritor", "deploy/setup-leitor.sh"),
     "prior-secao": ("conhecimento", "rag/deploy/setup-prior-secao.sh"),
 }
+_PREFIXO_DEPENDENCIA_HOST = "dependencia-externa:host:"
+_ORIGEM_APT = "apt:"
 _SUFIXOS_UNIT = (".service", ".timer", ".path", ".socket")
 _CONSTATACAO_POR_RESULTADO: Mapping[str, str] = {
     "sim": "conforme",
@@ -1466,12 +1468,89 @@ def verificar_procedencia(
     return itens
 
 
+def _versao_do_pacote(pacote: str) -> str:
+    """Versão instalada do pacote no host, ou vazio quando ele não está instalado."""
+    rc, out, err = _rodar_cmd(["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", pacote])
+    if rc not in (0, 1):
+        raise OSError(f"dpkg-query saiu {rc}: {err or 'sem saída'}")
+    estado, _, versao = out.partition(" ")
+    return versao.strip() if rc == 0 and estado == "installed" else ""
+
+
+def _pino_confere(pino: str, instalada: str) -> bool:
+    """Diz se o pacote instalado é o do pino, que pode omitir a época e a revisão do empacotador."""
+    fixada = pino.split("+sha256:", 1)[0]
+    sem_epoca = instalada.split(":", 1)[-1]
+    return bool(fixada) and (
+        sem_epoca == fixada or sem_epoca.startswith((f"{fixada}-", f"{fixada}~", f"{fixada}+"))
+    )
+
+
+def _verificar_dependencias_host(
+    motor: str,
+    chaves: Sequence[str],
+    itens_verbos: Sequence[VereditoItem],
+) -> list[VereditoItem]:
+    """Compara o pino de cada dependência do host vinda de pacote apt com a versão instalada.
+
+    `chaves` vazia confere todas. Binário baixado fora do apt não entra, porque o host não guarda a versão dele.
+    """
+    from dependencias_gabarito import ErroGabaritoIndisponivel, ler_fichas_dependencia_externa
+
+    itens: list[VereditoItem] = []
+    try:
+        fichas = {
+            f["chave"]: f
+            for f in ler_fichas_dependencia_externa()
+            if f["chave"].startswith(_PREFIXO_DEPENDENCIA_HOST) and f["origem"].startswith(_ORIGEM_APT)
+        }
+        for chave in chaves or sorted(fichas):
+            ficha = fichas.get(chave)
+            if ficha is None:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"ferramental:{chave}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"'{chave}' não é dependência do host instalada por pacote apt",
+                    proximo="ops verificar instancia ferramental",
+                )
+            pacote = ficha["origem"].rsplit("/", 1)[-1]
+            instalada = _versao_do_pacote(pacote)
+            confere = _pino_confere(ficha["pino"], instalada)
+            apontamento = (
+                "FE3",
+                chave,
+                f"a ficha fixa {ficha['pino'] or 'nenhuma versão'} e o host tem {instalada or 'nenhum pacote'} ({pacote})",
+                f"troque o pino de {chave} pela versão instalada ou instale no host a versão da ficha",
+            )
+            itens.append(
+                item_veredito(
+                    f"ferramental:{chave}",
+                    "sim" if confere else "nao",
+                    motor,
+                    apontamento=None if confere else apontamento,
+                    servido={"pacote": pacote, "instalada": instalada, "pino": ficha["pino"]},
+                )
+            )
+    except (ErroGabaritoIndisponivel, OSError) as exc:
+        raise parcial_nao_olhado(
+            "ferramental",
+            _PREFIXO_DEPENDENCIA_HOST,
+            f"não consegui comparar as dependências do host com as fichas: {exc}",
+            [*itens_verbos, *itens],
+            proximo="ops verificar instancia ferramental",
+        ) from exc
+    return itens
+
+
 def verificar_ferramental(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
     _ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
-    """Confere se todo verbo declarado em `registro/porta.yaml` resolve executável em `bin/`."""
+    """Confere se todo verbo da porta executa e se os pacotes do host têm a versão da ficha."""
     paths = caminhos_operacao()
     arq = os.path.join(paths["harness"], "registro", "porta.yaml")
     if not os.path.isfile(arq):
@@ -1493,8 +1572,10 @@ def verificar_ferramental(
         return [item_veredito("ferramental:porta.yaml", "nao", regua_casada.servico, apontamento=ap)]
 
     alvos_slugs = slugs_alvos(pedido, "ferramental")
-    if alvos_slugs:
-        for slug_req in alvos_slugs:
+    alvos_host = [s for s in alvos_slugs or [] if s.startswith(_PREFIXO_DEPENDENCIA_HOST)]
+    alvos_verbos = [s for s in alvos_slugs or [] if s not in alvos_host]
+    if alvos_verbos:
+        for slug_req in alvos_verbos:
             if slug_req not in verbos:
                 raise Recusa(
                     1,
@@ -1509,7 +1590,7 @@ def verificar_ferramental(
     def _eh_exec(caminho: str) -> bool:
         return os.path.isfile(caminho) and os.access(caminho, os.X_OK)
 
-    slugs = alvos_slugs if alvos_slugs else sorted(str(k) for k in verbos)
+    slugs = alvos_verbos if alvos_slugs else sorted(str(k) for k in verbos)
     itens: list[VereditoItem] = []
     for slug in slugs:
         em_release = _eh_exec(os.path.join(paths["bin_irmaos"], slug))
@@ -1540,4 +1621,6 @@ def verificar_ferramental(
                     servido={"em_release": False, "em_bin": False},
                 )
             )
+    if alvos_host or not alvos_slugs:
+        itens.extend(_verificar_dependencias_host(regua_casada.servico, alvos_host, itens))
     return itens

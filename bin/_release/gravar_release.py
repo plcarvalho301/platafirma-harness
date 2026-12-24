@@ -55,6 +55,7 @@ class ContextoGravacao:
     topologia: Sequence[Mapping[str, Any]] | None = None
     estado_host: EstadoHost | None = None
     reconciliar: bool = True
+    reconstruidas: Sequence[str] = ()
     max_tentativas: int = MAX_TENTATIVAS_CONFLITO
     env: Mapping[str, str] | None = None
 
@@ -528,6 +529,9 @@ def _preparar_estado(
             if str(s.get("repo") or "").strip() == repo and _stack_eh_servida(s)
         )
     pendentes = _carregar_pendentes(arq_pend) if ctx.reconciliar else {}
+    # A promoção também recria serviço de stack de outro repositório, como a cópia da Taipa na core: a
+    # linha dela leva a imagem nova com a revisão que a própria stack tem no ar.
+    pendentes.update({slug: {} for slug in ctx.reconstruidas})
     host = ctx.estado_host if ctx.estado_host is not None else _coletar_estado_host(raiz, ambiente)
 
     linhas_novas = {
@@ -638,6 +642,8 @@ def gravar_release_unica(
 
     motivo_final = ultimo_motivo or "conflito de versão esgotou o limite de tentativas"
     _registrar_pendentes_locais(prep.arq_pend, repo, sha, prep.stacks_prom, motivo_final)
+    de_outro_repo = [slug for slug in cfg.reconstruidas if slug not in prep.stacks_prom]
+    _registrar_pendentes_locais(prep.arq_pend, "", "", de_outro_repo, motivo_final)
     return {
         "estado": "linha-pendente",
         "chave": CHAVE_RELEASE_UNICA,
@@ -670,6 +676,11 @@ def _parsear_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--repo", required=True, help="Repositório/família promovida (ex.: platafirma-harness)")
     p.add_argument("--sha", required=True, help="Revisão promovida (SHA)")
     p.add_argument("--stacks", default="", help="Lista opcional de stacks separadas por vírgula")
+    p.add_argument(
+        "--reconstruidas",
+        default="",
+        help="Stacks de outros repositórios recriadas nesta promoção, separadas por vírgula",
+    )
     p.add_argument("--pendentes-arquivo", default="", help="Caminho opcional do registro local de pendências")
     p.add_argument("--sem-reconciliar", action="store_true", help="Não reconcilia pendências anteriores")
     p.add_argument("--max-tentativas", type=int, default=MAX_TENTATIVAS_CONFLITO)
@@ -682,6 +693,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stacks = [s.strip() for s in args.stacks.split(",") if s.strip()] if args.stacks else []
     ctx = ContextoGravacao(
         reconciliar=not args.sem_reconciliar,
+        reconstruidas=sorted({s.strip() for s in args.reconstruidas.split(",") if s.strip()}),
         pendentes_arquivo=Path(args.pendentes_arquivo) if args.pendentes_arquivo else None,
         max_tentativas=args.max_tentativas,
     )

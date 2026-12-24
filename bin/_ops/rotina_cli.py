@@ -75,6 +75,8 @@ CADEIA = "PF_ROTINA_SLUGS"                                            # os slugs
 ESTADOS_ABERTOS = ("detectado", "em-mitigacao", "mitigado")             # o incidente ainda não terminou
 LIMITE_INCIDENTES = 10                                                   # criados por rodada de caidas (cabe nos 60 s)
 ESPERA_TRAVA_S = 30.0
+ESPERA_ACERVO_S = 120.0                                                  # quanto o rodar espera o acervo voltar de um reinício
+INTERVALO_ACERVO_S = 5.0
 ACERVO_URL = (os.environ.get("MOTOR_ACERVO_URL") or os.environ.get("RAG_API_URL")
               or os.environ.get("RAG_API_BASE") or motor_enderecos.api_acervo()).rstrip("/")
 
@@ -828,14 +830,36 @@ def ato_listar(estado: str | None, como_json: bool) -> int:
     return 0
 
 
+def _ler_ficha_para_rodar(slug: str) -> tuple[int, object]:
+    """(status, ficha) da rotina a rodar, repetindo a leitura enquanto o acervo não responde.
+
+    O timer dispara na hora marcada mesmo com o acervo reiniciando, e a rotina diária que desiste na primeira tentativa
+    só volta no dia seguinte. Passada a espera, o journal ganha o serviço e a chamada que não responderam, porque a
+    recusa que vai à fita não os traz."""
+    limite = time.monotonic() + ESPERA_ACERVO_S
+    avisou = False
+    while True:
+        try:
+            return _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
+        except Falha as f:
+            if f.codigo not in (3, 5) or time.monotonic() >= limite:
+                print(f"rotina: {slug} não começou: {f.msg}", file=sys.stderr, flush=True)
+                raise
+            if not avisou:
+                print(f"rotina: {slug} espera até {ESPERA_ACERVO_S:g}s: {f.msg}", file=sys.stderr, flush=True)
+                avisou = True
+        time.sleep(INTERVALO_ACERVO_S)
+
+
 def ato_rodar(slug: str) -> int:
     if not units.SLUG.fullmatch(slug):
         return _erro(f"slug inválido: {slug!r}", 2)
     cadeia = [s for s in os.environ.get(CADEIA, "").split(",") if s]
     if slug in cadeia:                                              # antes de gravar inicio: nada se toca
         return _erro(f"{slug} já está na cadeia de execução da rotina ({','.join(cadeia)}): recursão; não executo", 4)
-    status, ficha = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
+    status, ficha = _ler_ficha_para_rodar(slug)
     if status == 404 or not isinstance(ficha, dict):
+        print(f"rotina: {slug} não começou: sem ficha ativa no acervo", file=sys.stderr, flush=True)
         return _erro(f"{slug} não está declarada (sem ficha ativa); ops criar fichario rotina:{slug} ...", 1)
     ref = str(ficha.get("roda_ref") or "")
     if not REF.fullmatch(ref):
