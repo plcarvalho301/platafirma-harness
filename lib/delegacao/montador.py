@@ -45,7 +45,11 @@ _RE_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _RE_CHAVE_DE_PECA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][A-Za-z0-9._/-]*")
 PARAMETRO_REGUA = "regua"
 SENIORIDADE_PLENO = "pleno"
-CHAVE_INSTRUCAO_CADEIRA_DELEGADA = "instrucao:trabalhar-como-cadeira-delegada"
+# A primeira que a casa tiver no ar vale; a segunda é o nome anterior da mesma instrução.
+CHAVES_DA_INSTRUCAO_DA_SENIOR = (
+    "instrucao:trabalhar-como-cadeirinha-senior",
+    "instrucao:trabalhar-como-cadeira-delegada",
+)
 _PAGINAS_MAX = 200
 
 LeitorFichaFn = Callable[[str], str | Mapping[str, Any] | None]
@@ -411,11 +415,14 @@ def _bloco_instrucao_da_senior(
     ler_ficha: LeitorFichaFn,
     pecas_lidas: list[str],
 ) -> str:
-    texto = _texto_da_peca(CHAVE_INSTRUCAO_CADEIRA_DELEGADA, ler_ficha)
+    nova, anterior = CHAVES_DA_INSTRUCAO_DA_SENIOR
+    # Sem o documento no ar, a leitura devolve a ficha em mapa, que não serve de instrução.
+    chave = nova if isinstance(ler_ficha(nova), str) else anterior
+    texto = _texto_da_peca(chave, ler_ficha)
     corpo = _RE_LINHA_ENTIDADE.sub("", texto.strip(), count=1)
     corpo = re.sub(r"\n{3,}", "\n\n", corpo).strip()
-    if CHAVE_INSTRUCAO_CADEIRA_DELEGADA not in pecas_lidas:
-        pecas_lidas.append(CHAVE_INSTRUCAO_CADEIRA_DELEGADA)
+    if chave not in pecas_lidas:
+        pecas_lidas.append(chave)
     return corpo
 
 

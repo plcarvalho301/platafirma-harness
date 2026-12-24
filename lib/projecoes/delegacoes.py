@@ -65,9 +65,6 @@ SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
 )
 SENIORIDADE_SENIOR = "senior"
 BLOCO_JUNIOR_E_PLENO = "junior_e_pleno"
-# A porta e a tela leem a forma; a abertura daqui se decide só pela senioridade.
-FORMA_CADEIRA = "cadeira"
-FORMA_CADEIRINHA = "cadeirinha"
 FONTE_FORMAS = "formas"
 EXECUTOR_LOCAL = "ollama"
 ATOS_QUE_GRAVAM: frozenset[str] = frozenset({"escrever", "apagar"})
@@ -818,7 +815,6 @@ def _compilar_cadeirinha(
         "chave": f"delegacao:{slug}",
         "rotulo": _escalar(ficha, "rotulo", slug),
         "estado": "declarada",
-        "forma": FORMA_CADEIRINHA,
         "papel": papeis[0],
         "senioridade": senioridade,
         "frase": frase,
@@ -895,7 +891,6 @@ def _compilar_senior(
         "chave": f"delegacao:{slug}",
         "rotulo": rotulo,
         "estado": "declarada",
-        "forma": FORMA_CADEIRA,
         "senioridade": SENIORIDADE_SENIOR,
         "frase": frase,
         "ator": {
@@ -1011,7 +1006,7 @@ def _montar_indice(
     compiladas: Mapping[str, Mapping[str, Any]], maximos: Sequence[Mapping[str, Any]], ins: _Insumos
 ) -> dict[str, Any]:
     copiados = (
-        "chave", "rotulo", "estado", "forma", "papel", "senioridade", "frase", "ator", "modelos", "modelo",
+        "chave", "rotulo", "estado", "papel", "senioridade", "frase", "ator", "modelos", "modelo",
         "conta_pagadora", "teto", "parametros_obrigatorios", "tamanho_tokens",
     )  # fmt: skip
     lista = [
@@ -1033,8 +1028,6 @@ def _montar_indice(
             "junior": dict(teto_do_encargo),
             "pleno": dict(teto_do_encargo),
             SENIORIDADE_SENIOR: dict(teto_da_senior),
-            FORMA_CADEIRINHA: dict(teto_do_encargo),
-            FORMA_CADEIRA: dict(teto_da_senior),
         },
         "totais": {"delegacoes": len(lista)},
     }

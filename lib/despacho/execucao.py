@@ -25,7 +25,6 @@ _RE_LOG_PORTA = re.compile(r"^log:porta/([A-Za-z0-9][A-Za-z0-9._@-]*\.json)$")
 ESTADO_EM_ANDAMENTO = "em_andamento"
 # O que a execução delegada guarda além do comum; evento antigo não traz e a leitura omite.
 CAMPOS_DELEGACAO = (
-    "forma",
     "encargo",
     "papel",
     "senioridade",

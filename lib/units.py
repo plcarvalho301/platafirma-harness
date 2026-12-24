@@ -227,6 +227,9 @@ _INSTALADORES_DAS_STACKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "porta.service",
             "porta-delegacao.socket",
             "porta-delegacao.service",
+            "porta-cadeirinha-senior.socket",
+            "porta-cadeirinha-senior.service",
+            # Nome anterior das duas de cima, até o instalador da porta trocar as unidades no host.
             "porta-cadeira-delegada.socket",
             "porta-cadeira-delegada.service",
             "porta-tunel.service",

@@ -1028,7 +1028,6 @@ def _validar_delegacao_compilada(verbo: str, slug: str, amb: AmbienteBordaDespac
 
 
 _CAMPOS_DELEGACAO: tuple[tuple[str, str], ...] = (
-    ("forma", "forma"),
     ("encargo", "encargo"),
     ("papel", "papel"),
     ("senioridade", "senioridade"),

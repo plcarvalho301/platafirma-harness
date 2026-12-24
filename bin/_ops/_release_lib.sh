@@ -2264,20 +2264,24 @@ reiniciar_porta() {
         "$rc_del" "$(tail -n 1 <<<"$out_del")" >&2
     fi
   fi
-  if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
-    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-    systemctl --user cat porta-cadeira-delegada.service >/dev/null 2>&1; then
-    local out_cad="" rc_cad=0
-    out_cad="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
-      PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
-      "$ops_bin" reiniciar porta-cadeira-delegada 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_cad=$?
-    if [ "$rc_cad" -eq 0 ]; then
-      printf 'cadeira:   %s\n' "$(tail -n 1 <<<"$out_cad")"
-    else
-      printf 'cadeira:   AVISO — ops reiniciar porta-cadeira-delegada saiu %s: %s\n' \
-        "$rc_cad" "$(tail -n 1 <<<"$out_cad")" >&2
+  local unit_senior out_senior rc_senior
+  # O host tem uma das duas: a segunda é o nome anterior, até o instalador da porta trocá-la.
+  for unit_senior in porta-cadeirinha-senior porta-cadeira-delegada; do
+    if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
+      XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      systemctl --user cat "$unit_senior.service" >/dev/null 2>&1; then
+      out_senior="" rc_senior=0
+      out_senior="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+        PF_SUJEITO="${PF_SUJEITO:-rotina:release}" \
+        "$ops_bin" reiniciar "$unit_senior" 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_senior=$?
+      if [ "$rc_senior" -eq 0 ]; then
+        printf 'senior:    %s\n' "$(tail -n 1 <<<"$out_senior")"
+      else
+        printf 'senior:    AVISO — ops reiniciar %s saiu %s: %s\n' \
+          "$unit_senior" "$rc_senior" "$(tail -n 1 <<<"$out_senior")" >&2
+      fi
     fi
-  fi
+  done
   if { [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; } && command -v systemctl >/dev/null 2>&1 && \
     XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
     systemctl --user cat porta-telas.service >/dev/null 2>&1; then
