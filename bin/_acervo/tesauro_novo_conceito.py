@@ -213,8 +213,10 @@ DECLARE
     v_ver bigint;
     v_max_usado bigint;
     v_seq_atual bigint;
+    v_ensaio boolean;
 BEGIN
     SELECT p INTO v_p FROM _pf_in LIMIT 1;
+    v_ensaio := COALESCE((v_p->>'ensaio')::boolean, false);
 
     IF v_p->>'codigo' IS NOT NULL THEN
         INSERT INTO tesauro.conceito (
@@ -230,14 +232,16 @@ BEGIN
         )
         RETURNING codigo INTO v_cod;
 
-        SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END
-          INTO v_seq_atual
-          FROM tesauro.conceito_codigo_seq;
-        PERFORM setval(
-            'tesauro.conceito_codigo_seq',
-            GREATEST(COALESCE(v_seq_atual, 0), substring(v_cod FROM 2)::bigint),
-            true
-        );
+        IF NOT v_ensaio THEN
+            SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END
+              INTO v_seq_atual
+              FROM tesauro.conceito_codigo_seq;
+            PERFORM setval(
+                'tesauro.conceito_codigo_seq',
+                GREATEST(COALESCE(v_seq_atual, 0), substring(v_cod FROM 2)::bigint),
+                true
+            );
+        END IF;
     ELSE
         SELECT GREATEST(
             COALESCE((SELECT max(substring(codigo FROM 2)::bigint) FROM tesauro.conceito), 0),
@@ -246,21 +250,36 @@ BEGIN
         SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END
           INTO v_seq_atual
           FROM tesauro.conceito_codigo_seq;
-        IF v_max_usado > COALESCE(v_seq_atual, 0) THEN
-            PERFORM setval('tesauro.conceito_codigo_seq', v_max_usado, true);
-        END IF;
+        IF v_ensaio THEN
+            INSERT INTO tesauro.conceito (
+                codigo, comunidade, pergunta_competencia, familia, natureza, estatuto, nota_historica
+            ) VALUES (
+                'c' || lpad((GREATEST(v_max_usado, COALESCE(v_seq_atual, 0)) + 1)::text, 5, '0'),
+                v_p->>'comunidade',
+                v_p->>'pergunta_competencia',
+                v_p->>'familia',
+                v_p->>'natureza',
+                v_p->>'estatuto',
+                v_p->>'nota_historica'
+            )
+            RETURNING codigo INTO v_cod;
+        ELSE
+            IF v_max_usado > COALESCE(v_seq_atual, 0) THEN
+                PERFORM setval('tesauro.conceito_codigo_seq', v_max_usado, true);
+            END IF;
 
-        INSERT INTO tesauro.conceito (
-            comunidade, pergunta_competencia, familia, natureza, estatuto, nota_historica
-        ) VALUES (
-            v_p->>'comunidade',
-            v_p->>'pergunta_competencia',
-            v_p->>'familia',
-            v_p->>'natureza',
-            v_p->>'estatuto',
-            v_p->>'nota_historica'
-        )
-        RETURNING codigo INTO v_cod;
+            INSERT INTO tesauro.conceito (
+                comunidade, pergunta_competencia, familia, natureza, estatuto, nota_historica
+            ) VALUES (
+                v_p->>'comunidade',
+                v_p->>'pergunta_competencia',
+                v_p->>'familia',
+                v_p->>'natureza',
+                v_p->>'estatuto',
+                v_p->>'nota_historica'
+            )
+            RETURNING codigo INTO v_cod;
+        END IF;
     END IF;
 
     INSERT INTO tesauro.rotulo (conceito, forma, lingua, tipo, garantia)
@@ -1288,6 +1307,7 @@ def _criar_conceito(args: Sequence[str], *, ensaio: bool, env: Mapping[str, str]
     payload = {
         "sujeito": autor.sujeito,
         "cadeira": autor.cadeira,
+        "ensaio": ensaio,
         "codigo": codigo,
         "preferido": preferido,
         "lingua": lingua,
