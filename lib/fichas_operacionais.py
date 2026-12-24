@@ -32,7 +32,6 @@ CLASSE_MOTOR = "motor"
 CLASSE_AJUSTE = "ajuste"
 CLASSE_SERVICO = "servico"
 CLASSE_STACK = "stack"
-CHAVE_MARCACAO = "servico:marcacao:marcacao-api"
 CLASSE_INSTRUMENTO = "instrumento"
 # Três ajustes vivem na geração servindo do motor (rag-api GET/PUT /motor/geracoes/servindo/ajustes).
 AJUSTES_DA_GERACAO: dict[str, str] = {
@@ -499,27 +498,6 @@ def instancia_do_motor(
     return inst
 
 
-def _instancia_da_marcacao(cli: Any) -> dict[str, Any] | None:
-    """O serviço HTTP local da marcação como entrada de instância, sem ajustes, com a stack que o declara."""
-    from stack_declara import stack_por_servico
-
-    ficha = _ler_ficha_por_chave_lote_primeiro(CHAVE_MARCACAO, CLASSE_SERVICO, cli)
-    if ficha is None:
-        return None
-    d = _dados(ficha)
-    slug = _slug(CHAVE_MARCACAO)
-    declarante = stack_por_servico(fichas_da_classe(CLASSE_STACK, cli))
-    return {
-        "estado": "ativa",
-        "tipo": slug.rsplit(":", 1)[-1],
-        "container": _um(d, "conteiner"),
-        "stack": _slug(declarante.get(CHAVE_MARCACAO, "")),
-        "endpoint": _um(d, "endereco-http"),
-        "token_em": _um(d, "token-em"),
-        "ajustes": [],
-    }
-
-
 def _ler_ficha_por_chave_lote_primeiro(chave: str, classe: str, cli: Any) -> dict[str, Any] | None:
     """Lê uma ficha de classe git em uma única ida de lote quando suportado, evitando `ler` + lote (DT 1869)."""
     if _suporta_lote(cli):
@@ -536,10 +514,8 @@ def ler_instancia(
     leitor: Any = None,
     release: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Lê apenas a instância pedida (`motor:<nome>` ou `marcacao`) sem varrer classes alheias (DT 1869)."""
+    """Lê apenas a instância pedida (`motor:<nome>`) sem varrer classes alheias (DT 1869)."""
     cli = leitor if leitor is not None else abrir_leitor()
-    if nome == "marcacao":
-        return _instancia_da_marcacao(cli)
     chave = f"{CLASSE_MOTOR}:{nome}"
     ficha = _ler_ficha_por_chave_lote_primeiro(chave, CLASSE_MOTOR, cli)
     if ficha is None:
@@ -550,7 +526,7 @@ def ler_instancia(
 
 
 def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> dict[str, dict[str, Any]]:
-    """{instância: entrada}: os motores (com ajustes da classe `ajuste`) e o serviço HTTP da marcação."""
+    """{instância: entrada}: os motores, com os ajustes da classe `ajuste`."""
     cli = leitor if leitor is not None else abrir_leitor()
     reg: dict[str, dict[str, Any]] = {}
     servicos_do_motor: set[str] = set()
@@ -565,9 +541,6 @@ def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> d
         inst = instancia_do_motor(ficha, ajustes=fichas_ajuste, leitor=cli, release=release)
         servicos_do_motor.add(str(inst.get("container") or ""))
         reg[_slug(str(ficha.get("chave") or ""))] = inst
-    marcacao = _instancia_da_marcacao(cli)
-    if marcacao is not None:
-        reg["marcacao"] = marcacao
     return dict(sorted(reg.items()))
 
 

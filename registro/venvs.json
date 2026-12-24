@@ -123,11 +123,6 @@
     "lock": "venvs/porta/uv.lock",
     "teste": "porta"
   },
-  "marcacao": {
-    "familia": "platafirma-motor",
-    "lock": "deploy/marcacao/requirements.txt",
-    "teste": "deploy/marcacao"
-  },
   "busca": {
     "familia": "platafirma-motor",
     "lock": "rag/uv.lock",

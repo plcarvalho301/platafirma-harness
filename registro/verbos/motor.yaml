@@ -127,29 +127,11 @@ operacoes:
   - nome: parear
     ato_catalogo: escrever
     escrita: true
-    resumo: monta pares de avaliação a partir de medições
+    resumo: compara lado a lado o que a busca devolve para formas diferentes da mesma pergunta
     uso:
-      - "motor parear <particao> [<args>...]"
-      - "motor <inst> parear <particao> [<args>...]"
-    exemplo: "motor rag parear biblioteca"
-
-  - nome: escrever
-    ato_catalogo: escrever
-    escrita: true
-    resumo: grava lote de marcação para avaliação do motor
-    uso:
-      - "motor escrever <particao> [<args>...]"
-      - "motor <inst> escrever <particao> [<args>...]"
-    exemplo: "motor rag escrever biblioteca"
-
-  - nome: julgar
-    ato_catalogo: escrever
-    escrita: true
-    resumo: executa julgamento sobre lote de avaliação do motor
-    uso:
-      - "motor julgar <particao> [<args>...]"
-      - "motor <inst> julgar <particao> [<args>...]"
-    exemplo: "motor rag julgar biblioteca"
+      - "motor parear <particao> --frases <arquivo.json> [--lista <arquivo.jsonl>] [--lote-id <id>]"
+      - "motor <inst> parear <particao> --do-log [--desde <AAAA-MM-DD>] [--lote-id <id>]"
+    exemplo: "motor rag parear biblioteca --do-log"
 
   - nome: eleger
     ato_catalogo: ler

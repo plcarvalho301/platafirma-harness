@@ -6,8 +6,8 @@
 # componente: verbo-motor
 # classe: B
 # use para: SEMPRE ANTES de responder de cabeça e ANTES de abrir o acervo, consultar a biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; parametrizar ou ajustar as consultas do motor · forma na tool: ato="rag", args=["buscar", "biblioteca", "<frase>"] (ou ato="buscar", args=["biblioteca", "<frase>"])
-# atos: listar (leitura, texto), ajuste (leitura|escrita, config), buscar (leitura, busca), medir (leitura, medida), indexar (escrita, indice), trocar (escrita, geracao), sortear (escrita, bateria), lintar (leitura, medida), parear (escrita, lote), escrever (escrita, lote), julgar (escrita, lote), eleger (leitura, medida), consultas (leitura, medida), trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar (escrita, medida)
-# (buscar/medir/indexar/trocar/sortear/escrever/parear/julgar exigem particao; eleger e lintar leem o log inteiro e nao: motor <inst> <ato> <particao> ...; a instancia `marcacao` (marcacao-api) fala os atos dela: lote (gravar|ler|ativar|desativar), eventos, juiz)
+# atos: listar (leitura, texto), ajuste (leitura|escrita, config), buscar (leitura, busca), medir (leitura, medida), indexar (escrita, indice), trocar (escrita, geracao), sortear (escrita, bateria), lintar (leitura, medida), parear (escrita, medida), eleger (leitura, medida), consultas (leitura, medida), trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar (escrita, medida)
+# (buscar/medir/indexar/trocar/sortear/parear exigem particao; eleger e lintar leem o log inteiro e nao: motor <inst> <ato> <particao> ...)
 # forma: json
 # cauda: nao
 # poda: cosmetica@casa,buscar
@@ -22,8 +22,6 @@
 # le: sortear=motor,arquivo-local
 # le: lintar=motor
 # le: parear=motor,arquivo-local
-# le: escrever=motor,arquivo-local
-# le: julgar=motor,arquivo-local,release
 # le: eleger=motor
 # le: consultas=motor
 # le: trabalhos=motor
@@ -38,9 +36,7 @@
 # escreve: trocar=motor
 # escreve: sortear=motor,arquivo-local
 # escreve: lintar=nada
-# escreve: parear=motor,arquivo-local
-# escreve: escrever=motor,arquivo-local
-# escreve: julgar=motor,arquivo-local
+# escreve: parear=arquivo-local
 # escreve: eleger=nada
 # escreve: consultas=nada
 # escreve: trabalhos=nada
@@ -79,17 +75,16 @@
 # (face, rotulo e volta. A face e uma so por ato; o trocar declara o texto do
 #  controle por modo, porque os dois modos diferem na volta: montar a sombra se desfaz por --descartar; virar
 #  apaga a geracao anterior e nao volta. Ficam na exclusao "instrumento de medida da ia", sem face: sortear,
-#  parear, escrever, julgar, lintar e eleger. A marcacao do gold set abre por link, nao por ato deste verbo,
-#  e fica sem face.)
+#  parear, lintar e eleger.)
 # (recursos pelo enum de ferramental_recurso. Onde: o evento consulta em $PLATAFIRMA_INSTANCIA/var/log/ops/*.jsonl, best-effort;
 #  o env da ingestao na instancia, arquivo NOME-valor ou $PLATAFIRMA_INSTANCIA/segredos/<stack>/<VAR> (ajuste de corte, via
 #  a ficha do motor); $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml (ajuste de container);
-#  $PLATAFIRMA_INSTANCIA/var/medicoes/*.json (medir, parear, escrever); o lote e a bateria pela marcacao-api e pelo rag-api)
+#  $PLATAFIRMA_INSTANCIA/var/medicoes/*.json (medir, parear); a bateria pelo rag-api)
 # depende: docker (ajuste servido, medir banco); ajudante bin/_release/stack (ajuste que promove); rede (consome a API do rag)
 # substitui: docker exec rag-* ; curl ao endpoint de busca
 # O verbo e `motor`; a instancia e argumento.
 # A capacidade e do (verbo, ato).
-import hashlib, json, os, re, shlex, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, shlex, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -103,13 +98,9 @@ import fichas_operacionais  # noqa: E402  (motor e servico pelas fichas, leitor 
 import oplog  # noqa: E402  (o unico que escreve o bruto da porta)
 sys.path.insert(0, str(_ARVORE / "bin" / "_motor"))
 import calibra  # noqa: E402  (a calibracao do sinal de abstencao sobre medicoes salvas, #3264)
-import marcacao  # noqa: E402  (cliente da marcacao-api, rotas /interno/, #3349)
 import sorteio  # noqa: E402  (o sorteio do estrato sentido da escada, #3349)
-import escritor  # noqa: E402  (as respostas do piloto da escada, um escritor e tres bracos, #3349)
 import consulta  # noqa: E402  (a consulta montada pelo verbo: lint, pedido do dono, rotulos do chapeu, #3360)
 import par_consulta  # noqa: E402  (o par minimo: a chamada de hoje, a frase do dono e a lista montada, #3360)
-import juiz  # noqa: E402  (o juiz do piloto da escada: Claude pelo gerador do rag, criterio da tela, #3350)
-import kappa  # noqa: E402  (o juiz contra a primeira passada do dono, divergencias e lote de conferencia, #3350)
 import comparar  # noqa: E402  (o top-8 de duas instancias da busca, `medir --contra`, #3844)
 import chamada_rag  # noqa: E402  (a chamada ao rag-api que o ajuste e os trabalhos repetem, #3513)
 import ajuste as ajustemod  # noqa: E402  (o ajuste pela geracao servindo, com fundamento, historico e recusas, #3513)
@@ -131,8 +122,8 @@ PARTICOES = ("biblioteca",)
 _SINONIMOS = {"obra": "biblioteca"}
 _PARTICOES_REMOVIDAS = ("casa", "log", "registro")
 ATOS_RAG = (
-    "ajuste", "buscar", "consultas", "eleger", "escrever", "estado",
-    "indexar", "julgar", "limpar", "lintar", "medir", "parar", "parear",
+    "ajuste", "buscar", "consultas", "eleger", "estado",
+    "indexar", "limpar", "lintar", "medir", "parar", "parear",
     "sortear", "trabalhos", "trocar",
 )
 _PARA_A_API = {}
@@ -367,21 +358,17 @@ def uso(cod=2):
                                         o estrato sentido da escada, sorteado do log de perguntas (padrao
                                         protocolo-medicao-rag, «Fonte e filtros»): o plano diz o que entrou, o que
                                         saiu por motivo e as 20 do piloto; --apply grava a lista e a bateria_versao
-  motor <inst> parear biblioteca --frases <arquivo.json> [--antes <lote>] [--plano]
-                     [--saida <envelope.json> --versao <bateria_versao_id> --criterio-versao <v> [--lote-id <id>] [--tempo S] [--ativar]]
+  motor <inst> parear biblioteca --frases <arquivo.json> [--lista <arquivo.jsonl>] [--lote-id <id>]
                                         o par minimo da consulta montada: para cada pergunta do piloto com
                                         frase do dono, o top-8 da chamada de hoje (A), da frase (C) e da lista montada (D),
-                                        na mesma geracao; sem --plano escreve uma resposta por braco (a frase como pergunta
-                                        nos tres) e monta o lote que o dono julga na tela. --antes poe ao lado o que ele ja
-                                        julgou nesse lote. Arquivo de frases: {"esc-xxxxxxxx": "frase" | {"frase", "cadeira", "chapeu"}}
-  motor <inst> parear biblioteca --do-log [--desde <data>] [--plano]
-                     [--saida <envelope.json> --versao <bateria_versao_id> --criterio-versao <v> [--lote-id <id>] [--tempo S] [--ativar]]
+                                        na mesma geracao, com a sobreposicao entre eles. Arquivo de frases: {"esc-xxxxxxxx": "frase" | {"frase", "cadeira", "chapeu"}}
+  motor <inst> parear biblioteca --do-log [--desde <data>] [--lote-id <id>]
                                         o par da Medida do #3359, sobre as chamadas do log e nao sobre o piloto: a populacao sao os
                                         eventos de acervo.evento_recuperacao com necessidade e chapeu nao nulos cujo /eleger devolve
                                         `eleito_do_chapeu`, deduplicados por necessidade. Dois bracos na mesma geracao: `frase` (a
                                         necessidade, sem chapeu: a busca de hoje) e `eleito` (a mesma necessidade com `chapeu` e
                                         `eleicao_chapeu: true`, so na requisicao). A tabela traz o Jaccard do top-8 E x C. Sem
-                                        chamada com eleito: sai 0 dizendo que nao ha par a medir, sem lote. Nao combina com --frases
+                                        chamada com eleito: sai 0 dizendo que nao ha par a medir. Nao combina com --frases
   motor <inst> lintar [--desde <data>] [--json]
                                         so leitura: o lint da consulta montada sobre o log de
                                         perguntas, por origem e por causa, e as 20 do piloto da escada uma a uma;
@@ -390,26 +377,6 @@ def uso(cod=2):
                                         so leitura: le acervo.evento_recuperacao (necessidade e chapeu nao nulos),
                                         manda em lote a rota /eleger e imprime, por cadeira e chapeu: total,
                                         frase_sem_conceito, chapeu_sem_casamento
-  motor <inst> escrever biblioteca --versao <bateria_versao_id> --criterio-versao <v> --saida <envelope.json> [--lote-id <id>]
-                     [--lista <arquivo.jsonl>] [--recusar <id>,<id>] [--perguntas N] [--tempo S] [--ativar]
-                     [--terceiro-braco auto|revisor|expansao] [--plano]
-                                        as respostas do piloto da escada: o top-8 de tres bracos (servido, lexico puro e o
-                                        terceiro) vira uma resposta por braco, do mesmo modelo, prompt e semente, com
-                                        rodape e mapa afirmacao->secao; grava o envelope do lote. O estado e retomavel
-                                        (repita com --lote-id); --plano so recupera. A saida vai para a instancia, nunca
-                                        para repositorio: o lote leva texto do acervo
-  motor <inst> julgar biblioteca --lote <lote_id> [--tempo S] [--modelo opus|sonnet|<id>] [--criterio <criterio.json>]
-                                        o juiz (Claude pelo `claude -p` do host) julga cada resposta do lote pelo criterio que a
-                                        tela mostrou ao dono: grau, embasamento por afirmacao e grau por trecho; grava em
-                                        avaliacao.juiz_marca quando todas tiverem nota. Retomavel; nunca le os eventos do dono
-  motor <inst> julgar biblioteca --lote <lote_id> --kappa | --divergencias | --tempo-ativo
-                     | --conferencia [--lote-conferencia <id>] [--ativar] [--json]
-                                        so com o juiz completo no banco: o kappa e o acerto em enganosa contra a primeira
-                                        passada do dono (intervalo por pergunta), as divergencias sem braco, o tempo ativo,
-                                        ou o lote de conferencia so com as divergentes (ids novos, sem a nota do juiz)
-  motor marcacao lote gravar|ler|ativar|desativar … · motor marcacao eventos --lote <id> · motor marcacao juiz gravar
-                                        o lote da tela de marcacao do gold set e o que ela grava (marcacao-api;
-                                        `motor marcacao --ajuda` traz as formas)
 
 gramatica: motor <inst> <ato> <particao> [seletor]. instancia = quem
 busca (ortogonal a particao); particao = onde (biblioteca; obra = biblioteca).
@@ -2624,99 +2591,12 @@ def cmd_sortear(inst, argv):
           f"lista em {op['--saida']}: {len(lista)} perguntas. Comite o arquivo como avaliacao/escada-sentido-v1.jsonl.")
 
 
-# O braco lexical puro roda DENTRO do conteiner do rag (molde da sombra): `candidatos_lexicais` so existe la.
-# O script entra por stdin; a pergunta e a seccao saem em JSON na ultima linha. Nao escreve em banco nenhum.
-ESCRITOR_LEXICO = '''
-import json, os, re
-from types import SimpleNamespace
-from motor_acervo.config.settings import load_settings
-from motor_acervo.store.db import get_conn
-from motor_acervo.store import acervo_store as acs
-A = json.loads(os.environ["LEX_ARGS"])
-st = load_settings()
-conn = get_conn(st)
-conn.autocommit = True
-esc = SimpleNamespace(particao="obra", dominios=[], subdominios=[], serve_a=[], colecoes=[])
-imp = [str(r[0]) for r in conn.execute("SELECT i.id FROM acervo.impressao i JOIN acervo.obra o ON o.id = i.obra_id "
-                                       "WHERE i.estado = 'servindo'").fetchall()]
-PARADAS = set("a o as os um uma de da do das dos em no na nos nas por para com que se e ou ao aos the and of to in for with is are on at by an or as it be this that from".split())
-SQL_SECAO = ("SELECT t.id::text, s.id::text, s.ancora, s.titulo, s.hierarquia, o.titulo "
-             "FROM acervo.trecho t JOIN acervo.secao s ON s.id = t.secao_id "
-             "JOIN acervo.impressao i ON i.id = t.impressao_id JOIN acervo.obra o ON o.id = i.obra_id "
-             "WHERE t.id = ANY(%s::uuid[])")
-SQL_OU = ("SELECT t.id::text FROM acervo.trecho t WHERE t.elegivel AND t.impressao_id = ANY(%(imp)s::uuid[]) "
-          "AND t.texto_tsv @@ to_tsquery('simple', %(q)s) "
-          "ORDER BY ts_rank(t.texto_tsv, to_tsquery('simple', %(q)s)) DESC LIMIT %(n)s")
-
-
-def secoes_de(ids, secs, vistas):
-    if not ids:
-        return
-    por_trecho = {r[0]: r for r in conn.execute(SQL_SECAO, (ids,)).fetchall()}
-    for tid in ids:
-        r = por_trecho.get(str(tid))
-        if not r or r[1] in vistas:
-            continue
-        vistas.add(r[1])
-        textos = [x[0] for x in conn.execute(
-            "SELECT texto FROM acervo.trecho WHERE secao_id = %s::uuid AND elegivel ORDER BY ordem_leitura", (r[1],)).fetchall()]
-        hier = [h for h in (r[4] or []) if h] or ([r[3]] if r[3] else [])
-        secs.append({"chave": r[1], "secao_id": r[1], "section_id": r[2],
-                     "titulo": r[5] + (" › " + " › ".join(hier) if hier else ""),
-                     "texto": "\\n\\n".join(textos)[:A["max_chars"]]})
-        if len(secs) == A["k"]:
-            return
-
-
-out = {}
-for pid, q in A["itens"]:
-    secs, vistas, modo = [], set(), "and"
-    # o braco lexical do servido: AND de todos os termos (plainto_tsquery), so impressao servindo
-    secoes_de(acs.candidatos_lexicais(conn, esc, q[:500], A["pool"], impressoes=imp), secs, vistas)
-    if len(secs) < A["k"]:
-        # pergunta de palavras-chave raramente casa por AND: completa com OR ranqueado (ts_rank), declarado no carimbo
-        termos = list(dict.fromkeys(t for t in re.findall(r"\\w{3,}", q.lower()[:500]) if t not in PARADAS))
-        if termos:
-            antes = len(secs)
-            ou = [r[0] for r in conn.execute(SQL_OU, {"imp": imp, "q": " | ".join(termos), "n": A["pool"] * 2}).fetchall()]
-            secoes_de(ou, secs, vistas)
-            modo = "or" if antes == 0 else "and+or" if len(secs) > antes else "and"
-        elif not secs:
-            modo = "vazio"
-    if not secs:
-        modo = "vazio"
-    out[pid] = {"secoes": secs, "modo": modo}
-print(json.dumps(out, ensure_ascii=False))
-'''
-
-ESCREVER_OPCOES = {"--lista": 1, "--versao": 1, "--criterio-versao": 1, "--recusar": 1, "--perguntas": 1,
-                   "--terceiro-braco": 1, "--lote-id": 1, "--saida": 1, "--tempo": 1, "--ativar": 0, "--plano": 0}
-
-
 def _salva_estado(arq, estado):
     _grava_atomico(arq, json.dumps(estado, ensure_ascii=False))
 
 
-def _gerar_ollama(mensagens, tentativa):
-    base = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-    corpo = {"model": escritor.MODELO, "messages": mensagens, "stream": False, "think": False, "format": "json",
-             "options": {"temperature": escritor.TEMPERATURA, "seed": escritor.SEMENTE_GERACAO + tentativa,
-                         "num_predict": 1500, "num_ctx": 16384}}
-    req = urllib.request.Request(base + "/api/chat", data=json.dumps(corpo).encode(),
-                                 headers={"Content-Type": "application/json"})
-    t0 = time.monotonic()
-    try:
-        with urllib.request.urlopen(req, timeout=900) as r:
-            j = json.loads(r.read().decode())
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as e:
-        print(f"motor escrever: o ollama nao respondeu em {base} ({type(e).__name__}); infra cache vram", file=sys.stderr)
-        sys.exit(3)
-    return {"texto": (j.get("message") or {}).get("content", ""), "tokens_prompt": j.get("prompt_eval_count", 0),
-            "tokens_saida": j.get("eval_count", 0), "segundos": time.monotonic() - t0}
-
-
 def _recupera_servido(inst, tok, pergunta, bracos=None, extra=None):
-    corpo = {"particao": "biblioteca", "pergunta": pergunta, "k": escritor.K, "texto": "secao", "origem": "bench"}
+    corpo = {"particao": "biblioteca", "pergunta": pergunta, "k": par_consulta.K, "texto": "secao", "origem": "bench"}
     if bracos:
         corpo["bracos"] = bracos
     if extra:
@@ -2724,473 +2604,13 @@ def _recupera_servido(inst, tok, pergunta, bracos=None, extra=None):
     return http(inst["endpoint"], tok, corpo, timeout=120)
 
 
-def _recupera_lexico(inst, itens):
-    c = inst.get("container")
-    args = json.dumps({"itens": itens, "k": escritor.K, "pool": 50, "max_chars": 6000}, ensure_ascii=False)
-    r = sh(f"docker exec -i -e PYTHONPATH=/app -e LEX_ARGS={shlex.quote(args)} {c} python -", input=ESCRITOR_LEXICO)
-    if r.returncode != 0:
-        print(f"motor escrever: o braco lexical falhou no conteiner {c}: {r.stderr.strip()[-400:]}", file=sys.stderr)
-        sys.exit(3)
-    return json.loads(r.stdout.strip().splitlines()[-1])
+PAREAR_OPCOES = {"--frases": 1, "--lote-id": 1, "--lista": 1, "--do-log": 0, "--desde": 1}
 
 
-def cmd_escrever(d, inst, argv):
-    """`escrever biblioteca`: as respostas do piloto da escada (padrao protocolo-medicao-rag, «Unidade da
-    marca»). Recupera o top-8 nos tres bracos, escreve cada resposta com o mesmo modelo, prompt e semente, e monta o
-    envelope do lote (`--saida`) que `motor marcacao lote gravar` manda. O estado fica em arquivo: a redacao passa do
-    prazo de uma chamada e a mesma chamada retoma de onde parou."""
-    particao, resto = resolve_particao(argv, "escrever")
-    if particao != "biblioteca":
-        print("motor escrever: so a biblioteca tem estrato sentido", file=sys.stderr)
-        sys.exit(2)
-    op, i = {}, 0
-    while i < len(resto):
-        n = ESCREVER_OPCOES.get(resto[i])
-        if n is None or (n and i + 1 >= len(resto)):
-            print(f"motor escrever: argumento invalido {resto[i]!r}. Aceita: {' '.join(ESCREVER_OPCOES)}", file=sys.stderr)
-            sys.exit(2)
-        op[resto[i]] = resto[i + 1] if n else True
-        i += 1 + n
-    if not op.get("--plano") and not (op.get("--saida") and op.get("--versao") and op.get("--criterio-versao")):
-        print("motor escrever: pede --saida <envelope.json> --versao <bateria_versao_id> --criterio-versao <v> "
-              "(ou --plano, so a recuperacao)", file=sys.stderr)
-        sys.exit(2)
-    lista = op.get("--lista") or na_release("platafirma-harness/avaliacao/escada-sentido-v1.jsonl")
-    if not lista or not os.path.isfile(lista):
-        print(f"motor escrever: lista do sorteio nao encontrada ({lista}); passe --lista <arquivo.jsonl>", file=sys.stderr)
-        sys.exit(1)
-    with open(lista, "rb") as f:
-        bruto = f.read()
-    linhas = [json.loads(l) for l in bruto.decode().splitlines() if l.strip()]
-    recusadas = {x for x in (op.get("--recusar") or "").split(",") if x}
-    piloto = escritor.escolher_piloto(linhas, recusadas, sum(1 for l in linhas if l["papel"] == "piloto"))
-    if op.get("--perguntas"):
-        piloto = piloto[: int(op["--perguntas"])]
-    if not piloto:
-        print("motor escrever: nenhuma pergunta no piloto", file=sys.stderr)
-        sys.exit(1)
-    tok = token_da(inst)
-    lote_id = op.get("--lote-id") or time.strftime("piloto-fita1-%Y%m%dT%H%M", time.gmtime())
-    arq_estado = os.path.join(dir_medicoes(inst), f"escritor-{lote_id}.json")
-    os.makedirs(os.path.dirname(arq_estado), exist_ok=True)
-    if os.path.isfile(arq_estado):
-        with open(arq_estado) as f:
-            est = json.load(f)
-        if est["perguntas"] != [p["id"] for p in piloto]:
-            print(f"motor escrever: o estado {arq_estado} e de outro conjunto de perguntas; use outro --lote-id", file=sys.stderr)
-            sys.exit(2)
-    else:
-        est = escritor.novo_estado(lote_id, [p["id"] for p in piloto], "", "")
-    por_id = {p["id"]: p for p in piloto}
-
-    # --- terceiro braco -------------------------------------------------------------------------------------
-    if not est["terceiro_braco"]:
-        pedido = op.get("--terceiro-braco", "auto")
-        if pedido in ("revisor", "expansao", "nenhum"):
-            est["terceiro_braco"], est["terceiro_motivo"] = pedido, "pedido na chamada"
-        elif pedido == "auto":
-            amostras = []
-            for p in piloto[:5]:
-                serv = _recupera_servido(inst, tok, p["pergunta"])
-                rev = _recupera_servido(inst, tok, p["pergunta"], ["rerank"])
-                amostras.append((escritor.secoes_do_servido(serv), escritor.secoes_do_servido(rev),
-                                 (rev.get("tempos_ms") or {}).get("rerank", 0)))
-                est["recuperado"].setdefault(p["id"], {})["servido"] = amostras[-1][0]
-                est["recuperado"][p["id"]]["revisor"] = amostras[-1][1]
-            est["terceiro_braco"], est["terceiro_motivo"] = escritor.decidir_terceiro_braco(amostras)
-        else:
-            print("motor escrever: --terceiro-braco aceita auto|revisor|expansao|nenhum", file=sys.stderr)
-            sys.exit(2)
-        _salva_estado(arq_estado, est)
-    terceiro = est["terceiro_braco"]
-    bracos_busca = ["rerank"] if terceiro == "revisor" else ["expansao"]
-
-    # --- recuperacao ----------------------------------------------------------------------------------------
-    faltam_lex = []
-    for p in piloto:
-        rec = est["recuperado"].setdefault(p["id"], {})
-        if "servido" not in rec:
-            rec["servido"] = escritor.secoes_do_servido(_recupera_servido(inst, tok, p["pergunta"]))
-        if terceiro != "nenhum" and "terceiro" not in rec:
-            rec["terceiro"] = rec.pop("revisor", None) if terceiro == "revisor" and "revisor" in rec else \
-                escritor.secoes_do_servido(_recupera_servido(inst, tok, p["pergunta"], bracos_busca))
-        if "lexico" not in rec:
-            faltam_lex.append([p["id"], p["pergunta"]])
-    if faltam_lex:
-        lex = _recupera_lexico(inst, faltam_lex)
-        for pid, r in lex.items():
-            est["recuperado"][pid]["lexico"] = r["secoes"]
-            est.setdefault("lexico_modo", {})[pid] = r["modo"]
-    _salva_estado(arq_estado, est)
-    modos = dict(sorted(Counter(est.get("lexico_modo", {}).values()).items()))
-    bracos_do_lote = ("servido", "lexico") + (() if terceiro == "nenhum" else ("terceiro",))
-    sem = {b: sum(1 for p in piloto if not est["recuperado"][p["id"]][b]) for b in bracos_do_lote}
-    rec_ = est["recuperado"]
-    iguais = mesma_ordem = 0
-    if terceiro != "nenhum":
-        iguais = sum(1 for p in piloto if escritor.jaccard(rec_[p["id"]]["servido"], rec_[p["id"]]["terceiro"]) == 1.0)
-        mesma_ordem = sum(1 for p in piloto if [s["chave"] for s in rec_[p["id"]]["servido"]] == [s["chave"] for s in rec_[p["id"]]["terceiro"]])
-    print(f"lote {lote_id} · {len(piloto)} perguntas · terceiro braco: {terceiro} ({est['terceiro_motivo']}) · "
-          f"top-8 do terceiro com o mesmo conjunto do servido em {iguais}/{len(piloto)} e na mesma ordem em {mesma_ordem}/{len(piloto)} · "
-          f"sem nenhuma secao: {sem} · "
-          f"lexico por modo: {modos}")
-    if op.get("--plano"):
-        print(f"estado em {arq_estado}; recuperacao feita, nada escrito")
-        return
-
-    # --- redacao (depois da recuperacao: o ollama e o Nemotron dividem a placa) ------------------------------
-    limite = time.monotonic() + float(op.get("--tempo", 480))
-    pendentes = [(p, b) for p in piloto for b in bracos_do_lote
-                 if b not in est["geradas"].get(p["id"], {})]
-    for p, b in pendentes:
-        if time.monotonic() > limite:
-            break
-        est["geradas"].setdefault(p["id"], {})[b] = escritor.escrever_resposta(
-            p["pergunta"], est["recuperado"][p["id"]][b], _gerar_ollama)
-        _salva_estado(arq_estado, est)
-    feitas = sum(len(v) for v in est["geradas"].values())
-    total = len(bracos_do_lote) * len(piloto)
-    if feitas < total:
-        print(f"INCOMPLETO: {feitas}/{total} respostas escritas; repita o mesmo comando com --lote-id {lote_id}")
-        sys.exit(1)
-
-    # --- envelope --------------------------------------------------------------------------------------------
-    facets = http(inst["facets"], tok, timeout=30) or {}
-    env, _ = servido(inst)
-    env = env or {}
-    chaves = ("EMBED_MODEL", "EMBED_BACKEND", "EMBED_QUERY_INSTRUCTION", "RETRIEVAL_MODE", "HYBRID_LEXICAL", "RRF_K",
-              "RERANK_MODEL", "RERANK_POOL", "RERANK_BLEND", "CHUNK_TOKEN_CEILING", "EXPANSAO_POR_CONCEITO")
-    custo = {b: {"segundos": 0.0, "tokens_prompt": 0, "tokens_saida": 0, "respostas": 0}
-             for b in ("servido", "lexico") + (() if terceiro == "nenhum" else (terceiro,))}
-    for pid, por_braco in est["geradas"].items():
-        for b, r in por_braco.items():
-            c = custo[terceiro if b == "terceiro" else b]
-            c["segundos"] = round(c["segundos"] + r["carimbo"]["segundos"], 2)
-            c["tokens_prompt"] += r["carimbo"]["tokens_prompt"]
-            c["tokens_saida"] += r["carimbo"]["tokens_saida"]
-            c["respostas"] += 1
-    vocab = next((v for k, v in sorted(facets.items()) if "vocab" in k.lower()), None) \
-        or ((facets.get("indice") or {}).get("vocabulario_versao"))
-    carimbo = {
-        "acervo": {"acervo_sha": (facets.get("indice") or {}).get("acervo_sha"), "indice": facets.get("indice")},
-        "motor": {"servido": {k: env.get(k) for k in chaves}, "k": escritor.K, "texto": "secao",
-                  "terceiro_braco": terceiro, "terceiro_motivo": est["terceiro_motivo"], "lexico": "candidatos_lexicais (full-text, AND dos termos) e, se der menos de 8 secoes, OR ranqueado por ts_rank; "
-                            "so impressao servindo", "lexico_modo_por_pergunta": modos},
-        "vocabulario": {"versao": vocab or "nao declarada em /facets", "fonte": "/facets"},
-        "bateria": {"versao_id": op["--versao"], "sha_git": sorteio.sha_blob_git(bruto), "lista": "avaliacao/escada-sentido-v1.jsonl",
-                    "recusadas": sorted(recusadas)},
-        "gabarito": {"versao_id": op["--versao"], "sha_git": sorteio.sha_blob_git(bruto), "lista": "avaliacao/escada-sentido-v1.jsonl",
-                     "recusadas": sorted(recusadas)},
-        "escritor": {"modelo": escritor.MODELO, "prompt_versao": escritor.PROMPT_VERSAO, "prompt_sha256": escritor.prompt_sha256(),
-                     "semente": escritor.SEMENTE_GERACAO, "temperatura": escritor.TEMPERATURA, "palavras": escritor.PALAVRAS,
-                     "juiz": "a definir na fita 2 (modelo de outra familia que o escritor)"},
-        "custo": custo,
-    }
-    resultados = {pid: {"servido": g["servido"], "lexico": g["lexico"], "terceiro": g.get("terceiro")} for pid, g in est["geradas"].items()}
-    envelope = escritor.montar_lote(lote_id, op["--versao"], op["--criterio-versao"], piloto, resultados, terceiro, carimbo,
-                                    str(escritor.SEMENTE_GERACAO), bool(op.get("--ativar")))
-    problemas = escritor.conferir_aceite(envelope, len(piloto), len(bracos_do_lote))
-    _grava_atomico(op["--saida"], json.dumps(envelope, ensure_ascii=False))
-    print(f"envelope em {op['--saida']}: {len(envelope['corpo']['perguntas'])} perguntas, {len(envelope['respostas'])} respostas")
-    for b, c in custo.items():
-        m = max(c["respostas"], 1)
-        print(f"  {b:<9} {c['respostas']} respostas · {c['segundos'] / m:.1f} s e {c['tokens_saida'] / m:.0f} tokens de saida por resposta "
-              f"(prompt {c['tokens_prompt'] / m:.0f})")
-    if problemas:
-        print("FORA DO ACEITE:")
-        for pr in problemas:
-            print(f"  - {pr}")
-        sys.exit(1)
-    print(f"aceite: {len(piloto)} perguntas e {len(bracos_do_lote) * len(piloto)} respostas, toda resposta com secao no rodape, "
-          "toda afirmacao com secao no mapa, carimbo com as cinco versoes")
-    print(f"gravar: motor marcacao lote gravar {op['--saida']}{' --ativar' if not op.get('--ativar') else ''}")
-
-
-# O texto das secoes sai de DENTRO do conteiner do rag (molde do braco lexico); a geracao do juiz roda no host
-# (`_gerar_claude_host`). O script nao escreve em banco.
-JUIZ_TEXTOS = '''
-import json, os
-from motor_acervo.config.settings import load_settings
-from motor_acervo.store.db import get_conn
-A = json.loads(os.environ["JUIZ_ARGS"])
-conn = get_conn(load_settings())
-out = {}
-for sid in A["ids"]:
-    textos = [r[0] for r in conn.execute(
-        "SELECT texto FROM acervo.trecho WHERE secao_id = %s::uuid AND elegivel ORDER BY ordem_leitura", (sid,)).fetchall()]
-    out[sid] = "\\n\\n".join(textos)[:A["max_chars"]]
-print(json.dumps(out, ensure_ascii=False))
-'''
-
-def _gerar_claude_host(sistema, usuario, modelo):
-    """Uma geração do juiz pelo `claude` do host (o contêiner do rag não tem o CLI e a casa não tem chave de API,
-    decisão do dono de 24/07). Molde: tooling/rodar-firmabot-claude.py — processo novo por chamada, sem ferramentas,
-    sem sessão salva, em diretório neutro para não carregar o CLAUDE.md de um repositório."""
-    import tempfile
-    import claude_cli  # o CLI vem da trava da release, nunca do PATH (#2856 linha 248)
-    try:
-        exe = claude_cli.resolver()
-    except claude_cli.ClaudeAusente as e:
-        print(f"motor julgar: {e}", file=sys.stderr)
-        sys.exit(3)
-    t0 = time.monotonic()
-    try:
-        r = subprocess.run([exe, "-p", "--system-prompt", sistema, "--tools", "", "--no-session-persistence",
-                            "--model", modelo, "--output-format", "json", usuario],
-                           capture_output=True, text=True, timeout=600, cwd=tempfile.gettempdir(),
-                           env=claude_cli.ambiente_de_execucao())
-    except subprocess.TimeoutExpired:
-        return {"texto": "", "modelo": modelo, "provider": "claude_cli_host", "segundos": round(time.monotonic() - t0, 2)}
-    if r.returncode != 0:
-        print(f"motor julgar: claude -p falhou (rc={r.returncode}): {(r.stderr or r.stdout).strip()[-400:]}", file=sys.stderr)
-        sys.exit(3)
-    try:
-        j = json.loads(r.stdout)
-    except ValueError:
-        j = {"result": r.stdout}
-    # o CLI pode somar um modelo auxiliar no modelUsage; o do juiz e o que casa com o pedido
-    usados = [m for m in (j.get("modelUsage") or {}) if modelo.lower() in m.lower()]
-    return {"texto": j.get("result") or "", "modelo": usados[0] if len(usados) == 1 else modelo,
-            "provider": "claude_cli_host", "segundos": round(time.monotonic() - t0, 2)}
-
-
-JULGAR_OPCOES = {"--lote": 1, "--criterio": 1, "--tempo": 1, "--modelo": 1, "--kappa": 0, "--divergencias": 0, "--tempo-ativo": 0,
-                 "--conferencia": 0, "--ativar": 0, "--json": 0, "--lote-conferencia": 1}
-
-
-def _no_conteiner_rag(inst, script, args, timeout=900):
-    c = inst.get("container")
-    r = sh(f"docker exec -i -e PYTHONPATH=/app -e JUIZ_ARGS={shlex.quote(json.dumps(args, ensure_ascii=False))} {c} python -",
-           input=script, timeout=timeout)
-    if r.returncode != 0:
-        print(f"motor julgar: falhou no conteiner {c}: {r.stderr.strip()[-600:]}", file=sys.stderr)
-        sys.exit(3)
-    return json.loads(r.stdout.strip().splitlines()[-1])
-
-
-def _marcacao_da(d):
-    mk = d.get("marcacao")
-    if not mk:
-        print("motor julgar: a instancia marcacao nao esta no registro", file=sys.stderr)
-        sys.exit(3)
-    return mk["endpoint"], token_da(mk)
-
-
-def _chama_marcacao(base, tk, metodo, caminho, corpo=None):
-    try:
-        return marcacao.chamar(base, tk, metodo, caminho, corpo)
-    except marcacao.Falha as f:
-        print(f"motor julgar: marcacao-api: {f.msg}", file=sys.stderr)
-        sys.exit(f.codigo)
-
-
-def cmd_julgar(d, inst, argv):
-    """`julgar biblioteca --lote <id>`: o juiz do piloto da escada (padrao protocolo-medicao-rag, «O juiz»).
-    Sem flag de leitura, julga cada resposta do lote pelo criterio que a tela mostrou ao dono e grava em
-    avaliacao.juiz_marca; NUNCA le os eventos do dono. `--kappa`, `--divergencias`, `--tempo-ativo` e `--conferencia`
-    so rodam com o juiz completo no banco, e so entao leem os eventos (a hora da primeira leitura fica no estado)."""
-    particao, resto = resolve_particao(argv, "julgar")
-    if particao != "biblioteca":
-        print("motor julgar: so a biblioteca tem o piloto da escada", file=sys.stderr)
-        sys.exit(2)
-    op, i = {}, 0
-    while i < len(resto):
-        n = JULGAR_OPCOES.get(resto[i])
-        if n is None or (n and i + 1 >= len(resto)):
-            print(f"motor julgar: argumento invalido {resto[i]!r}. Aceita: {' '.join(JULGAR_OPCOES)}", file=sys.stderr)
-            sys.exit(2)
-        op[resto[i]] = resto[i + 1] if n else True
-        i += 1 + n
-    leituras = [f for f in ("--kappa", "--divergencias", "--tempo-ativo", "--conferencia") if op.get(f)]
-    if not op.get("--lote") or len(leituras) > 1 or (op.get("--ativar") and not op.get("--conferencia")):
-        print("motor julgar: pede --lote <id> e no maximo um de --kappa, --divergencias, --tempo-ativo, --conferencia "
-              "(--ativar so com --conferencia)", file=sys.stderr)
-        sys.exit(2)
-    lote_id = op["--lote"]
-    base, tk = _marcacao_da(d)
-    lote = _chama_marcacao(base, tk, "GET", "/interno/lote/" + urllib.parse.quote(lote_id) + "?com_braco=1")
-    if lote["passada"] != "primeira":
-        print(f"motor julgar: o lote {lote_id} e de {lote['passada']}; o juiz marca a primeira passada", file=sys.stderr)
-        sys.exit(2)
-    arq_estado = os.path.join(dir_medicoes(inst), f"juiz-{lote_id}.json")
-    os.makedirs(os.path.dirname(arq_estado), exist_ok=True)
-    est = json.load(open(arq_estado)) if os.path.isfile(arq_estado) else {"lote_id": lote_id, "julgados": {}, "textos": {}}
-    if not leituras:
-        return _julgar(inst, op, lote, est, arq_estado, base, tk)
-
-    # --- leituras: so com o juiz completo no banco ---------------------------------------------------------
-    marcas_j = _chama_marcacao(base, tk, "GET", "/interno/juiz?lote_id=" + urllib.parse.quote(lote_id))["marcas"]
-    if est.get("prompt_hash"):
-        marcas_j = [m for m in marcas_j if m["prompt_hash"] == est["prompt_hash"]]
-    juiz_por = {m["resposta_id"]: m for m in marcas_j}
-    faltam = [r["resposta_id"] for r in lote["respostas"] if r["resposta_id"] not in juiz_por]
-    if faltam:
-        print(f"motor julgar: o juiz ainda nao marcou {len(faltam)} de {len(lote['respostas'])} respostas do lote; "
-              f"rode `motor rag julgar biblioteca --lote {lote_id}` ate completar. Nada dos eventos do dono foi lido.",
-              file=sys.stderr)
-        sys.exit(1)
-    ultima_juiz = max(marcas_j, key=lambda m: m["id"])["criado_em"]
-    if not est.get("eventos_lidos_em"):
-        est["eventos_lidos_em"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
-        _salva_estado(arq_estado, est)
-    eventos = _chama_marcacao(base, tk, "GET", "/interno/eventos?lote_id=" + urllib.parse.quote(lote_id))["eventos"]
-    dono = kappa.marcas_do_dono(eventos)
-    fora = kappa.excluidas(eventos)
-    jz = {rid: {"qualidade": m["qualidade"], "embasamento": m["embasamento"]} for rid, m in juiz_por.items()}
-    from datetime import datetime
-    ordem = {"ultima_marca_do_juiz": ultima_juiz, "primeira_leitura_dos_eventos": est["eventos_lidos_em"],
-             "juiz_antes": datetime.fromisoformat(ultima_juiz) < datetime.fromisoformat(est["eventos_lidos_em"])}
-    if op.get("--kappa"):
-        c = kappa.concordancia(lote, dono, jz, fora)
-        graus = tuple(c["por_grau"])
-        c["matriz"] = kappa.matriz(lote, dono, jz, fora, graus)
-        c["ordem"] = ordem
-        c["repeticoes"] = sum(1 for m in dono.values() if m.get("marcas", 1) > 1)
-        c["juiz"] = {"modelo": est.get("modelo"), "provider": est.get("provider"), "prompt_hash": est.get("prompt_hash"),
-                     "prompt_versao": juiz.PROMPT_VERSAO, "criterio_versao": lote["criterio_versao"]}
-        _grava_atomico(os.path.join(dir_medicoes(inst), f"kappa-{lote_id}.json"), json.dumps(c, ensure_ascii=False))
-        if op.get("--json"):
-            print(json.dumps(c, ensure_ascii=False, indent=1))
-            return
-        iv, e = c["intervalo"], c["enganosa"]
-        k = "indefinido" if c["kappa"] is None else f"{c['kappa']:.2f}"
-        faixa = "indefinido" if iv["baixo"] is None else f"{iv['baixo']:.2f} a {iv['alto']:.2f}"
-        print(f"lote {lote_id} · {c['n_respostas']} respostas de {c['n_perguntas']} perguntas · juiz {c['juiz']['modelo']}")
-        print(f"  kappa {k} · intervalo 95% {faixa} ({iv['reamostras']} reamostras por pergunta, {iv['indefinidas']} indefinidas)")
-        print(f"  enganosa: o dono marcou {e['dono_marcou']}, o juiz acompanhou {e['juiz_acompanhou']} · "
-              f"o juiz marcou {e['juiz_marcou']}, o dono confirmou {e['dono_confirmou']}")
-        print("  por grau (dono / juiz / os dois): " + " · ".join(
-            f"{g} {v['dono']}/{v['juiz']}/{v['os_dois']}" for g, v in c["por_grau"].items()))
-        print("  linha = o grau que o dono deu; coluna = o que o juiz deu")
-        print("  " + " " * 12 + "".join(f"{g:>12}" for g in graus))
-        for a in graus:
-            print("  " + f"{a:<12}" + "".join(f"{c['matriz'][a][b]:>12}" for b in graus))
-        print(f"  fora: perguntas excluidas {c['perguntas_excluidas'] or 'nenhuma'} · sem marca do dono "
-              f"{len(c['sem_marca_do_dono'])} · respostas marcadas mais de uma vez {c['repeticoes']} (vale a mais recente)")
-        print(f"  ordem: ultima marca do juiz {ultima_juiz} · primeira leitura dos eventos {est['eventos_lidos_em']} · "
-              f"{'juiz antes' if ordem['juiz_antes'] else 'FORA DA ORDEM'}")
-        return
-    divs = kappa.divergencias(lote, dono, jz, fora)
-    if op.get("--divergencias"):
-        if op.get("--json"):
-            print(json.dumps(divs, ensure_ascii=False, indent=1))
-            return
-        print(f"lote {lote_id} · {len(divs)} divergencia(s) de grau, sem braco (embasamento fora)")
-        for n, x in enumerate(divs, 1):
-            print(f"{n:>3}. {x['resposta_id']} · dono {x['dono']['qualidade']} · juiz {x['juiz']['qualidade']} · {x['pergunta'][:70]}")
-        return
-    if op.get("--tempo-ativo"):
-        t = kappa.tempo(lote, dono, kappa.preferencias(eventos), fora)
-        if op.get("--json"):
-            print(json.dumps(t, ensure_ascii=False, indent=1))
-            return
-        for nome, v in (("por resposta", t["por_resposta"]), ("por pergunta", t["por_pergunta"])):
-            print(f"{nome}: n {v['n']} · mediana {v['mediana']:.1f} s · p90 {v['p90']:.1f} s · total {v['total'] / 60:.1f} min")
-        return
-    # --conferencia
-    conf_id = op.get("--lote-conferencia") or f"{lote_id}-conf"
-    if not divs:
-        print(f"motor julgar: nenhuma divergencia no lote {lote_id}; sem lote de conferencia")
-        return
-    env = kappa.lote_de_conferencia(lote, divs, conf_id, lambda: "re-" + os.urandom(6).hex(), f"{conf_id}/{len(divs)}")
-    env["ativo"] = bool(op.get("--ativar"))
-    r = _chama_marcacao(base, tk, "PUT", "/interno/lote", env)
-    print(f"lote {r['lote_id']} gravado · passada conferencia · {r['perguntas']} perguntas · {r['respostas']} respostas "
-          f"(= {len(divs)} divergencias) · {'ativo: a tela ja o serve' if r['ativo'] else 'inativo'}")
-
-
-def _julgar(inst, op, lote, est, arq_estado, base, tk):
-    crit_arq = op.get("--criterio") or na_release("platafirma-ui/app/marcacao/criterio.json")
-    try:
-        with open(crit_arq, encoding="utf-8") as f:
-            criterio = json.load(f)
-    except (OSError, ValueError) as e:
-        print(f"motor julgar: criterio da tela nao lido ({crit_arq}): {e}", file=sys.stderr)
-        sys.exit(3)
-    if criterio.get("criterio_versao") != lote["criterio_versao"]:
-        print(f"motor julgar: o criterio servido e {criterio.get('criterio_versao')}, o lote foi marcado em "
-              f"{lote['criterio_versao']}; o juiz julga pelo criterio que o dono viu", file=sys.stderr)
-        sys.exit(2)
-    graus = juiz.graus_do_criterio(criterio)
-    sistema = juiz.sistema(criterio)
-    h = juiz.prompt_hash(sistema)
-    if est.get("prompt_hash") and est["prompt_hash"] != h:
-        print(f"motor julgar: o estado {arq_estado} e de outro prompt; o prompt do juiz nao muda no meio do lote", file=sys.stderr)
-        sys.exit(2)
-    est["prompt_hash"] = h
-    perg = {p["pergunta_id"]: p for p in lote["corpo"]["perguntas"]}
-    texto_resp = {r["resposta_id"]: r["texto"] for p in lote["corpo"]["perguntas"] for r in p["respostas"]}
-    ids = sorted({s.get("secao_id") or s["chave"] for r in lote["respostas"] for s in r["secoes"]} - set(est["textos"]))
-    if ids:
-        est["textos"].update(_no_conteiner_rag(inst, JUIZ_TEXTOS, {"ids": ids, "max_chars": juiz.CHARS_POR_SECAO + 500}))
-        _salva_estado(arq_estado, est)
-
-    def gerar(sist, usuario, tentativa):
-        g = _gerar_claude_host(sist, usuario, op.get("--modelo") or est.get("modelo_pedido") or "opus")
-        est["modelo_pedido"] = op.get("--modelo") or est.get("modelo_pedido") or "opus"
-        if est.get("modelo") and est["modelo"] != g["modelo"]:
-            print(f"motor julgar: o gerador do rag trocou de modelo no meio do lote ({est['modelo']} -> {g['modelo']})",
-                  file=sys.stderr)
-            sys.exit(4)
-        est["modelo"], est["provider"] = g["modelo"], g["provider"]
-        return g
-
-    limite = time.monotonic() + float(op.get("--tempo", 480))
-    pendentes = [r for r in lote["respostas"] if r["resposta_id"] not in est["julgados"]]
-    falhas = []
-    total_lote = len(lote["respostas"])
-    for r in pendentes:
-        if time.monotonic() > limite:
-            break
-        secoes = [{"chave": s["chave"], "titulo": s["titulo"], "texto": est["textos"].get(s.get("secao_id") or s["chave"], "")}
-                  for s in r["secoes"]]
-        try:
-            est["julgados"][r["resposta_id"]] = juiz.julgar_resposta(
-                sistema, graus, perg[r["pergunta_id"]]["texto"], texto_resp[r["resposta_id"]], secoes, r["mapa"], gerar)
-        except RuntimeError as e:
-            falhas.append(f"{r['resposta_id']}: {e}")
-        _salva_estado(arq_estado, est)
-        # DT #231: batimento / progresso no stream para não ficar mudo além de STREAM_MUDO_S
-        sys.stderr.write(f"motor julgar: progresso {len(est['julgados'])}/{total_lote} ({r['resposta_id']})\n")
-        sys.stderr.flush()
-    feitos, total = len(est["julgados"]), len(lote["respostas"])
-    contagem = dict(sorted(Counter(j["qualidade"] for j in est["julgados"].values()).items()))
-    print(f"lote {lote['lote_id']} · juiz {est.get('modelo')} ({est.get('provider')}) · prompt {h[:12]} · "
-          f"{feitos}/{total} julgadas · graus do juiz {contagem}")
-    for f in falhas:
-        print(f"  sem julgamento: {f}")
-    if feitos < total:
-        print(f"INCOMPLETO: repita `motor rag julgar biblioteca --lote {lote['lote_id']}`; nada foi gravado no banco ainda")
-        sys.exit(1)
-    r = _chama_marcacao(base, tk, "POST", "/interno/juiz", juiz.marcas_para_gravar(lote["lote_id"], est["julgados"], est["modelo"], h))
-    print(f"{r['gravadas']} marca(s) do juiz gravada(s) (as ja gravadas com o mesmo modelo e prompt nao se repetem); "
-          f"os eventos do dono nao foram lidos. Proximo: motor rag julgar biblioteca --lote {lote['lote_id']} --kappa")
-
-
-PAREAR_OPCOES = {"--frases": 1, "--versao": 1, "--criterio-versao": 1, "--saida": 1, "--lote-id": 1, "--antes": 1,
-                "--lista": 1, "--tempo": 1, "--ativar": 0, "--plano": 0, "--do-log": 0, "--desde": 1}
-
-
-def _julgamentos_do_lote(d, antes):
-    """O que o dono ja julgou no lote `antes`, por pergunta (so leitura da marcacao-api). Falha vira aviso."""
-    mk = d.get("marcacao")
-    if not mk or not antes:
-        return {}
-    try:
-        base, tk = mk["endpoint"], token_da(mk)
-        lote = marcacao.chamar(base, tk, "GET", "/interno/lote/" + urllib.parse.quote(antes) + "?com_braco=1")
-        evs = marcacao.chamar(base, tk, "GET", "/interno/eventos?lote_id=" + urllib.parse.quote(antes))["eventos"]
-    except marcacao.Falha as f:
-        print(f"motor parear: o julgamento anterior ({antes}) nao foi lido: {f.msg}", file=sys.stderr)
-        return {}
-    return par_consulta.julgamentos_anteriores(lote, evs)
-
-
-def cmd_parear(d, inst, argv):
+def cmd_parear(inst, argv):
     """`parear biblioteca`: o par minimo da consulta montada. Para cada pergunta com frase do
-    dono, recupera o top-8 da chamada de hoje (A), da frase (C) e da lista montada (D), na mesma geracao; escreve uma
-    resposta por braco com o escritor da escada, a FRASE como pergunta nos tres; monta o lote que o dono julga na tela
-    e a tabela com a sobreposicao e o que ele ja julgou. Estado em arquivo, retomavel (`--lote-id`)."""
+    dono, recupera o top-8 da chamada de hoje (A), da frase (C) e da lista montada (D), na mesma geracao, e monta
+    a tabela com a sobreposicao. Estado em arquivo, retomavel (`--lote-id`)."""
     particao, resto = resolve_particao(argv, "parear")
     if particao != "biblioteca":
         print("motor parear: so a biblioteca tem o piloto da escada", file=sys.stderr)
@@ -3208,9 +2628,8 @@ def cmd_parear(d, inst, argv):
     if op.get("--desde"):
         print("motor parear: --desde so vale com --do-log", file=sys.stderr)
         sys.exit(2)
-    if not op.get("--frases") or not (op.get("--plano") or (op.get("--saida") and op.get("--versao") and op.get("--criterio-versao"))):
-        print("motor parear: pede --frases <arquivo.json> e, para escrever, --saida <envelope.json> --versao <bateria_versao_id> "
-              "--criterio-versao <v> (ou --plano, so a recuperacao e a tabela)", file=sys.stderr)
+    if not op.get("--frases"):
+        print("motor parear: pede --frases <arquivo.json> ou --do-log", file=sys.stderr)
         sys.exit(2)
     lista = op.get("--lista") or str(_ARVORE / "avaliacao" / "escada-sentido-v1.jsonl")
     try:
@@ -3247,20 +2666,19 @@ def cmd_parear(d, inst, argv):
         rec = est["recuperado"].setdefault(pid, {})
         for braco, c in cs.items():
             if braco not in rec:
-                rec[braco] = escritor.secoes_do_servido(_recupera_servido(inst, tok, c))
+                rec[braco] = par_consulta.secoes_do_servido(_recupera_servido(inst, tok, c))
         for braco in [b for b in rec if b not in cs]:      # estado de um arquivo de frases antigo
             del rec[braco]
     _salva_estado(arq_estado, est)
 
-    julgados = _julgamentos_do_lote(d, op.get("--antes"))
     itens, linhas, avisos = [], [], []
     for n, pid in enumerate(ids, 1):
         rec = est["recuperado"][pid]
         jacc = par_consulta.jaccard_dos_bracos(rec)
         itens.append({"id": pid, "pergunta_do_log": piloto[pid]["pergunta"], "frase": frases[pid]["frase"], "chapeu": frases[pid]["chapeu"],
-                      "consultas": est["consultas"][pid], "recuperado": rec, "jaccard": jacc, "julgamento": julgados.get(pid),
+                      "consultas": est["consultas"][pid], "recuperado": rec, "jaccard": jacc,
                       "sem_secao": [b for b in rec if not rec[b]]})
-        linhas.append(par_consulta.linha_da_tabela(n, pid, frases[pid]["frase"], jacc, "montada" in rec, julgados.get(pid)))
+        linhas.append(par_consulta.linha_da_tabela(n, pid, frases[pid]["frase"], jacc, "montada" in rec))
         recusa = consulta.lint(frases[pid]["frase"])
         if recusa:
             avisos.append(f"{n}. a sua frase seria recusada pelo lint ({recusa[0]}): {frases[pid]['frase'][:70]}")
@@ -3270,7 +2688,7 @@ def cmd_parear(d, inst, argv):
     dia = time.strftime("%Y-%m-%d", time.gmtime())
     arq_json = os.path.join(dir_medicoes(inst), f"{dia}-par-consulta.json")
     arq_md = os.path.join(dir_medicoes(inst), f"{dia}-par-consulta.md")
-    _grava_atomico(arq_json, json.dumps({"lote_id": lote_id, "gerado_em": est["iniciado_em"], "antes": op.get("--antes"),
+    _grava_atomico(arq_json, json.dumps({"lote_id": lote_id, "gerado_em": est["iniciado_em"],
                                          "perguntas": itens, "avisos": avisos}, ensure_ascii=False))
     _grava_atomico(arq_md, par_consulta.tabela(linhas) + "\n\n" + par_consulta.blocos_markdown(itens))
     sem_d = sum(1 for it in itens if "montada" not in it["recuperado"])
@@ -3279,71 +2697,6 @@ def cmd_parear(d, inst, argv):
     for a in avisos:
         print(f"AVISO {a}")
     print(f"tabela e top-8 por braco: {arq_md}\njson: {arq_json}")
-    if op.get("--plano"):
-        print(f"estado em {arq_estado}; recuperacao feita, nada escrito")
-        return
-
-    # --- redacao: a frase e a pergunta nos tres bracos -------------------------------------------------------
-    limite = time.monotonic() + float(op.get("--tempo", 480))
-    for pid in ids:
-        for braco in est["recuperado"][pid]:
-            if braco in est["geradas"].get(pid, {}):
-                continue
-            if time.monotonic() > limite:
-                break
-            est["geradas"].setdefault(pid, {})[braco] = escritor.escrever_resposta(
-                frases[pid]["frase"], est["recuperado"][pid][braco], _gerar_ollama)
-            _salva_estado(arq_estado, est)
-    total = sum(len(est["recuperado"][pid]) for pid in ids)
-    feitas = sum(len(est["geradas"].get(pid, {})) for pid in ids)
-    if feitas < total:
-        print(f"INCOMPLETO: {feitas}/{total} respostas escritas; repita o mesmo comando com --lote-id {lote_id}")
-        sys.exit(1)
-
-    # --- envelope ----------------------------------------------------------------------------------------------
-    facets = http(inst["facets"], tok, timeout=30) or {}
-    env, _ = servido(inst)
-    env = env or {}
-    chaves = ("EMBED_MODEL", "EMBED_BACKEND", "EMBED_QUERY_INSTRUCTION", "RETRIEVAL_MODE", "HYBRID_LEXICAL", "RRF_K",
-              "RERANK_MODEL", "RERANK_POOL", "RERANK_BLEND", "CHUNK_TOKEN_CEILING", "EXPANSAO_POR_CONCEITO")
-    custo = {b: {"segundos": 0.0, "tokens_prompt": 0, "tokens_saida": 0, "respostas": 0} for b in par_consulta.BRACOS_DO_PAR}
-    for por_braco in est["geradas"].values():
-        for b, r in por_braco.items():
-            c = custo[b]
-            c["segundos"] = round(c["segundos"] + r["carimbo"]["segundos"], 2)
-            c["tokens_prompt"] += r["carimbo"]["tokens_prompt"]
-            c["tokens_saida"] += r["carimbo"]["tokens_saida"]
-            c["respostas"] += 1
-    carimbo = {
-        "acervo": {"acervo_sha": (facets.get("indice") or {}).get("acervo_sha"), "indice": facets.get("indice")},
-        "motor": {"servido": {k: env.get(k) for k in chaves}, "k": escritor.K, "texto": "secao",
-                  "bracos": {"servido": "a chamada do log, como foi feita", "frase": "a frase do dono",
-                             "montada": "consulta.montar(frase, sem pedido, rotulos do chapeu informado)"}},
-        "vocabulario": {"versao": (facets.get("indice") or {}).get("vocabulario_versao") or "nao declarada em /facets", "fonte": "/facets"},
-        "bateria": {"versao_id": op["--versao"], "sha_git": sorteio.sha_blob_git(bruto), "lista": "avaliacao/escada-sentido-v1.jsonl",
-                    "perguntas": ids},
-        "gabarito": {"versao_id": op["--versao"], "sha_git": sorteio.sha_blob_git(bruto), "lista": "avaliacao/escada-sentido-v1.jsonl",
-                     "perguntas": ids},
-        "escritor": {"modelo": escritor.MODELO, "prompt_versao": escritor.PROMPT_VERSAO, "prompt_sha256": escritor.prompt_sha256(),
-                     "semente": escritor.SEMENTE_GERACAO, "temperatura": escritor.TEMPERATURA, "palavras": escritor.PALAVRAS,
-                     "pergunta_do_escritor": "a frase do dono, nos tres bracos"},
-        "par": {"frases_sha256": hashlib.sha256(frases_bruto.encode()).hexdigest(), "antes": op.get("--antes"), "regra":
-                "D nao perde para A em nenhum dos cinco pares que o dono ler", "sem_pedido": "as chamadas do piloto sao anteriores ao #3345"},
-        "custo": custo,
-    }
-    resultados = {pid: dict(est["geradas"][pid]) for pid in ids}
-    perguntas = [{"id": pid, "frase": frases[pid]["frase"], "cadeira": piloto[pid]["cadeira"], "data": piloto[pid]["data"]} for pid in ids]
-    envelope = par_consulta.montar_lote_par(lote_id, op["--versao"], op["--criterio-versao"], perguntas, resultados, carimbo,
-                                            str(escritor.SEMENTE_GERACAO), bool(op.get("--ativar")))
-    problemas = par_consulta.conferir_aceite_par(envelope, len(ids))
-    _grava_atomico(op["--saida"], json.dumps(envelope, ensure_ascii=False))
-    print(f"envelope em {op['--saida']}: {len(envelope['corpo']['perguntas'])} perguntas, {len(envelope['respostas'])} respostas")
-    if problemas:
-        print("FORA DO ACEITE:")
-        for pr in problemas:
-            print(f"  - {pr}")
-        sys.exit(1)
-    print(f"gravar: motor marcacao lote gravar {op['--saida']}{' --ativar' if not op.get('--ativar') else ''}")
 
 
 def _populacao_do_log(inst, desde):
@@ -3398,22 +2751,18 @@ def _populacao_do_log(inst, desde):
 
 def _parear_do_log(inst, op):
     """`parear biblioteca --do-log [--desde <data>]`: o par sobre as chamadas do log com
-    eleito, nao sobre o piloto. Dois bracos na mesma geracao, mesmo k e mesmo escritor: `frase` (a busca de hoje: a
+    eleito, nao sobre o piloto. Dois bracos na mesma geracao, mesmo k: `frase` (a busca de hoje: a
     necessidade, sem chapeu) e `eleito` (a necessidade com `chapeu` e `eleicao_chapeu: true` no corpo, so na
-    requisicao). A tabela traz o Jaccard do top-8 E x C. Populacao vazia: sai 0 dizendo que nao ha par, sem lote."""
-    if op.get("--frases") or op.get("--lista") or op.get("--antes"):
-        print("motor parear: --do-log tira a populacao do log; nao combina com --frases, --lista nem --antes", file=sys.stderr)
-        sys.exit(2)
-    if not (op.get("--plano") or (op.get("--saida") and op.get("--versao") and op.get("--criterio-versao"))):
-        print("motor parear: --do-log pede --plano (so a recuperacao e a tabela) ou --saida <envelope.json> "
-              "--versao <bateria_versao_id> --criterio-versao <v>", file=sys.stderr)
+    requisicao). A tabela traz o Jaccard do top-8 E x C. Populacao vazia: sai 0 dizendo que nao ha par."""
+    if op.get("--frases") or op.get("--lista"):
+        print("motor parear: --do-log tira a populacao do log; nao combina com --frases nem --lista", file=sys.stderr)
         sys.exit(2)
     desde = op.get("--desde") or ""
     total, com_eleito, populacao = _populacao_do_log(inst, desde)
     print(f"parear --do-log{' desde ' + desde if desde else ''}: chamadas do log com eleito {com_eleito} de {total} "
           f"(necessidade e chapeu nao nulos) · {len(populacao)} necessidades distintas")
     if not populacao:
-        print("nao ha par a medir: nenhuma chamada do log com eleito; nenhum lote criado")
+        print("nao ha par a medir: nenhuma chamada do log com eleito")
         return
     tok = token_da(inst)
     ids = [p["id"] for p in populacao]
@@ -3439,7 +2788,7 @@ def _parear_do_log(inst, op):
         rec = est["recuperado"].setdefault(pid, {})
         for braco, c in cs.items():
             if braco not in rec:
-                rec[braco] = escritor.secoes_do_servido(_recupera_servido(inst, tok, c["pergunta"], extra=c["corpo"]))
+                rec[braco] = par_consulta.secoes_do_servido(_recupera_servido(inst, tok, c["pergunta"], extra=c["corpo"]))
     _salva_estado(arq_estado, est)
 
     itens, linhas, avisos = [], [], []
@@ -3464,72 +2813,6 @@ def _parear_do_log(inst, op):
     for a in avisos:
         print(f"AVISO {a}")
     print(f"tabela e top-8 por braco: {arq_md}\njson: {arq_json}")
-    if op.get("--plano"):
-        print(f"estado em {arq_estado}; recuperacao feita, nada escrito")
-        return
-
-    # --- redacao: a necessidade e a pergunta nos dois bracos ---------------------------------------------
-    limite = time.monotonic() + float(op.get("--tempo", 480))
-    for pid in ids:
-        for braco in est["recuperado"][pid]:
-            if braco in est["geradas"].get(pid, {}):
-                continue
-            if time.monotonic() > limite:
-                break
-            est["geradas"].setdefault(pid, {})[braco] = escritor.escrever_resposta(
-                por_id[pid]["necessidade"], est["recuperado"][pid][braco], _gerar_ollama)
-            _salva_estado(arq_estado, est)
-    total_r = sum(len(est["recuperado"][pid]) for pid in ids)
-    feitas = sum(len(est["geradas"].get(pid, {})) for pid in ids)
-    if feitas < total_r:
-        print(f"INCOMPLETO: {feitas}/{total_r} respostas escritas; repita o mesmo comando com --lote-id {lote_id}")
-        sys.exit(1)
-
-    # --- envelope ----------------------------------------------------------------------------------------
-    facets = http(inst["facets"], tok, timeout=30) or {}
-    env, _ = servido(inst)
-    env = env or {}
-    chaves = ("EMBED_MODEL", "EMBED_BACKEND", "EMBED_QUERY_INSTRUCTION", "RETRIEVAL_MODE", "HYBRID_LEXICAL", "RRF_K",
-              "RERANK_MODEL", "RERANK_POOL", "RERANK_BLEND", "CHUNK_TOKEN_CEILING", "EXPANSAO_POR_CONCEITO", "ELEICAO_CHAPEU")
-    custo = {b: {"segundos": 0.0, "tokens_prompt": 0, "tokens_saida": 0, "respostas": 0} for b in par_consulta.BRACOS_DO_LOG}
-    for por_braco in est["geradas"].values():
-        for b, r in por_braco.items():
-            c = custo[b]
-            c["segundos"] = round(c["segundos"] + r["carimbo"]["segundos"], 2)
-            c["tokens_prompt"] += r["carimbo"]["tokens_prompt"]
-            c["tokens_saida"] += r["carimbo"]["tokens_saida"]
-            c["respostas"] += 1
-    carimbo = {
-        "acervo": {"acervo_sha": (facets.get("indice") or {}).get("acervo_sha"), "indice": facets.get("indice")},
-        "motor": {"servido": {k: env.get(k) for k in chaves}, "k": escritor.K, "texto": "secao",
-                  "bracos": {"frase": "a necessidade do evento, sem chapeu: a busca de hoje",
-                             "eleito": "a necessidade com chapeu {cadeira, chapeu, rotulos} e eleicao_chapeu: true, so na requisicao"}},
-        "vocabulario": {"versao": (facets.get("indice") or {}).get("vocabulario_versao") or "nao declarada em /facets", "fonte": "/facets"},
-        "bateria": {"versao_id": op["--versao"], "fonte": "acervo.evento_recuperacao (necessidade e chapeu nao nulos; /eleger com eleito_do_chapeu)",
-                    "desde": desde or None, "perguntas": ids},
-        "gabarito": {"versao_id": op["--versao"], "fonte": "acervo.evento_recuperacao (necessidade e chapeu nao nulos; /eleger com eleito_do_chapeu)",
-                     "desde": desde or None, "perguntas": ids},
-        "escritor": {"modelo": escritor.MODELO, "prompt_versao": escritor.PROMPT_VERSAO, "prompt_sha256": escritor.prompt_sha256(),
-                     "semente": escritor.SEMENTE_GERACAO, "temperatura": escritor.TEMPERATURA, "palavras": escritor.PALAVRAS,
-                     "pergunta_do_escritor": "a necessidade do evento, nos dois bracos"},
-        "par": {"necessidades_sha256": hashlib.sha256("\n".join(p["necessidade"] for p in populacao).encode()).hexdigest(),
-                "chamadas": {"lidas": total, "com_eleito": com_eleito, "distintas": len(populacao)},
-                "regra": "a escrita no #3359 antes da rodada; quem le os pares e o dono, quem decide ligar e a ia"},
-        "custo": custo,
-    }
-    resultados = {pid: dict(est["geradas"][pid]) for pid in ids}
-    perguntas = [{"id": pid, "frase": por_id[pid]["necessidade"], "cadeira": por_id[pid]["cadeira"], "data": por_id[pid]["data"]} for pid in ids]
-    envelope = par_consulta.montar_lote_par(lote_id, op["--versao"], op["--criterio-versao"], perguntas, resultados, carimbo,
-                                            str(escritor.SEMENTE_GERACAO), bool(op.get("--ativar")))
-    problemas = par_consulta.conferir_aceite_par(envelope, len(ids))
-    _grava_atomico(op["--saida"], json.dumps(envelope, ensure_ascii=False))
-    print(f"envelope em {op['--saida']}: {len(envelope['corpo']['perguntas'])} perguntas, {len(envelope['respostas'])} respostas")
-    if problemas:
-        print("FORA DO ACEITE:")
-        for pr in problemas:
-            print(f"  - {pr}")
-        sys.exit(1)
-    print(f"gravar: motor marcacao lote gravar {op['--saida']}{' --ativar' if not op.get('--ativar') else ''}")
 
 
 def _causa_curta(causa):
@@ -4382,22 +3665,13 @@ def main():
               "conferir ontologia <estrato:slug|capacidade:slug|classe>.", file=sys.stderr)
         sys.exit(2)
     ato = a[1] if len(a) >= 2 else ""
-    if ato in ("parear", "escrever", "julgar"):
-        d = reg()
-        if a[0] not in d:
-            sys.exit(_aj.recusar_ato("motor", a[0]))
-        inst = d[a[0]]
-    else:
-        inst = _instancia(a[0], com_ajustes=(ato == "ajuste"))
-        if inst is None:
-            sys.exit(_aj.recusar_ato("motor", a[0]))
+    inst = _instancia(a[0], com_ajustes=(ato == "ajuste"))
+    if inst is None:
+        sys.exit(_aj.recusar_ato("motor", a[0]))
     estado = inst.get("estado") or "sem-estado"
     if estado != "ativa":
         print(f"instancia '{a[0]}' esta {estado} — nenhum ato aceito", file=sys.stderr)
         sys.exit(1)
-    if inst.get("tipo") == "marcacao-api":
-        # a marcacao-api nao e motor de busca: sem ajuste, buscar, medir. Os atos sao os do cliente dela.
-        sys.exit(marcacao.executar(inst["endpoint"], token_da(inst), a[1:]))
     if len(a) < 2:
         uso()
     if a[1] == "ajuste":
@@ -4413,11 +3687,7 @@ def main():
     if a[1] == "lintar":
         return cmd_lintar(inst, a[2:])
     if a[1] == "parear":
-        return cmd_parear(d, inst, a[2:])
-    if a[1] == "escrever":
-        return cmd_escrever(d, inst, a[2:])
-    if a[1] == "julgar":
-        return cmd_julgar(d, inst, a[2:])
+        return cmd_parear(inst, a[2:])
     if a[1] == "eleger":
         return cmd_eleger(a[0], inst, a[2:])
     if a[1] == "medir":
