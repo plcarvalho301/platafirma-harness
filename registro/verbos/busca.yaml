@@ -271,6 +271,13 @@ codigos:
     diagnostico: "O cursor informado não pertence a esta consulta ou sujeito."
     cura: "Repita a listagem com os mesmos filtros e sujeito ou reinicie sem --cursor."
     proximo: "busca listar --help"
+  - codigo: filtro-nao-suportado
+    situacao: nao-cumpre-a-regra
+    atos: [listar]
+    regra: "verbo:busca#leitura-e-listagem-de-desenhos"
+    diagnostico: "A classe pedida não aceita esse filtro na listagem."
+    cura: "Liste desenho só com --termo, --limite e --cursor; em outra classe, filtre por busca consultar --classe."
+    proximo: "busca listar --help"
   - codigo: membro-inexistente
     situacao: nao-existe
     atos: [ler]

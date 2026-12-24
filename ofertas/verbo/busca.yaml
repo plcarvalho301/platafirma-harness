@@ -184,6 +184,15 @@ codigos:
     regra: "verbo:busca"
     diagnostico: "O retrato compilado falta, está ilegível ou não bate com o próprio digest."
     cura: "Registre o defeito e confira a última promoção do harness."
+  - codigo: filtro-nao-suportado
+    classe_saida: erro
+    saida: 2
+    atos:
+      - listar
+    regra: "verbo:busca#leitura-e-listagem-de-desenhos"
+    diagnostico: "A classe pedida não aceita esse filtro na listagem."
+    cura: "Liste desenho só com --termo, --limite e --cursor; em outra classe, filtre por busca consultar --classe."
+    proximo: "busca listar --help"
   - codigo: membro-inexistente
     classe_saida: engano
     saida: 1
