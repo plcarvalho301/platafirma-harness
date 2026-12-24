@@ -1,4 +1,4 @@
-"""Conferência integrada do tesauro novo: onze vistas internas (acervo) e cinco cruzadas (acervo x rag)."""
+"""Conferência integrada do tesauro novo: onze vistas internas (acervo) e seis cruzadas (acervo x rag)."""
 from __future__ import annotations
 
 import sys
@@ -36,14 +36,19 @@ CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
     "conf_lastro_em_reparo",
     "conf_garantia_dependente",
     "conf_lastro_sem_norma",
+    "conf_obra_sem_conceito",
     "ponto_cego",
 )
 
 TODAS_CONFERENCIAS: frozenset[str] = frozenset((*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS))
-# Conceito sem obra ou sem pai em escada aberta (ex.: ligado só por travessia) é aviso, não bloqueio.
+# Conceito sem obra, obra sem conceito ou conceito sem pai em escada aberta (ex.: ligado só por travessia)
+# é aviso, não bloqueio.
 CONFERENCIAS_AVISO: frozenset[str] = frozenset(
-    {"conf_lastro_sem_norma", "conf_candidato", "conf_sem_obra", "conf_orfao"}
+    {"conf_lastro_sem_norma", "conf_candidato", "conf_sem_obra", "conf_obra_sem_conceito", "conf_orfao"}
 )
+
+# A coleção pessoal fica fora da classificação e não deve conceito a ninguém.
+COLECAO_CLASSIFICADA = "firma"
 
 FAMILIAS_NORMATIVAS: frozenset[str] = frozenset({"ato-normativo", "ato-decisorio"})
 ESPECIES_NORMATIVAS: frozenset[str] = frozenset(
@@ -117,6 +122,7 @@ SELECT jsonb_build_object(
         SELECT jsonb_agg(jsonb_build_object(
             'id', o.id::text,
             'titulo', o.titulo,
+            'colecao', c.slug,
             'dominio', d.slug,
             'especie', e.slug,
             'familia_especie', f.slug,
@@ -124,6 +130,7 @@ SELECT jsonb_build_object(
             'reparo_motivo', o.reparo_motivo
         ) ORDER BY o.id)
           FROM acervo.obra o
+          LEFT JOIN acervo.colecao c ON c.id = o.colecao_id
           LEFT JOIN acervo.dominio d ON d.id = o.dominio_id
           LEFT JOIN acervo.especie_tipo e ON e.id = o.especie_id
           LEFT JOIN acervo.familia_tipo f ON f.id = e.familia_id
@@ -287,6 +294,24 @@ def _apurar_lastro_sem_norma(
     return achados
 
 
+def _apurar_obra_sem_conceito(
+    lastros: Sequence[Mapping[str, Any]],
+    obras: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Aponta obra da coleção firma que não aparece no lastro de nenhum conceito."""
+    com_conceito = {str(las["obra"]) for las in lastros}
+    return [
+        {
+            "obra": str(obra["id"]),
+            "titulo": obra.get("titulo"),
+            "dominio": obra.get("dominio"),
+            "especie": obra.get("especie"),
+        }
+        for obra in obras
+        if obra.get("colecao") == COLECAO_CLASSIFICADA and str(obra["id"]) not in com_conceito
+    ]
+
+
 def _montar_conferencias(
     dados_acervo: Mapping[str, Any],
     dados_rag: Mapping[str, Any] | None,
@@ -319,6 +344,8 @@ def _montar_conferencias(
         resultados["conf_garantia_dependente"] = _apurar_garantia_dependente(lastros, evidencias, derivacoes)
     if "conf_lastro_sem_norma" in selecionadas:
         resultados["conf_lastro_sem_norma"] = _apurar_lastro_sem_norma(lastros, obras_por_id)
+    if "conf_obra_sem_conceito" in selecionadas:
+        resultados["conf_obra_sem_conceito"] = _apurar_obra_sem_conceito(lastros, obras)
     return resultados
 
 
@@ -326,8 +353,12 @@ def executar_conferencia(
     args: Sequence[str],
     *,
     env: Mapping[str, str] | None = None,
-) -> tuple[int, dict[str, Any]]:
-    """Executa as conferências internas e cruzadas do tesauro novo e devolve (codigo_saida, relatorio)."""
+) -> dict[str, Any]:
+    """Executa as conferências internas e cruzadas do tesauro novo e devolve o relatório.
+
+    A divergência vai no campo `conforme` do relatório, e não no código de saída: achar divergência é
+    conferência cumprida (`ato:verificar`).
+    """
     onde = "acervo verificar tesauro"
     fl = analisar_args(args, flags_bool=frozenset({"--json"}), onde=onde)
 
@@ -363,6 +394,7 @@ def executar_conferencia(
             "conf_lastro_em_reparo",
             "conf_garantia_dependente",
             "conf_lastro_sem_norma",
+            "conf_obra_sem_conceito",
         )
     )
     dados_rag = (
@@ -395,11 +427,9 @@ def executar_conferencia(
             "achados": achados,
         }
 
-    conforme = total_bloqueantes == 0
-    relatorio = {
-        "conforme": conforme,
+    return {
+        "conforme": total_bloqueantes == 0,
         "total_bloqueantes": total_bloqueantes,
         "total_avisos": total_avisos,
         "conferencias": itens_relatorio,
     }
-    return (0 if conforme else 1), relatorio

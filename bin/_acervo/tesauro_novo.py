@@ -110,23 +110,23 @@ def _rotear(
     ato: str,
     resto: Sequence[str],
     env: Mapping[str, str] | None,
-) -> tuple[int, dict[str, Any]]:
+) -> dict[str, Any]:
     if ato == "verificar":
         return executar_conferencia(resto, env=env)
     if ato == "exportar":
-        return 0, executar_exportacao(resto, env=env)
+        return executar_exportacao(resto, env=env)
     if ato in _ATOS_SO_CANDIDATO:
-        return 0, executar_ato_candidato(ato, resto, env=env)
+        return executar_ato_candidato(ato, resto, env=env)
     if ato in {"ler", "listar", "criar", "apagar"} and resto and resto[0].strip().lower() in _ENTIDADES_CANDIDATO:
-        return 0, executar_ato_candidato(ato, resto, env=env)
+        return executar_ato_candidato(ato, resto, env=env)
     if ato == "ensaiar" and resto:
         subato = resto[0].strip().lower()
         subresto = resto[1:]
         if subato in _ATOS_SO_CANDIDATO or (
             subato in {"criar", "apagar"} and subresto and subresto[0].strip().lower() in _ENTIDADES_CANDIDATO
         ):
-            return 0, executar_ato_candidato(subato, subresto, ensaio=True, env=env)
-    return 0, executar_ato_conceito(ato, resto, env=env)
+            return executar_ato_candidato(subato, subresto, ensaio=True, env=env)
+    return executar_ato_conceito(ato, resto, env=env)
 
 
 def executar(
@@ -166,7 +166,7 @@ def executar(
         return escrever_lista([rec], fluxo=err, verbo="acervo", ato=ato)
 
     try:
-        codigo_saida, dados = _rotear(ato, resto, env)
+        dados = _rotear(ato, resto, env)
     except Recusa as rec:
         return escrever_lista([rec], fluxo=err, verbo="acervo", ato=ato)
 
@@ -175,7 +175,7 @@ def executar(
     else:
         out.write(_formatar_texto(ato, dados))
     out.flush()
-    return codigo_saida
+    return 0
 
 
 if __name__ == "__main__":
