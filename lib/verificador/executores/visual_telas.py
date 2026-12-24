@@ -945,6 +945,26 @@ def _encerrar_servidor_http(servidor: ThreadingHTTPServer, thread: threading.Thr
     thread.join(timeout=2.0)
 
 
+_CAMINHO_DO_EDITOR = "/editor-de-diagramas/index.html"
+_EXEMPLO_DO_EDITOR = "/pf-editor-diagrama.html"
+# O editor real só aceita quadro da origem da casa, e a conferência roda noutra origem.
+_PAGINA_NO_LUGAR_DO_EDITOR = (
+    '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+    '<meta name="color-scheme" content="light dark"><title>Editor de diagramas</title></head>'
+    "<body><p>Aqui abre o editor de diagramas da casa. A conferência visual não o alcança.</p></body></html>"
+).encode()
+
+
+def _liberar_quadro_do_editor(cabecalhos: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """Soma à política da página o quadro da própria origem, como a borda faz na tela que usa o editor."""
+    return tuple(
+        (nome, f"{valor.rstrip('; ')}; frame-src 'self'")
+        if nome.lower() == "content-security-policy" and "frame-src" not in valor
+        else (nome, valor)
+        for nome, valor in cabecalhos
+    )
+
+
 class ProvedorExemplosTaipa:
     """Serve páginas de exemplo (`pf-*`, `layout`, `index`) sob `tela:hub` em modo somente leitura."""
 
@@ -1012,6 +1032,12 @@ class ProvedorExemplosTaipa:
 
             def _servir(self, *, enviar_corpo: bool) -> None:
                 caminho = unquote(urlsplit(self.path).path)
+                if caminho == _CAMINHO_DO_EDITOR:
+                    trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, 200, "envelope")
+                    _enviar_bytes_http(
+                        self, _PAGINA_NO_LUGAR_DO_EDITOR, _TIPOS_CONTEUDO[".html"], (), enviar_corpo=enviar_corpo
+                    )
+                    return
                 status, arq = _resolver_arquivo_estatico(raiz_real, caminho, tentar_index=False)
                 trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, status, "estatico")
                 if status != 200 or arq is None:
@@ -1021,6 +1047,8 @@ class ProvedorExemplosTaipa:
                 corpo = arq.read_bytes()
                 tipo = _TIPOS_CONTEUDO.get(arq.suffix.lower(), "application/octet-stream")
                 cabs_ef = cabecalhos_para_caminho(caminho, cabecalhos)
+                if caminho == _EXEMPLO_DO_EDITOR:
+                    cabs_ef = _liberar_quadro_do_editor(cabs_ef)
                 _enviar_bytes_http(self, corpo, tipo, cabs_ef, enviar_corpo=enviar_corpo)
 
             def do_GET(self) -> None:
