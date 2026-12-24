@@ -1,28 +1,30 @@
-"""Rodador de bateria para o motor da fala contra embedders (servido e em sombra).
+"""Rodador de bateria para o motor da fala contra embedders, em sombra.
 
 Lê uma bateria declarada na casa (`bateria:<slug>`) ou em arquivo YAML, limpa cada fala
-conforme as regras do motor da fala, calibra o limiar exclusivamente na fatia `ajuste`,
-avalia na fatia `avaliacao` (linha de base 1+2, degrau 3 isolado e três degraus) e fecha
-cada critério pelo `fechar_bateria`.
+conforme as regras do motor da fala, calibra limiar e margem exclusivamente na fatia
+`ajuste`, avalia na fatia `avaliacao` (linha de base 1+2, degrau 3 isolado e três degraus)
+e fecha cada critério pelo `fechar_bateria`.
 
-Suporta qualquer embedder:
-- `--embedder servido`: chama POST /motor/embeds/textos do motor de busca servido;
-- `--embedder <modelo>`: executa em sombra dentro do contêiner `motor-busca` usando o
-  contrato em `motor_acervo.config.embedders` (ou defaults para candidatos novos), sem
-  tocar no serviço nem no índice em produção.
+O degrau 3 compara fala com frase, dois textos do mesmo tipo. Por isso os dois lados levam
+sempre o mesmo prefixo, o da pergunta ou nenhum, e nunca o de passagem.
+
+Uma unidade da fala (oração ou fala inteira) só vira pedido quando vence o limiar e vence,
+pela margem, o negativo mais parecido. Os negativos são os casos sem pedido da fatia
+`ajuste`; na calibração, cada caso é comparado só com os negativos dos outros.
+
+`--embedder <modelo>` roda dentro do contêiner `motor-busca` com o contrato de
+`motor_acervo.config.embedders` (ou defaults para candidatos novos), sem tocar no serviço
+nem no índice em produção.
 """
 from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import statistics
 import subprocess
 import time
 import unicodedata
-import urllib.error
-import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -31,9 +33,7 @@ from typing import Any
 
 import yaml
 
-import acervo_token
 import fichas_operacionais
-import motor_enderecos
 from verificador.emissao import fechar_bateria
 from verificador.tipos import QuesitoResolvido, ResultadoJulgamento
 
@@ -63,6 +63,24 @@ _RE_NEGACAO = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+# «isso não tem nada a ver com X»: a oração inteira afasta o assunto.
+_RE_NADA_A_VER = re.compile(r"\bnada\s+a\s+ver\b", re.IGNORECASE)
+# «é da bateria, não do gabarito»: só o trecho negado sai, porque o resto pode ser pedido
+# («busca na literatura, não na web»).
+_RE_NEGACAO_NOMINAL = re.compile(
+    r"(?:^|[,(]|\b(?:e|mas)\b)\s*n[aã]o\s+(?:d[aeo]s?|n[ao]s?|pel[ao]s?|[ao]s?|com|para?|pr[ao])\s+[^,;()]*",
+    re.IGNORECASE,
+)
+# «eu mandei você fazer X?»: pergunta que recusa. A cobrança («eu pedi X, cadê?») fica.
+_RE_RECUSA_RETORICA = re.compile(
+    r"(?:(?<=[.!?;\n])|^)(?![^.!?;\n]*\b(?:cad[eê]|onde|fez|saiu|ficou|n[aã]o)\b)"
+    r"(?:[^.!?;\n]*,)?\s*(?:(?:cara|mano|porra|mas|e|por\s+acaso)\s+)*"
+    r"eu\s+(?:te\s+)?(?:mandei|pedi)\b[^.!?;\n]*\?",
+    re.IGNORECASE,
+)
+_PASSOS_LIMIAR = tuple(round(p * 0.005, 3) for p in range(30, 191))
+_PASSOS_MARGEM = tuple(round(p * 0.01, 2) for p in range(0, 21))
+_SEM_NEGATIVO = -1.0
 
 # Script executado dentro do contêiner motor-busca para vetorização em sombra.
 _SCRIPT_SOMBRA_EMBED = r"""
@@ -104,7 +122,6 @@ if cfg is None:
         "max_seq_length": 512,
         "instrucao_da_pergunta": payload.get("instrucao") or "",
         "prefixo_da_pergunta": payload.get("prefixo_fala") or "",
-        "prefixo_do_trecho": payload.get("prefixo_exemplo") or "",
     }
 
 dev = "cpu"
@@ -135,16 +152,11 @@ carga_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
 instr = cfg.get("instrucao_da_pergunta") or ""
 pref_q = f"Instruct: {instr}\nQuery: " if instr else (cfg.get("prefixo_da_pergunta") or "")
-pref_p = cfg.get("prefixo_do_trecho") or ""
 
 candidatas = [
     ("simetrico_limpo", "", ""),
 ]
-if pref_p:
-    candidatas.append(("simetrico_passagem", pref_p, pref_p))
-if pref_q != pref_p:
-    candidatas.append(("assimetrico_query_passagem", pref_q, pref_p))
-if pref_q and pref_q != pref_p:
+if pref_q:
     candidatas.append(("simetrico_query", pref_q, pref_q))
 
 vistas = set()
@@ -219,6 +231,15 @@ class CasoFala:
 
 
 @dataclass(frozen=True, slots=True)
+class UnidadePontuada:
+    classe: str
+    score: float
+    exemplo: str
+    score_negativo: float
+    negativo: str
+
+
+@dataclass(frozen=True, slots=True)
 class DefinicaoBateriaFala:
     slug: str
     origem: str
@@ -246,19 +267,33 @@ def limpar_fala(texto: str) -> str:
     return re.sub(r"\s+", " ", limpo).strip()
 
 
-def dividir_oracoes_ativas(texto_limpo: str) -> tuple[list[str], int]:
-    """Separa orações e descarta as que trazem negação explícita."""
+def dividir_oracoes_ativas(texto_limpo: str, *, ampliada: bool = True) -> tuple[list[str], int]:
+    """Separa orações e tira o que a fala nega.
+
+    `ampliada=False` aplica só a negação verbal («não precisa», «sem conferir»), para medir
+    quais casos dependem da negação nominal, do «nada a ver» e da recusa retórica.
+    """
     if not texto_limpo:
         return [], 0
+    retoricas = 0
+    if ampliada:
+        texto_limpo, retoricas = _RE_RECUSA_RETORICA.subn(" ", texto_limpo)
     partes = [p.strip(" ,:-") for p in _RE_SEPARADOR_ORACAO.split(texto_limpo)]
     ativas: list[str] = []
-    negadas = 0
+    negadas = retoricas
     for parte in partes:
         if len(parte) < 4:
             continue
-        if _RE_NEGACAO.search(parte):
+        if _RE_NEGACAO.search(parte) or (ampliada and _RE_NADA_A_VER.search(parte)):
             negadas += 1
             continue
+        if ampliada:
+            parte, cortes = _RE_NEGACAO_NOMINAL.subn(" ", parte)
+            if cortes:
+                negadas += cortes
+                parte = re.sub(r"\s+", " ", parte).strip(" ,:-")
+                if len(parte) < 4:
+                    continue
         ativas.append(parte)
     return ativas, negadas
 
@@ -417,84 +452,6 @@ def _casar_degraus_1_2(
     return "nenhuma", "nenhum", ""
 
 
-def _post_embeds_servido(base_url: str, token: str, textos: list[str]) -> list[list[float]]:
-    url = f"{base_url.rstrip('/')}/motor/embeds/textos"
-    corpo = json.dumps({"textos": textos}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=corpo,
-        method="POST",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            dados = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detalhe = exc.read(400).decode("utf-8", "replace")
-        raise ErroDependencia("embedder-http", f"POST {url} devolveu HTTP {exc.code}: {detalhe}") from None
-    except urllib.error.URLError as exc:
-        raise ErroDependencia("embedder-fora", f"POST {url} indisponível: {exc.reason}") from None
-    vetores = dados.get("vetores")
-    if not isinstance(vetores, list) or len(vetores) != len(textos):
-        raise ErroDependencia("embedder-retorno", f"retorno inesperado de {url}")
-    return vetores
-
-
-def _cosseno_lote(vetores_a: list[list[float]], vetores_b: list[list[float]]) -> list[list[float]]:
-    def _norm(v: list[float]) -> list[float]:
-        n = math.sqrt(sum(x * x for x in v))
-        return [x / n for x in v] if n > 0 else v
-
-    na = [_norm(v) for v in vetores_a]
-    nb = [_norm(v) for v in vetores_b]
-    matriz: list[list[float]] = []
-    for va in na:
-        matriz.append([round(sum(x * y for x, y in zip(va, vb)), 5) for vb in nb])
-    return matriz
-
-
-def _vetorizar_servido(exemplos: list[str], textos: list[str], medir_latencia_n: int = 30) -> dict[str, Any]:
-    base_url = os.environ.get("MOTOR_ACERVO_URL") or motor_enderecos.busca()
-    tok = acervo_token.ler_token_acervo()
-    if not tok:
-        raise ErroDependencia("token-ausente", "token do motor de busca não encontrado no armário")
-
-    t_ini = time.perf_counter()
-    vecs_ex = _post_embeds_servido(base_url, tok, exemplos)
-    latencias: list[float] = []
-    vecs_txt: list[list[float]] = []
-    for idx, texto in enumerate(textos):
-        if idx < medir_latencia_n:
-            t0 = time.perf_counter()
-            v = _post_embeds_servido(base_url, tok, [texto])[0]
-            latencias.append(round((time.perf_counter() - t0) * 1000.0, 2))
-            vecs_txt.append(v)
-        else:
-            break
-    resto = textos[len(vecs_txt):]
-    for i in range(0, len(resto), 32):
-        vecs_txt.extend(_post_embeds_servido(base_url, tok, resto[i:i + 32]))
-
-    sims = _cosseno_lote(vecs_txt, vecs_ex)
-    return {
-        "modelo": "servido (motor-busca /motor/embeds/textos)",
-        "rotulo": "servido",
-        "revisao": "",
-        "device": "servido",
-        "dtype": "servido",
-        "carga_ms": round((time.perf_counter() - t_ini) * 1000.0, 1),
-        "latencias_ms": latencias,
-        "variantes": {
-            "servido_passagem": {
-                "prefixo_fala": "(servido embed_passages)",
-                "prefixo_exemplo": "(servido embed_passages)",
-                "dimensao": len(vecs_ex[0]) if vecs_ex else 0,
-                "similaridades": sims,
-            }
-        },
-    }
-
-
 def _conteiner_motor() -> str:
     try:
         ficha = fichas_operacionais.ler_ficha("motor:rag")
@@ -570,41 +527,115 @@ def _pontuar_texto_por_classe(
     return saida
 
 
-def _scores_por_caso(
+def _unidades_pontuadas(
     casos: Sequence[CasoFala],
     mapa_unidades: Mapping[str, list[int]],
     sims_matriz: Sequence[Sequence[float]],
     indices_por_classe: Mapping[str, list[int]],
-    exemplos_flat: Sequence[str],
+    negativos: Sequence[tuple[int, str]],
+    textos_flat: Sequence[str],
     agregador: str,
-) -> dict[str, dict[str, tuple[float, str]]]:
-    """Para cada caso, toma o melhor score de cada classe entre as unidades (fala inteira ou orações)."""
-    saida: dict[str, dict[str, tuple[float, str]]] = {}
+) -> dict[str, list[UnidadePontuada]]:
+    """Pontua cada unidade de cada caso contra as classes e contra o negativo mais parecido.
+
+    `negativos` traz (coluna, id do caso de origem). O negativo tirado do próprio caso não
+    conta, porque o caso venceria a si mesmo na calibração.
+    """
+    saida: dict[str, list[UnidadePontuada]] = {}
     for caso in casos:
-        idxs_u = mapa_unidades[caso.id]
-        if not idxs_u:
-            saida[caso.id] = {c: (-1.0, "") for c in _CLASSES_PEDIDO}
-            continue
-        melhor: dict[str, tuple[float, str]] = {c: (-1.0, "") for c in _CLASSES_PEDIDO}
-        for ui in idxs_u:
-            sc = _pontuar_texto_por_classe(sims_matriz[ui], indices_por_classe, exemplos_flat, agregador)
-            for c in _CLASSES_PEDIDO:
-                if sc[c][0] > melhor[c][0]:
-                    melhor[c] = sc[c]
-        saida[caso.id] = melhor
+        colunas = [(col, origem) for col, origem in negativos if origem != caso.id]
+        unidades: list[UnidadePontuada] = []
+        for ui in mapa_unidades[caso.id]:
+            linha = sims_matriz[ui]
+            sc = _pontuar_texto_por_classe(linha, indices_por_classe, textos_flat, agregador)
+            classe = "pesquisa" if sc["pesquisa"][0] >= sc["conferencia"][0] else "conferencia"
+            sc_neg, col_neg = max(((linha[col], col) for col, _ in colunas), default=(_SEM_NEGATIVO, -1))
+            unidades.append(
+                UnidadePontuada(
+                    classe=classe,
+                    score=sc[classe][0],
+                    exemplo=sc[classe][1],
+                    score_negativo=sc_neg,
+                    negativo=textos_flat[col_neg] if col_neg >= 0 else "",
+                )
+            )
+        saida[caso.id] = unidades
     return saida
 
 
-def _prever_degrau3(scores_caso: Mapping[str, tuple[float, str]], limiar: float) -> tuple[str, float, str]:
-    p_sc, p_ex = scores_caso["pesquisa"]
-    c_sc, c_ex = scores_caso["conferencia"]
-    if p_sc >= c_sc:
-        classe_top, sc_top, ex_top = "pesquisa", p_sc, p_ex
-    else:
-        classe_top, sc_top, ex_top = "conferencia", c_sc, c_ex
-    if sc_top >= limiar:
-        return classe_top, sc_top, ex_top
-    return "nenhuma", sc_top, ex_top
+def _prever_degrau3(
+    unidades: Sequence[UnidadePontuada], limiar: float, margem: float | None
+) -> tuple[str, float, str]:
+    """Escolhe a unidade de maior score entre as que vencem o limiar e, com margem, o negativo."""
+    aceitas = [
+        u for u in unidades
+        if u.score >= limiar and (margem is None or u.score - u.score_negativo >= margem)
+    ]
+    if aceitas:
+        melhor = max(aceitas, key=lambda u: u.score)
+        return melhor.classe, melhor.score, melhor.exemplo
+    if not unidades:
+        return "nenhuma", -1.0, ""
+    melhor = max(unidades, key=lambda u: u.score)
+    return "nenhuma", melhor.score, melhor.exemplo
+
+
+def _calibrar_braco(
+    ajuste: Sequence[CasoFala],
+    unidades: Mapping[str, list[UnidadePontuada]],
+    deg12: Mapping[str, tuple[str, str, str]],
+    margens: Sequence[float | None],
+    piso_inventou: float,
+) -> dict[str, Any] | None:
+    """Acha limiar e margem de maior cobertura entre os que respeitam o piso de inventou.
+
+    A cobertura é a do degrau 3 sozinho, porque os degraus 1 e 2 já acertam quase todo o
+    ajuste e deixariam cinco pedidos para calibrar. O piso é o do motor completo, porque é
+    o que o dono recebe. Entre pontos empatados, vale o do meio do platô, e não a borda.
+    """
+    pedidos = [c for c in ajuste if c.esperado in _CLASSES_PEDIDO]
+    negativos = [c for c in ajuste if c.esperado == "nenhuma"]
+    melhor_chave: tuple[int, int, int] | None = None
+    plato: list[tuple[float, float | None]] = []
+    for margem in margens:
+        for limiar in _PASSOS_LIMIAR:
+            ouvidos = 0
+            ouvidos_motor = 0
+            for c in pedidos:
+                acertou = _prever_degrau3(unidades[c.id], limiar, margem)[0] == c.esperado
+                ouvidos += acertou
+                classe12 = deg12[c.id][0]
+                ouvidos_motor += (classe12 == c.esperado) if classe12 != "nenhuma" else acertou
+            quietos = sum(
+                1 for c in negativos
+                if deg12[c.id][0] == "nenhuma"
+                and _prever_degrau3(unidades[c.id], limiar, margem)[0] == "nenhuma"
+            )
+            if quietos / len(negativos) < piso_inventou:
+                continue
+            chave = (ouvidos, ouvidos_motor, quietos)
+            if melhor_chave is None or chave > melhor_chave:
+                melhor_chave, plato = chave, [(limiar, margem)]
+            elif chave == melhor_chave:
+                plato.append((limiar, margem))
+    if melhor_chave is None:
+        return None
+    centro_l = statistics.mean(limiar for limiar, _ in plato)
+    centro_m = statistics.mean(margem or 0.0 for _, margem in plato)
+    limiar, margem = min(
+        plato, key=lambda p: (abs(p[0] - centro_l) + abs((p[1] or 0.0) - centro_m), -p[0])
+    )
+    return {
+        "limiar": limiar,
+        "margem": margem,
+        "contraste": margem is not None,
+        "pontos_no_plato": len(plato),
+        "ouvidos_degrau3": melhor_chave[0],
+        "ouvidos_motor": melhor_chave[1],
+        "n_pedidos": len(pedidos),
+        "quietos_motor": melhor_chave[2],
+        "n_negativos": len(negativos),
+    }
 
 
 def _metricas_predicoes(
@@ -672,20 +703,6 @@ def _metricas_predicoes(
         "negacoes": {"acertos": neg_acertos, "total": len(neg_sub)},
         "erros": erros,
     }
-
-
-def _fbeta_custo(m: Mapping[str, Any], beta: float = 2.0) -> tuple[float, float, float]:
-    """Calcula F-beta (beta=2 dá peso maior a não deixar passar pedido) penalizando trocas."""
-    tp = m["c1_acertos"]
-    fn = m["c1_erros"]
-    fp = m["c2_erros"]
-    trocas = m["c3_erros"]
-    b2 = beta * beta
-    denom = (1.0 + b2) * tp + b2 * fn + fp + 2.0 * trocas
-    fbeta = ((1.0 + b2) * tp / denom) if denom > 0 else 0.0
-    rec = tp / m["n_pedidos"] if m["n_pedidos"] else 0.0
-    esp = m["c2_acertos"] / m["n_negativos"] if m["n_negativos"] else 0.0
-    return fbeta, rec, esp
 
 
 def _auc_roc(positivos: Sequence[float], negativos: Sequence[float]) -> float | None:
@@ -770,7 +787,6 @@ def executar_bateria_fala(
     *,
     fonte: str,
     embedder: str,
-    modo: str = "",
     rodada_id: str | None = None,
     variante: str = "",
     dtype: str = "",
@@ -782,10 +798,6 @@ def executar_bateria_fala(
     avaliacao = [c for c in definicao.casos if c.fatia == "avaliacao"]
     if not ajuste or not avaliacao:
         raise ErroEntrada("fatias-incompletas", "a bateria precisa de casos nas fatias 'ajuste' e 'avaliacao'")
-
-    modo_efetivo = (modo or ("servido" if embedder.strip().lower() == "servido" else "sombra")).strip().lower()
-    if modo_efetivo not in ("servido", "sombra"):
-        raise ErroEntrada("modo-invalido", f"modo inválido {modo_efetivo!r} (use servido ou sombra)")
 
     exemplos_flat: list[str] = []
     indices_por_classe: dict[str, list[int]] = {c: [] for c in _CLASSES_PEDIDO}
@@ -804,134 +816,114 @@ def executar_bateria_fala(
         return indice_texto[t]
 
     mapa_inteira: dict[str, list[int]] = {}
+    mudados_pela_negacao: list[str] = []
     mapa_oracoes: dict[str, list[int]] = {}
     deg12_por_caso: dict[str, tuple[str, str, str]] = {}
 
     for caso in definicao.casos:
         limpo = limpar_fala(caso.fala)
         oracoes, _neg = dividir_oracoes_ativas(limpo)
+        if oracoes != dividir_oracoes_ativas(limpo, ampliada=False)[0]:
+            mudados_pela_negacao.append(caso.id)
         deg12_por_caso[caso.id] = _casar_degraus_1_2(oracoes, definicao.frases_literais, definicao.moldes)
         mapa_inteira[caso.id] = [_registrar_texto(limpo)] if limpo else []
         mapa_oracoes[caso.id] = [_registrar_texto(o) for o in oracoes]
 
-    if modo_efetivo == "servido":
-        bruto = _vetorizar_servido(exemplos_flat, textos_unicos)
-    else:
-        bruto = _vetorizar_sombra(
-            embedder,
-            exemplos_flat,
-            textos_unicos,
-            variante=variante,
-            dtype=dtype,
-            trust_remote_code=trust_remote_code,
-        )
+    # Os negativos entram como colunas a mais da mesma matriz, depois dos exemplos de sentido.
+    negativos_por_unidade: dict[str, list[tuple[int, str]]] = {"oracoes": [], "fala_inteira": []}
+    for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
+        for caso in ajuste:
+            if caso.esperado != "nenhuma":
+                continue
+            for ui in mapa_u[caso.id]:
+                negativos_por_unidade[unidade].append((len(exemplos_flat), caso.id))
+                exemplos_flat.append(textos_unicos[ui])
 
-    melhor_cfg: dict[str, Any] | None = None
-    melhor_chave: tuple[float, float, float] = (-1.0, -1.0, -1.0)
-    resumo_variantes_ajuste: list[dict[str, Any]] = []
+    bruto = _vetorizar_sombra(
+        embedder,
+        exemplos_flat,
+        textos_unicos,
+        variante=variante,
+        dtype=dtype,
+        trust_remote_code=trust_remote_code,
+    )
 
+    corte_inventou = definicao.cortes["criterio_2"]
+    piso_inventou = round(corte_inventou.taxa_corte + corte_inventou.margem, 4)
+    bracos: list[dict[str, Any]] = []
     for nome_var, dados_var in bruto["variantes"].items():
-        sims = dados_var["similaridades"]
-        melhor_var_f2 = -1.0
-        melhor_var_info: dict[str, Any] = {}
         for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
             for agregador in ("max", "top2"):
-                sc_ajuste = _scores_por_caso(ajuste, mapa_u, sims, indices_por_classe, exemplos_flat, agregador)
-                for passo in range(30, 191):
-                    limiar = round(passo * 0.005, 3)
-                    preds = {}
-                    for c in ajuste:
-                        pred, sc, ex = _prever_degrau3(sc_ajuste[c.id], limiar)
-                        preds[c.id] = (pred, "sentido", sc, ex)
-                    met = _metricas_predicoes(ajuste, preds)
-                    f2, rec, esp = _fbeta_custo(met, beta=2.0)
-                    chave = (round(f2, 6), round(rec, 6), round(esp, 6))
-                    if f2 > melhor_var_f2:
-                        melhor_var_f2 = f2
-                        melhor_var_info = {
-                            "variante": nome_var,
-                            "unidade": unidade,
-                            "agregador": agregador,
-                            "limiar": limiar,
-                            "f2_ajuste": round(f2, 4),
-                            "recall_ajuste": round(rec, 4),
-                            "especificidade_ajuste": round(esp, 4),
-                        }
-                    if chave > melhor_chave:
-                        melhor_chave = chave
-                        melhor_cfg = {
-                            "variante": nome_var,
-                            "prefixo_fala": dados_var["prefixo_fala"],
-                            "prefixo_exemplo": dados_var["prefixo_exemplo"],
-                            "dimensao": dados_var["dimensao"],
-                            "unidade": unidade,
-                            "agregador": agregador,
-                            "limiar": limiar,
-                            "f2_ajuste": round(f2, 4),
-                            "metricas_ajuste": {
-                                "c1_acertos": met["c1_acertos"],
-                                "n_pedidos": met["n_pedidos"],
-                                "c2_acertos": met["c2_acertos"],
-                                "n_negativos": met["n_negativos"],
-                                "c3_erros": met["c3_erros"],
-                            },
-                        }
-        resumo_variantes_ajuste.append(melhor_var_info)
-
-    assert melhor_cfg is not None
-    sims_sel = bruto["variantes"][melhor_cfg["variante"]]["similaridades"]
-    mapa_sel = mapa_oracoes if melhor_cfg["unidade"] == "oracoes" else mapa_inteira
-    sc_eval = _scores_por_caso(
-        avaliacao, mapa_sel, sims_sel, indices_por_classe, exemplos_flat, melhor_cfg["agregador"]
-    )
-    limiar_sel = melhor_cfg["limiar"]
-
-    preds_12 = {
-        c.id: (
-            deg12_por_caso[c.id][0],
-            deg12_por_caso[c.id][1],
-            1.0 if deg12_por_caso[c.id][0] != "nenhuma" else 0.0,
-            deg12_por_caso[c.id][2],
+                unid_ajuste = _unidades_pontuadas(
+                    ajuste, mapa_u, dados_var["similaridades"], indices_por_classe,
+                    negativos_por_unidade[unidade], exemplos_flat, agregador,
+                )
+                for margens in (_PASSOS_MARGEM, (None,)):
+                    braco = _calibrar_braco(ajuste, unid_ajuste, deg12_por_caso, margens, piso_inventou)
+                    if braco is None:
+                        continue
+                    bracos.append({
+                        "variante": nome_var,
+                        "prefixo_fala": dados_var["prefixo_fala"],
+                        "prefixo_exemplo": dados_var["prefixo_exemplo"],
+                        "dimensao": dados_var["dimensao"],
+                        "unidade": unidade,
+                        "agregador": agregador,
+                        **braco,
+                    })
+    if not bracos:
+        raise ErroEntrada(
+            "piso-inalcancavel",
+            f"nenhum limiar no ajuste segura inventou em {piso_inventou}; os degraus 1 e 2 já passam do piso",
         )
-        for c in avaliacao
-    }
-    met_12 = _metricas_predicoes(avaliacao, preds_12)
+    melhor_cfg = max(
+        bracos,
+        key=lambda b: (
+            b["ouvidos_degrau3"], b["ouvidos_motor"], b["quietos_motor"], b["contraste"], b["pontos_no_plato"],
+        ),
+    )
+    melhor_cfg = {**melhor_cfg, "piso_inventou": piso_inventou}
 
-    preds_d3 = {}
-    for c in avaliacao:
-        pred, sc, ex = _prever_degrau3(sc_eval[c.id], limiar_sel)
-        preds_d3[c.id] = (pred, "sentido", sc, ex)
-    met_d3 = _metricas_predicoes(avaliacao, preds_d3)
+    mapa_sel = mapa_oracoes if melhor_cfg["unidade"] == "oracoes" else mapa_inteira
+    unid_sel = _unidades_pontuadas(
+        definicao.casos, mapa_sel, bruto["variantes"][melhor_cfg["variante"]]["similaridades"],
+        indices_por_classe, negativos_por_unidade[melhor_cfg["unidade"]], exemplos_flat, melhor_cfg["agregador"],
+    )
 
-    preds_3d = {}
-    for c in avaliacao:
+    preds_12: dict[str, tuple[str, str, float, str]] = {}
+    preds_d3: dict[str, tuple[str, str, float, str]] = {}
+    preds_3d: dict[str, tuple[str, str, float, str]] = {}
+    for c in definicao.casos:
         c12, d12, tr12 = deg12_por_caso[c.id]
-        if c12 != "nenhuma":
-            preds_3d[c.id] = (c12, d12, 1.0, tr12)
-        else:
-            pred, sc, ex = _prever_degrau3(sc_eval[c.id], limiar_sel)
-            preds_3d[c.id] = (pred, "sentido" if pred != "nenhuma" else "nenhum", sc, ex)
+        pred, sc, ex = _prever_degrau3(unid_sel[c.id], melhor_cfg["limiar"], melhor_cfg["margem"])
+        preds_12[c.id] = (c12, d12, 1.0 if c12 != "nenhuma" else 0.0, tr12)
+        preds_d3[c.id] = (pred, "sentido", sc, ex)
+        preds_3d[c.id] = (
+            preds_12[c.id] if c12 != "nenhuma"
+            else (pred, "sentido" if pred != "nenhuma" else "nenhum", sc, ex)
+        )
+    met_12 = _metricas_predicoes(avaliacao, preds_12)
+    met_d3 = _metricas_predicoes(avaliacao, preds_d3)
     met_3d = _metricas_predicoes(avaliacao, preds_3d)
+    melhor_cfg["erros_do_motor_no_ajuste"] = _metricas_predicoes(ajuste, preds_3d)["erros"]
 
-    pos_scores = [
-        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
-        for c in avaliacao
-        if c.esperado in _CLASSES_PEDIDO
-    ]
-    neg_scores = [
-        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
-        for c in avaliacao
-        if c.esperado == "nenhuma"
-    ]
-    eng_scores = [
-        max(sc_eval[c.id]["pesquisa"][0], sc_eval[c.id]["conferencia"][0])
-        for c in avaliacao
-        if c.bloco == "enganoso"
-    ]
+    def _melhor(caso_id: str, com_contraste: bool) -> float:
+        return max(
+            (u.score - u.score_negativo if com_contraste else u.score for u in unid_sel[caso_id]),
+            default=-1.0,
+        )
+
+    pedidos_av = [c.id for c in avaliacao if c.esperado in _CLASSES_PEDIDO]
+    quietos_av = [c.id for c in avaliacao if c.esperado == "nenhuma"]
+    enganosos_av = [c.id for c in avaliacao if c.bloco == "enganoso"]
+    pos_scores = [_melhor(i, False) for i in pedidos_av]
+    neg_scores = [_melhor(i, False) for i in quietos_av]
+    eng_scores = [_melhor(i, False) for i in enganosos_av]
+    pos_contraste = [_melhor(i, True) for i in pedidos_av]
     auc_geral = _auc_roc(pos_scores, neg_scores)
     auc_contra_enganoso = _auc_roc(pos_scores, eng_scores)
 
-    versao_svc = f"{bruto['rotulo']}@{bruto.get('revisao') or modo_efetivo}"
+    versao_svc = f"{bruto['rotulo']}@{bruto.get('revisao') or 'sombra'}"
     criterios_12 = _fechar_criterios(definicao.slug, definicao.cortes, met_12, "degraus-1-2")
     criterios_d3 = _fechar_criterios(definicao.slug, definicao.cortes, met_d3, versao_svc)
     criterios_3d = _fechar_criterios(definicao.slug, definicao.cortes, met_3d, versao_svc)
@@ -945,7 +937,7 @@ def executar_bateria_fala(
         "bateria": definicao.slug,
         "rodada_id": rid,
         "executada_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "modo": modo_efetivo,
+        "modo": "sombra",
         "embedder": {
             "modelo": bruto["modelo"],
             "rotulo": bruto["rotulo"],
@@ -959,10 +951,13 @@ def executar_bateria_fala(
             "latencia_media_ms": round(statistics.mean(latencias), 2) if latencias else None,
         },
         "calibracao_ajuste": melhor_cfg,
-        "variantes_no_ajuste": resumo_variantes_ajuste,
+        "bracos_no_ajuste": bracos,
+        "casos_mudados_pela_negacao_ampliada": mudados_pela_negacao,
         "diagnostico_separacao": {
             "auc_pedidos_vs_todos_negativos": auc_geral,
             "auc_pedidos_vs_enganosos": auc_contra_enganoso,
+            "auc_contraste_vs_todos_negativos": _auc_roc(pos_contraste, [_melhor(i, True) for i in quietos_av]),
+            "auc_contraste_vs_enganosos": _auc_roc(pos_contraste, [_melhor(i, True) for i in enganosos_av]),
             "score_medio_pedidos": round(statistics.mean(pos_scores), 4) if pos_scores else None,
             "score_medio_negativos": round(statistics.mean(neg_scores), 4) if neg_scores else None,
             "score_medio_enganosos": round(statistics.mean(eng_scores), 4) if eng_scores else None,
@@ -1011,9 +1006,21 @@ def formatar_relatorio_fala(rel: Mapping[str, Any]) -> str:
         f"bateria: {rel['bateria']} · rodada: {rel['rodada_id']} · modo: {rel['modo']}",
         f"embedder: {emb['modelo']} ({emb['rotulo']}) · device={emb['device']} · dtype={emb['dtype']} · dim={emb['dimensao']}",
         f"latencia por fala: p50={emb['latencia_p50_ms']} ms · p95={emb['latencia_p95_ms']} ms · media={emb['latencia_media_ms']} ms · carga={emb['carga_ms']} ms",
-        f"calibracao (ajuste): variante={cal['variante']} · unidade={cal['unidade']} · agregador={cal['agregador']} · limiar={cal['limiar']} · F2={cal['f2_ajuste']}",
+        f"calibracao (ajuste): variante={cal['variante']} · unidade={cal['unidade']} · agregador={cal['agregador']} · limiar={cal['limiar']} · margem={cal['margem']} · piso de inventou={cal['piso_inventou']}",
+        f"  no ajuste: degrau 3 ouviu {cal['ouvidos_degrau3']}/{cal['n_pedidos']} · motor ouviu {cal['ouvidos_motor']}/{cal['n_pedidos']} · motor quieto {cal['quietos_motor']}/{cal['n_negativos']} · pontos no platô={cal['pontos_no_plato']}",
         f"separacao (avaliacao): AUC geral={sep['auc_pedidos_vs_todos_negativos']} · AUC vs enganosos={sep['auc_pedidos_vs_enganosos']} · media pos={sep['score_medio_pedidos']} · neg={sep['score_medio_negativos']} · eng={sep['score_medio_enganosos']}",
+        f"separacao com contraste: AUC geral={sep['auc_contraste_vs_todos_negativos']} · AUC vs enganosos={sep['auc_contraste_vs_enganosos']}",
+        "casos mudados pela negacao ampliada: " + (", ".join(rel["casos_mudados_pela_negacao_ampliada"]) or "nenhum"),
+        "bracos no ajuste (variante/unidade/agregador · limiar · margem · ouviu no degrau 3 · ouviu no motor · quieto no motor):",
     ]
+    for b in rel["bracos_no_ajuste"]:
+        linhas.append(
+            f"  {b['variante']}/{b['unidade']}/{b['agregador']} · {b['limiar']} · {b['margem']} · "
+            f"{b['ouvidos_degrau3']}/{b['n_pedidos']} · {b['ouvidos_motor']}/{b['n_pedidos']} · {b['quietos_motor']}/{b['n_negativos']}"
+        )
+    linhas.append(f"erros do motor no ajuste ({len(cal['erros_do_motor_no_ajuste'])}):")
+    for e in cal["erros_do_motor_no_ajuste"]:
+        linhas.append(f"  - [{e['tipo_erro']}] {e['id']} (esp={e['esperado']}, prev={e['previsto']}, degrau={e['degrau']}, sc={e['score']})")
     for nome_modo, rot in (
         ("degraus_1_2", "linha de base (degraus 1+2, sem embedder)"),
         ("degrau3_isolado", "degrau 3 isolado (embedder puro)"),
@@ -1045,7 +1052,7 @@ def formatar_comparativo_fala(dados: Mapping[str, Any]) -> str:
         return f"bateria: {dados['bateria']} · nenhuma rodada gravada"
     linhas = [
         f"bateria: {dados['bateria']} · {len(rodadas)} rodada(s)",
-        "RODADA\tEMBEDDER\tMODO\tVARIANTE\tLIMIAR\tP50_MS\tAUC_ENG\tD3_C1\tD3_C2\tD3_C3\t3D_C1\t3D_C2\t3D_C3",
+        "RODADA\tEMBEDDER\tMODO\tVARIANTE\tLIMIAR\tMARGEM\tP50_MS\tAUC_ENG\tD3_C1\tD3_C2\tD3_C3\t3D_C1\t3D_C2\t3D_C3",
     ]
     for r in rodadas:
         emb = r["embedder"]
@@ -1060,6 +1067,7 @@ def formatar_comparativo_fala(dados: Mapping[str, Any]) -> str:
                 str(r["modo"]),
                 str(cal["variante"]),
                 str(cal["limiar"]),
+                str(cal.get("margem", "-")),
                 str(emb["latencia_p50_ms"]),
                 str(sep["auc_pedidos_vs_enganosos"]),
                 f"{d3['criterio_1']['acertos']}/{d3['criterio_1']['medidos']}({d3['criterio_1']['resultado']})",

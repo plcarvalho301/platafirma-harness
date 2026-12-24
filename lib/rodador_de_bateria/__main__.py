@@ -53,10 +53,9 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_placar.add_argument("--base-dir", type=Path, default=None)
     p_placar.add_argument("--json", action="store_true", dest="como_json")
 
-    p_fala = sub.add_parser("fala", help="Roda bateria de motor da fala contra um embedder (servido ou sombra).")
+    p_fala = sub.add_parser("fala", help="Roda bateria de motor da fala contra um embedder, em sombra.")
     p_fala.add_argument("--fonte", required=True, help="Origem: bateria:<slug> ou arquivo YAML/MD")
-    p_fala.add_argument("--embedder", default="servido", help="'servido' ou nome/rótulo do modelo de embedder")
-    p_fala.add_argument("--modo", default="", choices=["", "servido", "sombra"])
+    p_fala.add_argument("--embedder", required=True, help="Nome ou rótulo do modelo de embedder")
     p_fala.add_argument("--rodada", default=None, help="Identificador da rodada")
     p_fala.add_argument("--variante", default="", help="Força variante de prefixo em sombra")
     p_fala.add_argument("--dtype", default="", help="Força dtype em sombra para candidato novo")
@@ -117,7 +116,6 @@ def main(argv: list[str] | None = None) -> int:
             placar = executar_bateria_fala(
                 fonte=args.fonte,
                 embedder=args.embedder,
-                modo=args.modo,
                 rodada_id=args.rodada,
                 variante=args.variante,
                 dtype=args.dtype,
