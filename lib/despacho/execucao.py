@@ -42,7 +42,7 @@ CAMPOS_DELEGACAO = (
 PAPEIS = ("ler", "escrever", "julgar")
 SENIORIDADE_SENIOR = "senior"
 SENIORIDADES = ("junior", "pleno", SENIORIDADE_SENIOR)
-# Até 24/12/2026 o registro dizia a sênior só pela forma, sem a senioridade.
+# O registro guardado antes de a sênior entrar na escala a diz só pela forma.
 FORMA_ANTIGA_DA_SENIOR = "cadeira"
 VEZES_PARA_CANDIDATA = 2
 DESFECHO_AUSENTE = "sem-desfecho-declarado"

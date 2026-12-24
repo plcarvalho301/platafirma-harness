@@ -65,7 +65,7 @@ SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
 )
 SENIORIDADE_SENIOR = "senior"
 BLOCO_JUNIOR_E_PLENO = "junior_e_pleno"
-# A porta e a tela ainda leem a forma: ela sai daqui depois que as duas lerem a senioridade (#5325).
+# A porta e a tela leem a forma; a abertura daqui se decide só pela senioridade.
 FORMA_CADEIRA = "cadeira"
 FORMA_CADEIRINHA = "cadeirinha"
 FONTE_FORMAS = "formas"

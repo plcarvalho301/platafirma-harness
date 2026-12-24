@@ -68,7 +68,7 @@ REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 REGRA_DELEGACAO_UNICA = "2026.4777.r1"
 CHAVE_FEITA_NA_HORA = "feita-na-hora"
-# Nome da sênior no despacho até 24/12/2026; segue aceito até o pedaço 11 do #5325.
+# Quem aprendeu o despacho pelo nome anterior da sênior continua chegando nela.
 CHAVE_ANTIGA_DA_SENIOR = "cadeira"
 CLASSES_DESPACHO_ACEITAS: frozenset[str] = frozenset({"pipeline", "delegacao"})
 
@@ -543,8 +543,7 @@ def converter_chamada_despachar(
 
     parametros_stdin = _decodificar_parametros_stdin(verbo_limpo, stdin_texto)
     parametros = {**estado_flags["params_cli"], **parametros_stdin}
-    if alvo_classe == "delegacao":
-        chave_norm, parametros = _escolher_pela_senioridade(chave_norm, parametros)
+    chave_norm, parametros = _escolher_pela_senioridade(alvo_classe, chave_norm, parametros)
     return PedidoBordaDespachar(
         verbo=verbo_limpo,
         alvo_classe=alvo_classe,
@@ -557,9 +556,13 @@ def converter_chamada_despachar(
     )
 
 
-def _escolher_pela_senioridade(chave: str, parametros: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+def _escolher_pela_senioridade(
+    classe: str, chave: str, parametros: Mapping[str, Any]
+) -> tuple[str, dict[str, Any]]:
     """A sênior abre a cadeira dita, pela projeção dela; a júnior e a pleno sem chave se montam na hora."""
     ditos = dict(parametros)
+    if classe != "delegacao":
+        return chave, ditos
     if chave == CHAVE_ANTIGA_DA_SENIOR:
         return SENIORIDADE_SENIOR, ditos
     senior = str(ditos.get("senioridade") or "").strip() == SENIORIDADE_SENIOR

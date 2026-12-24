@@ -186,7 +186,7 @@ operacoes:
       - "ops despachar rotina <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a senioridade decide: a júnior e a pleno se montam na hora com papel e instrucao, e o alvo é obrigatório quando gravam; a sênior abre a cadeira dita, com ofício, voz e postura, e recebe a tarefa. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a senioridade decide quem roda. A júnior e a pleno se montam na hora com papel e instrucao, e o alvo é obrigatório quando gravam. A sênior abre a cadeira dita, com ofício, voz e postura, e recebe a tarefa. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"
