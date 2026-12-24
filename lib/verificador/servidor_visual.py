@@ -226,14 +226,14 @@ def cabecalhos_da_tela_de_figuras(
     cabecalhos_base: Sequence[tuple[str, str]],
     url_base: str,
 ) -> tuple[tuple[str, str], ...]:
-    """Libera em `/figuras` a moldura de `/api/figuras/` da própria origem, e nenhuma outra.
+    """Libera em `/figuras` as molduras do desenho e do editor da própria origem, e nenhuma outra.
 
     Espelha a borda de produção (`platafirma-core@deploy/casa/nginx.conf`, `location ^~ /figuras`),
     que soma esse `frame-src` à política comum. As demais rotas seguem sem moldura.
     """
     if not caminho.startswith("/figuras"):
         return tuple(cabecalhos_base)
-    moldura = f"frame-src {url_base}/api/figuras/"
+    moldura = f"frame-src {url_base}/api/figuras/ {url_base}/editor-de-diagramas/"
     return tuple(
         (
             nome,
