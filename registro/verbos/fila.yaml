@@ -102,7 +102,7 @@ operacoes:
     operacao: a alteração do item do balde
     resumo: grava remediação pontual em item de balde declarado
     uso:
-      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--json]"
+      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     subcomandos:
       - balde
     subcomandos_detalhe:
@@ -138,7 +138,7 @@ operacoes:
     uso:
       - "fila tratar <msgid>... [--caixa <persona>] [--eu <cadeira>] [--sessao-id <id>]"
       - "fila tratar --de <remetente> [--tipo <tipo>] [--assunto <trecho>] [--ate <data>] [--caixa <persona>]"
-      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--json]"
+      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     flags:
       - flag: "--caixa <persona>"
         resumo: opera sobre a caixa indicada quando autorizado
@@ -181,7 +181,7 @@ operacoes:
     uso:
       - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
       - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
-      - "fila enviar balde <slug> [<texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]... [--json]"
+      - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     flags:
       - flag: "--tipo <tipo>"
         resumo: tipo da carta (padrão pedido; afirmacao em componente:eventos)

@@ -81,7 +81,7 @@ CODIGOS_POR_SAIDA: dict[int, frozenset[str]] = {
             "em-curso",
             "protocolo-incompativel",
             "quadro-invalido",
-            "superficie-vedada",
+            "pasta-git-vedada",
         }
     ),
     3: frozenset(

@@ -57,6 +57,10 @@ _CODIGO_DA_PARADA: dict[int, str] = {
 }
 _TETO_APONTAMENTOS_NA_FITA = 10
 _TETO_RETORNO_DO_PASSO = 600
+# A porta conta PF_PRAZO_S desde o começo da chamada, e o core só começa a esperar depois de abrir a
+# execução. Sem a folga, a porta desiste antes de a chave da execução chegar a quem chamou.
+FOLGA_DA_PORTA_S = 8.0
+ESPERA_MINIMA_S = 1.0
 
 REGRA_DECLARACAO_ATO = "ato:despachar §O que o verbo declara para aceitar o despachar?"
 REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
@@ -274,7 +278,7 @@ def _resolver_prazo_espera(verbo: str, amb: AmbienteBordaDespachar) -> float:
             regra=REGRA_FORMA_DESPACHAR,
             cura="defina PF_PRAZO_S com número maior que zero",
         )
-    return prazo_env
+    return max(ESPERA_MINIMA_S, prazo_env - FOLGA_DA_PORTA_S)
 
 
 def _converter_fan_out(verbo: str, valor: str) -> int:

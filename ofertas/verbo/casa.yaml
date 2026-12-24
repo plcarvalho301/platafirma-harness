@@ -1,5 +1,5 @@
 verbo: casa
-versao: "1.0.0"
+versao: "1.1.0"
 resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
 atendente: servico:verbos:casa
 capacidades:
@@ -289,6 +289,51 @@ operacoes:
       - raciocinador-fora
       - dependencia-sem-resposta
 codigos:
+  - codigo: forma-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ensaiar
+      - criar
+      - gravar
+      - publicar
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "Os argumentos enviados não cumprem a sinopse do ato."
+    cura: "Ajuste os argumentos conforme a sinopse na ajuda do ato."
+    proximo: "casa --help"
+  - codigo: acesso-negado
+    classe_saida: bloqueio
+    saida: 4
+    atos:
+      - criar
+      - trocar
+      - gravar
+      - publicar
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "A política de acesso negou o ato à conta da chamada."
+    cura: "A política negou esta ação para a conta atual; relate a recusa ao dono."
+    proximo: ""
+  - codigo: conteudo-recusado
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ensaiar
+      - criar
+      - trocar
+      - publicar
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A Olaria recusou o conteúdo enviado ou uma pré-condição da ficha; em publicar, recusou o desenho."
+    cura: "Ajuste o que a recusa aponta. No desenho em draw.io, exporte SVG com o diagrama incluído; em HTML, envie só o corpo, sem recurso externo."
+    proximo: "casa publicar --help"
+  - codigo: flag-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - verificar
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O valor informado em uma opção de casa verificar é inválido."
+    cura: "Ajuste as opções conforme a ajuda de casa verificar."
+    proximo: "casa verificar --help"
   - codigo: versao-invalida
     classe_saida: erro
     saida: 2

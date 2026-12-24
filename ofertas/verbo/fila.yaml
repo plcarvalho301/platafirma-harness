@@ -1,5 +1,5 @@
 verbo: fila
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
 atendente: servico:verbos:dados
 capacidades:
@@ -10,6 +10,43 @@ leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
   - "fila ler engenharia --penduradas"
 operacoes:
+  - nome: status
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Conta as cartas novas e as penduradas da caixa, sem abrir nenhuma nem mover o ponteiro de leitura.
+    forma:
+      - "fila status [<persona>] [--todas] [--json] [--eu <cadeira>] [--sessao-id <id>]"
+    opcoes:
+      - opcao: "--todas"
+        resumo: Mostra o resumo de todas as caixas de cadeira.
+        se_nao_mandar: Mostra só a caixa da cadeira da sessão ou a de <persona>.
+      - opcao: "--json"
+        resumo: Devolve a lista em JSON.
+      - opcao: "--eu <cadeira>"
+        resumo: Identifica a cadeira chamadora quando a chamada vem de fora da porta.
+      - opcao: "--sessao-id <id>"
+        resumo: Informa a sessão chamadora, de onde sai a identidade.
+    exemplo: "fila status"
+    obrigacao:
+      manda:
+        - nome: persona
+          tipo: string
+          significado: Cadeira dona da caixa; a tela sem cadeira na sessão informa <persona> ou --todas.
+          pode_faltar: true
+          se_faltar: Vale a caixa da cadeira da sessão.
+      credencial: "Concessão de leitura sobre mensagem. Cada cadeira lê só a própria caixa."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: caixas
+          tipo: array
+          significado: Um item por caixa. Em JSON, cada item traz persona, pendentes, penduradas, total_historico, estado, idade_mais_antiga_seg e ultima_leitura_seg.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - malha-indisponivel
+      - caixa-restrita
   - nome: listar
     ato_catalogo: ler
     modo: leitura
@@ -74,8 +111,39 @@ operacoes:
     modo: escrita
     resumo: Envia carta para caixa de outra cadeira, grava micropublicação em componente:eventos ou admite item em balde declarado.
     forma:
-      - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--corpo \"<texto>\"|--stdin] [--responde <msgid>]"
-      - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
+      - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
+      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
+      - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
+    opcoes:
+      - opcao: "--tipo <tipo>"
+        resumo: Tipo da carta, um dos que fila tipos lista.
+        se_nao_mandar: Vale pedido na carta e afirmacao em componente:eventos.
+      - opcao: "--ref <chave>"
+        resumo: Referência a que a carta se prende, obrigatória na carta do tipo contestacao; em componente:eventos, do que o evento trata.
+      - opcao: "--responde <id>"
+        resumo: Carta respondida ou, em componente:eventos, origem do evento respondido.
+      - opcao: "--de <remetente>"
+        resumo: Remetente explícito, como rotina:<slug>.
+        se_nao_mandar: Vale a cadeira da sessão.
+      - opcao: "--quem <parte>"
+        resumo: Quem afirma, em componente:eventos; exige --cita ou --apoio quando diverge da cadeira da sessão.
+      - opcao: "--destinatario <chave>"
+        resumo: Destinatário do evento em componente:eventos. Repetível.
+      - opcao: "--etiqueta <chave>"
+        resumo: Ficha que etiqueta o evento ou o item do balde. Repetível.
+      - opcao: "--apoio <chave>"
+        resumo: Evidência que apoia o evento ou o item do balde. Repetível.
+      - opcao: "--cita <chave>"
+        resumo: Citação que o evento traz, em componente:eventos.
+      - opcao: "--relacao atualiza|corrige|retrata"
+        resumo: O que o evento faz com o respondido em --responde, em componente:eventos.
+      - opcao: "--chave <chave>"
+        resumo: Chave explícita do item do balde.
+        se_nao_mandar: O serviço aloca a próxima chave conforme o schema do balde.
+      - opcao: "--causa <uuid>"
+        resumo: Evento que causou a admissão do item no balde.
+      - opcao: "--json"
+        resumo: Devolve balde, chave, evento_id e resultado em JSON, na forma do balde.
     exemplo: "fila enviar conhecimento --tipo pedido --assunto \"alinhar shape\""
     obrigacao:
       manda:
@@ -105,7 +173,7 @@ operacoes:
     modo: escrita
     resumo: Grava evento pontual de remediação ou atualização parcial de classificação em item de balde.
     forma:
-      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--json]"
+      - "fila trocar balde <slug> <chave> [--medido-em <AAAA-MM-DD> --onde <texto>] [--dado <k=v>]... [--limpar <campo>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
     obrigacao:
       manda:
@@ -136,8 +204,31 @@ operacoes:
     modo: escrita
     resumo: Reconhece carta(s) como tratadas ou encerra item aberto em balde declarado.
     forma:
-      - "fila tratar <msgid>..."
-      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--json]"
+      - "fila tratar <msgid>... [--caixa <persona>] [--eu <cadeira>] [--sessao-id <id>]"
+      - "fila tratar --de <remetente> [--tipo <tipo>] [--assunto <trecho>] [--ate <data>] [--caixa <persona>]"
+      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
+    opcoes:
+      - opcao: "--caixa <persona>"
+        resumo: Trata cartas da caixa indicada, quando a conta tem acesso a ela.
+        se_nao_mandar: Vale a caixa da cadeira da sessão.
+      - opcao: "--eu <cadeira>"
+        resumo: Identifica a cadeira chamadora quando a chamada vem de fora da porta.
+      - opcao: "--sessao-id <id>"
+        resumo: Informa a sessão chamadora, de onde sai a identidade.
+      - opcao: "--de <remetente>"
+        resumo: Trata de uma vez as cartas abertas desse remetente, no lugar da lista de msgid.
+      - opcao: "--tipo <tipo>"
+        resumo: Restringe o lote de --de ao tipo de carta.
+      - opcao: "--assunto <trecho>"
+        resumo: Restringe o lote de --de às cartas cujo assunto contém o trecho.
+      - opcao: "--ate <data>"
+        resumo: Restringe o lote de --de até a data, em AAAA-MM-DD ou AAAAMMDDTHHMMSS.
+      - opcao: "--etiqueta <chave>"
+        resumo: Ficha que etiqueta o encerramento do item do balde. Repetível.
+      - opcao: "--apoio <chave>"
+        resumo: Evidência que apoia o encerramento do item do balde. Repetível.
+      - opcao: "--causa <uuid>"
+        resumo: Evento que causou o encerramento do item do balde.
     exemplo: "fila tratar balde debito-tecnico 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
     obrigacao:
       manda:
@@ -160,7 +251,133 @@ operacoes:
       - conflito-de-estado
       - destino-fora-do-perimetro
       - acesso-negado
+  - nome: tipos
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista os tipos de carta que a malha aceita.
+    forma:
+      - "fila tipos"
+    exemplo: "fila tipos"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura sobre mensagem."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: tipos
+          tipo: array
+          significado: Os tipos aceitos em fila enviar --tipo, um por linha.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas: []
+  - nome: contestar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Envia à cadeira que configurou um indicador a carta que o contesta, com o fundamento lido da entrada padrão.
+    forma:
+      - "fila contestar <cadeira> --indicador <nome>"
+    opcoes:
+      - opcao: "--indicador <nome>"
+        resumo: Nome do indicador contestado. Obrigatória.
+    exemplo: "fila contestar produto --indicador taxa-retrabalho"
+    obrigacao:
+      manda:
+        - nome: cadeira
+          tipo: string
+          significado: Cadeira que configurou o indicador e recebe a carta.
+          pode_faltar: false
+        - nome: indicador
+          tipo: string
+          significado: Nome do indicador contestado, em --indicador.
+          pode_faltar: false
+        - nome: fundamento
+          tipo: string
+          significado: Texto da contestação, na entrada padrão.
+          pode_faltar: false
+      credencial: "Concessão de escrita em fila."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: msgid
+          tipo: string
+          significado: Identificador da carta enviada, com remetente, destinatário, tipo e indicador.
+          pode_faltar: false
+      muda: "Entrega uma carta do tipo contestacao na caixa da cadeira. Cada chamada entrega uma carta nova: na dúvida, confira com fila ler --enviadas antes de repetir."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - destinatario-inexistente
+      - remetente-divergente
+      - corpo-vazio
+      - lista-personas-indisponivel
+      - malha-indisponivel
 codigos:
+  - codigo: destinatario-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - enviar
+      - contestar
+    regra: "verbo:fila"
+    diagnostico: "O destinatário não possui caixa declarada."
+    cura: "Informe uma cadeira válida da casa ou o dono."
+    proximo: "busca listar persona"
+  - codigo: remetente-divergente
+    classe_saida: erro
+    saida: 2
+    atos:
+      - enviar
+      - contestar
+    regra: "verbo:fila"
+    diagnostico: "O remetente informado diverge da cadeira da sessão."
+    cura: "Envie usando a cadeira da sessão ou informe a citação exigida."
+    proximo: "fila enviar --help"
+  - codigo: corpo-vazio
+    classe_saida: erro
+    saida: 2
+    atos:
+      - enviar
+      - contestar
+    regra: "verbo:fila"
+    diagnostico: "O corpo da carta está vazio."
+    cura: "Envie o conteúdo da mensagem por --corpo ou pela entrada padrão."
+    proximo: "fila enviar --help"
+  - codigo: lista-personas-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    atos:
+      - enviar
+      - contestar
+    regra: "verbo:fila"
+    diagnostico: "A lista publicada de personas está ausente ou ilegível."
+    cura: "Confira a árvore servida de platafirma-casa antes de enviar cartas."
+    proximo: "ops listar arvore-da-release release"
+  - codigo: malha-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    atos:
+      - status
+      - ler
+      - tratar
+      - enviar
+      - contestar
+    regra: "verbo:fila"
+    diagnostico: "A malha de mensagens no Valkey ou o serviço de eventos não respondeu."
+    cura: "Confira a saúde do Valkey e do serviço de eventos antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: caixa-restrita
+    classe_saida: bloqueio
+    saida: 4
+    atos:
+      - ler
+      - tratar
+      - status
+    regra: "verbo:fila"
+    diagnostico: "A conta atual não pode ler ou confirmar a caixa de outra cadeira."
+    cura: "Cada cadeira opera apenas a própria caixa; relate a recusa ao dono."
+    proximo: ""
   - codigo: ato-retirado
     classe_saida: erro
     saida: 2

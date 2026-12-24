@@ -310,8 +310,8 @@ def ler_log_publicado(
             "recebido": chave,
             "regra": "existencia-do-log",
             "cura": (
-                f"arquivo de log inexistente ou ainda não gravado em {chave}; "
-                "se o verbo ainda estiver em andamento, repita a chamada para anexar"
+                f"arquivo de log inexistente ou ainda não gravado em {chave}; se a chamada "
+                "ainda estiver em andamento, espere e leia esta chave de novo, sem repetir a chamada"
             ),
             "proximo": f"ops ler telemetria {chave}",
         }

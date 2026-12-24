@@ -1,5 +1,5 @@
 verbo: expediente
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
 atendente: servico:verbos:comportamento
 capacidades:
@@ -16,7 +16,23 @@ operacoes:
     exige_sessao: false
     resumo: Abre a sessão da cadeira no primeiro turno e devolve o pacote de abertura.
     forma:
-      - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\" [--carimbo <v>]"
+      - "expediente abrir --cadeira <slug> --pergunta \"<texto>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--escape-incidente <motivo>] [--sessao-id <uuid>] [--json]"
+    opcoes:
+      - opcao: "--chapeu <slug>"
+        resumo: Chapéu pedido na abertura.
+        se_nao_mandar: Abre sem chapéu; o nome que não casa também abre sem ele, com aviso.
+      - opcao: "--carimbo <v>"
+        resumo: Versão do posto ou do Project carregado na superfície.
+      - opcao: "--tem-project"
+        resumo: Diz que a conversa roda dentro de Project no claude.ai.
+      - opcao: "--escape-incidente <motivo>"
+        resumo: Abre com carimbo defasado quando o incidente é no próprio posto. O motivo fica no log de operação.
+        se_nao_mandar: Com carimbo defasado, a abertura é recusada.
+      - opcao: "--sessao-id <uuid>"
+        resumo: Sessão que a conversa já recebeu; se ela estiver ativa, volta sessao-ja-aberta.
+        se_nao_mandar: Abre sessão nova.
+      - opcao: "--json"
+        resumo: Devolve a abertura em JSON.
     exemplo: "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"atende a caixa\""
     obrigacao:
       manda:
@@ -49,11 +65,31 @@ operacoes:
     exige_sessao: false
     resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com `pauta`, devolve só a pauta; com `lousa` ou `--cadeira`, devolve a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta.
     forma:
-      - "expediente ler --sessao-id <uuid>"
-      - "expediente ler pauta --sessao-id <uuid>"
+      - "expediente ler [--sessao-id <uuid>] [--inteiro] [--json]"
+      - "expediente ler pauta [--sessao-id <uuid>] [--json]"
       - "expediente ler lousa --cadeira <slug> [--json]"
-      - "expediente ler <chave> --sessao-id <uuid>"
-      - "expediente ler --giro <n> --sessao-id <uuid>"
+      - "expediente ler <chave> [--cadeira <slug>] [--sessao-id <uuid>] [--json]"
+      - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"
+      - "expediente ler --giro <n> [--sessao-id <uuid>]"
+    opcoes:
+      - opcao: "--cadeira <slug>"
+        resumo: Cadeira dona da lousa a ler, sem exigir sessão aberta.
+        se_nao_mandar: Vale a cadeira da sessão.
+      - opcao: "--card <n>"
+        resumo: Abre o item card:<n> da lousa.
+      - opcao: "--turno <id>"
+        resumo: Abre o item turno:<id> da lousa.
+      - opcao: "--chave <k>"
+        resumo: Abre o item da lousa pela chave literal.
+      - opcao: "--sessao-id <uuid>"
+        resumo: Sessão a remontar.
+        se_nao_mandar: Vale a sessão da chamada.
+      - opcao: "--inteiro"
+        resumo: Traz o roteiro inteiro mesmo quando a revisão não mudou.
+      - opcao: "--giro <n>"
+        resumo: Devolve em JSON o registro de controle da chamada de número n, para programa.
+      - opcao: "--json"
+        resumo: Devolve roteiro e pauta, ou o item, em JSON.
     exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -91,8 +127,34 @@ operacoes:
     exige_sessao: true
     resumo: Grava ponteiros e notas do dono em um item da lousa da cadeira da sessão, sem tocar o ciclo da sessão.
     forma:
-      - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] --sessao-id <uuid>"
-      - "expediente anotar <chave> (--corpo <t>|--stdin) --sessao-id <uuid>"
+      - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] [--versao <v>] [--sessao-id <uuid>] [--json]"
+      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
+    opcoes:
+      - opcao: "--card <n>"
+        resumo: Aponta o item card:<n>, no lugar da chave posicional.
+      - opcao: "--ponteiro <p>"
+        resumo: Ponteiro a guardar, como chave de ficha, caminho, insumo ou comentário. Repetível; troca a lista de ponteiros do item.
+        se_nao_mandar: Os ponteiros do item ficam como estão.
+      - opcao: "--nota <t>"
+        resumo: Nota do dono, com as palavras dele. Repetível.
+      - opcao: "--corpo <t>"
+        resumo: Acrescenta nota ao item, até 1500 tokens, como --stdin e --anexar.
+      - opcao: "--anexar <t>"
+        resumo: Acrescenta nota ao item, como --corpo.
+      - opcao: "--substituir <t>"
+        resumo: Troca o corpo inteiro do item.
+      - opcao: "--antes <a> --depois <d>"
+        resumo: Troca só o trecho informado do corpo.
+      - opcao: "--limpar"
+        resumo: Esvazia o corpo do item.
+      - opcao: "--versao <v>"
+        resumo: Versão lida do item; se outra gravação entrou antes, nada muda.
+        se_nao_mandar: Grava sobre a versão vigente, sem conferir.
+      - opcao: "--sessao-id <uuid>"
+        resumo: Sessão ativa, que define a cadeira da lousa.
+        se_nao_mandar: Vale a sessão da chamada.
+      - opcao: "--json"
+        resumo: Devolve o item gravado em JSON.
     exemplo: "expediente anotar card:5024 --ponteiro referencia:lousa --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -131,7 +193,20 @@ operacoes:
     exige_sessao: true
     resumo: Encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão.
     forma:
-      - "expediente riscar <chave> --sessao-id <uuid>"
+      - "expediente riscar <chave> [--sessao-id <uuid>] [--json]"
+      - "expediente riscar (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"
+    opcoes:
+      - opcao: "--card <n>"
+        resumo: Risca o item card:<n>, no lugar da chave posicional.
+      - opcao: "--turno <id>"
+        resumo: Risca o item turno:<id>, no lugar da chave posicional.
+      - opcao: "--chave <k>"
+        resumo: Risca o item pela chave literal.
+      - opcao: "--sessao-id <uuid>"
+        resumo: Sessão ativa, que define a cadeira da lousa.
+        se_nao_mandar: Vale a sessão da chamada.
+      - opcao: "--json"
+        resumo: Devolve a confirmação em JSON.
     exemplo: "expediente riscar card:5024 --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -164,7 +239,13 @@ operacoes:
     exige_sessao: true
     resumo: Encerra o expediente da sessão na despedida do dono.
     forma:
-      - "expediente descansar --sessao-id <uuid>"
+      - "expediente descansar [--sessao-id <uuid>] [--json]"
+    opcoes:
+      - opcao: "--sessao-id <uuid>"
+        resumo: Sessão ativa a encerrar.
+        se_nao_mandar: Vale a sessão da chamada.
+      - opcao: "--json"
+        resumo: Devolve o recibo do encerramento em JSON.
     exemplo: "expediente descansar --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -186,6 +267,15 @@ operacoes:
     recusas:
       - sem-sessao
 codigos:
+  - codigo: cadeira-desconhecida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - abrir
+    regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
+    diagnostico: "A cadeira informada não consta nas fichas de cadeira da casa."
+    cura: "Repita a abertura com o slug de uma das cadeiras que a recusa lista."
+    proximo: ""
   - codigo: sessao-ja-aberta
     classe_saida: erro
     saida: 2
