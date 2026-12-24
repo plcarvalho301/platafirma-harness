@@ -68,11 +68,12 @@ _SAIDA_USO = 2
 # grava o arquivo ali e não mexe no .git; o documento só chega à main e ao servido
 # depois de commitar, empurrar e promover (dt-2061).
 _PROXIMO_PUBLICAR_CASA = (
-    "proximo: gravado só na área da casa; para chegar à main e à busca, rode "
+    "gravado só na área da casa; para chegar à main e à busca, rode "
     "dev commitar bancada platafirma-casa (mensagem pela entrada padrão), "
     "dev empurrar bancada platafirma-casa e ops promover platafirma-casa"
 )
 _FORMAS_SEM_PUBLICAR = frozenset({"ensaiar", "gerar"})
+_LER_AREA_DA_CASA = "dev ler bancada platafirma-casa "
 
 
 class Saida:
@@ -247,6 +248,12 @@ def _fatos_da_recusa(
     fatos = {"classe": classe, "chave": chave}
     if codigo == "envelope-invalido":
         fatos["motivo"] = recebido
+    if codigo == "versao-divergente" and argv[:1] == ["gravar"]:
+        # O escritor diz na regra a versão que esperava e, se a área da casa difere do ar, manda ler a área.
+        fatos["detalhe"] = str(getattr(err, "regra", ""))
+        proximo = str(getattr(err, "proximo", ""))
+        if proximo.startswith(_LER_AREA_DA_CASA):
+            fatos["caminho"] = proximo.removeprefix(_LER_AREA_DA_CASA)
     achado = _RE_PROPRIEDADE_CONTADA.search(recebido) if codigo in _CODIGOS_DE_QUANTIDADE else None
     if achado is not None:
         fatos["propriedade"] = achado[1]
@@ -856,6 +863,18 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     return _adaptar_argv_lote(ato, pos, flags, stdin_bytes, tem_entrada=tem_entrada), stdin_bytes
 
 
+def _falta_publicar(res: ResultadoEscrita) -> bool:
+    """A escrita mudou arquivo da casa que ainda não está commitado nem no ar."""
+    if res.forma == "publicar":
+        return isinstance(res.detalhe, dict) and bool(res.detalhe.get("golden"))
+    return (
+        res.morada == "git"
+        and res.alterou
+        and not res.ensaiado
+        and res.forma not in _FORMAS_SEM_PUBLICAR
+    )
+
+
 def _texto_resultado(res: ResultadoEscrita) -> str:
     """Primeira linha do resultado e, na morada git que mudou, o caminho até a main."""
     if res.forma == "publicar" and isinstance(res.detalhe, dict) and res.detalhe.get("url"):
@@ -869,21 +888,15 @@ def _texto_resultado(res: ResultadoEscrita) -> str:
         saida = f"{det['url']}\n{meta}\n"
         avisos_pub = det.get("avisos")
         saida += "".join(f"aviso: {a}\n" for a in avisos_pub or ())
-        if det.get("golden"):
-            saida += f"golden: {det['golden']}\n{_PROXIMO_PUBLICAR_CASA}\n"
+        if _falta_publicar(res):
+            saida += f"golden: {det['golden']}\nproximo: {_PROXIMO_PUBLICAR_CASA}\n"
         return saida
     linha = res.primeira_linha() + "\n"
     # Os avisos da Olaria (como o que um trocar sem _remendo apaga da ficha) logo abaixo da primeira linha,
     # no formato `aviso:` dos outros verbos (2026.0039.iface).
     avisos = res.detalhe.get("avisos") if isinstance(res.detalhe, dict) else None
     linha += "".join(f"aviso: {a}\n" for a in avisos or ())
-    publicar = (
-        res.morada == "git"
-        and res.alterou
-        and not res.ensaiado
-        and res.forma not in _FORMAS_SEM_PUBLICAR
-    )
-    return linha + _PROXIMO_PUBLICAR_CASA + "\n" if publicar else linha
+    return f"{linha}proximo: {_PROXIMO_PUBLICAR_CASA}\n" if _falta_publicar(res) else linha
 
 
 def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Saida:
@@ -948,6 +961,8 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         dados = res.como_dict()
         if preparado is not None:
             dados |= preparado.campos_do_recibo()
+        if _falta_publicar(res):
+            dados["proximo"] = _PROXIMO_PUBLICAR_CASA
         return Saida(0, json.dumps(dados, ensure_ascii=False) + "\n", "")
     if res.forma == "gerar":
         fornada_id = res.fornada or "?"

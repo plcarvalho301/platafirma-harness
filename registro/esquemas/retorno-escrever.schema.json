@@ -117,6 +117,10 @@
         "null"
       ]
     },
+    "proximo": {
+      "type": "string",
+      "description": "O que falta rodar para o documento gravado na área da casa chegar à main e ao ar. Só vem quando falta."
+    },
     "ensaiado": {
       "type": "boolean"
     },

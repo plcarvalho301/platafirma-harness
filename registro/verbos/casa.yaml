@@ -395,8 +395,8 @@ codigos:
     situacao: nao-cumpre-a-regra
     atos: [criar, trocar, recompor, ensaiar]
     regra: "servico:olaria:olaria#erros-de-ficha"
-    diagnostico: "O componente {chave} não aponta serviço nem componente que o contenha, e nenhuma biblioteca o aponta."
-    cura: "Ligue o componente por compoe ao serviço que o roda ou por faz-parte-de ao componente que o contém; se ele é uma biblioteca, grave antes a ficha da biblioteca com implementado-por para ele."
+    diagnostico: "O componente {chave} não aponta serviço nem componente que o contenha, e nenhuma biblioteca nem stack o aponta."
+    cura: "Ligue o componente por compoe ao serviço que o roda ou por faz-parte-de ao componente que o contém; se ele pertence a uma biblioteca ou a uma stack, grave junto ou antes a biblioteca com implementado-por ou a stack com declara apontando o componente."
     proximo: "busca listar servico"
   - codigo: conteudo-recusado
     situacao: estado-nao-permite
@@ -1048,6 +1048,35 @@ codigos:
     diagnostico: "A versão informada não é mais a vigente."
     cura: "Leia de novo com busca ler, refaça a mudança sobre o que está gravado e repita com a versão dessa leitura."
     proximo: "busca ler {chave}"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave do documento que se tentou gravar."
+      detalhe:
+        obrigatorio: false
+        significado: "Versão esperada pelo escritor e, se for o caso, que a área da casa difere do texto no ar."
+      caminho:
+        obrigatorio: false
+        significado: "Caminho do documento na área da casa, quando ela difere do texto no ar."
+    moldes:
+      - id: area-da-casa-a-frente-do-ar
+        atos: [gravar]
+        exige_fatos: [detalhe, caminho]
+        cura: "Nada foi gravado: {detalhe}. Leia o texto da área, refaça a mudança sobre ele e repita com a versão esperada."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "ler"
+          args: ["bancada", "platafirma-casa", "{caminho}"]
+      - id: versao-esperada-do-documento
+        atos: [gravar]
+        exige_fatos: [chave, detalhe]
+        cura: "Nada foi gravado: {detalhe}. Refaça a mudança sobre o texto dessa versão e repita com ela."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["{chave}"]
   - codigo: chave-invalida
     situacao: nao-cumpre-a-regra
     atos: [publicar]
