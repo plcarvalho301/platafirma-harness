@@ -240,7 +240,6 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
         "gabarito",
         "habilidade",
         "instrucao",
-        "laco",
         "missao",
         "modulo",
         "observacao",
