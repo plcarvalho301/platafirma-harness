@@ -4,7 +4,7 @@
 # dono: ti
 # use para: 'está no ar?', saúde dos serviços, arquivo de sinal
 # atos: nenhum — roda direto, sem ato
-# componente: componente:verbo-sinal
+# componente: componente:verbo-infra
 """sinal — coleta o estado de saude dos servicos e escreve o arquivo de sinal.
 
 Contrato com o agregador do plano de controle (#297): ele le ESTE arquivo e nao
@@ -134,12 +134,12 @@ _RODA_PADRAO = roda
 
 
 def _env_tarefas() -> dict[str, str]:
-    """Garante cadeira `ti` e sujeito de serviço `automacao:sinal` nas chamadas ao rastreador."""
+    """Garante cadeira `ti` e sujeito de serviço `rotina:sinal` nas chamadas ao rastreador."""
     env = dict(os.environ)
     if not env.get("PF_CADEIRA", "").strip():
         env["PF_CADEIRA"] = "ti"
     if not env.get("PF_SUJEITO", "").strip():
-        env["PF_SUJEITO"] = "automacao:sinal"
+        env["PF_SUJEITO"] = "rotina:sinal"
     return env
 
 
