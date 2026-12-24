@@ -407,6 +407,7 @@ def registrar_avisos(fonte: FonteDeAvisos, bloco: Mapping[str, Any], versao: str
     try:
         alcancam = confrontar_versao(bloco, versao).alcancam
     except VersaoNaoEntendida:
+        # Sem versão legível não há o que registrar, e a verificação acusa a ficha.
         return []
     if not alcancam:
         return []

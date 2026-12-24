@@ -688,8 +688,10 @@ def _avaliar_avisos_do_fabricante(
                     "DP8",
                     "bloqueante",
                     f"aviso {p['aviso']} do {fonte.nome}: {p['motivo']}",
-                    f"confira com `fila listar balde achado --filtro stack={fonte.stack}`; "
-                    "o achado que não entrou, a próxima coleta tenta de novo",
+                    (
+                        f"confira com `fila listar balde achado --filtro stack={fonte.stack}`; "
+                        "o achado que não entrou, a próxima coleta tenta de novo"
+                    ),
                 )
                 for p in bloco.get("pendencias") or ()
             ),
