@@ -311,8 +311,8 @@ operacoes:
   - nome: derivar
     ato_catalogo: escrever
     escrita: true
-    operacao: a classificação derivada da obra
-    resumo: gera derivações de classificação de obras
+    operacao: a derivação entre duas obras
+    resumo: declara que uma obra deriva de outra
     uso:
       - "acervo derivar biblioteca obra <obra> --de <origem> [--motivo <m>] [--apply] [--json]"
     exemplo: "acervo derivar biblioteca obra <obra> --de <origem>"
@@ -320,8 +320,8 @@ operacoes:
   - nome: desderivar
     ato_catalogo: escrever
     escrita: true
-    operacao: a remoção da classificação derivada da obra
-    resumo: remove derivações de classificação de obras
+    operacao: a retirada da derivação entre duas obras
+    resumo: desfaz a derivação declarada entre duas obras
     uso:
       - "acervo desderivar biblioteca obra <obra> --de <origem> [--apply] [--json]"
     exemplo: "acervo desderivar biblioteca obra <obra> --de <origem>"
