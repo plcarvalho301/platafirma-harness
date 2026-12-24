@@ -82,6 +82,15 @@ codigos:
     diagnostico: "O arquivo informado não existe na árvore da release servida."
     cura: "Liste os arquivos disponíveis na árvore da release."
     proximo: "ops listar arvore-da-release --help"
+  - codigo: faixa-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "A faixa pedida não cabe no arquivo da release ou está fora do formato aceito."
+    cura: "Repita com uma faixa que caiba no arquivo."
+    proximo: "ops ler --help"
   - codigo: log-inexistente
     classe_saida: engano
     saida: 1

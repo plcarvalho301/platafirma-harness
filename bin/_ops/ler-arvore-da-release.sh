@@ -292,6 +292,50 @@ PY
       "caminho=$caminho" \
       "familia=$fam"
   fi
-  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" -m cliente_io.fatiar --rotulo "ops: erro" --arquivo "$alvo_arq" "${ler_args[@]}"
+
+  # O leitor escreve o arquivo em stdout e a falha em stderr, em JSON; `erro` guarda só a falha.
+  local erro rc=0
+  {
+    erro="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m cliente_io.fatiar --rotulo "ops: erro" --erro-json --arquivo "$alvo_arq" \
+      "${ler_args[@]}" 2>&1 >&3 3>&-)" || rc=$?
+  } 3>&1
+  if [ "$rc" -eq 2 ]; then
+    local -a fatos=()
+    mapfile -t fatos < <(_ops_fatos_da_faixa_recusada "$py" <<<"$erro")
+    if [ "${#fatos[@]}" -gt 0 ]; then
+      ops_recusar 2 \
+        "faixa-invalida" \
+        "ops ler arvore-da-release" \
+        "${ler_args[*]}" \
+        "a faixa pedida precisa caber no arquivo e seguir o formato aceito" \
+        "repita com uma faixa que caiba no arquivo" \
+        "ops ler --help" \
+        "alvo=${pos[0]}" "caminho=$caminho" "faixa=${ler_args[*]}" "${fatos[@]}"
+    fi
+  fi
+  [ -z "$erro" ] || printf '%s\n' "$erro" >&2
+  return "$rc"
+}
+
+# Lê em stdin a falha estruturada do leitor e escreve um fato `chave=valor` por linha: o total com a unidade, quando a
+# faixa passa do fim, ou o detalhe, quando ela está mal escrita. Falha de outra classe não escreve nada.
+_ops_fatos_da_faixa_recusada() { # $1=interpretador Python
+  "$1" -c '
+import json, sys
+linhas = sys.stdin.read().splitlines()
+try:
+    falha = json.loads(linhas[-1])
+except (IndexError, ValueError):
+    sys.exit(0)
+if falha.get("classe_erro") not in ("faixa", "gramatica"):
+    sys.exit(0)
+for unidade in ("linhas", "bytes"):
+    if falha.get(unidade + "_total") is not None:
+        print("total=%s" % falha[unidade + "_total"])
+        print("unidade=" + unidade)
+        break
+else:
+    print("detalhe=" + " ".join(str(falha.get("detalhe") or "").split()))
+'
 }

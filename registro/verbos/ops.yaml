@@ -533,6 +533,51 @@ codigos:
           verbo: "ops"
           ato: "listar"
           args: ["arvore-da-release", "{familia}"]
+  - codigo: faixa-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A faixa pedida não cabe no arquivo da release ou está fora do formato aceito."
+    cura: "Repita com uma faixa que caiba no arquivo."
+    proximo: "ops ler --help"
+    fatos:
+      alvo:
+        obrigatorio: false
+        significado: "Release ou família pedida na chamada."
+      caminho:
+        obrigatorio: false
+        significado: "Caminho do arquivo dentro da árvore servida."
+      faixa:
+        obrigatorio: false
+        significado: "Opções de leitura recebidas na chamada."
+      total:
+        obrigatorio: false
+        significado: "Tamanho do arquivo inteiro, na unidade da faixa pedida."
+      unidade:
+        obrigatorio: false
+        significado: "Unidade do total: linhas ou bytes."
+      detalhe:
+        obrigatorio: false
+        significado: "Motivo da recusa quando a faixa está fora do formato."
+    moldes:
+      - id: faixa-invalida-alem-do-fim
+        atos: [ler]
+        exige_fatos: [alvo, caminho, faixa, total, unidade]
+        cura: "O arquivo {caminho} tem {total} {unidade}, e a faixa {faixa} começa depois do fim. Repita com uma faixa dentro desse total."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["arvore-da-release", "{alvo}", "{caminho}"]
+      - id: faixa-invalida-formato
+        atos: [ler]
+        exige_fatos: [caminho, detalhe]
+        cura: "A faixa pedida na leitura de {caminho} foi recusada: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["--help"]
   - codigo: alvo-inexistente
     situacao: nao-existe
     atos: [verificar, ler, reiniciar]
