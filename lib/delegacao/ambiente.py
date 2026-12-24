@@ -227,8 +227,13 @@ def construir_env_limpo(
     *,
     path_minimo: str = PATH_MINIMO_PADRAO,
     extras: Mapping[str, str] | None = None,
+    credencial_do_plano: str = "",
 ) -> dict[str, str]:
-    """Monta o ambiente do filho por lista branca estrita a partir de `env = {}`."""
+    """Monta o ambiente do filho por lista branca estrita a partir de `env = {}`.
+
+    `credencial_do_plano` é a única entrada da credencial da assinatura Claude; em `extras` ela
+    segue recusada, como as outras credenciais.
+    """
     env: dict[str, str] = {
         "PATH": path_minimo,
         "HOME": str(pasta.home),
@@ -242,6 +247,8 @@ def construir_env_limpo(
     for chave, valor in (extras or {}).items():
         _validar_chave_env_permitida(chave)
         env[chave] = str(valor)
+    if credencial_do_plano:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = credencial_do_plano
     return env
 
 

@@ -1,4 +1,4 @@
-"""Adaptador `claude -p` sob federação WIF para delegações (2026.4777.p7, r4, r7, r9).
+"""Adaptador `claude -p`, pago pela federação WIF ou pela assinatura (2026.4777.p7, r4, r7, r9).
 
 Executa o binário travado de `@anthropic-ai/claude-code-linux-x64` (`lib/claude_cli.py`)
 em ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
@@ -64,6 +64,8 @@ FERRAMENTAS_EMBUTIDAS_BLOQUEADAS: tuple[str, ...] = (
 
 _TROCA_RECUSADA: tuple[str, ...] = ("authentication_error", "Authentication failed")
 _CREDITO_ESGOTADO: tuple[str, ...] = ("credit balance is too low", "API usage limits")
+_COTA_DO_PLANO_ESGOTADA: tuple[str, ...] = ("hit your", "usage limit")
+SEGREDO_DO_PLANO = "CLAUDE_CODE_OAUTH_TOKEN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,11 +240,31 @@ def _classificar_falha_claude(
             return ErroDelegacao(SAIDA_DEPENDENCIA, "troca", f"federação recusada: {primeira}")
         if any(m.lower() in combinado.lower() for m in _CREDITO_ESGOTADO):
             return ErroDelegacao(SAIDA_DEPENDENCIA, "credito", f"crédito esgotado: {primeira}")
+    elif any(m.lower() in combinado.lower() for m in _TROCA_RECUSADA):
+        return ErroDelegacao(SAIDA_DEPENDENCIA, "credencial-do-plano", f"assinatura recusada: {primeira}")
+    elif any(m in combinado.lower() for m in _COTA_DO_PLANO_ESGOTADA):
+        return ErroDelegacao(SAIDA_DEPENDENCIA, "cota", f"cota da assinatura esgotada: {primeira}")
     return ErroDelegacao(
         SAIDA_INDETERMINAVEL,
         "claude-falhou",
         f"claude -p não concluiu (saiu {returncode}): {primeira}",
     )
+
+
+def _ler_credencial_do_plano() -> str:
+    """Lê do cofre do harness o token que `claude setup-token` gera para a assinatura."""
+    try:
+        valor = (raizes.instancia() / "segredos" / "harness" / SEGREDO_DO_PLANO).read_text(encoding="utf-8").strip()
+    except OSError:
+        valor = ""
+    if not valor:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "credencial-do-plano",
+            "a assinatura Claude não tem credencial no cofre; gere com `claude setup-token` e grave "
+            f"com `seg segredo gravar harness/{SEGREDO_DO_PLANO}`, ou despache com conta=api",
+        )
+    return valor
 
 
 def _abrir_credencial_federada(
@@ -330,7 +352,7 @@ def executar_claude(
     *,
     config: ConfigAdaptadorClaude | None = None,
 ) -> ResultadoExecucaoDelegacao:
-    """Executa uma delegação em `claude -p` sob federação WIF e ambiente limpo."""
+    """Executa uma delegação em `claude -p` em ambiente limpo, com a credencial da conta pagadora."""
     cfg = config or ConfigAdaptadorClaude()
     try:
         binario = cfg.binario_claude or claude_cli.resolver()
@@ -349,6 +371,7 @@ def executar_claude(
     regime = str(conta_info.get("regime") or "")
     conta_id = str(conta_info.get("id") or "")
     usa_fed = regime == "federacao"
+    credencial_do_plano = "" if usa_fed else _ler_credencial_do_plano()
 
     cred_ctx: Any = None
     cred_obj: Any = None
@@ -369,7 +392,7 @@ def executar_claude(
         verbos=verbos,
         nome_servidor_mcp=cfg.nome_servidor_mcp,
     )
-    env_limpo = construir_env_limpo(pedido.pasta, extras=env_extras)
+    env_limpo = construir_env_limpo(pedido.pasta, extras=env_extras, credencial_do_plano=credencial_do_plano)
     prazo_exec_s = max(1.0, tempo_maximo - float(cfg.folga_encerramento_s))
     credencial_rotulo = (
         f"federacao:{getattr(cred_obj, 'conta_servico', conta_id)}"

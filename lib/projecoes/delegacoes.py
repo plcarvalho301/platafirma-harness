@@ -590,6 +590,11 @@ def _compilar_modelos(
         }
         if preco := precos.get((mod, linha["modelo_execucao"])):
             linha["preco"] = dict(preco)
+        if contas := (ins.formas.get("contas") or {}).get(linha["executor"]):
+            linha["contas"] = {nome: dict(conta) for nome, conta in contas.items()}
+            if linha["conta_pagadora"] not in linha["contas"].values():
+                detalhe = f"conta do modelo fora de contas/{linha['executor']} em {FONTE_FORMAS}.yaml"
+                erros.append(ErroDelegacaoItem(slug, f"{onde}/conta_pagadora", REGRA_FONTE, detalhe))
         if item.get("padrao"):
             linha["padrao"] = True
         linhas.append(linha)
@@ -604,7 +609,7 @@ def _compilar_modelos(
 def _modelo_padrao(linhas: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """O par `modelo` e `conta_pagadora` que a porta usa quando a chamada não escolhe."""
     padrao = next(linha for linha in linhas if linha.get("padrao"))
-    fora = {"conta_pagadora", "padrao", "ferramentas"}
+    fora = {"conta_pagadora", "contas", "padrao", "ferramentas"}
     return {k: v for k, v in padrao.items() if k not in fora}, dict(padrao["conta_pagadora"])
 
 

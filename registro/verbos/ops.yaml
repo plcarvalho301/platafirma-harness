@@ -179,14 +179,14 @@ operacoes:
     operacao: o disparo da automação
     resumo: despacha cadeirinha ou cadeira delegada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
     uso:
-      - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--pedido <id>] [--json]"
-      - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--pedido <id>] [--json]"
-      - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao cadeira --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar automacao <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrucao, e o alvo é obrigatório quando ela grava
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a cadeirinha é montada na hora com papel, senioridade e instrucao, e o alvo é obrigatório quando ela grava. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"

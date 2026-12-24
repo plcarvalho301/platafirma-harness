@@ -1,4 +1,9 @@
 versao_esquema: 2
+# As contas entre as quais o despacho escolhe com o parâmetro conta; sem ele, vale a do modelo.
+contas:
+  claude-cli:
+    api: {id: agente-consultado, regime: federacao}
+    plano: {id: assinatura-claude, regime: plano}
 cadeirinha:
   modelos:
     - modelo: qwen

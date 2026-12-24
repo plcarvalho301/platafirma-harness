@@ -1,10 +1,10 @@
 nome: fontes-de-delegacao
-versao: "2.0.0"
+versao: "2.1.0"
 sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
 leitura_do_que_entra: recusa-o-desconhecido
-resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e o teto padrão das duas formas de delegação, em formas.yaml, compilados em projecoes/current/delegacoes/.
+resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e, em formas.yaml, o teto padrão das duas formas de delegação e as contas que o despacho pode escolher por executor, compilados em projecoes/current/delegacoes/.
 lugar: "platafirma-harness@registro/delegacoes/fontes/<slug>.yaml"
 forma_canonica:
   - "platafirma-harness@registro/esquemas/delegacao.schema.json"
@@ -14,6 +14,7 @@ exemplo: "versao_esquema: 2\ncadeirinha: critico-de-figura\nmodelos:\n  - modelo
 invariantes:
   - "Cada fonte tem ficha cadeirinha:<slug> com senioridade, e cada ficha dessas tem fonte."
   - "Os modelos da fonte são os que a ficha aceita, com um só marcado como padrão."
+  - "A conta pagadora do modelo é uma das contas do executor dele, quando formas.yaml as declara."
 obrigacao:
   manda:
     - nome: cadeirinha

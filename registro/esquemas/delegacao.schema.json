@@ -42,6 +42,20 @@
       "required": ["versao_esquema", "cadeirinha", "cadeira"],
       "properties": {
         "versao_esquema": {"$ref": "#/$defs/versao_esquema"},
+        "contas": {
+          "description": "As contas entre as quais o despacho escolhe com o parâmetro conta, por executor. Executor fora daqui só cobra na conta do modelo.",
+          "type": "object",
+          "propertyNames": {"enum": ["claude-cli", "ollama", "agy"]},
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "api": {"$ref": "#/$defs/conta"},
+              "plano": {"$ref": "#/$defs/conta"}
+            }
+          }
+        },
         "cadeirinha": {
           "type": "object",
           "additionalProperties": false,
@@ -66,6 +80,16 @@
         }
       }
     },
+    "conta": {
+      "description": "De onde sai o pagamento da inferência.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "regime"],
+      "properties": {
+        "id": {"$ref": "#/$defs/slug"},
+        "regime": {"enum": ["federacao", "plano", "local"]}
+      }
+    },
     "modelos": {
       "description": "Os modelos aceitos, com um só marcado como padrão.",
       "type": "array",
@@ -85,16 +109,7 @@
             "type": "string",
             "minLength": 1
           },
-          "conta_pagadora": {
-            "description": "De onde sai o pagamento da inferência.",
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "regime"],
-            "properties": {
-              "id": {"$ref": "#/$defs/slug"},
-              "regime": {"enum": ["federacao", "plano", "local"]}
-            }
-          },
+          "conta_pagadora": {"$ref": "#/$defs/conta"},
           "padrao": {
             "description": "Marca o modelo do despacho que não escolhe. Os outros ficam sem a chave.",
             "const": true
