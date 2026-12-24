@@ -184,7 +184,7 @@ operacoes:
       - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
     flags:
       - flag: "--tipo <tipo>"
-        resumo: tipo da carta (padrão pedido; duvida pede resposta e nada mais; em componente:eventos, o padrão é afirmacao)
+        resumo: tipo da carta (padrão pedido; afirmacao em componente:eventos)
       - flag: "--assunto <texto>"
         resumo: primeira linha ou assunto da mensagem
       - flag: "--corpo <texto>"
@@ -244,7 +244,7 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem dos tipos de mensagem
-    resumo: lista os tipos válidos de carta na malha
+    resumo: lista os tipos válidos de carta na malha; a duvida pede só a resposta
     uso:
       - "fila tipos"
     exemplo: "fila tipos"
