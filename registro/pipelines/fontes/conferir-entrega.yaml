@@ -12,8 +12,8 @@ parametros:
   - nome: teto_chamadas
     tipo: inteiro
     obrigatorio: true
-# O passo cobre os 420 s da delegação verificador, e o pipeline cobre o passo.
-tempo_maximo: 540
+# O passo cobre os 1200 s da delegação verificador, e o pipeline cobre o passo.
+tempo_maximo: 1320
 cache_vereditos: nenhum
 instrucoes:
   - id: conferir
@@ -29,7 +29,7 @@ instrucoes:
       - "alvo={alvo}"
       - --param
       - "teto_chamadas={teto_chamadas}"
-    tempo_maximo: 480
+    tempo_maximo: 1260
     em_saida:
       "0": segue
       "1": para
