@@ -39,6 +39,8 @@ operacoes:
       repeticao: so-le
     recusas:
       - chave-inexistente
+      - capitulo-inexistente
+      - leitura-invalida
       - acesso-negado
   - nome: pipeline
     ato_catalogo: escrever
@@ -145,6 +147,22 @@ codigos:
     diagnostico: "A consulta SQL excedeu o teto de 30 segundos."
     cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de 30 segundos."
     proximo: "acervo ler banco <banco>"
+  - codigo: capitulo-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "verbo:acervo"
+    diagnostico: "A obra não tem o capítulo pedido."
+    cura: "Leia a obra em blocos: o campo secao de cada linha traz a âncora do capítulo."
+    proximo: "acervo ler --help"
+  - codigo: leitura-invalida
+    classe_saida: erro
+    saida: 2
+    atos: [ler]
+    regra: "verbo:acervo"
+    diagnostico: "A leitura pedida não cabe na impressão da obra."
+    cura: "Ajuste a página, o limite ou o cursor pedido ao que a obra tem."
+    proximo: "acervo ler --help"
   - codigo: ato-desconhecido
     classe_saida: erro
     saida: 2

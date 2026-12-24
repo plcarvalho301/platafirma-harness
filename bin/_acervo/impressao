@@ -5,8 +5,9 @@
 # Cliente fino da rota GET /acervo/obras/{obra}/impressoes/{impressao} do motor. Nao converte
 # nem renderiza: imprime a fatia de espelho.md como esta no arquivo, entre a
 # primeira linha (o que e, de onde veio, servivel) e a ultima (`proximo:` ou `fim da obra`).
-# exit: 0 leu · 1 obra sem impressao servindo · 2 uso · 3 rota fora · 5 indeterminavel
+# exit: 0 leu · 1 obra, impressao ou capitulo inexistente · 2 pedido invalido · 3 rota fora · 5 indeterminavel
 import argparse
+import difflib
 import json
 import os
 import re
@@ -18,6 +19,8 @@ from pathlib import Path
 HARNESS_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HARNESS_DIR))
 sys.path.insert(0, str(HARNESS_DIR / "lib"))
+
+from cliente_io.recusa import Recusa, escrever  # noqa: E402
 
 try:
     from recuperacao.adaptadores.motor_acervo_rest import BASE as DEFAULT_BASE
@@ -36,7 +39,7 @@ USO = """uso: acervo ler biblioteca impressao <obra> [--paginas a-b | --capitulo
                                   [--baixar [<pasta>]] [--json]
   <obra>          uuid ou título exato (catálogo)
   --paginas a-b   unidades do original (página, slide, planilha, capítulo do EPUB)
-  --capitulo <a>  seção pela âncora (`--formato blocos` e a 1ª leitura mostram as âncoras)
+  --capitulo <a>  seção pela âncora: a que a busca devolve ou a que `--formato blocos` mostra em `secao`
   --formato       md (padrão: a fatia de espelho.md) · blocos (um bloco por linha, JSON)
   --papel         corpo (padrão: sem cabeçalho, rodapé, navegação) · todos
   --impressao     lê outra impressão da obra, aposentada inclusive (padrão: a servindo)
@@ -45,28 +48,68 @@ primeira linha: o que é, de onde veio, o julgamento (servível, servível imper
   (a perda líquida), e os avisos das páginas lidas: `avisos:
   tabela com coluna suspeita p. 120–131; página sem texto extraído p. 3` (página física; o aviso da obra inteira
   sai como `<rótulo> na obra`; o que não cabe vem contado como `+N`; sem aviso, `avisos: nenhum`)
-exit: 0 leu · 1 obra sem impressão servindo · 2 uso · 3 rota fora · 5 indeterminável
+exit: 0 leu · 1 obra, impressão ou capítulo inexistente · 2 pedido inválido · 3 rota fora · 5 indeterminável
 """
 
 _NOMES_FORA = {"cabecalho-corrente": "cabeçalho", "rodape": "rodapé", "navegacao": "navegação",
                "numero-de-pagina": "número de página", "oculto": "oculto"}
 
 
+CAPITULOS_PARECIDOS = 5
+
+
 class Falha(Exception):
-    def __init__(self, codigo: int, msg: str):
+    """Leitura que não saiu, com o código que o registro do verbo declara."""
+
+    def __init__(self, saida: int, codigo: str, msg: str):
         super().__init__(msg)
+        self.saida = saida
         self.codigo = codigo
 
 
-def exit_de(status: int, titulo: str | None) -> int:
-    """Classe do erro HTTP da rota -> codigo de saida."""
-    if status >= 500:
-        return 5
+def falha_da_rota(status: int, titulo: str | None, detalhe: str, ausente: str) -> Falha:
+    """Traduz o erro HTTP da rota em recusa do verbo.
+
+    `ausente` é o código do que a rota procurava, para o 404 que não é de capítulo. O 401 é credencial
+    que falta ao verbo, e não política: sai como parte da casa mal configurada."""
+    msg = f"{titulo}: {detalhe}"
+    if status == 401 or status >= 500 or titulo == "EspelhoDivergente":
+        return Falha(3, "dependencia-indisponivel", msg)
+    if titulo == "SecaoDesconhecida":
+        return Falha(1, "capitulo-inexistente", msg)
     if status == 404:
-        return 1
-    if titulo == "EspelhoDivergente":
-        return 5
-    return 2
+        return Falha(1, ausente, msg)
+    return Falha(2, "leitura-invalida", detalhe)
+
+
+def _recusar(saida: int, codigo: str, *, recebido: str = "", fatos: dict | None = None) -> int:
+    return escrever(Recusa(saida=saida, codigo=codigo, onde="acervo ler biblioteca impressao",
+                           recebido=recebido, fatos=fatos or {}), verbo="acervo", ato="ler")
+
+
+def _ancoras(sumario: dict) -> tuple[list[str], list[str]]:
+    """As duas listas que `--capitulo` aceita, na ordem do texto: a do índice e a que a busca devolve."""
+    return ([s["ancora"] for s in sumario.get("secoes") or [] if s.get("ancora")],
+            sumario.get("ancoras_marcadas") or [])
+
+
+def capitulo_seguinte(capitulo: str, sumario: dict) -> str | None:
+    """A âncora depois de `capitulo`, na lista em que ele está; None no último."""
+    for ancoras in _ancoras(sumario):
+        if capitulo in ancoras:
+            return next(iter(ancoras[ancoras.index(capitulo) + 1:]), None)
+    return None
+
+
+def capitulos_parecidos(capitulo: str, sumario: dict) -> list[str]:
+    """Até `CAPITULOS_PARECIDOS` âncoras da obra: primeiro as que contêm o pedido, depois as de grafia próxima."""
+    pedido = "-".join(capitulo.lower().split())
+    if not pedido:
+        return []
+    ancoras = list(dict.fromkeys(a for lista in _ancoras(sumario) for a in lista))
+    achadas = [*(a for a in ancoras if pedido in a),
+               *difflib.get_close_matches(pedido, ancoras, n=CAPITULOS_PARECIDOS)]
+    return list(dict.fromkeys(achadas))[:CAPITULOS_PARECIDOS]
 
 
 def _numero(n) -> str:
@@ -224,9 +267,9 @@ def ultima_linha(obra: str, args, proximo: str | None, sumario: dict) -> str:
             prox_b = min(b + 1 + largura, total)
             return "proximo: " + _cmd(obra, paginas=f"{b + 1}-{prox_b}", **fixas)
     elif args.capitulo:
-        ancoras = [s.get("ancora") for s in sumario.get("secoes") or []]
-        if args.capitulo in ancoras and ancoras.index(args.capitulo) + 1 < len(ancoras):
-            return "proximo: " + _cmd(obra, capitulo=ancoras[ancoras.index(args.capitulo) + 1], **fixas)
+        seguinte = capitulo_seguinte(args.capitulo, sumario)
+        if seguinte:
+            return "proximo: " + _cmd(obra, capitulo=seguinte, **fixas)
     return "fim da obra"
 
 
@@ -246,7 +289,8 @@ def _nome_do_disposition(disp: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _get(caminho: str, params: dict | None = None, accept: str = "application/json"):
+def _get(caminho: str, params: dict | None = None, accept: str = "application/json",
+         ausente: str = "impressao-inexistente"):
     import requests
 
     headers = {"accept": accept}
@@ -255,24 +299,22 @@ def _get(caminho: str, params: dict | None = None, accept: str = "application/js
     try:
         resp = requests.get(f"{BASE}{caminho}", params=params or None, headers=headers, timeout=120)
     except requests.exceptions.ConnectionError as e:
-        raise Falha(3, f"rota fora: motor do acervo não respondeu em {BASE} ({e.__class__.__name__})") from e
+        raise Falha(3, "dependencia-indisponivel",
+                    f"motor do acervo não respondeu em {BASE} ({e.__class__.__name__})") from e
     except requests.exceptions.RequestException as e:
-        raise Falha(5, f"indeterminavel: {e}") from e
-    if resp.status_code == 401:
-        raise Falha(3, "401 não autorizado pelo motor — falta RAG_API_TOKEN (pelo terminal use bin/pf do posto)")
+        raise Falha(5, "indeterminavel", str(e)) from e
     if resp.status_code >= 400:
         try:
             pj = resp.json()
         except ValueError:
             pj = {"title": f"HTTP {resp.status_code}", "detail": resp.text[:300]}
-        titulo = pj.get("title")
-        raise Falha(exit_de(resp.status_code, titulo), f"{titulo}: {pj.get('detail')}")
+        raise falha_da_rota(resp.status_code, pj.get("title"), str(pj.get("detail") or ""), ausente)
     return resp
 
 
 def _resolver(obra: str) -> tuple[str, str]:
     q = urllib.parse.quote(obra, safe="")
-    data = _get(f"/acervo/obras/{q}/situacao").json()
+    data = _get(f"/acervo/obras/{q}/situacao", ausente="obra-inexistente").json()
     if data.get("casamento") not in (None, "exato"):
         sys.stderr.write(f"acervo ler biblioteca impressao: '{obra}' casou aproximado com "
                          f"{data.get('titulo')} ({data.get('obra_id')})\n")
@@ -296,15 +338,18 @@ def main(argv: list[str]) -> int:
     try:
         args, resto = p.parse_known_args(argv)
     except SystemExit:
-        sys.stderr.write(USO)
-        return 2
+        return _recusar(2, "forma-invalida", recebido=shlex.join(argv))
     if args.ajuda:
         sys.stdout.write(USO)
         return 0
-    if resto or not args.obra:
-        sys.stderr.write((f"argumento desconhecido: {' '.join(resto)}\n" if resto else "") + USO)
-        return 2
+    if resto:
+        if resto[0].startswith("-"):
+            return _recusar(2, "flag-desconhecida", recebido=resto[0], fatos={"flag": resto[0]})
+        return _recusar(2, "argumento-excedente", recebido=resto[0], fatos={"excedente": resto[0]})
+    if not args.obra:
+        return _recusar(2, "argumento-ausente", fatos={"argumento": "<obra>"})
 
+    sumario: dict = {}
     try:
         obra_id, titulo = _resolver(args.obra)
         imp = args.impressao or "servindo"
@@ -313,7 +358,7 @@ def main(argv: list[str]) -> int:
 
         if args.baixar is not None:
             if not sumario.get("espelho"):
-                raise Falha(1, f"sem espelho; reextrair: acervo curar biblioteca --reextrair {obra_id}")
+                raise Falha(2, "leitura-invalida", f"sem espelho; reextrair: acervo curar biblioteca --reextrair {obra_id}")
             resp = _get(f"{base}/espelho", accept="text/markdown")
             pasta = Path(args.baixar) if args.baixar else _pasta_padrao()
             pasta.mkdir(parents=True, exist_ok=True)
@@ -324,8 +369,9 @@ def main(argv: list[str]) -> int:
 
         unidade = (sumario.get("espelho") or {}).get("unidade")
         if args.paginas and sumario.get("espelho") and (unidade == "nenhuma" or not sumario.get("unidades")):
-            raise Falha(2, f"a obra não tem página (unidade: {unidade}, {sumario.get('unidades') or 0} no índice); leia por capítulo: "
-                           f"{_cmd(args.obra, capitulo=(sumario.get('secoes') or [{}])[0].get('ancora'))}")
+            raise Falha(2, "leitura-invalida",
+                        f"a obra não tem página (unidade: {unidade}, {sumario.get('unidades') or 0} no índice); leia por capítulo: "
+                        f"{_cmd(args.obra, capitulo=(sumario.get('secoes') or [{}])[0].get('ancora'))}")
 
         params = {"pagina": args.paginas, "secao": args.capitulo, "papel": args.papel,
                   "limite": args.limite, "cursor": args.cursor}
@@ -333,8 +379,13 @@ def main(argv: list[str]) -> int:
         quer_json = args.json or args.formato == "blocos"
         resp = _get(base, params, accept="application/json" if quer_json else "text/markdown")
     except Falha as f:
-        sys.stderr.write(f"acervo ler biblioteca impressao: {f}\n")
-        return f.codigo
+        fatos = {"obra": args.obra, "impressao": args.impressao or "servindo", "detalhe": str(f)}
+        if f.codigo == "capitulo-inexistente":
+            fatos["capitulo"] = args.capitulo
+            parecidos = capitulos_parecidos(args.capitulo, sumario)
+            if parecidos:
+                fatos.update(parecidos=parecidos, mais_parecido=parecidos[0])
+        return _recusar(f.saida, f.codigo, recebido=args.capitulo or args.paginas or args.obra, fatos=fatos)
 
     fora = json.loads(resp.headers.get("x-espelho-fora") or "{}")
     proximo = resp.headers.get("x-espelho-proximo")

@@ -763,6 +763,69 @@ codigos:
     diagnostico: "A impressão {impressao} não existe para a obra informada."
     cura: "Confira as impressões disponíveis da obra antes de repetir."
     proximo: "acervo listar biblioteca obra --situacao"
+  - codigo: capitulo-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A obra {obra} não tem o capítulo {capitulo}."
+    cura: "Leia a obra em blocos: o campo secao de cada linha traz a âncora do capítulo."
+    proximo: "acervo ler --help"
+    fatos:
+      obra:
+        obrigatorio: true
+        significado: "Obra pedida, pelo identificador ou pelo título."
+      capitulo:
+        obrigatorio: true
+        significado: "Âncora recebida em --capitulo."
+      parecidos:
+        obrigatorio: false
+        significado: "Âncoras da obra com nome parecido com o pedido."
+      mais_parecido:
+        obrigatorio: false
+        significado: "Primeira das âncoras parecidas."
+    moldes:
+      - id: capitulo-inexistente-com-parecidos
+        atos: [ler]
+        exige_fatos: [obra, capitulo, parecidos, mais_parecido]
+        cura: "A obra não tem o capítulo {capitulo}. Os de nome parecido são: {parecidos}."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["biblioteca", "impressao", "{obra}", "--capitulo", "{mais_parecido}"]
+      - id: capitulo-inexistente-sem-parecidos
+        atos: [ler]
+        exige_fatos: [obra, capitulo]
+        cura: "A obra não tem o capítulo {capitulo}. Leia-a em blocos: o campo secao de cada linha traz a âncora do capítulo."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["biblioteca", "impressao", "{obra}", "--formato", "blocos"]
+  - codigo: leitura-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A leitura pedida não cabe na impressão da obra."
+    cura: "Ajuste a página, o limite ou o cursor pedido ao que a obra tem."
+    proximo: "acervo ler --help"
+    fatos:
+      obra:
+        obrigatorio: true
+        significado: "Obra pedida, pelo identificador ou pelo título."
+      detalhe:
+        obrigatorio: true
+        significado: "O que o acervo recusou no pedido e o que a obra tem."
+    moldes:
+      - id: leitura-invalida-com-detalhe
+        atos: [ler]
+        exige_fatos: [obra, detalhe]
+        cura: "O acervo recusou o pedido de leitura: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["biblioteca", "impressao", "{obra}"]
   - codigo: lote-inexistente
     situacao: nao-existe
     atos: [pipeline]
