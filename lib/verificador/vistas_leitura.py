@@ -258,6 +258,7 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("lousa", "fila", "status", ("--todas", "--json")),
     ("lousa", "sessao", "listar", ("--json",)),
     ("lousa", "expediente", "ler", ("lousa", "--cadeira", "engenharia", "--json")),
+    ("lousa", "busca", "listar", ("desenho", "--json")),
     ("fichario", "busca", "ler", ("shape:shape", "--fichas", "--json")),
     ("fichario", "busca", "consultar", ("tela", "--json")),
     ("fichario", "tarefas", "insumo", ("listar", "--abertos", "--json")),
@@ -375,6 +376,28 @@ def _envelope_raro_hub(
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista hub")
 
 
+def _lista_de_desenhos_contratual(*, vazia: bool) -> dict[str, Any]:
+    itens = [] if vazia else [
+        {
+            "chave": f"desenho:{UUID_DIAGRAMA_CONTRATUAL}",
+            "rotulo": "A tela lê pela porta",
+            "tipo": "diagrama",
+            "formato": "drawio",
+            "versao": "1",
+            "gravado_em": "2026-12-20T14:45:00+00:00",
+        },
+        {
+            "chave": f"desenho:{UUID_FIGURA_CONTRATUAL}",
+            "rotulo": "Renderização local somente leitura",
+            "tipo": "diagrama",
+            "formato": "html",
+            "versao": "1",
+            "gravado_em": "2026-12-19T18:10:00+00:00",
+        },
+    ]
+    return {"classe": "desenho", "total": len(itens), "itens": itens, "parcial": False}
+
+
 def _envelope_raro_lousa(
     verbo: str,
     ato: str,
@@ -440,6 +463,8 @@ def _envelope_raro_lousa(
                 }
             ]
         )
+    if verbo == "busca" and ato == "listar":
+        return _envelope_ok(_lista_de_desenhos_contratual(vazia=estado == "vazio"))
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista lousa")
 
 

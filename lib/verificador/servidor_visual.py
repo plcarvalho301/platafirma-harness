@@ -44,6 +44,7 @@ from .coleta_visual import _resolver_binario_verbo, _resolver_release_raiz, exig
 from .sondas_host import SondasHost
 from .tipos import (
     ROTAS_SUBVISTA_FICHARIO,
+    ROTAS_SUBVISTA_LOUSA,
     PacoteVisualColhido,
     RecorteVisual,
     estados_aplicaveis_tela,
@@ -900,7 +901,7 @@ def abrir_servidor_das_telas(
         if alvo_chave == "tela:hub":
             return "/"
         if alvo_chave == "tela:lousa":
-            return "/lousa/"
+            return ROTAS_SUBVISTA_LOUSA[subvista or "cadeiras"]
         if alvo_chave == "tela:fichario":
             return ROTAS_SUBVISTA_FICHARIO[subvista or "catalogo"]
         if alvo_chave == "tela:figuras":

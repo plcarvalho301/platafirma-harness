@@ -63,10 +63,18 @@ ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
     }
 )
 SUBVISTAS_FICHARIO = tuple(ROTAS_SUBVISTA_FICHARIO)
+ROTAS_SUBVISTA_LOUSA: Mapping[str, str] = MappingProxyType(
+    {
+        "cadeiras": "/lousa/",
+        "diagramas": "/lousa/diagramas",
+    }
+)
+SUBVISTAS_LOUSA = tuple(ROTAS_SUBVISTA_LOUSA)
 SUBVISTAS_FIGURAS = ("figura", "diagrama")
 SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "tela:rastreador": SUBVISTAS_RASTREADOR,
+        "tela:lousa": SUBVISTAS_LOUSA,
         "tela:fichario": SUBVISTAS_FICHARIO,
         "tela:figuras": SUBVISTAS_FIGURAS,
     }

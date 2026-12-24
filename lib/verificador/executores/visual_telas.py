@@ -36,6 +36,7 @@ from ..servidor_visual import (
 from ..tipos import (
     REGUA_CONFERIR_TELAS_BANCADA,
     ROTAS_SUBVISTA_FICHARIO,
+    ROTAS_SUBVISTA_LOUSA,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
@@ -1209,14 +1210,14 @@ class ProvedorServidorDasTelas:
     def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
         subvistas: tuple[str | None, ...] = (
             tuple(recorte.subvistas)
-            if alvo_chave in ("tela:fichario", "tela:figuras") and recorte.subvistas
+            if alvo_chave in ("tela:lousa", "tela:fichario", "tela:figuras") and recorte.subvistas
             else (None,)
         )
         itens: list[CombinacaoVisual] = []
         for subvista in subvistas:
             rota_base = {
                 "tela:hub": "/",
-                "tela:lousa": "/lousa/",
+                "tela:lousa": ROTAS_SUBVISTA_LOUSA.get(subvista or "cadeiras", "/lousa/"),
                 "tela:fichario": ROTAS_SUBVISTA_FICHARIO.get(subvista or "catalogo", "/fichario/"),
                 "tela:figuras": "/figuras/",
             }.get(alvo_chave, "/")
