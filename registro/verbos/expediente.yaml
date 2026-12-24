@@ -235,8 +235,8 @@ codigos:
     atos: [abrir]
     regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
     diagnostico: "A cadeira {cadeira} não consta nas fichas de cadeira da casa."
-    cura: "Informe um slug de cadeira declarado na casa em --cadeira."
-    proximo: "busca listar cadeira"
+    cura: "Repita a abertura com cadeira=<slug>, uma destas: {cadeiras}."
+    proximo: ""
   - codigo: posto-dessincronizado
     situacao: nao-cumpre-a-regra
     atos: [abrir]
@@ -279,6 +279,13 @@ codigos:
     diagnostico: "A leitura da lousa não recebeu `--cadeira` nem sessão aberta."
     cura: "Informe `--cadeira <slug>` ou uma sessão aberta."
     proximo: "expediente ler --help"
+  - codigo: cadeira-ausente
+    situacao: falta-algo
+    atos: [abrir]
+    regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
+    diagnostico: "A abertura chegou sem cadeira."
+    cura: "Repita a abertura com cadeira=<slug>, tirada do parêntese do 1º turno, uma destas: {cadeiras}."
+    proximo: ""
   - codigo: combinacao-invalida
     situacao: nao-cumpre-a-regra
     atos: [anotar]

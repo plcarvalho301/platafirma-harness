@@ -521,6 +521,7 @@ def ato_abrir(
                 regra="A cadeira informada na abertura precisa constar nas fichas de cadeira da casa.",
                 cura=cura_cad,
                 proximo="expediente abrir --help",
+                fatos={"cadeira": cadeira_bruta, "cadeiras": slugs_validos},
             ),
         )
 
