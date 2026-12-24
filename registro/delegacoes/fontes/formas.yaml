@@ -40,9 +40,9 @@ cadeira:
       modelo_execucao: haiku
       conta_pagadora: {id: agente-consultado, regime: federacao}
   teto:
-    turnos: 20
+    turnos: 60
     chamadas: 150
-    tempo_maximo: 600
+    tempo_maximo: 1200
     silencio_segundos: 180
   pre_voo:
     skills: [prosa]
