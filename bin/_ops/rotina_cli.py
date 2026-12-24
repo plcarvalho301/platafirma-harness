@@ -669,8 +669,7 @@ def _validar_declaracao(
         base_ref == "ops"
         and roda_args[:1] == ["despachar"]
         and len(roda_args) >= 2
-        # «automacao» ainda é aceito pelo despachar: sai quando os temporizadores forem gerados de novo
-        and roda_args[1].partition(":")[0] in ("rotina", "automacao")
+        and roda_args[1].partition(":")[0] == "rotina"
     )
     if roda_tipo == "verbo" and (eh_auto_rodar or eh_ops_desp_auto):
         raise Falha(

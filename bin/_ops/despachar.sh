@@ -20,8 +20,7 @@ ops_ato_despachar() {
 
   if [ $# -ge 1 ]; then
     local prim="$1"
-    # «automacao» é o nome antigo, no ExecStart dos temporizadores já instalados: sai quando os temporizadores forem gerados de novo
-    if [ "$prim" = "rotina" ] || [[ "$prim" == rotina:* ]] || [ "$prim" = "automacao" ] || [[ "$prim" == automacao:* ]]; then
+    if [ "$prim" = "rotina" ] || [[ "$prim" == rotina:* ]]; then
       local slug=""
       shift
       if [[ "$prim" != *:* ]]; then

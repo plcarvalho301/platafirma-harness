@@ -38,8 +38,6 @@ import subprocess
 from pathlib import Path
 
 CABECALHO_GERADO = "# GERADO por rotina — não editar"
-# Cabeçalho das units já instaladas, só para reconhecer: sai quando os temporizadores forem gerados de novo
-CABECALHO_GERADO_ANTIGO = "# GERADO por automacao — não editar"
 
 ENV_OPS = "/home/claudinho/.config/ops/env"
 UNIT_SISTEMA = ("/usr/lib/systemd/user/", "/lib/systemd/user/")
@@ -62,8 +60,7 @@ def sh(args, timeout=None):
 
 
 def eh_unit_gerada(texto):
-    # aceita também o cabeçalho antigo: sai quando os temporizadores forem gerados de novo
-    return texto.splitlines()[:1] in ([CABECALHO_GERADO], [CABECALHO_GERADO_ANTIGO])
+    return texto.splitlines()[:1] == [CABECALHO_GERADO]
 
 
 def duracao_para_iso(texto):
