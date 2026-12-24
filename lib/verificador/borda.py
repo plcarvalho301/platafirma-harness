@@ -938,6 +938,24 @@ def _validar_e_normalizar_laudo(
     return alvos
 
 
+def _recusar_regua_so_do_laudo(
+    verbo_limpo: str, args: Sequence[str], estado: _EstadoFlags
+) -> None:
+    if verbo_limpo != "casa" or REGUA_LAUDO_PROCESSOS not in estado.reguas:
+        return
+    raise Recusa(
+        2,
+        "regua-incompativel",
+        onde="--regua",
+        recebido=REGUA_LAUDO_PROCESSOS,
+        regra=_REGRA_BORDA,
+        cura=f"{REGUA_LAUDO_PROCESSOS} só vale com --laudo",
+        proximo=f"casa verificar <processo> --laudo --regua {REGUA_LAUDO_PROCESSOS}",
+        fatos={"regua_do_laudo": REGUA_LAUDO_PROCESSOS},
+        args=tuple(args),
+    )
+
+
 def converter_chamada(
     verbo: str,
     argv: Sequence[str],
@@ -1013,18 +1031,7 @@ def converter_chamada(
             contexto=contexto,
         )
 
-    if verbo_limpo == "casa" and REGUA_LAUDO_PROCESSOS in estado.reguas:
-        raise Recusa(
-            2,
-            "regua-incompativel",
-            onde="--regua",
-            recebido=REGUA_LAUDO_PROCESSOS,
-            regra=_REGRA_BORDA,
-            cura=f"{REGUA_LAUDO_PROCESSOS} só vale com --laudo",
-            proximo=f"casa verificar <processo> --laudo --regua {REGUA_LAUDO_PROCESSOS}",
-            fatos={"regua_do_laudo": REGUA_LAUDO_PROCESSOS},
-            args=tuple(args),
-        )
+    _recusar_regua_so_do_laudo(verbo_limpo, args, estado)
     if estado.com_juiz:
         raise Recusa(
             2,
