@@ -54,6 +54,7 @@ _SECOES_CATALOGO = frozenset(
 )
 _FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar", "transitar"})
 _FORMAS_ENSAIO = frozenset({"criar", "trocar"})
+_POS_TRANSITAR = 2
 
 _SQL_LISTAR_FICHAS_SEGREDO = """
 SELECT f.chave_humana AS chave,
@@ -580,7 +581,7 @@ def _extrair_chave_versao_entrada(
 
 
 def _extrair_chave_estado(tokens: Sequence[str]) -> tuple[str, str]:
-    if len(tokens) != 2:
+    if len(tokens) != _POS_TRANSITAR:
         raise Recusa(
             2,
             "forma-invalida",
