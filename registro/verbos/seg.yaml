@@ -210,40 +210,30 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a operação com o segredo
-    resumo: lê, lista, resume, grava, gera, importa, rotaciona, confere exigidos ou apaga segredos
+    resumo: opera o cofre de segredos e as fichas de metadados na Olaria (valor nunca vai na ficha nem atravessa a porta)
     uso:
-      - "seg segredo ler <stack>/<nome>|<nome>"
-      - "seg segredo listar [<stack>]"
-      - "seg segredo resumo [<stack>]"
-      - "seg segredo fichas [--json]"
-      - "seg segredo ficha <chave|stack:nome> [--json]"
-      - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
-      - "seg segredo fichar transitar <chave|stack:nome> <estado> [--pedido <uuid7>] [--json]"
-      - "seg segredo gravar <stack>/<nome>"
-      - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
-      - "seg segredo importar <stack> --de <caminho.env>"
-      - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
-      - "seg segredo exigidos [<stack>]"
-      - "seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]"
+      - "seg segredo <subcomando> [args]"
     flags:
       - flag: "--bytes <n>"
-        resumo: tamanho em bytes aleatórios em `segredo gerar` (padrão 32)
+        resumo: "em gerar: tamanho em bytes (padrão 32)"
       - flag: "--hex"
-        resumo: grava em hexadecimal em `segredo gerar`
+        resumo: "em gerar: grava em hexadecimal"
       - flag: "--formato <f>"
-        resumo: formato em `segredo gerar` (`hex`, `token-ntfy` ou `bcrypt`)
+        resumo: "em gerar: hex, token-ntfy ou bcrypt"
       - flag: "--entregar <caminho>"
-        resumo: grava a senha sorteada em 0600 em tmpfs quando `--formato bcrypt`
+        resumo: "em gerar: senha bcrypt em tmpfs 0600"
       - flag: "--de <caminho>"
-        resumo: arquivo .env de origem em `segredo importar`
+        resumo: "em importar: arquivo .env de origem"
       - flag: "--keycloak-client <id>"
-        resumo: rotaciona client-secret do cliente no Keycloak
+        resumo: "em rotacionar: cliente do Keycloak"
       - flag: "--postgres <banco> <papel>"
-        resumo: rotaciona senha do papel no banco declarado em registro/bancos.json
+        resumo: "em rotacionar: papel do banco no Postgres"
       - flag: "--confirmar"
-        resumo: aplica a destruição definitiva em `segredo apagar` (sem ela, ensaio)
+        resumo: "em apagar: destrói sem volta (sem ela, ensaio)"
       - flag: "--pedido <uuid7>"
-        resumo: identificador de repetição segura em `segredo fichar`
+        resumo: "em fichar: chave de repetição segura"
+      - flag: "--json"
+        resumo: "em fichas, ficha e fichar: saída em JSON"
     subcomandos:
       - ler
       - listar
@@ -257,7 +247,119 @@ operacoes:
       - rotacionar
       - exigidos
       - apagar
-    exemplo: "seg segredo exigidos"
+    subcomandos_detalhe:
+      - nome: exigidos
+        resumo: confere segredos exigidos pelas stacks no cofre (só nomes)
+        uso:
+          - "seg segredo exigidos [<stack>]"
+        exemplo: "seg segredo exigidos <stack>"
+      - nome: listar
+        resumo: lista metadados do cofre (bytes, mtime, modo 0600)
+        uso:
+          - "seg segredo listar [<stack>]"
+        exemplo: "seg segredo listar <stack>"
+      - nome: resumo
+        resumo: emite sha256 dos valores de linha única no cofre
+        uso:
+          - "seg segredo resumo [<stack>]"
+        exemplo: "seg segredo resumo <stack>"
+      - nome: ler
+        resumo: >-
+          lê valor no cofre (só dentro de verbo; porta/TTY recusam com saída 4). Pela porta a leitura
+          é negada: quem precisa do valor é o processo que o usa, e a conversa nunca o recebe
+        uso:
+          - "seg segredo ler <stack>/<nome>|<nome>"
+        exemplo: "seg segredo ler <stack>/<nome>"
+      - nome: fichas
+        resumo: lista fichas segredo na Olaria (só metadados)
+        uso:
+          - "seg segredo fichas [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a lista em JSON
+        exemplo: "seg segredo fichas --json"
+      - nome: ficha
+        resumo: lê metadados e versão UUIDv7 de uma ficha segredo
+        uso:
+          - "seg segredo ficha <chave|stack:nome> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a ficha em JSON
+        exemplo: "seg segredo ficha segredo:<stack>:<nome> --json"
+      - nome: fichar
+        resumo: cria, troca, ensaia ou transita ficha segredo na Olaria (só metadados; campo de valor sai com 4)
+        uso:
+          - "seg segredo fichar criar [<chave>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
+          - "seg segredo fichar trocar [<chave>] <versao> [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
+          - "seg segredo fichar ensaiar [criar|trocar] [<chave>] [<versao>] [-|<arquivo.yaml>] [--json]"
+          - "seg segredo fichar transitar <chave|stack:nome> <vigente|exposto|destruido> [--pedido <uuid7>] [--json]"
+        flags:
+          - flag: "--pedido <uuid7>"
+            resumo: chave de repetição segura em criar, trocar e transitar
+          - flag: "--json"
+            resumo: emite recibo estruturado em JSON
+        exemplo: |-
+          seg segredo fichar criar -
+          # stdin:
+          fichas:
+          - classe: segredo
+            chave: segredo:<stack>:<nome>
+            dados:
+              finalidade: <para que serve o segredo na stack>
+              algoritmo: <algoritmo>
+              criptoperiodo: <prazo>
+              rotacionado-em: <AAAA-MM-DD>
+            ligacoes:
+              pertence-a: stack:<stack>
+      - nome: gravar
+        resumo: grava no cofre em 0600 o valor recebido por stdin
+        uso:
+          - "seg segredo gravar <stack>/<nome>"
+        exemplo: |-
+          seg segredo gravar <stack>/<nome>
+          # stdin:
+          <valor>
+      - nome: gerar
+        resumo: sorteia valor seguro e grava no cofre em 0600 sem imprimi-lo
+        uso:
+          - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
+        flags:
+          - flag: "--bytes <n>"
+            resumo: tamanho em bytes aleatórios (padrão 32)
+          - flag: "--hex"
+            resumo: grava em hexadecimal
+          - flag: "--formato <hex|token-ntfy|bcrypt>"
+            resumo: formato do valor sorteado
+          - flag: "--entregar <caminho>"
+            resumo: grava a senha sorteada em 0600 em tmpfs quando --formato bcrypt
+        exemplo: "seg segredo gerar <stack>/<nome> --formato hex --bytes 32"
+      - nome: importar
+        resumo: importa chaves de um .env para o cofre da stack em 0600
+        uso:
+          - "seg segredo importar <stack> --de <caminho.env>"
+        flags:
+          - flag: "--de <caminho>"
+            resumo: arquivo .env de origem (obrigatória)
+        exemplo: "seg segredo importar <stack> --de <caminho.env>"
+      - nome: rotacionar
+        resumo: troca client-secret no Keycloak ou senha de papel no Postgres
+        uso:
+          - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
+        flags:
+          - flag: "--keycloak-client <id>"
+            resumo: rotaciona client-secret do cliente no Keycloak
+          - flag: "--postgres <banco> <papel>"
+            resumo: rotaciona senha do papel no banco declarado em registro/bancos.json (PF_SUJEITO)
+        exemplo: "seg segredo rotacionar <stack>/<nome> --postgres <banco> <papel>"
+      - nome: apagar
+        resumo: ensaia exclusão no cofre; destrói sem volta só com --confirmar
+        uso:
+          - "seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]"
+        flags:
+          - flag: "--confirmar"
+            resumo: aplica a destruição definitiva (sem ela, ensaio)
+        exemplo: "seg segredo apagar <stack>/<nome>"
+    exemplo: "seg segredo exigidos <stack>"
 
 exemplos:
   - "seg verificar pdp"
