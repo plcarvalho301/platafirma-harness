@@ -1,13 +1,14 @@
 """Acerta as fichas de `imagem` com as imagens que as stacks têm no ar."""
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import yaml
 
-from imagens_da_stack import Imagem
+from imagens_da_stack import Imagem, digest_valido
 
 CLASSE_IMAGEM = "imagem"
 _HTTP_OK = 200
@@ -33,11 +34,12 @@ class ClienteDeFichas(Protocol):
 
 @dataclass(frozen=True)
 class AcertoDeImagens:
-    """Chaves das fichas criadas, trocadas e retiradas."""
+    """Chaves das fichas criadas, trocadas, retiradas e imagens sem digest medido."""
 
     criadas: tuple[str, ...] = ()
     trocadas: tuple[str, ...] = ()
     retiradas: tuple[str, ...] = ()
+    sem_digest: tuple[str, ...] = ()
 
 
 def _hex_curto(digest: str) -> str:
@@ -75,25 +77,44 @@ def _stacks_virtualizadas(ficha: Mapping[str, Any]) -> list[str]:
     return sorted([bruto] if isinstance(bruto, str) else bruto)
 
 
+def _digest_da_ficha(ficha: Mapping[str, Any]) -> str:
+    bruto = (ficha.get("dados") or {}).get("digest")
+    if isinstance(bruto, list):
+        bruto = bruto[0] if bruto else ""
+    return str(bruto or "").strip().lower()
+
+
 def _yaml_de(fichas: list[dict[str, Any]]) -> str:
     return yaml.safe_dump({"fichas": fichas}, sort_keys=False, allow_unicode=True)
 
 
 def _ficha_nova(imagem: Imagem, stacks: list[str]) -> dict[str, Any]:
+    digest = digest_valido(imagem.digest)
+    if not digest:
+        raise ErroFichasDeImagem(f"fichas de imagem: imagem '{imagem.nome}' sem digest medido")
     return {
         "classe": CLASSE_IMAGEM,
-        "chave": f"{CLASSE_IMAGEM}:{imagem.nome}-{_hex_curto(imagem.digest)}",
-        "dados": {"como-nasce": imagem.como_nasce, "onde-mora": "instancia"},
+        "chave": f"{CLASSE_IMAGEM}:{imagem.nome}-{_hex_curto(digest)}",
+        "dados": {
+            "como-nasce": imagem.como_nasce,
+            "onde-mora": "instancia",
+            "digest": digest,
+        },
         "ligacoes": {"virtualiza": stacks},
     }
 
 
-def _trocar_ligacao(cli: ClienteDeFichas, ficha: Mapping[str, Any], stacks: list[str]) -> None:
+def _trocar_ficha(
+    cli: ClienteDeFichas,
+    ficha: Mapping[str, Any],
+    digest: str,
+    stacks: list[str],
+) -> None:
     chave = str(ficha["chave"])
     nova = {
         "classe": CLASSE_IMAGEM,
         "chave": chave,
-        "dados": ficha.get("dados") or {},
+        "dados": {**(ficha.get("dados") or {}), "digest": digest},
         "ligacoes": {**(ficha.get("ligacoes") or {}), "virtualiza": stacks},
     }
     _enviar(
@@ -106,18 +127,42 @@ def _trocar_ligacao(cli: ClienteDeFichas, ficha: Mapping[str, Any], stacks: list
 def acertar_fichas_de_imagem(
     cli: ClienteDeFichas,
     imagens_por_stack: Mapping[str, Sequence[Imagem]],
+    *,
+    sem_digest_previos: Sequence[str] = (),
 ) -> AcertoDeImagens:
     """Deixa uma ficha por imagem no ar, ligada por `virtualiza` às stacks que a usam, e retira as demais.
 
-    `imagens_por_stack` é o mapa completo da casa, da chave da stack para as imagens dela. Vazio, nada
-    muda, porque a falta de leitura do host não prova que as imagens saíram. Rodar de novo com o mesmo
-    mapa não grava nada. Levanta `ErroFichasDeImagem` quando a Olaria recusa; o que já foi gravado fica,
-    e a próxima chamada completa o resto.
+    `imagens_por_stack` é o mapa completo da casa, da chave da stack para as imagens dela. Imagens sem
+    digest medido em `sha256:<64 hex>` não nascem como ficha, são relatadas em stderr e impedem a retirada
+    de fichas existentes nesta passagem. Vazio, nada muda, porque a falta de leitura do host não prova que
+    as imagens saíram. Rodar de novo com o mesmo mapa não grava nada. Levanta `ErroFichasDeImagem` quando
+    a Olaria recusa; o que já foi gravado fica, e a próxima chamada completa o resto.
     """
-    desejadas = _stacks_por_digest(imagens_por_stack)
+    sem_digest = list(dict.fromkeys(str(item) for item in sem_digest_previos if str(item).strip()))
+    validas_por_stack: dict[str, list[Imagem]] = {}
+    for stack in sorted(imagens_por_stack):
+        validas: list[Imagem] = []
+        for imagem in imagens_por_stack[stack]:
+            digest = digest_valido(imagem.digest)
+            if not digest:
+                alvo = f"{stack}/{imagem.nome}"
+                if alvo not in sem_digest:
+                    sem_digest.append(alvo)
+                continue
+            validas.append(Imagem(imagem.nome, digest, imagem.como_nasce))
+        if validas:
+            validas_por_stack[stack] = validas
+
+    if sem_digest:
+        print(
+            f"fichas de imagem: digest não medido para {', '.join(sem_digest)}; ficha não criada",
+            file=sys.stderr,
+        )
+
+    desejadas = _stacks_por_digest(validas_por_stack)
     if not desejadas:
-        return AcertoDeImagens()
-    imagens = {i.digest: i for da_stack in imagens_por_stack.values() for i in da_stack}
+        return AcertoDeImagens(sem_digest=tuple(sem_digest))
+    imagens = {i.digest: i for da_stack in validas_por_stack.values() for i in da_stack}
     existentes = _ler_fichas(cli)
     por_hex = {chave.rsplit("-", 1)[-1]: ficha for chave, ficha in existentes.items()}
 
@@ -128,12 +173,16 @@ def acertar_fichas_de_imagem(
     trocadas: list[str] = []
     for digest, stacks in desejadas.items():
         ficha = por_hex.get(_hex_curto(digest))
-        if ficha is not None and _stacks_virtualizadas(ficha) != stacks:
-            _trocar_ligacao(cli, ficha, stacks)
+        if ficha is not None and (_stacks_virtualizadas(ficha) != stacks or _digest_da_ficha(ficha) != digest):
+            _trocar_ficha(cli, ficha, digest, stacks)
             trocadas.append(str(ficha["chave"]))
 
     no_ar = {_hex_curto(d) for d in desejadas}
-    sobrando = sorted(str(ficha["chave"]) for hex_, ficha in por_hex.items() if hex_ not in no_ar)
+    sobrando = (
+        []
+        if sem_digest
+        else sorted(str(ficha["chave"]) for hex_, ficha in por_hex.items() if hex_ not in no_ar)
+    )
     if sobrando:
         demais = [{"classe": CLASSE_IMAGEM, "chave": chave} for chave in sobrando[1:]]
         corpo = {"classe": CLASSE_IMAGEM, "chave": sobrando[0], "motivo": _MOTIVO_RETIRADA, "com": demais}
@@ -143,4 +192,5 @@ def acertar_fichas_de_imagem(
         criadas=tuple(str(f["chave"]) for f in novas),
         trocadas=tuple(trocadas),
         retiradas=tuple(sobrando),
+        sem_digest=tuple(sem_digest),
     )

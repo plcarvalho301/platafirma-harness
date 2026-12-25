@@ -315,9 +315,11 @@ def _imagens(
     linha: Mapping[str, Any],
     host: EstadoHost,
     topologia: Sequence[Mapping[str, Any]],
+    *,
+    sem_digest: list[str] | None = None,
 ) -> list[Imagem]:
     revisao = str((linha.get("fontes") or {}).get(st.get("repo")) or "")
-    return imagens_da_stack(st, revisao, host, topologia)
+    return imagens_da_stack(st, revisao, host, topologia, sem_digest=sem_digest)
 
 
 def _linhas_trocadas(
@@ -386,16 +388,15 @@ def _acertar_imagens(
     host: EstadoHost,
 ) -> dict[str, Any]:
     # Sem resposta do Docker a lista de imagens vem vazia, e acertar por ela apagaria as fichas.
-    no_ar = (
-        {
-            f"stack:{st['slug']}": _imagens(st, linhas[st["slug"]], host, topologia)
-            for st in topologia
-            if st["slug"] in linhas
-        }
-        if host.conteineres
-        else {}
-    )
-    return asdict(acertar_fichas_de_imagem(cli, no_ar))
+    if not host.conteineres:
+        return asdict(acertar_fichas_de_imagem(cli, {}))
+    faltando: list[str] = []
+    no_ar = {
+        f"stack:{st['slug']}": _imagens(st, linhas[st["slug"]], host, topologia, sem_digest=faltando)
+        for st in topologia
+        if st["slug"] in linhas
+    }
+    return asdict(acertar_fichas_de_imagem(cli, no_ar, sem_digest_previos=faltando))
 
 
 def gravar_release(promocao: Promocao, env: Mapping[str, str]) -> dict[str, Any]:

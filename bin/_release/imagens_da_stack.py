@@ -1,6 +1,7 @@
 """Diz que imagens cada stack usa na release, a partir dos contêineres do host e do compose dela."""
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,13 @@ from topologia import composes_da_stack, stack_do_container  # noqa: E402 -- lib
 TRAZIDA = "trazida"
 CONSTRUIDA = "construida"
 _MARCA_DIGEST = "@sha256:"
+_RE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def digest_valido(digest: str) -> str:
+    """Devolve o digest normalizado em `sha256:<64 hex>` ou vazio quando não está medido."""
+    limpo = str(digest or "").strip().lower()
+    return limpo if _RE_DIGEST.fullmatch(limpo) else ""
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,8 @@ def imagens_da_stack(
     revisao: str,
     host: EstadoHost,
     topologia: Sequence[Mapping[str, Any]],
+    *,
+    sem_digest: list[str] | None = None,
 ) -> list[Imagem]:
     """As imagens que a stack usa na release, uma por digest e em ordem de digest.
 
@@ -119,15 +129,23 @@ def imagens_da_stack(
                 digest = host.digest_por_etiqueta.get(f"{repositorio}:{revisao}") or digest
             pares.append((repositorio, digest))
     else:
-        pares = [
-            (_repositorio(ref), f"sha256:{ref.split(_MARCA_DIGEST, 1)[1]}")
-            for ref in referencias_trazidas
-            if _MARCA_DIGEST in ref
-        ]
+        for ref in referencias_trazidas:
+            repo = _repositorio(ref)
+            digest = f"sha256:{ref.split(_MARCA_DIGEST, 1)[1]}" if _MARCA_DIGEST in ref else ""
+            pares.append((repo, digest))
+    slug = str(st.get("slug") or "").strip()
     trazidos = {_repositorio(ref) for ref in referencias_trazidas}
-    por_digest = {
-        digest: Imagem(_nome_curto(repo), digest, TRAZIDA if repo in trazidos else CONSTRUIDA)
-        for repo, digest in pares
-        if repo and digest
-    }
+    por_digest: dict[str, Imagem] = {}
+    for repo, bruto in pares:
+        if not repo:
+            continue
+        nome = _nome_curto(repo)
+        digest = digest_valido(bruto)
+        if not digest:
+            if sem_digest is not None:
+                alvo = f"stack:{slug}/{nome}" if slug else nome
+                if alvo not in sem_digest:
+                    sem_digest.append(alvo)
+            continue
+        por_digest[digest] = Imagem(nome, digest, TRAZIDA if repo in trazidos else CONSTRUIDA)
     return [por_digest[digest] for digest in sorted(por_digest)]
