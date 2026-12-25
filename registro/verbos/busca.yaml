@@ -5,11 +5,16 @@ operacoes:
   - nome: buscar
     ato_catalogo: ler
     escrita: false
-    operacao: a busca na biblioteca
-    resumo: busca trechos na biblioteca pelo sentido
+    operacao: a busca
+    resumo: busca trechos na biblioteca pelo sentido, ou uma frase nos documentos e nas fichas da casa
     uso:
       - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto trecho|secao|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--json]"
+      - "busca buscar casa --frase \"<frase>\" [--limite <n>] [--json]"
     flags:
+      - flag: "--frase <frase>"
+        resumo: em buscar casa, a frase a achar no texto, com ou sem acento e maiúscula
+      - flag: "--limite <n>"
+        resumo: em buscar casa, quantos achados por fonte (10 por padrão, até 100)
       - flag: "--necessidade <frase>"
         resumo: frase que nomeia o assunto pelo termo do acervo
       - flag: "--k <n>"
@@ -193,21 +198,36 @@ variantes:
   pesquisar: coletar
 
 codigos:
+  - codigo: fonte-nao-lida
+    situacao: feito-com-ressalva
+    frase: "Uma das fontes da casa não foi lida."
+    atos: [buscar]
+    regra: "verbo:busca#a-procura-por-frase-na-casa"
+    diagnostico: "Os documentos foram lidos, e os campos das fichas não."
+    cura: "Use os achados dos documentos e repita a chamada para ler os campos das fichas."
+    proximo: "busca buscar --help"
+  - codigo: combinacao-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [buscar]
+    regra: "verbo:busca#a-procura-por-frase-na-casa"
+    diagnostico: "A opção enviada não vale para o alvo pedido em busca buscar."
+    cura: "Na casa, use --frase; na biblioteca, use --necessidade."
+    proximo: "busca buscar --help"
   - codigo: termo-nao-casou
     situacao: feito-com-ressalva
     frase: "O termo não casou com nenhuma ficha."
     atos: [consultar]
     regra: "interface-de-verbo:busca#consulta-exata-e-busca-por-nome"
     diagnostico: "O termo {termo} não casou com nenhuma ficha do cadastro."
-    cura: "Consulte os candidatos próximos ou busque nas referências da casa ou na biblioteca."
-    proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
+    cura: "Consulte os nomes parecidos ou procure a frase no texto da casa."
+    proximo: "busca buscar casa --frase '{termo}'"
   - codigo: termo-nao-casou
     situacao: nao-existe
     atos: [ler]
     regra: "interface-de-verbo:busca#erros"
     diagnostico: "O termo {termo} não casou com nenhuma ficha ao tentar ler."
-    cura: "Confira os candidatos mais próximos ou procure nas referências da casa."
-    proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
+    cura: "Confira os nomes parecidos ou procure a frase no texto da casa."
+    proximo: "busca buscar casa --frase '{termo}'"
   - codigo: classe-desconhecida
     situacao: nome-errado
     regra: "interface-de-verbo:busca#erros"

@@ -1,5 +1,5 @@
 verbo: busca
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
 atendente: servico:verbos:busca
 capacidades:
@@ -15,30 +15,51 @@ operacoes:
   - nome: buscar
     ato_catalogo: ler
     modo: leitura
-    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Procura trechos pelo sentido no índice vivo da biblioteca.
+    esquema_saida: platafirma-harness@lib/busca/retorno-buscar.schema.json
+    resumo: Procura trechos pelo sentido no índice vivo da biblioteca, ou uma frase nos documentos e nas fichas da casa.
     forma:
       - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--juncao <e|ou>] [--sem-lint] [--json]"
+      - "busca buscar casa --frase \"<frase>\" [--limite <n>] [--json]"
+    opcoes:
+      - opcao: "--limite <n>"
+        resumo: Com o alvo casa, limita os achados mostrados em cada fonte, de 1 a 100.
+        se_nao_mandar: Mostra até 10 achados por fonte.
     exemplo: "busca buscar biblioteca --necessidade \"contrato de interface\" --k 5"
     obrigacao:
       manda:
+        - nome: alvo
+          tipo: string
+          significado: Onde procurar. Com biblioteca, que vale quando o alvo falta, a necessidade é exigida; com casa, a frase é exigida.
+          pode_faltar: true
         - nome: necessidade
           tipo: string
-          significado: Frase em linguagem natural descrevendo o assunto procurado.
-          pode_faltar: false
-      credencial: "Concessão (ler, busca)."
+          significado: Frase em linguagem natural descrevendo o assunto procurado na biblioteca.
+          pode_faltar: true
+        - nome: frase
+          tipo: string
+          significado: Frase a achar no texto da casa, comparada sem distinguir acento, maiúscula nem quebra de linha.
+          pode_faltar: true
+      credencial: "Concessão (ler, busca); com o alvo casa, também (ler, <classe>) para cada classe lida."
       antes: []
     contrapartida:
       volta:
         - nome: trechos
           tipo: array
-          significado: Trechos ranqueados com proveniência, carimbo do índice vivo e digest.
-          pode_faltar: false
+          significado: Com o alvo biblioteca, trechos ranqueados com proveniência, carimbo do índice vivo e digest.
+          pode_faltar: true
+        - nome: achados
+          tipo: array
+          significado: Com o alvo casa, cada documento ou campo de ficha com a frase, com a chave, o trecho e a chamada que o abre, mais a contagem de lidos e de fora por fonte.
+          pode_faltar: true
       muda: "nada"
       repeticao: so-le
     recusas:
+      - argumento-ausente
+      - combinacao-invalida
+      - flag-invalida
       - dependencia-indisponivel
       - digest-ilegivel
+      - fonte-nao-lida
   - nome: consultar
     ato_catalogo: ler
     modo: leitura
@@ -201,6 +222,14 @@ codigos:
     diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
     cura: "Colete na conta isolada e posicione o lote assinado na saída com busca coletar publicar-lote."
     proximo: "busca coletar publicar-lote --trabalho <slug>"
+  - codigo: fonte-nao-lida
+    classe_saida: fez
+    saida: 0
+    atos:
+      - buscar
+    regra: "verbo:busca#a-procura-por-frase-na-casa"
+    diagnostico: "Os documentos foram lidos, e os campos das fichas não."
+    cura: "Use os achados dos documentos e repita a chamada para ler os campos das fichas."
   - codigo: termo-nao-casou
     classe_saida: fez
     saida: 0
@@ -208,7 +237,7 @@ codigos:
       - consultar
     regra: "verbo:busca"
     diagnostico: "O termo não casou com nenhuma ficha do cadastro."
-    cura: "Consulte os candidatos próximos ou procure nas referências da casa ou na biblioteca."
+    cura: "Consulte os nomes parecidos ou procure a frase no texto da casa."
   - codigo: caminho-solto-recusado
     classe_saida: erro
     saida: 2

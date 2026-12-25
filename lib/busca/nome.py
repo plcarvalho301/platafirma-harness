@@ -40,8 +40,8 @@ _STOPWORDS_PT = frozenset({
 _CLASSES_BIBLIOTECA = frozenset({"obra", "secao"})
 _RE_PALAVRA_ESPACO = re.compile(r"\S+")
 
-# A partição casa saiu do motor (#4425); o motor atende a partição biblioteca,
-# enquanto a busca textual na casa passa por `ops ler arvore-da-release`.
+# O motor atende só a partição biblioteca (#4425); a frase nos documentos e nas fichas da casa
+# se procura com `busca buscar casa --frase`, que não passa por ele.
 PARTICAO_BUSCA_PELO_SENTIDO = "biblioteca"
 TETO_CANDIDATOS = 10
 # O passo de `resolver_nomes.sql` que acha a cadeia e a peça pelo apelido de um passo de cadeia de instruções.
@@ -61,8 +61,8 @@ def chamada_busca_pelo_sentido(termo: str) -> str:
 
 
 def chamada_busca_na_casa(termo: str) -> str:
-    """Chamada pronta para procurar o termo nas referências publicadas da casa."""
-    return f"ops ler arvore-da-release platafirma-casa referencias --termo {shlex.quote(termo)} --literal --ignore-case"
+    """Chamada pronta para procurar o termo nos documentos e nas fichas da casa."""
+    return f"busca buscar casa --frase {shlex.quote(termo)}"
 
 
 def tokens_significativos(termo: str) -> list[str]:
@@ -731,12 +731,6 @@ def consultar_por_nome(
 
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
     classes_todas: list[str] = []
-    try:
-        referencias = casa_db.buscar_referencias_na_release(
-            termo, release=getattr(sessao, "_release", None)
-        )
-    except OSError:
-        referencias = []
     disponiveis: dict[str, Any] | None = None
     if not candidatos:
         classes_todas = sessao.classes_disponiveis()
@@ -752,7 +746,7 @@ def consultar_por_nome(
             diretorio_log=diretorio_log,
             env=env,
         )
-    saida_nao_casou: dict[str, Any] = {
+    return {
         "tipo_resultado": "termo-nao-casou",
         "termo": termo,
         "digest": res.digest,
@@ -760,6 +754,3 @@ def consultar_por_nome(
         "disponiveis": disponiveis,
         "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),
     }
-    if referencias:
-        saida_nao_casou["referencias"] = referencias
-    return saida_nao_casou

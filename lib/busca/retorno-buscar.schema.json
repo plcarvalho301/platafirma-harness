@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.org/schemas/busca-buscar-retorno.v1.json",
+  "title": "Retorno do ato buscar do verbo busca (v1)",
+  "description": "Com o alvo casa, traz os achados da frase por fonte. Sem o campo alvo, é o retorno da biblioteca, com os trechos ranqueados.",
+  "type": "object",
+  "properties": {
+    "alvo": {"type": "string", "const": "casa"},
+    "aviso": {"type": "string"}
+  },
+  "if": {"required": ["alvo"]},
+  "then": {
+    "required": ["versao", "alvo", "desfecho", "frase", "limite", "total", "achados", "fontes", "avisos"],
+    "properties": {
+      "versao": {"const": 1},
+      "desfecho": {"type": ["string", "null"], "enum": ["fonte-nao-lida", null]},
+      "frase": {"type": "string"},
+      "limite": {"type": "integer", "minimum": 1, "maximum": 100},
+      "total": {"type": "integer", "minimum": 0},
+      "achados": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["chave", "classe", "fonte", "trecho", "vezes", "abrir"],
+          "properties": {
+            "chave": {"type": "string"},
+            "classe": {"type": "string"},
+            "fonte": {"$ref": "#/$defs/fonte"},
+            "repositorio": {"type": "string"},
+            "endereco": {"type": "string"},
+            "linha": {"type": "integer", "minimum": 1},
+            "campo": {"type": "string"},
+            "trecho": {"type": "string"},
+            "vezes": {"type": "integer", "minimum": 1},
+            "abrir": {"type": "string"}
+          },
+          "if": {"properties": {"fonte": {"const": "campos-das-fichas"}}},
+          "then": {"required": ["campo"]},
+          "else": {"required": ["repositorio", "endereco", "linha"]}
+        }
+      },
+      "fontes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["fonte", "lida", "lidos", "casaram", "fora"],
+          "properties": {
+            "fonte": {"$ref": "#/$defs/fonte"},
+            "lida": {"type": "boolean"},
+            "lidos": {"type": "integer", "minimum": 0},
+            "casaram": {"type": "integer", "minimum": 0},
+            "fora": {"type": "integer", "minimum": 0}
+          }
+        }
+      },
+      "avisos": {"type": "array", "items": {"type": "string"}}
+    }
+  },
+  "$defs": {
+    "fonte": {
+      "type": "string",
+      "enum": ["documentos-que-valem", "documentos-que-explicam", "campos-das-fichas"]
+    }
+  }
+}

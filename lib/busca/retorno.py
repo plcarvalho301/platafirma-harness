@@ -97,11 +97,6 @@ def _registro_base(
 def _renderizar_nao_casou(reg: Mapping[str, Any]) -> str:
     dig_suf = f" · digest {reg['digest']}" if reg.get("digest") else ""
     linhas = [f"nome «{reg['termo']}» não casou · 0 fichas{dig_suf}"]
-    for ref in reg.get("referencias") or ():
-        tit = f" · {ref['titulo']}" if ref.get("titulo") else ""
-        linhas.append(
-            f"referencia: {ref['chave']} ({ref['endereco']}:{ref['linha']}){tit} -> {ref['ler']}"
-        )
     for c in reg.get("candidatos") or ():
         rot = f" · {c['rotulo']}" if c.get("rotulo") else ""
         linhas.append(f"candidato: {c['chave']} ({c['classe']}){rot}")
@@ -209,9 +204,6 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
         reg["digest"] = digest
         reg["candidatos"] = res_nome.get("candidatos")
         reg["disponiveis"] = res_nome.get("disponiveis")
-        refs = res_nome.get("referencias")
-        if refs:
-            reg["referencias"] = list(refs)
         reg["proximo"] = res_nome.get("proximo")
         return reg
 

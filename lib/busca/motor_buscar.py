@@ -133,7 +133,7 @@ def _resolve_particao(argv: list[str]) -> tuple[str, list[str]]:
     if argv and argv[0] in _PARTICOES_REMOVIDAS:
         sys.stderr.write(
             f"motor buscar: particao '{argv[0]}' foi removida do motor (#4425) — o motor atende apenas 'biblioteca'.\n"
-            f"  Para consultar e ler documentos da casa, use `busca consultar` e `busca ler`.\n"
+            f"  Para achar uma frase nos documentos e nas fichas da casa, use `busca buscar casa --frase \"<frase>\"`.\n"
         )
         sys.exit(2)
     if argv and (argv[0] in PARTICOES or argv[0] in _SINONIMOS):
@@ -529,7 +529,7 @@ _REGRA_ATOS = "interface-de-verbo:busca §Atos"
 _AVISO_PARTICAO_BIBLIOTECA = (
     "apenas a partição biblioteca foi varrida; "
     "fichário e documentos da casa ficam fora "
-    "(use busca consultar para fichas e ops ler arvore-da-release para referências da casa)"
+    "(use busca consultar para ficha pelo nome e busca buscar casa --frase para o texto da casa)"
 )
 
 
@@ -576,7 +576,7 @@ def _normalizar_args_rapido(args: list[str]) -> tuple[list[str] | None, Any]:
                 recebido=val,
                 regra=_REGRA_ATOS,
                 fatos={"campo": "--particao", "valor": val, "validos": ["biblioteca"]},
-                cura="busca buscar opera apenas na partição biblioteca",
+                cura="--particao aceita só biblioteca; a casa se procura com busca buscar casa --frase",
                 proximo='busca buscar biblioteca --necessidade "termo"',
             )
         if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:

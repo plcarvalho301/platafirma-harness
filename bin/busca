@@ -34,6 +34,14 @@ _LIB = _RAIZ / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+
+def _pede_casa(args: list[str]) -> bool:
+    """Diz se `busca buscar` procura uma frase na casa; decide antes de carregar o motor da biblioteca."""
+    if args and args[0] == "casa":
+        return True
+    return any(a == "--frase" or a.startswith("--frase=") for a in args)
+
+
 if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
     _argv_cli = sys.argv[1:]
     if len(_argv_cli) >= 2 and _argv_cli[0] == "rag":
@@ -43,6 +51,10 @@ if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
         and _argv_cli[0] == "buscar"
         and not any(a in ("-h", "--help", "ajuda", "--ajuda") for a in _argv_cli[1:])
     ):
+        if _pede_casa(_argv_cli[1:]):
+            from busca.conteudo_casa import executar as _procurar_na_casa
+
+            sys.exit(_procurar_na_casa(_argv_cli[1:]))
         from busca.motor_buscar import executar_cli_buscar_rapido
 
         sys.exit(executar_cli_buscar_rapido(_argv_cli[1:]))
@@ -200,7 +212,7 @@ def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa |
                 recebido=val,
                 regra=REGRA_ATOS,
                 fatos={"campo": "--particao", "valor": val, "validos": ["biblioteca"]},
-                cura="busca buscar opera apenas na partição biblioteca",
+                cura="--particao aceita só biblioteca; a casa se procura com busca buscar casa --frase",
                 proximo='busca buscar biblioteca --necessidade "termo"',
             )
         if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
@@ -219,7 +231,7 @@ def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa |
 AVISO_PARTICAO_BIBLIOTECA = (
     "apenas a partição biblioteca foi varrida; "
     "fichário e documentos da casa ficam fora "
-    "(use busca consultar para fichas e ops ler arvore-da-release para referências da casa)"
+    "(use busca consultar para ficha pelo nome e busca buscar casa --frase para o texto da casa)"
 )
 
 
@@ -269,7 +281,11 @@ def ato_buscar(
     motor: Path | None = None,
     prazo_motor: float = _PRAZO_MOTOR,
 ) -> int:
-    """Repassa `rag buscar <args>` ao motor (em processo por padrão) e declara na saída que só a biblioteca foi varrida."""
+    """Procura a frase na casa, ou repassa `rag buscar <args>` ao motor e declara que só a biblioteca foi varrida."""
+    if _pede_casa(args):
+        from busca.conteudo_casa import executar
+
+        return executar(args, saida=saida, erro=erro)
     args_norm, rec = _normalizar_args_buscar(args)
     if rec is not None or args_norm is None:
         return escrever_lista([rec] if rec is not None else [], fluxo=erro, verbo="busca", ato="buscar")
@@ -522,11 +538,6 @@ def _ler_conceito(conceito: ConceitoDeclarado, ficha_casa: Mapping[str, Any] | N
 
 def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recusa:
     prox = _proximo_de_retorno_nome(alvo, retorno_nome)
-    referencias = retorno_nome.get("referencias") or []
-    extra_ref = ""
-    if referencias:
-        refs_txt = ", ".join(f"{r['chave']} ({r['ler']})" for r in referencias[:2])
-        extra_ref = f"; referências: {refs_txt}"
     candidatos = list(retorno_nome.get("candidatos") or ())[:TETO_CANDIDATOS]
     if candidatos:
         chaves = ", ".join(f"{c['chave']} ({c['classe']})" for c in candidatos)
@@ -536,7 +547,7 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
             onde="nome",
             recebido=alvo,
             regra=REGRA_NOME,
-            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; mais próximos: {chaves}{extra_ref}",
+            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; mais próximos: {chaves}",
             proximo=prox,
         )
     disp = retorno_nome.get("disponiveis") or {}
@@ -548,7 +559,7 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
         onde="nome",
         recebido=alvo,
         regra=REGRA_NOME,
-        cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug{classes}{extra_ref}",
+        cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug{classes}",
         proximo=prox,
     )
 
