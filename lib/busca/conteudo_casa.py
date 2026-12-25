@@ -1,4 +1,4 @@
-"""conteudo_casa.py — procura de uma frase nos documentos publicados e nos campos das fichas (card #5300).
+"""conteudo_casa.py — procura de uma frase nos documentos publicados e nos campos das fichas.
 
 Atende `busca buscar casa --frase "<frase>"`. A comparação é toda da biblioteca
 `comparador_de_frases`; aqui moram o que se lê, a autorização por classe e a ordem do retorno.
