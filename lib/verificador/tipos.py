@@ -53,6 +53,7 @@ TETO_COMBINACOES_RECORTE_VISUAL = 8
 SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
 ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
     {
+        "inicio": "/fichario/",
         "catalogo": "/fichario/catalogo",
         "resultados": "/fichario/busca?frase=restri%C3%A7%C3%A3o+sem+base",
         "fichario": "/fichario/fichas",
