@@ -8,7 +8,6 @@ classes:
   - casa
   - dicionario
   - ficha
-  - modulo
   - shape
   - ciclo
   - fluxo-de-valor
