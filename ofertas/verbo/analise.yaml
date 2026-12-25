@@ -1,5 +1,5 @@
 verbo: analise
-versao: "1.1.0"
+versao: "2.0.0"
 resumo: Interface de linha de comando para preparar, rodar, conferir, entregar ou descartar análises e bases reprodutíveis.
 atendente: servico:verbos:dados
 capacidades:
@@ -53,13 +53,13 @@ operacoes:
   - nome: consultar
     ato_catalogo: ler
     modo: leitura
-    resumo: Executa consulta SQL somente de leitura em banco declarado.
+    resumo: Executa consulta SQL somente de leitura em banco declarado, menos o do rastreador.
     forma:
       - 'analise consultar <banco> [--sql <query>] [--limite <n>]'
     exemplo: 'analise consultar rag --sql <query>'
     obrigacao:
       manda:
-        - {nome: banco, tipo: string, significado: 'Banco consultado.', pode_faltar: false}
+        - {nome: banco, tipo: string, significado: 'Banco consultado. O do rastreador é recusado.', pode_faltar: false}
         - {nome: sql, tipo: string, significado: 'Consulta de leitura.', pode_faltar: true, se_faltar: 'Lê a consulta da entrada padrão.'}
         - {nome: limite, tipo: integer, limites: 'até 1000', significado: 'Teto de linhas.', pode_faltar: true, se_faltar: 'Vale 200.'}
       credencial: 'Concessão de leitura sobre o banco declarado.'

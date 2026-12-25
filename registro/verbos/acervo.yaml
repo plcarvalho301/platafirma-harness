@@ -694,7 +694,7 @@ operacoes:
   - nome: consultar
     escrita: false
     operacao: a consulta ao banco de dados
-    resumo: consulta banco declarado em SQL somente de leitura
+    resumo: consulta banco declarado em SQL somente de leitura, menos o do rastreador
     uso:
       - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
       - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
@@ -960,6 +960,14 @@ codigos:
     diagnostico: "O banco {banco} não consta no registro analítico."
     cura: "Liste os bancos registrados antes de repetir a consulta."
     proximo: "acervo listar banco"
+  - codigo: banco-fora-da-consulta
+    situacao: lugar-errado
+    frase: "O banco do rastreador não aceita consulta SQL; nada foi alterado."
+    atos: [consultar]
+    regra: "verbo:acervo#o-que-trava"
+    diagnostico: "O banco do rastreador não aceita consulta SQL."
+    cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
+    proximo: "tarefas listar"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia

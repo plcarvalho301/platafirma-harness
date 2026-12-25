@@ -1,6 +1,6 @@
 """`analise consultar`: consulta SQL ad-hoc somente de leitura nos bancos declarados (DT #1601).
 
-Opera exclusivamente sobre bancos da projeção `bancos.json`, pela role `analise_leitura`,
+Opera sobre os bancos da projeção `bancos.json`, menos o do rastreador, pela role `analise_leitura`,
 com `default_transaction_read_only=on`, transação `READ ONLY`, prazos locais e teto de
 linhas e bytes para proteger a fita.
 """
@@ -23,6 +23,8 @@ TETO_LINHAS_PADRAO = 200
 TETO_LINHAS_MAX = 1000
 TETO_BYTES_SAIDA = 512 * 1024
 PRAZO_CONSULTA_S = 30
+# Card se lê pelo verbo tarefas ou por vista montada com receita, nunca por SQL avulso.
+BANCOS_SEM_CONSULTA = frozenset({"rastreador"})
 _TETO_TRECHO_SQL = 60
 
 _RE_PREFIXO_PSQL = re.compile(r"^(?:psql:[^\s:]+:\d+:\s*)?(?:ERROR|ERRO):\s*", re.IGNORECASE)
@@ -229,6 +231,8 @@ def consultar(
         2,
         f"informe --limite entre 1 e {TETO_LINHAS_MAX}",
     )
+    if slug in BANCOS_SEM_CONSULTA:
+        raise Falha(2, "banco-fora-da-consulta:" + slug)
     registro = bancos_registrados()
     if slug not in registro:
         raise Falha(1, "banco-fora-do-registro:" + slug, "acervo listar banco")

@@ -13,7 +13,7 @@ operacoes:
   - nome: consultar
     ato_catalogo: ler
     escrita: false
-    resumo: executa consulta SQL somente de leitura em um banco Postgres declarado
+    resumo: executa consulta SQL somente de leitura em um banco Postgres declarado, menos o do rastreador
     uso:
       - "analise consultar <banco> [--sql <query>] [--limite <n>]"
     flags:

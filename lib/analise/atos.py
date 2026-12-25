@@ -476,6 +476,20 @@ def _recusar_falha_desfechante(
             recebido=detalhe,
             fatos={"banco": detalhe} if detalhe else {},
         )
+    elif causa_base == "banco-fora-da-consulta":
+        rec = Recusa(
+            saida=2,
+            codigo="banco-fora-da-consulta",
+            onde=onde,
+            recebido=detalhe,
+            regra="verbo:acervo#o-que-trava",
+            cura=(
+                "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, "
+                "com acervo despachar analise preparar <receita>."
+            ),
+            proximo="tarefas listar",
+            fatos={"banco": detalhe},
+        )
     elif causa_base == "banco-ausente":
         rec = construir_recusa_argumento_ausente(verbo_desf, ato_desf, "<banco>", onde=onde)
     elif causa_base == "sql-ausente":

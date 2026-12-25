@@ -1,5 +1,5 @@
 verbo: acervo
-versao: "1.1.1"
+versao: "2.0.0"
 resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
 atendente: servico:verbos:acervo
 capacidades:
@@ -103,7 +103,7 @@ operacoes:
   - nome: consultar
     ato_catalogo: ler
     modo: leitura
-    resumo: Executa consulta SQL somente de leitura em banco declarado.
+    resumo: Executa consulta SQL somente de leitura em banco declarado, menos o do rastreador.
     forma:
       - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
       - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
@@ -112,7 +112,7 @@ operacoes:
       manda:
         - nome: banco
           tipo: string
-          significado: Nome do banco declarado no registro.
+          significado: Nome do banco declarado no registro. O do rastreador é recusado.
           pode_faltar: false
         - nome: sql
           tipo: string
@@ -129,6 +129,7 @@ operacoes:
       muda: "nada"
       repeticao: so-le
     recusas:
+      - banco-fora-da-consulta
       - sql-invalido
       - consulta-estourou-prazo
       - forma-invalida
@@ -770,6 +771,14 @@ operacoes:
       repeticao: repete-sem-efeito-novo
     recusas: [forma-invalida, chave-inexistente, acesso-negado]
 codigos:
+  - codigo: banco-fora-da-consulta
+    classe_saida: erro
+    saida: 2
+    atos: [consultar]
+    regra: "verbo:acervo#o-que-trava"
+    diagnostico: "O banco do rastreador não aceita consulta SQL."
+    cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
+    proximo: "tarefas listar"
   - codigo: sql-invalido
     classe_saida: erro
     saida: 2
