@@ -49,7 +49,6 @@ class CursorIlegivelError(ValueError):
 class Contexto:
     sessao: str | None
     ordem: str | None
-    giro: int | None
     sujeito: str | None
     cadeira: str | None
     pedido_id: str | None
@@ -119,14 +118,11 @@ class _AcumuladorArgs:
 
 def ler_contexto(env: Mapping[str, str] | None = None) -> tuple[Contexto, str]:
     ambiente = os.environ if env is None else env
-    giro_txt = ambiente.get("PF_GIRO") or ""
-    giro = int(giro_txt) if giro_txt.isdigit() else None
     origem_crua = (ambiente.get("PF_ORIGEM") or "buscar").strip()
     origem = origem_crua if origem_crua in ORIGENS_VALIDAS else "buscar"
     ctx = Contexto(
         sessao=ambiente.get("PF_SESSAO") or None,
         ordem=ambiente.get("PF_ORDEM_ID") or None,
-        giro=giro,
         sujeito=ambiente.get("PF_SUJEITO") or None,
         cadeira=ambiente.get("PF_CADEIRA") or None,
         pedido_id=ambiente.get("PF_PEDIDO_ID") or None,
