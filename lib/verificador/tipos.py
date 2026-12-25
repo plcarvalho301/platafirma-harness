@@ -54,6 +54,7 @@ SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
 ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
     {
         "catalogo": "/fichario/",
+        "resultados": "/fichario/busca?frase=restri%C3%A7%C3%A3o+sem+base",
         "fichario": "/fichario/fichas",
         "desfechos": "/fichario/desfechos",
         "delegacoes": "/fichario/delegacoes",
