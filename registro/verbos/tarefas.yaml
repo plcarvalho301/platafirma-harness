@@ -251,7 +251,7 @@ operacoes:
       - nome: criar
         resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
         uso:
-          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
+          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
         flags:
           - flag: "--vira <classe>"
             resumo: classe de documento que este insumo gera (obrigatório)
@@ -259,6 +259,10 @@ operacoes:
             resumo: título do insumo (obrigatório)
           - flag: "--alvo <chave>"
             resumo: ficha ou classe que o rascunho muda (<classe>:<slug>, uma só por insumo)
+          - flag: "--posicao <posicao>"
+            resumo: posição em que o rascunho nasce (pedido, prometido, executando ou apresentado); sem ela, pedido
+          - flag: "--com <cadeira|dono>"
+            resumo: cadeira designada para o rascunho; sem ela, a que chama. Só diga dono quando a cadeira depende de um ato à mão dele, como um sudo, uma publicação ou um cadastro
           - flag: "--desc <txt>"
             resumo: corpo do insumo em texto
           - flag: "--desc-stdin"
@@ -269,7 +273,7 @@ operacoes:
       - nome: editar
         resumo: edita insumo em-escrita
         uso:
-          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
+          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
         flags:
           - flag: "--vira <classe>"
             resumo: altera a classe de documento alvo
@@ -279,6 +283,10 @@ operacoes:
             resumo: define ou troca a ficha ou classe alvo (<classe>:<slug>)
           - flag: "--sem-alvo"
             resumo: remove o alvo gravado no insumo
+          - flag: "--posicao <posicao>"
+            resumo: leva o rascunho a pedido, prometido, executando ou apresentado, em qualquer ordem; não muda com quem ele está
+          - flag: "--com <cadeira|dono>"
+            resumo: passa o rascunho a outra cadeira, sem mudar a posição. Só diga dono quando a cadeira depende de um ato à mão dele, como um sudo, uma publicação ou um cadastro
           - flag: "--desc <txt>"
             resumo: substitui o corpo do insumo
           - flag: "--desc-stdin"

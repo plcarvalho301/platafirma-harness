@@ -439,8 +439,8 @@ operacoes:
     resumo: Administra rascunhos de insumo de um card e lista rascunhos abertos por alvo (criar, editar, listar, ler, integrar, descartar e apagar).
     forma:
       - "tarefas insumo <chave> [--estado em-escrita|integrado|descartado] [--json]"
-      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
-      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--task <chave>|--sem-task]"
+      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
+      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>|--sem-task]"
       - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo ler <chave> <iid> [--json]"
@@ -472,7 +472,7 @@ operacoes:
       volta:
         - nome: insumo
           tipo: object
-          significado: Metadados, alvo e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira.
+          significado: Metadados, alvo e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira. O rascunho em escrita traz a posição e com quem está (a cadeira designada ou dono).
           pode_faltar: false
       muda: Sem efeito em listar e ler; cria, edita, integra, descarta ou apaga insumo do card.
       repeticao: repete-com-a-mesma-chave
