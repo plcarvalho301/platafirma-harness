@@ -1,5 +1,5 @@
 verbo: busca
-versao: "1.3.0"
+versao: "2.0.0"
 resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
 atendente: servico:verbos:busca
 capacidades:
@@ -174,21 +174,21 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Lê base publicada, resultado ou execução de análise e o histórico de card encerrado.
+    resumo: Lê base publicada, resultado ou execução de análise.
     forma:
-      - 'busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
-    exemplo: 'busca ler-analise card:4420'
+      - 'busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
+    exemplo: 'busca ler-analise base:bs-0001'
     obrigacao:
       manda:
-        - {nome: chave, tipo: string, significado: 'Objeto de análise ou card encerrado.', pode_faltar: false}
+        - {nome: chave, tipo: string, significado: 'Objeto de análise. Card é recusado, aberto ou terminal.', pode_faltar: false}
       credencial: 'Concessão (ler, <classe>).'
       antes: []
     contrapartida:
       volta:
-        - {nome: conteudo, tipo: string, significado: 'Linhas da tabela, resumo do objeto ou corpo do card.', pode_faltar: false}
+        - {nome: conteudo, tipo: string, significado: 'Linhas da tabela ou resumo do objeto.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [chave-inexistente, acesso-negado]
+    recusas: [chave-inexistente, acesso-negado, card-fora-do-ato-analitico]
   - nome: coletar
     ato_catalogo: ler
     modo: leitura
@@ -257,8 +257,18 @@ codigos:
     atos:
       - ler
     regra: "verbo:busca"
-    diagnostico: "O card está em estado terminal e fica fora da leitura comum."
-    cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
+    diagnostico: "O card está em estado terminal, e a busca não o abre."
+    cura: "Siga pelos cards abertos; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    proximo: "tarefas listar"
+  - codigo: card-fora-do-ato-analitico
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler-analise
+    regra: "interface-de-verbo:busca#leitura-analitica"
+    diagnostico: "A leitura analítica da busca não abre card, aberto nem terminal."
+    cura: "Leia o card aberto por tarefas ler; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    proximo: "tarefas ler {card}"
   - codigo: insumo-pelo-card
     classe_saida: erro
     saida: 2

@@ -145,28 +145,26 @@ operacoes:
   - nome: ler-analise
     ato_catalogo: ler
     escrita: false
-    operacao: a leitura de análise ou de card entregue
-    resumo: lê base publicada, resultado ou execução de análise e histórico de card em estado terminal
+    operacao: a leitura de análise
+    resumo: lê base publicada, resultado ou execução de análise
     uso:
-      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
+      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
     flags:
-      - flag: "--insumo <n>"
-        resumo: lê o corpo de um insumo do card terminal, com o HTML da figura como foi gravado
       - flag: "--tabela <nome>"
         resumo: lê página de uma tabela publicada da base ou do resultado
       - flag: "--linhas <a-b>"
-        resumo: recorta faixa de linhas da tabela (padrão 1-50) ou do card terminal
+        resumo: recorta faixa de linhas da tabela (padrão 1-50) ou do resumo
       - flag: "--projecao <nome>"
         resumo: materializa projeção PNG publicada e devolve o caminho
       - flag: "--offset <bytes>"
-        resumo: desloca o início da leitura do card ou resumo em bytes
+        resumo: desloca o início da leitura do resumo em bytes
       - flag: "--max-bytes <n>"
         resumo: limita os bytes servidos no texto
       - flag: "--inteiro"
         resumo: lê o texto inteiro até o teto do fatiador
       - flag: "--json"
         resumo: emite o retorno estruturado em JSON
-    exemplo: "busca ler-analise card:4420"
+    exemplo: "busca ler-analise base:bs-0001"
 
   - nome: coletar
     aliases:
@@ -408,9 +406,9 @@ codigos:
     situacao: lugar-errado
     atos: [ler]
     regra: "interface-de-verbo:busca#portao-de-card-terminal"
-    diagnostico: "O card {chave} está em estado terminal e fica fora da leitura comum."
-    cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
-    proximo: "busca ler-analise card:{chave}"
+    diagnostico: "O card está em estado terminal, e a busca não o abre."
+    cura: "Siga pelos cards abertos; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    proximo: "tarefas listar"
   - codigo: insumo-pelo-card
     situacao: lugar-errado
     atos: [ler, listar]
@@ -418,13 +416,13 @@ codigos:
     diagnostico: "O insumo só se lê pelo card dele, e a busca não o abre nem o lista."
     cura: "Liste e leia os insumos pelo card, em tarefas insumo."
     proximo: "tarefas insumo --help"
-  - codigo: card-ativo
+  - codigo: card-fora-do-ato-analitico
     situacao: lugar-errado
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
-    diagnostico: "O card {chave} ainda está aberto no funil."
-    cura: "Leia cards abertos pela leitura comum em tarefas ler."
-    proximo: "tarefas ler {chave}"
+    diagnostico: "A leitura analítica da busca não abre card, aberto nem terminal."
+    cura: "Leia o card aberto por tarefas ler; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    proximo: "tarefas ler {card}"
   - codigo: classe-fora-do-ato-analitico
     situacao: lugar-errado
     atos: [ler-analise]

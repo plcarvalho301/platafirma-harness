@@ -895,8 +895,6 @@ _funil_recusa() { # _funil_recusa <json do card>
     msg="item $r foi despachado para o card $desp_chave; leia por $prox"
     fatos=$(jq -cn --arg card "$r" --arg estado "$estado" --arg dest "$desp_chave" '{card: $card, estado: $estado, despachado_para: $dest}')
   else
-    prox="busca ler-analise card:$r"
-    msg="card $r é terminal ($estado); leia por $prox"
     fatos=$(jq -cn --arg card "$r" --arg estado "$estado" '{card: $card, estado: $estado}')
   fi
   _tarefas_recusar 1 "card-terminal" "tarefas ${cmd:-ler}" "$r" "$fatos" "nenhum" ""

@@ -794,8 +794,8 @@ codigos:
     situacao: estado-nao-permite
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
-    cura: "Consulte o histórico do card encerrado por busca ler-analise."
-    proximo: "busca ler-analise card:{card}"
+    cura: "Siga pelos cards abertos; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    proximo: "tarefas listar"
   - codigo: insumo-inexistente
     situacao: nao-existe
     atos: [insumo]
@@ -1225,7 +1225,7 @@ codigos:
     situacao: estado-nao-permite
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A ideia já foi pedida ou descartada no rastreador."
-    cura: "Consulte o motivo do descarte por busca ler-analise ou liste a fila aberta."
+    cura: "Liste a fila aberta e siga por outra ideia."
     proximo: "tarefas listar"
   - codigo: sem-rodada-aberta
     situacao: estado-nao-permite

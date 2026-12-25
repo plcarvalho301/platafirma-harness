@@ -1113,8 +1113,8 @@ def carregar_alvo_card(
             onde="rastreador",
             recebido=sanitizar_recebido(chave),
             regra=_REGRA_CONTEUDOS,
-            cura=f"o card #{num} já está encerrado no rastreador; o histórico dele se lê pela busca",
-            proximo=f"busca ler-analise card:{num}",
+            cura=f"o card #{num} já está encerrado no rastreador e não se verifica; siga pelos cards abertos",
+            proximo="tarefas listar",
         )
     fluxo = str(item.get("fluxo") or "").strip()
     fluxo_versao = str(item.get("fluxo_versao") or "").strip()

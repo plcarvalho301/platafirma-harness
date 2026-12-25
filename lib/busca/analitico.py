@@ -1,8 +1,7 @@
-"""Leitura analítica de bases, resultados, execuções e cards terminais (story #4757)."""
+"""Leitura analítica de bases, resultados e execuções, e o portão de card terminal da busca."""
 from __future__ import annotations
 
 import dataclasses
-import html
 import json
 import os
 import re
@@ -21,9 +20,13 @@ from cliente_io.recusa import CAMPOS, Recusa, escrever_lista
 
 REGRA_ANALITICO = "interface-de-verbo:busca §Leitura analítica"
 REGRA_PORTAO_TERMINAL = "interface-de-verbo:busca §Portão de card terminal"
+CURA_CARD_TERMINAL = (
+    "o conteúdo de card terminal só se vê na vista analítica, montada por "
+    "acervo despachar analise preparar card-terminal --param card=<número>"
+)
 USO_LER_ANALISE = (
-    "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> "
-    "[--insumo <n>] [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
+    "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> "
+    "[--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
     "[--max-bytes <n>] [--inteiro] [--json]"
 )
 
@@ -63,8 +66,6 @@ LINHAS_TABELA_PADRAO = "1-50"
 TETO_LINHAS_PAGINA = 500
 
 HTTP_OK = 200
-HTTP_NAO_ENCONTRADO = 404
-HTTP_NEGADO = frozenset({401, 403})
 
 SAIDA_ENGANO = 1
 SAIDA_ERRO = 2
@@ -74,10 +75,8 @@ SAIDA_INDETERMINAVEL = 5
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _RE_FAIXA_TABELA = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
-_RE_TAG_QUEBRA = re.compile(r"(?i)<br\s*/?>|</p>|</li>|</h[1-6]>|</pre>|</tr>")
-_RE_TAG_HTML = re.compile(r"<[^>]*>")
 _RE_CARD_REF = re.compile(r"^(?:[a-z-]+:)?#?(.+)$", re.IGNORECASE)
-_FLAGS_COM_VALOR = frozenset({"--insumo", "--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
+_FLAGS_COM_VALOR = frozenset({"--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
 _FLAGS_SEM_VALOR = frozenset({"--inteiro", "--json"})
 _PREFIXOS_OBJETO = (("bs-", "base"), ("rs-", "resultado"), ("ex-", "execucao"))
 
@@ -86,7 +85,6 @@ _PREFIXOS_OBJETO = (("bs-", "base"), ("rs-", "resultado"), ("ex-", "execucao"))
 class AlvoAnalitico:
     """Alvo validado de `busca ler-analise`."""
 
-    tipo: str
     classe: str
     identificador: str
     chave: str
@@ -97,7 +95,6 @@ class PedidoAnalitico:
     """Argumentos validados de `busca ler-analise`."""
 
     alvo: AlvoAnalitico
-    insumo: int | None = None
     tabela: str | None = None
     linhas: str | None = None
     projecao: str | None = None
@@ -176,10 +173,7 @@ def recusa_card_terminal(
     """Constrói a recusa contratual de card terminal em `busca ler`."""
     ref_limpa = ref.strip().lstrip("#") or "?"
     chave_alvo = f"card:{ref_limpa}"
-    cura = (
-        f"card {ref_limpa} está em estado terminal ({estado}); "
-        f"leia pelo ato analítico com busca ler-analise {chave_alvo}"
-    )
+    cura = f"card {ref_limpa} está em estado terminal ({estado}); {CURA_CARD_TERMINAL}"
     return Recusa(
         SAIDA_ERRO,
         "card-terminal",
@@ -187,7 +181,7 @@ def recusa_card_terminal(
         recebido=recebido or chave_alvo,
         regra=REGRA_PORTAO_TERMINAL,
         cura=cura,
-        proximo=f"busca ler-analise {chave_alvo}",
+        proximo="tarefas listar",
     )
 
 
@@ -491,20 +485,19 @@ def _classificar_com_prefixo(chave: str) -> AlvoAnalitico:
                 cura=f"informe o identificador após {cls}:",
                 proximo="busca ler-analise --help",
             )
-        return AlvoAnalitico(tipo="analise", classe=cls, identificador=resto, chave=f"{cls}:{resto}")
+        return AlvoAnalitico(classe=cls, identificador=resto, chave=f"{cls}:{resto}")
     if cls in CLASSES_CARD:
         ref = resto.lstrip("#").strip()
-        if not ref:
-            raise Recusa(
-                SAIDA_ERRO,
-                "forma-invalida",
-                onde="chave",
-                recebido=chave,
-                regra=REGRA_ANALITICO,
-                cura=f"informe o número ou chave do card após {cls}:",
-                proximo="busca ler-analise card:4420",
-            )
-        return AlvoAnalitico(tipo="card", classe=cls, identificador=ref, chave=f"{cls}:{ref}")
+        raise Recusa(
+            SAIDA_ERRO,
+            "card-fora-do-ato-analitico",
+            onde="chave",
+            recebido=chave,
+            regra=REGRA_ANALITICO,
+            fatos={"card": ref},
+            cura=f"leia o card aberto por tarefas ler; {CURA_CARD_TERMINAL}",
+            proximo=f"tarefas ler {ref}" if ref else "tarefas listar",
+        )
     raise Recusa(
         SAIDA_ERRO,
         "classe-fora-do-ato-analitico",
@@ -517,7 +510,7 @@ def _classificar_com_prefixo(chave: str) -> AlvoAnalitico:
 
 
 def classificar_chave(raw: str) -> AlvoAnalitico:
-    """Valida que a chave pertence estritamente a bases, resultados, execuções ou cards."""
+    """Valida que a chave pertence estritamente a bases, resultados ou execuções."""
     chave = raw.strip()
     if not chave:
         raise Recusa(
@@ -526,9 +519,9 @@ def classificar_chave(raw: str) -> AlvoAnalitico:
             onde="busca ler-analise",
             recebido=raw,
             regra=REGRA_ANALITICO,
-            cura="informe base:<id>, resultado:<id>, execucao:<id> ou card:<n>",
+            cura="informe base:<id>, resultado:<id> ou execucao:<id>",
             proximo="busca ler-analise --help",
-            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id> | card:<n>"},
+            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id>"},
         )
     if "/" in chave:
         raise Recusa(
@@ -544,14 +537,14 @@ def classificar_chave(raw: str) -> AlvoAnalitico:
         return _classificar_com_prefixo(chave)
     for prefixo, cls in _PREFIXOS_OBJETO:
         if chave.startswith(prefixo):
-            return AlvoAnalitico(tipo="analise", classe=cls, identificador=chave, chave=f"{cls}:{chave}")
+            return AlvoAnalitico(classe=cls, identificador=chave, chave=f"{cls}:{chave}")
     raise Recusa(
         SAIDA_ERRO,
         "classe-fora-do-ato-analitico",
         onde="chave",
         recebido=chave,
         regra=REGRA_ANALITICO,
-        cura="busca ler-analise lê apenas base:<id>, resultado:<id>, execucao:<id> e card:<n> terminal",
+        cura="busca ler-analise lê apenas base:<id>, resultado:<id> e execucao:<id>",
         proximo=f"busca ler {shlex.quote(chave)}",
     )
 
@@ -641,27 +634,6 @@ def _validar_combinacoes(alvo: AlvoAnalitico, valores: Mapping[str, str]) -> Non
             cura="escolha apenas --tabela ou --projecao por chamada",
             proximo=f"busca ler-analise {shlex.quote(alvo.chave)} --tabela {shlex.quote(tabela)}",
         )
-    insumo = valores.get("--insumo")
-    if insumo and alvo.tipo != "card":
-        raise Recusa(
-            SAIDA_ERRO,
-            "forma-invalida",
-            onde="--insumo",
-            recebido=insumo,
-            regra=REGRA_ANALITICO,
-            cura="--insumo aplica-se apenas a card em estado terminal",
-            proximo=f"busca ler-analise {shlex.quote(alvo.chave)}",
-        )
-    if alvo.tipo == "card" and (tabela or projecao):
-        raise Recusa(
-            SAIDA_ERRO,
-            "forma-invalida",
-            onde="--tabela/--projecao",
-            recebido=tabela or projecao or "",
-            regra=REGRA_ANALITICO,
-            cura="--tabela e --projecao aplicam-se apenas a bases e resultados analíticos",
-            proximo=f"busca ler-analise {shlex.quote(alvo.chave)}",
-        )
 
 
 def parsear_pedido(args: Sequence[str]) -> PedidoAnalitico:
@@ -684,9 +656,9 @@ def parsear_pedido(args: Sequence[str]) -> PedidoAnalitico:
             onde="busca ler-analise",
             recebido="",
             regra=REGRA_ANALITICO,
-            cura="informe base:<id>, resultado:<id>, execucao:<id> ou card:<n>",
+            cura="informe base:<id>, resultado:<id> ou execucao:<id>",
             proximo="busca ler-analise --help",
-            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id> | card:<n>"},
+            fatos={"argumento": "<chave>", "formato": "base:<id> | resultado:<id> | execucao:<id>"},
         )
     if len(posicionais) > 1:
         raise Recusa(
@@ -709,7 +681,6 @@ def parsear_pedido(args: Sequence[str]) -> PedidoAnalitico:
     )
     return PedidoAnalitico(
         alvo=alvo,
-        insumo=_parse_inteiro("--insumo", valores["--insumo"], 1) if "--insumo" in valores else None,
         tabela=valores.get("--tabela"),
         linhas=valores.get("--linhas"),
         projecao=valores.get("--projecao"),
@@ -1049,92 +1020,12 @@ def _ler_objeto_analise(ped: PedidoAnalitico, ctx: ContextoAnalise, saida: TextI
     return _emitir_texto_fatiado(ped, texto, versao=ped.alvo.identificador[:12], saida=saida)
 
 
-def _html_para_texto(bruto: str | None) -> str:
-    if not bruto:
-        return ""
-    com_quebras = _RE_TAG_QUEBRA.sub("\n", bruto)
-    sem_tags = _RE_TAG_HTML.sub("", com_quebras)
-    texto = html.unescape(sem_tags)
-    return "\n".join(ln.rstrip() for ln in texto.splitlines()).strip()
-
-
-def _formatar_lista_insumos(rot: str, insumos: Sequence[Mapping[str, Any]]) -> list[str]:
-    if not insumos:
-        return []
-    linhas = ["", f"## Insumos ({len(insumos)})"]
-    for ins in insumos:
-        iid = ins.get("id", "?")
-        linhas.append(
-            f"#{iid} · {ins.get('titulo') or ''} · vira: {ins.get('vira') or '—'} · {ins.get('estado') or '—'} "
-            f"(busca ler-analise card:{rot} --insumo {iid})"
-        )
-    return linhas
-
-
-def _formatar_insumo(insumo: Mapping[str, Any]) -> str:
-    """Cabeçalho curto e corpo do insumo como foi gravado, sem converter o HTML da figura."""
-    cabeca = (
-        f"# Insumo #{insumo.get('id', '?')} · {insumo.get('titulo') or ''}\n"
-        f"estado: {insumo.get('estado') or '—'} · vira: {insumo.get('vira') or '—'}\n\n"
-    )
-    return cabeca + str(insumo.get("corpo") or "")
-
-
-def _formatar_card_terminal(
-    item: Mapping[str, Any],
-    comentarios: Sequence[Mapping[str, Any]],
-    insumos: Sequence[Mapping[str, Any]] = (),
-) -> str:
-    rot = rotulo_card(item, "?")
-    titulo = str(item.get("titulo") or "").strip()
-    nivel = str(item.get("nivel_nome") or item.get("classe") or "card")
-    estado = _estado_legivel(item)
-    cadeira = str(item.get("cadeira") or "—")
-    executor = str(item.get("executor") or cadeira)
-    linhas = [
-        f"# {titulo}" if titulo else f"# Card #{rot}",
-        f"#{rot} · {nivel} · {estado} · cadeira: {cadeira} · executor: {executor}",
-    ]
-    ancestrais = item.get("ancestrais")
-    if isinstance(ancestrais, list) and ancestrais:
-        trilha = " > ".join(
-            f"#{rotulo_card(a)} {str(a.get('titulo') or '').strip()}".strip()
-            for a in ancestrais
-            if isinstance(a, Mapping)
-        )
-        if trilha:
-            linhas.append(f"  em: {trilha}")
-    corpo = _html_para_texto(str(item.get("descricao") or ""))
-    if corpo:
-        linhas.extend(("", corpo))
-    linhas.extend(_formatar_lista_insumos(rot, insumos))
-    linhas.extend(("", f"## Comentários ({len(comentarios)})"))
-    if not comentarios:
-        linhas.append("(sem comentários)")
-    else:
-        for c in comentarios:
-            cid = c.get("id", "?")
-            tipo = f" · {c['tipo']}" if c.get("tipo") else ""
-            autor = c.get("autor") or "anônimo"
-            carimbo = c.get("carimbo") or c.get("criado_em") or ""
-            linhas.append(f"--- #{cid}{tipo} · {autor} · {carimbo} ---")
-            c_txt = _html_para_texto(str(c.get("corpo") or ""))
-            if c_txt:
-                linhas.append(c_txt)
-            if c.get("fecho_resultado") is not None:
-                dest = f" — {c['fecho_destino']}" if c.get("fecho_destino") else ""
-                linhas.append(f"fecho: {c['fecho_resultado']}{dest}")
-            linhas.append("")
-    return "\n".join(linhas).rstrip() + "\n"
-
-
 def _emitir_texto_fatiado(
     ped: PedidoAnalitico,
     texto: str,
     *,
     versao: str,
     saida: TextIO,
-    extra_json: Mapping[str, Any] | None = None,
 ) -> int:
     max_b = ped.max_bytes if ped.max_bytes is not None else (None if ped.inteiro else teto_pagina_leitura())
     res = le_memoria(
@@ -1161,9 +1052,8 @@ def _emitir_texto_fatiado(
     versao_final = versao or str(res.get("versao") or "")
     parte = "inteiro" if not parcial and ini_b == 0 else f"bytes {ini_b}–{fim_b} de {total_b}"
     extra_mb = f" --max-bytes {ped.max_bytes}" if ped.max_bytes else ""
-    extra_ins = f" --insumo {ped.insumo}" if ped.insumo is not None else ""
     proximo = (
-        f"busca ler-analise {shlex.quote(ped.alvo.chave)}{extra_ins} --offset {fim_b}{extra_mb}"
+        f"busca ler-analise {shlex.quote(ped.alvo.chave)} --offset {fim_b}{extra_mb}"
         if parcial
         else "fim"
     )
@@ -1179,8 +1069,6 @@ def _emitir_texto_fatiado(
         "total": total_b,
         "conteudo": str(res.get("conteudo") or ""),
     }
-    if extra_json:
-        payload.update(extra_json)
     if ped.como_json:
         saida.write(json.dumps(payload, ensure_ascii=False) + "\n")
         saida.flush()
@@ -1193,201 +1081,6 @@ def _emitir_texto_fatiado(
         saida.write(f"--\nproximo: {proximo}\n")
     saida.flush()
     return 0
-
-
-def _obter_json_rastreador(
-    url: str,
-    headers: Mapping[str, str],
-    chave: str,
-    *,
-    etapa: str,
-) -> Any:
-    try:
-        status, dados = _http_get_json(url, headers, prazo=PRAZO_HTTP_S)
-    except TimeoutError:
-        raise Recusa(
-            SAIDA_INDETERMINAVEL,
-            "tempo-esgotado",
-            onde="rastreador",
-            recebido=chave,
-            regra=REGRA_ANALITICO,
-            cura=f"tempo esgotado ao {etapa} no rastreador",
-            proximo=f"busca ler-analise {shlex.quote(chave)}",
-        ) from None
-    except (OSError, ValueError) as exc:
-        raise Recusa(
-            SAIDA_QUEBRA,
-            "dependencia-indisponivel",
-            onde="rastreador",
-            recebido=chave,
-            regra=REGRA_ANALITICO,
-            cura=f"rastreador indisponível ao {etapa} ({exc})",
-            proximo="ops listar instancia",
-        ) from None
-
-    if status == HTTP_NAO_ENCONTRADO:
-        raise Recusa(
-            SAIDA_ENGANO,
-            "chave-inexistente",
-            onde="chave",
-            recebido=chave,
-            regra=REGRA_ANALITICO,
-            cura=f"card '{chave}' não encontrado no rastreador",
-            proximo="tarefas listar",
-        )
-    if status in HTTP_NEGADO:
-        raise Recusa(
-            SAIDA_BLOQUEIO,
-            "acesso-negado",
-            onde="rastreador",
-            recebido=chave,
-            regra=REGRA_ANALITICO,
-            cura=f"acesso negado pelo rastreador ao {etapa} (HTTP {status})",
-            proximo="",
-        )
-    if status != HTTP_OK:
-        raise Recusa(
-            SAIDA_QUEBRA,
-            "dependencia-indisponivel",
-            onde="rastreador",
-            recebido=chave,
-            regra=REGRA_ANALITICO,
-            cura=f"resposta inesperada ao {etapa} (HTTP {status})",
-            proximo="ops listar instancia",
-        )
-    return dados
-
-
-def _extrair_lista_comentarios(com_resp: Any) -> list[Mapping[str, Any]]:
-    if isinstance(com_resp, Mapping) and isinstance(com_resp.get("comentarios"), list):
-        return [c for c in com_resp["comentarios"] if isinstance(c, Mapping)]
-    if isinstance(com_resp, list):
-        return [c for c in com_resp if isinstance(c, Mapping)]
-    return []
-
-
-def _ler_insumo_card_terminal(
-    ped: PedidoAnalitico,
-    *,
-    url_insumos: str,
-    headers: Mapping[str, str],
-    insumos: Sequence[Mapping[str, Any]],
-    saida: TextIO,
-) -> int:
-    """Serve o corpo gravado de um insumo do card terminal pedido em `--insumo`."""
-    if not any(ins.get("id") == ped.insumo for ins in insumos):
-        raise Recusa(
-            SAIDA_ENGANO,
-            "chave-inexistente",
-            onde="--insumo",
-            recebido=f"{ped.alvo.chave} --insumo {ped.insumo}",
-            regra=REGRA_ANALITICO,
-            cura=f"o insumo {ped.insumo} não existe em {ped.alvo.chave}; a leitura do card lista os insumos dele",
-            proximo=f"busca ler-analise {shlex.quote(ped.alvo.chave)}",
-        )
-    insumo = _obter_json_rastreador(
-        f"{url_insumos}/{ped.insumo}",
-        headers,
-        ped.alvo.chave,
-        etapa="ler insumo do card",
-    )
-    dados = insumo if isinstance(insumo, Mapping) else {}
-    versao = str(dados.get("atualizado_em") or dados.get("criado_em") or "")
-    return _emitir_texto_fatiado(
-        ped,
-        _formatar_insumo(dados),
-        versao=versao,
-        saida=saida,
-        extra_json={"insumo": ped.insumo, "vira": dados.get("vira"), "estado": dados.get("estado")},
-    )
-
-
-def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: TextIO) -> int:
-    _exigir_sujeito(env, ped.alvo.chave)
-    base = _base_rastreador(env)
-    headers = _headers_rastreador(env)
-    ref = ped.alvo.identificador
-
-    resolved = _obter_json_rastreador(
-        f"{base}/chaves/{urllib.parse.quote(ref, safe='')}",
-        headers,
-        ped.alvo.chave,
-        etapa="resolver referência do card",
-    )
-    item_ref = resolved.get("chave") or resolved.get("id") if isinstance(resolved, Mapping) else None
-    if not item_ref:
-        raise Recusa(
-            SAIDA_QUEBRA,
-            "dependencia-indisponivel",
-            onde="rastreador",
-            recebido=ped.alvo.chave,
-            regra=REGRA_ANALITICO,
-            cura="referência resolvida sem identificador de card",
-            proximo="ops listar instancia",
-        )
-
-    item_id = urllib.parse.quote(str(item_ref), safe="")
-    item = _obter_json_rastreador(
-        f"{base}/itens/{item_id}",
-        headers,
-        ped.alvo.chave,
-        etapa="ler detalhe do card",
-    )
-    if not isinstance(item, Mapping):
-        raise Recusa(
-            SAIDA_QUEBRA,
-            "dependencia-indisponivel",
-            onde="rastreador",
-            recebido=ped.alvo.chave,
-            regra=REGRA_ANALITICO,
-            cura="detalhe do card devolvido em formato inválido",
-            proximo="ops listar instancia",
-        )
-
-    terminais = _terminais_do_rastreador(base, headers)
-    rot = rotulo_card(item, ref)
-    if not card_eh_terminal(item, terminais):
-        est = _estado_legivel(item)
-        raise Recusa(
-            SAIDA_ERRO,
-            "card-ativo",
-            onde="chave",
-            recebido=ped.alvo.chave,
-            regra=REGRA_ANALITICO,
-            cura=f"card {rot} ainda está aberto no funil ({est}); leia pela leitura comum de tarefas",
-            proximo=f"tarefas ler {rot}",
-        )
-
-    url_insumos = f"{base}/itens/{item_id}/insumos"
-    ins_resp = _obter_json_rastreador(
-        url_insumos,
-        headers,
-        ped.alvo.chave,
-        etapa="listar insumos do card",
-    )
-    ins_lista = ins_resp.get("insumos") if isinstance(ins_resp, Mapping) else None
-    insumos = [i for i in ins_lista if isinstance(i, Mapping)] if isinstance(ins_lista, list) else []
-    if ped.insumo is not None:
-        return _ler_insumo_card_terminal(
-            ped, url_insumos=url_insumos, headers=headers, insumos=insumos, saida=saida,
-        )
-
-    com_resp = _obter_json_rastreador(
-        f"{base}/itens/{item_id}/comentarios",
-        headers,
-        ped.alvo.chave,
-        etapa="ler comentários do card",
-    )
-    comentarios = _extrair_lista_comentarios(com_resp)
-    texto = _formatar_card_terminal(item, comentarios, insumos)
-    versao = str(item.get("ultimo_movimento") or item.get("chave") or rot)
-    return _emitir_texto_fatiado(
-        ped,
-        texto,
-        versao=versao,
-        saida=saida,
-        extra_json={"card_id": item.get("id"), "estado": _estado_legivel(item), "comentarios_total": len(comentarios)},
-    )
 
 
 def executar_ler_analise(
@@ -1403,8 +1096,6 @@ def executar_ler_analise(
     ctx = ContextoAnalise(env=amb, bin_analise=_caminho_bin_analise(bin_analise, amb))
     try:
         ped = parsear_pedido(args)
-        if ped.alvo.tipo == "analise":
-            return _ler_objeto_analise(ped, ctx, saida)
-        return _ler_card_terminal(ped, amb, saida)
+        return _ler_objeto_analise(ped, ctx, saida)
     except Recusa as rec:
         return escrever_lista([rec], fluxo=erro, verbo="busca", ato="ler-analise")
