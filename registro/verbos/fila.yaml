@@ -228,7 +228,7 @@ operacoes:
             stack: "<stack>"
             interface: "<verbo|api|recepcao>:<slug>"
             processo: "<processo|instrucao>:<slug>"
-            delegacao: "delegacao:<slug>"
+            delegacao: "<cadeirinha|perfil>:<slug>"
             classe_tocada: "shape:<classe>"
         uso:
           - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
