@@ -26,8 +26,10 @@ _AUXILIAR_EXTS = (
 _AUXILIAR_NAMES = {
     "manifest.json", "manifest.yaml", "inventario.csv", "fila-lote.jsonl",
 }
+# MOBI, AZW e AZW3 são o mesmo envelope: o conversor abre os três e decide pelos bytes.
 _FORMATOS_OBRA = (
-    ".pdf", ".djvu", ".djv", ".epub", ".docx", ".doc", ".md", ".txt",
+    ".pdf", ".djvu", ".djv", ".epub", ".mobi", ".azw", ".azw3",
+    ".docx", ".doc", ".md", ".txt",
     ".html", ".htm", ".mhtml", ".pptx", ".ppt", ".xlsx", ".xls",
 )
 
