@@ -862,14 +862,13 @@ def _compilar_senior(
     """A sênior: abre a cadeira dita no despacho, no alcance de quem chamou.
 
     Sem ficha, sai inteira do bloco `senior` de formas.yaml. A cadeirinha pronta que declara senioridade
-    sênior troca dele o rótulo, a frase, os modelos e o teto, e acrescenta a instrução dela às peças.
+    sênior troca dele o rótulo, a frase, os modelos e o teto, e a instrução dela é o prompt.
     """
     bloco = ins.formas[SENIORIDADE_SENIOR]
     declarados = (fonte or bloco)["modelos"]
     modelos, erros = _compilar_modelos(slug if ficha else FONTE_FORMAS, declarados, ins, ferramentas_local=False)
-    pre_voo = bloco["pre_voo"]
+    parametros, chave_inst = list(bloco["pre_voo"]["parametros_obrigatorios"]), ""
     teto = {k: v for k, v in bloco["teto"].items() if k != "num_ctx"}
-    pecas = list(pre_voo.get("pecas") or ())
     rotulo, frase = slug, str(bloco["frase"])
     if ficha is not None and fonte is not None:
         rotulo, frase = _escalar(ficha, "rotulo", slug), _escalar(ficha, "frase", frase)
@@ -880,7 +879,10 @@ def _compilar_senior(
             teto_da_ficha, err_teto = _ler_teto(slug, "teto", linhas_teto)
             teto.update(teto_da_ficha)
             erros.extend(err_teto)
-        pecas.extend(f"instrucao:{inst}" for inst in _alvos_da_classe(ficha, "usa", "instrucao"))
+        if _alvos_da_classe(ficha, "usa", "instrucao"):
+            chave_inst, _, do_encargo, err_inst = _ler_encargo(slug, ficha, ins)
+            parametros = list(dict.fromkeys(["cadeira", *do_encargo]))
+            erros.extend(err_inst)
     if erros:
         return None, erros
     modelo, conta = _modelo_padrao(modelos)
@@ -899,22 +901,17 @@ def _compilar_senior(
             "dinamico": True,
             "parametro": "cadeira",
         },
-        "instrumento_de_delegacao": bloco["instrumento_de_delegacao"],
-        "forca_do_parecer": bloco["forca_do_parecer"],
         "modelos": modelos,
         "modelo": modelo,
         "conta_pagadora": conta,
         "superficie": _superficie_da_senior(ins),
         "teto": {**teto, **_limites_locais(declarados, bloco["teto"].get("num_ctx"))},
-        "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
-        "fecho": {"saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO)},
-        "pre_voo": {
-            "skills": list(pre_voo.get("skills") or ()),
-            "pecas": pecas,
-            "parametros_obrigatorios": list(pre_voo["parametros_obrigatorios"]),
-        },
+        "parametros_obrigatorios": parametros,
+        "pre_voo": {"parametros_obrigatorios": parametros, **({"instrucao": chave_inst} if chave_inst else {})},
     }
     fichas = [*([f"cadeirinha:{slug}"] if ficha else []), *(m["chave"] for m in modelos)]
+    if chave_inst:
+        fichas.append(chave_inst)
     return _fechar_artefato(corpo, fichas, slug if ficha else FONTE_FORMAS, ins), []
 
 

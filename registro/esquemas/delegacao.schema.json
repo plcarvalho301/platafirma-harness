@@ -70,15 +70,13 @@
           "description": "A cadeirinha sênior, que abre a cadeira dita no despacho. Não aceita recorte: ela alcança o mesmo que quem a chamou.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["frase", "instrumento_de_delegacao", "forca_do_parecer", "modelos", "teto", "pre_voo"],
+          "required": ["frase", "modelos", "teto", "pre_voo"],
           "properties": {
             "frase": {
               "description": "A linha do cardápio: o que ela faz e quando chamá-la.",
               "type": "string",
               "minLength": 1
             },
-            "instrumento_de_delegacao": {"const": "pedido-de-parecer"},
-            "forca_do_parecer": {"enum": ["facultativa", "obrigatoria", "vinculante"]},
             "modelos": {"$ref": "#/$defs/modelos"},
             "teto": {"$ref": "#/$defs/teto"},
             "pre_voo": {"$ref": "#/$defs/pre_voo"}
@@ -156,13 +154,11 @@
       }
     },
     "pre_voo": {
-      "description": "O que a sênior recebe antes de começar.",
+      "description": "O que o despacho da sênior exige.",
       "type": "object",
       "additionalProperties": false,
       "required": ["parametros_obrigatorios"],
       "properties": {
-        "skills": {"type": "array", "items": {"$ref": "#/$defs/slug"}},
-        "pecas": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "parametros_obrigatorios": {
           "type": "array",
           "minItems": 1,

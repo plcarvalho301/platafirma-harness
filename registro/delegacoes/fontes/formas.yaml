@@ -24,8 +24,6 @@ junior_e_pleno:
     num_ctx: 12288
 senior:
   frase: "Sênior: abre a cadeira dita, com ofício, voz e postura, no alcance de quem chamou; chame quando a tarefa pede a posição de um ofício."
-  instrumento_de_delegacao: pedido-de-parecer
-  forca_do_parecer: obrigatoria
   modelos:
     - modelo: gemini
       executor: agy
@@ -47,6 +45,4 @@ senior:
     tempo_maximo: 1200
     silencio_segundos: 180
   pre_voo:
-    skills: [prosa]
-    pecas: ["instrucao:dar-parecer"]
     parametros_obrigatorios: [cadeira, tarefa]

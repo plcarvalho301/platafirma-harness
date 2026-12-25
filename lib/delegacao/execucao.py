@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    DESFECHO_CONCLUIU,
+    DESFECHO_SEM_DECLARACAO,
     SAIDA_DEPENDENCIA,
     SAIDA_OK,
     SAIDA_USO,
@@ -195,8 +197,6 @@ def executar_pedido_delegacao(
         if isinstance(pedido.get("abertura_delegada"), Mapping)
         else None
     )
-    ident = pedido.get("ident") if isinstance(pedido.get("ident"), Mapping) else {}
-    em_nome_de = str(pedido.get("em_nome_de") or ident.get("em_nome_de") or "").strip() or None
 
     try:
         tarefa = _extrair_tarefa(pedido, parametros)
@@ -205,9 +205,8 @@ def executar_pedido_delegacao(
             parametros,
             opcoes=opcoes_montador,
             abertura_delegada=abertura_delegada,
-            em_nome_de=em_nome_de,
         )
-        tarefa = _tarefa_da_cadeirinha(ctx.projecao, tarefa)
+        tarefa = ctx.instrucao or _tarefa_da_cadeirinha(ctx.projecao, tarefa)
         pasta = preparar_pasta_isolada(
             execucao_id,
             raiz_existente=Path(home_raw) if home_raw else None,
@@ -232,6 +231,10 @@ def executar_pedido_delegacao(
                 agy=config_agy,
             ),
         )
+        desfecho = resultado.desfecho
+        if desfecho == DESFECHO_SEM_DECLARACAO and ctx.projecao.get("senioridade") == SENIORIDADE_SENIOR:
+            # A sessão da cadeira não escreve linha de fecho: terminar é concluir.
+            desfecho = DESFECHO_CONCLUIU
 
         dur_ms = int((time.monotonic() - inicio) * 1000)
         envelope: dict[str, Any] = {
@@ -245,7 +248,7 @@ def executar_pedido_delegacao(
                 "modelo_execucao": modelo_info.get("modelo_execucao"),
             },
             "conta_pagadora": ctx.projecao.get("conta_pagadora"),
-            "desfecho": resultado.desfecho,
+            "desfecho": desfecho,
             "conteudo": resultado.conteudo,
             "uso": normalizar_uso(resultado.uso),
             "credencial": resultado.credencial,
