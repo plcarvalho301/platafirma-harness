@@ -384,6 +384,12 @@ codigos:
     diagnostico: "A classe {classe} não existe no catálogo."
     cura: "Confira as classes gravadas no catálogo."
     proximo: "busca listar shape"
+  - codigo: classe-desconhecida
+    situacao: nome-errado
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A classe {classe}, pedida na ajuda, não existe no catálogo."
+    cura: "Escolha uma das classes gravadas e repita o pedido de ajuda."
+    proximo: "busca listar shape"
   - codigo: capacidade-inexistente
     situacao: nao-existe
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"

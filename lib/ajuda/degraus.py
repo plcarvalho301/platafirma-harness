@@ -91,8 +91,8 @@ def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
 
     if espec.multiclasse and espec.classes:
         linhas.append("")
-        linhas.append(f"classes: {', '.join(espec.classes)}")
-        linhas.append(f"  campos da classe: {espec.verbo} --help <classe>")
+        linhas.append(f"classes (uma parte; todas em busca listar shape): {', '.join(espec.classes)}")
+        linhas.append(f"  campos de qualquer classe, listada aqui ou não: {espec.verbo} --help <classe>")
 
     if espec.exemplos:
         linhas.append("")

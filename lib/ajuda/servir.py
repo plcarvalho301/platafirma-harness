@@ -170,16 +170,22 @@ def _carregar_contexto(verbo: str, arvore: Path | None = None) -> _ContextoVerbo
     )
 
 
-def _renderizar_campos_classe(verbo: str, classe: str, arvore: Path) -> tuple[str | None, str]:
-    """Delega a fatia de campos de uma classe a `ajuda.classes`, quando presente."""
+def _atender_ajuda_classe(ctx: _ContextoVerbo, palavras: Sequence[str], ato: str = "") -> RespostaDespacho | None:
+    """Campos da primeira das `palavras` que é classe do catálogo, ou None quando nenhuma é.
+
+    O leitor que não responde vira recusa, para a classe não passar por desconhecida.
+    """
+    from .classes import renderizar_ajuda_classe  # só a ajuda por classe abre o cliente do leitor
+
+    verbo = ctx.espec.verbo
     try:
-        from . import classes as mod_classes  # type: ignore[attr-defined]
-    except ImportError:
-        return None, f"{verbo}: módulo de campos de classe indisponível para '{classe}'\n"
-    render = getattr(mod_classes, "renderizar_ajuda_classe", None)
-    if callable(render):
-        return render(verbo, classe, arvore=arvore)
-    return None, f"{verbo}: classe '{classe}' sem renderizador registrado\n"
+        for palavra in palavras:
+            texto = renderizar_ajuda_classe(verbo, palavra, ato=ato)
+            if texto is not None:
+                return RespostaDespacho(atendido=True, saida=0, stdout=texto, stderr=ctx.aviso_offline)
+    except Recusa as rec:
+        return RespostaDespacho(atendido=True, saida=rec.saida, recusa=rec, verbo=verbo, ato=ato)
+    return None
 
 
 def _mesclar_mapa_strings(comuns: Any, proprias: Any) -> dict[str, str]:
@@ -556,23 +562,17 @@ def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> Resposta
         return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_ato(alvo), stderr=ctx.aviso_offline)
 
     if ctx.espec.multiclasse:
-        texto_c, erro_c = _renderizar_campos_classe(verbo, alvo, ctx.raiz)
-        if texto_c is not None:
-            return RespostaDespacho(atendido=True, saida=0, stdout=texto_c, stderr=ctx.aviso_offline)
-        ato_base = ctx.espec.atos[0].nome if ctx.espec.atos else "ler"
-        rec = construir_recusa_uso(
-            verbo,
-            ato_base,
-            DetalheRecusaUso(
-                codigo="classe-desconhecida",
-                onde=f"{verbo} --help <classe>",
-                recebido=alvo,
-                regra=f"A classe pedida na ajuda de {verbo} precisa estar gravada no catálogo.",
-                cura=erro_c.strip(),
-            ),
-            arvore=ctx.raiz,
+        resposta_classe = _atender_ajuda_classe(ctx, alvos[:1])
+        if resposta_classe is not None:
+            return resposta_classe
+        rec = Recusa(
+            codigo="classe-desconhecida",
+            onde=f"{verbo} --help <classe>",
+            recebido=alvo,
+            fatos={"classe": alvo},
+            saida=SAIDA_USO,
         )
-        return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec, verbo=verbo, ato=ato_base)
+        return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec, verbo=verbo, ato="")
 
     return RespostaDespacho(
         atendido=True,
@@ -600,14 +600,13 @@ def _atender_ajuda_pos_ato(ctx: _ContextoVerbo, ato_pedido: str, resto: Sequence
         if resposta_sub is not None:
             return resposta_sub
 
-    texto_ato = ctx.texto_ato(ato_pedido)
     if ctx.espec.multiclasse and posicionais_ato:
-        texto_c, _ = _renderizar_campos_classe(verbo, posicionais_ato[0], ctx.raiz)
-        if texto_c is not None:
-            combinado = texto_ato.rstrip("\n") + "\n\n" + texto_c
-            return RespostaDespacho(atendido=True, saida=0, stdout=combinado, stderr=ctx.aviso_offline)
+        # Duas palavras, porque a operação pode vir antes da classe: ensaiar criar <classe>.
+        resposta_classe = _atender_ajuda_classe(ctx, posicionais_ato[:2], ato_pedido)
+        if resposta_classe is not None:
+            return resposta_classe
 
-    return RespostaDespacho(atendido=True, saida=0, stdout=texto_ato, stderr=ctx.aviso_offline)
+    return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_ato(ato_pedido), stderr=ctx.aviso_offline)
 
 
 def avaliar_pedido_ajuda(

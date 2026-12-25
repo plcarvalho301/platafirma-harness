@@ -1,219 +1,153 @@
-"""Formatação da fatia de campos de classes do catálogo para verbos multiclasse.
+"""Ajuda por classe: os campos da ficha, lidos do catálogo na hora em que se pede.
 
-Extraído de `bin/_olaria/ajuda.py` para que `ontologia`, `casa` e o despachante
-comum (`lib/ajuda/servir.py`) compartilhem uma única implementação.
+A leitura vai pelo leitor único, e não por cópia compilada, porque a classe muda a cada fornada.
 """
 from __future__ import annotations
 
-import json
 import os
-import textwrap
-import urllib.error
-import urllib.request
+import re
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any
 
-OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
-PRAZO_OLARIA_AJUDA_S = 3.0
-HTTP_OK = 200
+import yaml
+
+from cliente_io.leitor import ClienteLeitor, ContextoChamada, ErroClienteLeitor
+from cliente_io.recusa import Recusa
+
+from .degraus import TETO_ATO_BYTES
+
+_RE_SLUG = re.compile(r"[a-z][a-z0-9-]*")
+_PRAZO_DA_LEITURA_MS = 2_500
+_SAIDA_NAO_EXISTE = 1
+_SAIDA_PARTE_FALHOU = 3
+_MAX_POR_EXTENSO = 6
+# Do texto inteiro ao mais curto, até caber no teto.
+_ENCOLHER_NADA, _ENCOLHER_TEXTO_LIVRE, _ENCOLHER_OPCIONAIS = range(3)
 
 
-def _aceita(campo: Mapping[str, Any]) -> str:
-    tipo = campo.get("tipo")
-    if campo.get("dicionario"):
-        valores = [str(v) for v in campo.get("valores") or []]
-        lista = f" ({', '.join(valores)})" if valores else ""
-        return f"um valor do dicionário {campo['dicionario']}{lista}"
-    if tipo == "ligacao":
-        destinos = [str(d) for d in campo.get("destinos") or []]
-        categorias = [str(c) for c in campo.get("categorias_de_destino") or []]
-        if destinos and categorias:
-            return f"a chave humana de uma ficha de {', '.join(destinos)} (ou categoria {', '.join(categorias)})"
-        if destinos:
-            return f"a chave humana de uma ficha de {', '.join(destinos)}"
-        if categorias:
-            return f"a chave humana de uma ficha de categoria {', '.join(categorias)}"
-        return "a chave humana de uma ficha de destino"
-    return "texto livre"
+def renderizar_ajuda_classe(verbo: str, classe: str, *, ato: str = "") -> str | None:
+    """Campos da ficha de `classe`, ou None quando o catálogo não tem essa classe.
 
-
-def _quantidade(campo: Mapping[str, Any]) -> str:
-    minimo = campo.get("minimo") or 0
-    maximo = campo.get("maximo")
-    return f"{minimo} a {maximo if maximo is not None else 'n'}"
-
-
-def _campo_de_ficha(campo: Mapping[str, Any]) -> str:
-    obrigatorio = "obrigatório" if campo.get("obrigatorio") else "opcional"
-    return (
-        f"    {campo.get('campo')} · {campo.get('tipo')} · {obrigatorio} · "
-        f"{_quantidade(campo)} · {_aceita(campo)} · exemplo {campo.get('exemplo')}"
-    )
-
-
-def _montar_exemplo(slug: str, campos: Sequence[Mapping[str, Any]], *, so_ensaiaveis: bool) -> list[str]:
-    uteis = [c for c in campos if c.get("tipo") != "secao"]
-    if not uteis:
-        return []
-    if so_ensaiaveis:
-        if any(not c.get("ensaiavel") for c in uteis if c.get("obrigatorio")):
-            return []
-        uteis = [c for c in uteis if c.get("ensaiavel")]
-        if not uteis:
-            return []
-    dados = [c for c in uteis if c.get("tipo") != "ligacao"]
-    ligacoes = [c for c in uteis if c.get("tipo") == "ligacao"]
-    linhas = ["fichas:", f"- classe: {slug}", f"  chave: {slug}:exemplo"]
-    if dados:
-        linhas += ["  dados:"] + [f"    {c['campo']}: {c.get('exemplo')}" for c in dados]
-    if ligacoes:
-        linhas += ["  ligacoes:"] + [f"    {c['campo']}: {c.get('exemplo')}" for c in ligacoes]
-    return linhas
-
-
-def _exemplo_de_ficha(classes: Mapping[str, Any]) -> list[str]:
-    for so_ensaiaveis in (True, False):
-        for slug in sorted(classes):
-            bruto = classes[slug]
-            if not isinstance(bruto, Sequence) or isinstance(bruto, (str, bytes)):
-                continue
-            campos = [c for c in bruto if isinstance(c, Mapping)]
-            linhas = _montar_exemplo(slug, campos, so_ensaiaveis=so_ensaiaveis)
-            if linhas:
-                return linhas
-    return []
-
-
-def _formatar_catalogo(catalogo: Mapping[str, Any]) -> list[str]:
-    saida = ["", "campos dos itens de catálogo (nome · obrigatório ou opcional):"]
-    for tipo in sorted(catalogo):
-        bloco = catalogo[tipo]
-        if not isinstance(bloco, Mapping):
-            continue
-        saida.append(f"  {tipo}:")
-        saida += [f"    {nome} · obrigatório" for nome in bloco.get("obrigatorios") or []]
-        saida += [f"    {nome} · opcional" for nome in bloco.get("opcionais") or []]
-    return saida
-
-
-def _formatar_classes(classes: Mapping[str, Any], pedidas: Sequence[str], prog: str) -> list[str]:
-    saida: list[str] = []
-    escolhidas = [slug for slug in dict.fromkeys(str(p) for p in pedidas) if slug in classes]
-    if escolhidas:
-        for slug in escolhidas:
-            saida.append("")
-            saida.append(
-                f"campos da ficha de {slug} (nome · tipo · obrigatoriedade · quantos · valores aceitos · exemplo):"
-            )
-            bruto = classes[slug]
-            if isinstance(bruto, Sequence) and not isinstance(bruto, (str, bytes)):
-                saida += [_campo_de_ficha(c) for c in bruto if isinstance(c, Mapping)]
-        fonte_do_exemplo: Mapping[str, Any] = {slug: classes[slug] for slug in escolhidas}
-    else:
-        saida.append("")
-        saida.append(f"classes gravadas ({len(classes)}); os campos da ficha de uma saem com `{prog} --help <classe>`:")
-        lista = ", ".join(sorted(map(str, classes)))
-        quebradas = textwrap.wrap(lista, width=110, break_on_hyphens=False, break_long_words=False)
-        saida += [f"  {linha}" for linha in quebradas]
-        fonte_do_exemplo = classes
-
-    exemplo = _exemplo_de_ficha(fonte_do_exemplo)
-    if exemplo:
-        saida += ["", "uma ficha preenchida:"] + [f"  {linha}" for linha in exemplo]
-    return saida
-
-
-def texto_dos_campos(corpo: Mapping[str, Any], pedidas: Sequence[str] = (), *, prog: str = "casa") -> str:
-    """Formata envelope, catálogo e campos das classes pedidas (ou apenas a lista de classes)."""
-    saida = [
-        "",
-        "a mudança é um mapa com estas chaves, nesta ordem (chave fora delas faz o YAML não se ler):",
-        "  " + ", ".join(map(str, corpo.get("envelope") or [])),
-    ]
-    catalogo = corpo.get("catalogo")
-    if isinstance(catalogo, Mapping) and catalogo:
-        saida.extend(_formatar_catalogo(catalogo))
-    classes = corpo.get("classes")
-    if isinstance(classes, Mapping) and classes:
-        saida.extend(_formatar_classes(classes, pedidas, prog))
-    return "\n".join(saida) + "\n"
-
-
-def _carregar_esquema_de_arquivo(caminho: Path) -> Mapping[str, Any] | None:
-    try:
-        import yaml as _yaml  # noqa: PLC0415
-    except ModuleNotFoundError:
+    `ato` é o ato a cuja ajuda o texto aponta. Levanta `Recusa` quando o leitor não responde ou nega.
+    """
+    if _RE_SLUG.fullmatch(classe) is None:
         return None
-    try:
-        texto_arq = caminho.read_text(encoding="utf-8")
-    except OSError:
+    onde = f"{verbo} {ato} {classe} --help" if ato else f"{verbo} --help {classe}"
+    lido = _ler_catalogo("shape", classe, onde)
+    if lido is None:
         return None
-    if not texto_arq:
-        return None
-    lido = _yaml.safe_load(texto_arq)
-    if isinstance(lido, Mapping) and isinstance(lido.get("esquema_classes"), Mapping):
-        return lido["esquema_classes"]
-    return None
+    restricoes = _restricoes_da_ficha(lido)
+    dicionarios = {str(r["dicionario"]) for r in restricoes if r.get("dicionario")}
+    valores = {slug: _valores_do_dicionario(slug, onde) for slug in sorted(dicionarios)}
+    texto = ""
+    for encolher in (_ENCOLHER_NADA, _ENCOLHER_TEXTO_LIVRE, _ENCOLHER_OPCIONAIS):
+        texto = _montar_texto(verbo, classe, ato, restricoes, valores, encolher)
+        if len(texto.encode("utf-8")) <= TETO_ATO_BYTES:
+            break
+    return texto
 
 
-def _carregar_esquema_olaria_vivo() -> Mapping[str, Any] | None:
-    try:
-        import terceiros_olaria  # noqa: PLC0415
-    except ImportError:
-        return None
-    segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", os.environ)
-    if not segredo:
-        return None
-    base_url = str(os.environ.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip()
-    req = urllib.request.Request(
-        base_url.rstrip("/") + "/ajuda",
-        method="GET",
-        headers={"Accept": "application/json", "X-Olaria-Chave": segredo},
+def _ler_catalogo(tipo: str, slug: str, onde: str) -> Mapping[str, Any] | None:
+    # Sem a sessão: com ela, o leitor pode responder só que o texto já foi lido.
+    contexto = ContextoChamada(
+        sujeito=os.environ.get("PF_SUJEITO") or "",
+        verbo="busca",
+        origem_autenticada=onde,
+        origem_declarada=onde,
+        prazo_ms=_PRAZO_DA_LEITURA_MS,
     )
     try:
-        with urllib.request.urlopen(req, timeout=PRAZO_OLARIA_AJUDA_S) as resp:
-            if resp.status != HTTP_OK:
-                return None
-            bruto = resp.read().decode("utf-8", errors="replace")
-        corpo = json.loads(bruto)
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        resposta = ClienteLeitor().enviar_pedido(contexto, "ler_catalogo", {"tipo": tipo, "slug": slug})
+    except ErroClienteLeitor as erro:
+        raise erro.recusa from erro
+    resultado = resposta.get("resultado")
+    if isinstance(resultado, Mapping):
+        return resultado
+    saida = int(resposta.get("exit_code") or _SAIDA_PARTE_FALHOU)
+    if saida == _SAIDA_NAO_EXISTE:
         return None
-    return corpo if isinstance(corpo, Mapping) and isinstance(corpo.get("classes"), Mapping) else None
+    recusa = resposta.get("recusa") or {}
+    # Os códigos de indisponibilidade do leitor não estão declarados nos verbos; este é o deles.
+    codigo = "olaria-indisponivel" if saida == _SAIDA_PARTE_FALHOU else str(recusa.get("codigo") or "nao-declarado")
+    raise Recusa(saida, codigo, onde, str(recusa.get("cura") or ""))
 
 
-def renderizar_ajuda_classe(
+def _restricoes_da_ficha(lido: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Restrições que a ficha preenche: a própria vence a herdada de mesmo nome, e a de chegada fica fora."""
+    definicao = (yaml.safe_load(str(lido["yaml"])).get("classes") or [{}])[0]
+    por_nome: dict[str, Mapping[str, Any]] = {}
+    for restricao in (*(definicao.get("restricoes") or ()), *(lido.get("herdadas") or ())):
+        if restricao.get("sentido", "saida") == "saida":
+            por_nome.setdefault(str(restricao["propriedade"]), restricao)
+    return list(por_nome.values())
+
+
+def _valores_do_dicionario(slug: str, onde: str) -> tuple[str, ...]:
+    lido = _ler_catalogo("dicionario", slug, onde)
+    if lido is None:
+        return ()
+    definicao = (yaml.safe_load(str(lido["yaml"])).get("dicionarios") or [{}])[0]
+    return tuple(str(valor["slug"]) for valor in definicao.get("valores") or ())
+
+
+def _montar_texto(
     verbo: str,
     classe: str,
-    *,
-    arvore: Path | None = None,
-    corpo_ajuda: Mapping[str, Any] | None = None,
-) -> tuple[str | None, str]:
-    """Renderiza apenas os campos da classe pedida a partir de artefato compilado ou corpo fornecido."""
-    corpo = corpo_ajuda
-    if corpo is None:
-        if arvore is not None:
-            corpo = _carregar_esquema_de_arquivo(Path(arvore) / "registro" / "ajuda" / f"{verbo}.yaml")
-        if corpo is None:
-            override = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
-            if override:
-                caminho_proj = Path(override) / "current" / "ajuda" / f"{verbo}.yaml"
-            else:
-                prod_raiz = (
-                    os.environ.get("PROD_RAIZ")
-                    or os.environ.get("PF_RELEASE_RAIZ")
-                    or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
-                    or "/opt/platafirma"
-                ).strip()
-                caminho_proj = Path(prod_raiz) / "projecoes" / "current" / "ajuda" / f"{verbo}.yaml"
-            corpo = _carregar_esquema_de_arquivo(caminho_proj)
-        if corpo is None and arvore is not None:
-            corpo = _carregar_esquema_olaria_vivo()
+    ato: str,
+    restricoes: Sequence[Mapping[str, Any]],
+    valores: Mapping[str, Sequence[str]],
+    encolher: int,
+) -> str:
+    campos = [r for r in restricoes if r.get("tipo_de_valor") != "secao"]
+    secoes = [r for r in restricoes if r.get("tipo_de_valor") == "secao"]
+    opcionais = [r for r in campos if not r.get("minimo")]
+    so_nome = [
+        r
+        for r in opcionais
+        if encolher == _ENCOLHER_OPCIONAIS
+        or (encolher == _ENCOLHER_TEXTO_LIVRE and r.get("tipo_de_valor") == "texto")
+    ]
+    linhas = [f"campos da ficha de {classe} (a classe inteira: busca ler shape:{classe})"]
+    for titulo, grupo in (
+        ("obrigatórios", [r for r in campos if r.get("minimo")]),
+        ("opcionais", [r for r in opcionais if r not in so_nome]),
+    ):
+        if grupo:
+            largura = max(len(str(r["propriedade"])) for r in grupo)
+            curto = encolher == _ENCOLHER_OPCIONAIS
+            linhas += ["", f"{titulo}:"]
+            linhas += [f"  {r['propriedade']!s:<{largura}}  {_aceita(r, valores, curto=curto)}" for r in grupo]
+    if so_nome:
+        rotulo = "outros opcionais" if encolher == _ENCOLHER_OPCIONAIS else "opcionais de texto livre"
+        linhas += ["", f"{rotulo}: {', '.join(str(r['propriedade']) for r in so_nome)}"]
+    if secoes:
+        nomes = ", ".join(f"{r['propriedade']}{' (obrigatória)' if r.get('minimo') else ''}" for r in secoes)
+        linhas += ["", f"seções do documento, fora da ficha: {nomes}"]
+    linhas += ["", f"ajuda do ato: {verbo} {ato or '<ato>'} --help"]
+    return "\n".join(linhas) + "\n"
 
-    if not isinstance(corpo, Mapping):
-        return None, f"esquema de classes indisponível para {verbo}"
-    classes = corpo.get("classes")
-    if not isinstance(classes, Mapping) or classe not in classes:
-        disponiveis = ", ".join(sorted(map(str, classes))) if isinstance(classes, Mapping) else "(nenhuma)"
-        return None, f"classe '{classe}' desconhecida em {verbo} (disponíveis: {disponiveis})"
-    return texto_dos_campos(corpo, (classe,), prog=verbo).lstrip("\n"), ""
+
+def _aceita(restricao: Mapping[str, Any], valores: Mapping[str, Sequence[str]], *, curto: bool) -> str:
+    tipo = str(restricao.get("tipo_de_valor") or "texto")
+    texto = tipo
+    if tipo == "dicionario":
+        slug = str(restricao.get("dicionario") or "")
+        lista = valores.get(slug) or ()
+        if not lista or (curto and len(lista) > _MAX_POR_EXTENSO):
+            texto = f"valor de dicionario:{slug}"
+        else:
+            texto = "|".join(lista)
+    elif tipo == "ligacao":
+        destinos = [str(d) for d in restricao.get("destinos") or ()]
+        categorias = [str(c) for c in restricao.get("categorias_de_destino") or ()]
+        partes = []
+        if destinos:
+            por_extenso = len(destinos) <= _MAX_POR_EXTENSO
+            partes.append("|".join(destinos) if por_extenso else f"uma de {len(destinos)} classes")
+        if categorias:
+            partes.append(f"categoria {'|'.join(categorias)}")
+        texto = f"ligação com {' ou '.join(partes) or 'qualquer ficha'}"
+    maximo = restricao.get("maximo")
+    if maximo is None:
+        return f"{texto} · aceita vários"
+    return texto if maximo == 1 else f"{texto} · até {maximo}"
