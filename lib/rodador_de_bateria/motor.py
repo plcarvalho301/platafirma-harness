@@ -31,9 +31,8 @@ from .armazenamento import (
 from .casos import carregar_bateria
 from .comparador import fechar_placar
 from .despacho import aguardar_execucao, despachar_caso, medir_abertura_direta
-from .fontes import ler_documento_casa, ler_fonte
+from .fontes import ler_fonte
 
-_INSTRUCAO_LEITOR_CHAVE = "instrucao:ler-em-volume-e-devolver-recortes"
 # Espaçamento entre submissões paralelas para evitar colisão de segundo na unidade transiente da porta.
 _ESPACAMENTO_DISPARO_S = 1.2
 
@@ -182,9 +181,7 @@ def executar_rodada(
             if reg_ex is None:
                 pendentes.append((caso, rep))
 
-    instrucao_leitor: str | None = None
     if pendentes and leitor == "direta":
-        instrucao_leitor = ler_documento_casa(_INSTRUCAO_LEITOR_CHAVE)
         _carregar_fontes_dos_casos([c for c, _ in pendentes], cache_fontes)
 
     trabalhos.extend(
@@ -195,7 +192,6 @@ def executar_rodada(
             leitor=leitor,
             prazo_abs=prazo_abs,
             cache_fontes=cache_fontes,
-            instrucao_leitor=instrucao_leitor,
         )
         for caso, rep in pendentes
     )

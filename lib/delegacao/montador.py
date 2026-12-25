@@ -305,16 +305,15 @@ def _abertura_da_senior(
     return roteiro, ator_res, pecas
 
 
-def _instrucao_da_ficha(projecao: Mapping[str, Any], parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn) -> str:
-    """A instrução que a ficha da sênior declara, com os parâmetros dela; vazia quando ela vem no despacho."""
+def _instrucao_da_senior(projecao: Mapping[str, Any], parametros: Mapping[str, Any], ler_ficha: LeitorFichaFn) -> str:
+    """A instrução fichada, da ficha da sênior ou escolhida no despacho, com o que entra nela."""
     pre_voo = projecao.get("pre_voo") or {}
-    chave = str(pre_voo.get("instrucao") or "")
-    if not chave:
-        return ""
+    chave = str(pre_voo.get("instrucao") or parametros.get("instrucao") or "").strip()
+    nomes = [n for n in pre_voo.get("parametros_obrigatorios") or () if n not in ("cadeira", "instrucao")]
     entradas = [
         f"<{nome}>\n{str(parametros[nome]).strip()}\n</{nome}>"
-        for nome in pre_voo["parametros_obrigatorios"]
-        if nome != "cadeira"
+        for nome in dict.fromkeys([*nomes, "entrada"])
+        if str(parametros.get(nome) or "").strip()
     ]
     return "\n\n".join([_texto_da_peca(chave, ler_ficha), *entradas])
 
@@ -460,7 +459,7 @@ def montar_contexto(
         projecao=projecao,
         ator_resolvido=ator_res,
         pecas_lidas=pecas_lidas,
-        instrucao=_instrucao_da_ficha(projecao, params, ler_ficha),
+        instrucao=_instrucao_da_senior(projecao, params, ler_ficha),
     )
 
 

@@ -45,4 +45,4 @@ senior:
     tempo_maximo: 1200
     silencio_segundos: 180
   pre_voo:
-    parametros_obrigatorios: [cadeira, tarefa]
+    parametros_obrigatorios: [cadeira, instrucao]

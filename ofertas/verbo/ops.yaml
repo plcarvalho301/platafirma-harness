@@ -19,7 +19,7 @@ operacoes:
       - "ops despachar rotina <slug>"
       - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--json]"
       - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--json]"
-      - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param tarefa=<texto> [--param modelo=<slug>] [--json]"
+      - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param instrucao=<instrucao:slug> [--param entrada=<texto>] [--param modelo=<slug>] [--json]"
     exemplo: "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4876"
     obrigacao:
       manda:

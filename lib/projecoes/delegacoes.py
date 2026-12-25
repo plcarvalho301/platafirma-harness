@@ -861,8 +861,9 @@ def _compilar_senior(
 ) -> tuple[dict[str, Any] | None, list[ErroDelegacaoItem]]:
     """A sênior: abre a cadeira dita no despacho, no alcance de quem chamou.
 
-    Sem ficha, sai inteira do bloco `senior` de formas.yaml. A cadeirinha pronta que declara senioridade
-    sênior troca dele o rótulo, a frase, os modelos e o teto, e a instrução dela é o prompt.
+    Sem ficha, sai inteira do bloco `senior` de formas.yaml, e o despacho escolhe uma das instruções
+    fichadas. A cadeirinha pronta que declara senioridade sênior troca dele o rótulo, a frase, os
+    modelos e o teto, e a instrução dela é o prompt.
     """
     bloco = ins.formas[SENIORIDADE_SENIOR]
     declarados = (fonte or bloco)["modelos"]
@@ -909,6 +910,8 @@ def _compilar_senior(
         "parametros_obrigatorios": parametros,
         "pre_voo": {"parametros_obrigatorios": parametros, **({"instrucao": chave_inst} if chave_inst else {})},
     }
+    if not chave_inst:
+        corpo["instrucoes"] = [f"instrucao:{inst}" for inst in sorted(ins.instrucoes)]
     fichas = [*([f"cadeirinha:{slug}"] if ficha else []), *(m["chave"] for m in modelos)]
     if chave_inst:
         fichas.append(chave_inst)
