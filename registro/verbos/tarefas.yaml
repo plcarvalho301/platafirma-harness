@@ -251,7 +251,7 @@ operacoes:
       - nome: criar
         resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
         uso:
-          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
+          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--gera <chave>]... [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
         flags:
           - flag: "--vira <classe>"
             resumo: classe de documento que este insumo gera (obrigatório)
@@ -259,6 +259,8 @@ operacoes:
             resumo: título do insumo (obrigatório)
           - flag: "--alvo <chave>"
             resumo: ficha ou classe que o rascunho muda (<classe>:<slug>, uma só por insumo)
+          - flag: "--gera <chave>"
+            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número>; repita a opção para cada item"
           - flag: "--posicao <posicao>"
             resumo: posição em que o rascunho nasce (pedido, prometido, executando ou apresentado); sem ela, pedido
           - flag: "--com <cadeira|dono>"
@@ -273,7 +275,7 @@ operacoes:
       - nome: editar
         resumo: edita insumo em-escrita
         uso:
-          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
+          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--gera <chave>...|--sem-gera] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
         flags:
           - flag: "--vira <classe>"
             resumo: altera a classe de documento alvo
@@ -283,6 +285,10 @@ operacoes:
             resumo: define ou troca a ficha ou classe alvo (<classe>:<slug>)
           - flag: "--sem-alvo"
             resumo: remove o alvo gravado no insumo
+          - flag: "--gera <chave>"
+            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número>; repita a opção para cada item, porque as chaves informadas trocam a lista inteira"
+          - flag: "--sem-gera"
+            resumo: esvazia a lista do que o rascunho gera
           - flag: "--posicao <posicao>"
             resumo: leva o rascunho a pedido, prometido, executando ou apresentado, em qualquer ordem; não muda com quem ele está
           - flag: "--com <cadeira|dono>"
@@ -1159,7 +1165,19 @@ codigos:
       validos:
         obrigatorio: false
         significado: "Valores válidos devolvidos pela API."
+      item:
+        obrigatorio: false
+        significado: "Item da lista do que o rascunho gera que não foi achado."
     moldes:
+      - id: valor-fora-do-registro-item-de-gera
+        atos: [insumo]
+        exige_fatos: [item, detalhe]
+        cura: "Corrija o item {item} em --gera: {detalhe}."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: insumo
+          args: ["--help"]
       - id: valor-fora-do-registro-detalhe
         exige_fatos: [detalhe]
         cura: "O valor informado está fora do registro: {detalhe}."
@@ -1249,6 +1267,29 @@ codigos:
     diagnostico: "O estado atual do insumo não admite a operação pedida."
     cura: "Leia o insumo para conferir o estado vigente e escolha o ato admitido."
     proximo: "tarefas insumo listar {card}"
+  - codigo: lista-do-que-gera-ausente
+    situacao: falta-algo
+    atos: [insumo]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O rascunho só fica em apresentado com a lista do que ele gera."
+    cura: "Repita a chamada com --gera <chave>, uma opção para cada item que o rascunho gera."
+    proximo: "tarefas insumo --help"
+    fatos:
+      card:
+        obrigatorio: false
+        significado: "Chave do card dono do rascunho."
+      insumo:
+        obrigatorio: false
+        significado: "Número do rascunho; ausente quando a recusa vem da criação."
+    moldes:
+      - id: lista-do-que-gera-ausente-rascunho
+        exige_fatos: [card, insumo]
+        cura: "O rascunho {insumo} do card {card} está sem a lista do que gera. Repita a chamada com --gera <chave>, uma opção para cada item."
+        proximo:
+          tipo: chama
+          verbo: tarefas
+          ato: insumo
+          args: ["editar", "{card}", "{insumo}", "--posicao", "apresentado", "--gera", "<chave>"]
   - codigo: card-entregue
     situacao: estado-nao-permite
     atos: [comentar, insumo]

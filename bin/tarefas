@@ -3129,11 +3129,11 @@ _insumo_uso() {
   [ "$codigo" = 0 ] && fd=1
   cat >&$fd <<'FIM'
 uso:
-  tarefas insumo criar <card> --vira <shape> --titulo "<t>" [--alvo <chave>] [--posicao <posicao>] [--com <cadeira|dono>] [--desc "<txt>"|--desc-stdin] [--task <id>]
+  tarefas insumo criar <card> --vira <shape> --titulo "<t>" [--alvo <chave>] [--gera <chave>]... [--posicao <posicao>] [--com <cadeira|dono>] [--desc "<txt>"|--desc-stdin] [--task <id>]
                                           cria rascunho de insumo no card (estado em-escrita);
                                           sem --desc, lê o corpo de stdin; sem --posicao, nasce em pedido;
                                           sem --com, fica com a cadeira que chama
-  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--alvo <chave>|--sem-alvo] [--posicao <posicao>] [--com <cadeira|dono>] [--desc "<txt>"|--desc-stdin] [--task <id>|--sem-task]
+  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--alvo <chave>|--sem-alvo] [--gera <chave>...|--sem-gera] [--posicao <posicao>] [--com <cadeira|dono>] [--desc "<txt>"|--desc-stdin] [--task <id>|--sem-task]
                                           edita o insumo em-escrita; dono em --com só quando a cadeira
                                           depende de um ato à mão dele (sudo, publicação ou cadastro)
   tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]
@@ -3160,6 +3160,17 @@ def insumo_regua:
   else (if .posicao then " · posição:\(.posicao)" else "" end)
      + (if .com_quem_esta then " · com:\(.com_quem_esta)" else "" end)
   end;
+'
+
+# Filtro jq: a lista do que o insumo gera, numa linha, com a marca do item sem ficha gravada.
+JQ_INSUMO_GERA='
+def insumo_gera:
+  [(.gera // [])[]
+   | .chave
+     + (if .a_nascer then " (ficha a nascer)"
+        elif (.chave | contains(":")) and ((.nome // "") == "") then " (não conferida)"
+        else "" end)]
+  | join(", ");
 '
 
 _insumo_validar_alvo() {
@@ -3215,6 +3226,133 @@ _insumo_conferir_alvo_fichario() {
   fi
 }
 
+# Recusa, com saída 2, a opção --gera sem valor ou com chave fora da forma.
+_insumo_validar_gera() { # _insumo_validar_gera <onde> <argumentos restantes> <chave>
+  local onde="$1" restantes="$2" chave="$3"
+  if [ "$restantes" -lt 2 ] || [ -z "$chave" ] || [[ "$chave" == --* ]]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-ausente" \
+      --onde "$onde" \
+      --recebido "(ausente)" \
+      --argumento "--gera <chave>" \
+      --formato "classe, <classe>:<slug> ou card:<número>"
+  fi
+  if ! [[ "$chave" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*(:[a-z0-9][a-z0-9._/-]*)*$ ]]; then
+    ajuda_recusar_uso tarefas insumo --codigo "forma-invalida" --onde "$onde" --recebido "--gera $chave"
+  fi
+}
+
+# Consulta uma chave no fichário da casa e deixa a resposta em _FICHA_JSON.
+# Devolve 0 quando há ficha, 1 quando o fichário diz que não há e 3 quando ele não responde.
+_insumo_consultar_ficha() { # _insumo_consultar_ficha <chave>
+  local busca_bin situacao
+  busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
+  _FICHA_JSON=$(PF_DESFECHO_ARQUIVO="" "$busca_bin" consultar "$1" --json 2>/dev/null </dev/null) || true
+  situacao=$(printf '%s' "$_FICHA_JSON" | jq -r '
+    if type != "object" then "sem-resposta"
+    elif .ficha != null then "achada"
+    elif (.desfecho | if type == "object" then .codigo else . end) == "termo-nao-casou" then "ausente"
+    else "sem-resposta" end' 2>/dev/null) || situacao="sem-resposta"
+  case "$situacao" in
+    achada) return 0 ;;
+    ausente) return 1 ;;
+    *) return 3 ;;
+  esac
+}
+
+# Confere um item da lista do que o insumo gera: o card no rastreador; a classe e a ficha no fichário.
+# Devolve 0 com o item pronto em _GERA_ITEM; 1 com o motivo em _GERA_FALTA quando o card ou a classe
+# não existe; e 3 quando não houve resposta, com _GERA_ITEM só com a chave.
+_insumo_conferir_item_de_gera() { # _insumo_conferir_item_de_gera <chave>
+  local chave="$1" classe="${1%%:*}" rc=0
+  _GERA_FALTA=""
+  _GERA_ITEM=$(jq -cn --arg c "$chave" '{chave: $c}')
+  if [[ "$chave" == card:* ]]; then
+    local card_achado
+    card_achado=$(PF_DESFECHO_ARQUIVO="" so_id "${chave#card:}" 2>/dev/null) || rc=$?
+    case "$rc" in
+      0) _GERA_ITEM=$(jq -cn --arg c "$card_achado" '{chave: "card:\($c)"}'); return 0 ;;
+      1|2) _GERA_FALTA="o card ${chave#card:} não existe no rastreador"; return 1 ;;
+      *) return 3 ;;
+    esac
+  fi
+  # A classe vem antes da ficha porque o fichário dá a mesma resposta para as duas ausências.
+  _insumo_consultar_ficha "shape:$classe" || rc=$?
+  if [ "$rc" -eq 0 ] && ! printf '%s' "$_FICHA_JSON" | jq -e '.ficha.classe == "shape"' >/dev/null; then
+    rc=1
+  fi
+  if [ "$rc" -eq 1 ]; then
+    _GERA_FALTA="a classe $classe não existe no fichário da casa"
+    if [[ "$chave" == referencia:* ]]; then
+      _GERA_FALTA="$_GERA_FALTA, e a referência de uma classe se escreve shape:${chave#*:}"
+    fi
+    return 1
+  fi
+  [ "$rc" -eq 0 ] || return 3
+  [ "$chave" != "$classe" ] || return 0
+  _insumo_consultar_ficha "$chave" || rc=$?
+  case "$rc" in
+    0)
+      _GERA_ITEM=$(printf '%s' "$_FICHA_JSON" | jq -c '
+        {chave: ((if .ficha.classe == "shape" then "shape:" else "" end) + .ficha.chave)}
+        + (if .ficha.versao then {nome: (.fichas[0].titulo // .ficha.chave), versao_da_ficha: .ficha.versao} else {} end)') ;;
+    1) _GERA_ITEM=$(jq -cn --arg c "$chave" '{chave: $c, a_nascer: true}') ;;
+    *) return 3 ;;
+  esac
+}
+
+# Confere as chaves de --gera e deixa a lista em _GERA_LISTA e os avisos em _GERA_AVISOS.
+# Card ou classe que não existe recusa o pedido inteiro, com saída 2, antes de gravar.
+_insumo_montar_gera() { # _insumo_montar_gera <onde> <chave>...
+  local onde="$1" chave rc itens=""
+  shift
+  _GERA_AVISOS=""
+  for chave in "$@"; do
+    rc=0
+    _insumo_conferir_item_de_gera "$chave" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+      _tarefas_recusar 2 "valor-fora-do-registro" "$onde" "--gera $chave" \
+        "$(jq -cn --arg i "$chave" --arg d "$_GERA_FALTA" '{item: $i, detalhe: $d}')"
+      return 2
+    fi
+    if [ "$rc" -ne 0 ] && [[ "$chave" == card:* ]]; then
+      _tarefas_recusar 3 "rastreador-indisponivel" "$onde" "--gera $chave" '{}' "nenhum" '{"origem":"http","parte":"rastreador"}'
+      return 3
+    fi
+    if [ "$rc" -ne 0 ]; then
+      _GERA_AVISOS+="aviso: não foi possível consultar o fichário da casa para conferir ${chave}; o item entrou na lista sem nome nem marca de ficha a nascer."$'\n'
+    fi
+    itens+="$_GERA_ITEM"$'\n'
+  done
+  _GERA_LISTA=$(printf '%s' "$itens" | jq -cs '.')
+}
+
+# Confere de novo a lista gravada no insumo, sem recusar: o item que deixou de casar ou que ninguém
+# confirmou segue como estava, com aviso. Deixa a lista em _GERA_LISTA e os avisos em _GERA_AVISOS.
+_insumo_reconferir_gera() { # _insumo_reconferir_gera <json do insumo>
+  local gravado chave rc itens=""
+  local -a gravados
+  _GERA_AVISOS=""
+  mapfile -t gravados < <(printf '%s' "$1" | jq -c '(.gera // [])[]')
+  for gravado in "${gravados[@]}"; do
+    chave=$(printf '%s' "$gravado" | jq -r '.chave')
+    rc=0
+    _insumo_conferir_item_de_gera "$chave" || rc=$?
+    if [ "$rc" -eq 0 ] && jq -en --argjson antes "$gravado" --argjson agora "$_GERA_ITEM" \
+      '$agora.a_nascer == true and (($antes.nome // "") != "")' >/dev/null; then
+      _GERA_FALTA="a ficha $chave não está mais no fichário da casa"
+      rc=1
+    fi
+    case "$rc" in
+      0) gravado="$_GERA_ITEM" ;;
+      1) _GERA_AVISOS+="aviso: ${_GERA_FALTA}; o item ${chave} ficou na lista como estava."$'\n' ;;
+      *) _GERA_AVISOS+="aviso: não foi possível conferir ${chave} agora; o item ficou na lista como estava."$'\n' ;;
+    esac
+    itens+="$gravado"$'\n'
+  done
+  _GERA_LISTA=$(printf '%s' "$itens" | jq -cs '.')
+}
+
 _insumo_precisa_aviso_sem_alvo() {
   local v="${1:-}"
   v="${v,,}"
@@ -3232,6 +3370,7 @@ insumo_criar() {
   card=$(so_id "$card") || return $?
   local vira="" titulo="" desc="" desc_stdin=false task_id="" alvo="" tem_alvo=false
   local posicao="" tem_posicao=false com="" tem_com=false
+  local -a gera=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --vira) [ $# -ge 2 ] || { echo "erro: --vira exige a classe de documento" >&2; exit 2; }; vira="$2"; shift 2 ;;
@@ -3249,6 +3388,7 @@ insumo_criar() {
         fi
         alvo=$(_insumo_validar_alvo "$2" "tarefas insumo criar" "tarefas insumo criar --help") || return $?
         tem_alvo=true; shift 2 ;;
+      --gera) _insumo_validar_gera "tarefas insumo criar" "$#" "${2:-}"; gera+=("$2"); shift 2 ;;
       --posicao) [ $# -ge 2 ] || { echo "erro: --posicao exige a posição do insumo" >&2; exit 2; }; posicao="$2"; tem_posicao=true; shift 2 ;;
       --com) [ $# -ge 2 ] || { echo "erro: --com exige a cadeira designada ou dono" >&2; exit 2; }; com="$2"; tem_com=true; shift 2 ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; shift 2 ;;
@@ -3276,24 +3416,28 @@ insumo_criar() {
   if [ "$tem_alvo" = "true" ]; then
     _insumo_conferir_alvo_fichario "$alvo"
   fi
+  _insumo_montar_gera "tarefas insumo criar" "${gera[@]}" || return $?
   local payload body
-  payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" \
+  payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" --argjson gera "$_GERA_LISTA" \
     --argjson ta "$tem_alvo" --arg alvo "$alvo" --argjson fut "$_INSUMO_ALVO_FUTURA" \
     --argjson tp "$tem_posicao" --arg posicao "$posicao" --argjson tc "$tem_com" --arg com "$com" \
     '{vira: $v, titulo: $t, corpo: $c}
+     + (if ($gera | length) > 0 then {gera: $gera} else {} end)
      + (if $tp then {posicao: $posicao} else {} end)
      + (if $tc then {com_quem_esta: $com} else {} end)
      + (if $tid != "" then {integrado_task_id: $tid} else {} end)
      + (if $ta then {trata_de: $alvo, trata_de_futura: $fut} else {} end)')
   body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos") || return $?
   printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-    "$JQ_INSUMO_REGUA"'"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado)"
+    "$JQ_INSUMO_REGUA$JQ_INSUMO_GERA"'"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado)"
      + insumo_regua
      + (if (.trata_de // "") != "" then ", alvo: \(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end)" else "" end)
+     + (insumo_gera | if . != "" then ", gera: \(.)" else "" end)
      + ")"'
   if [ -n "$_INSUMO_ALVO_AVISO" ]; then
     printf '%s\n' "$_INSUMO_ALVO_AVISO"
   fi
+  printf '%s' "$_GERA_AVISOS"
   if [ "$tem_alvo" = "false" ] && _insumo_precisa_aviso_sem_alvo "$vira"; then
     _insumo_imprimir_aviso_sem_alvo "$vira"
   fi
@@ -3310,6 +3454,8 @@ insumo_editar() {
   local task_id="" tem_task=false sem_task=false
   local alvo="" tem_alvo=false sem_alvo=false
   local posicao="" tem_posicao=false com="" tem_com=false
+  local -a gera=()
+  local sem_gera=false tem_gera=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --vira) [ $# -ge 2 ] || { echo "erro: --vira exige valor" >&2; exit 2; }; vira="$2"; tem_vira=true; shift 2 ;;
@@ -3347,6 +3493,8 @@ insumo_editar() {
             --proximo "tarefas insumo editar --help"
         fi
         tem_alvo=true; sem_alvo=true; alvo=""; shift ;;
+      --gera) _insumo_validar_gera "tarefas insumo editar" "$#" "${2:-}"; gera+=("$2"); tem_gera=true; shift 2 ;;
+      --sem-gera) sem_gera=true; tem_gera=true; shift ;;
       --posicao) [ $# -ge 2 ] || { echo "erro: --posicao exige a posição do insumo" >&2; exit 2; }; posicao="$2"; tem_posicao=true; shift 2 ;;
       --com) [ $# -ge 2 ] || { echo "erro: --com exige a cadeira designada ou dono" >&2; exit 2; }; com="$2"; tem_com=true; shift 2 ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; tem_desc=true; shift 2 ;;
@@ -3358,17 +3506,25 @@ insumo_editar() {
       *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo editar" --recebido "$1" --proximo "tarefas insumo editar --help" ;;
     esac
   done
+  if [ "$sem_gera" = "true" ] && [ "${#gera[@]}" -gt 0 ]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "combinacao-invalida" \
+      --onde "tarefas insumo editar" \
+      --recebido "--gera ${gera[0]} --sem-gera" \
+      --opcoes "--gera,--sem-gera" \
+      --motivo-conflito "--gera troca a lista do que o rascunho gera, e --sem-gera a esvazia"
+  fi
   if [ "$desc_stdin" = "true" ]; then
     desc="$(cat)"
   fi
   if [ "$tem_vira" = "false" ] && [ "$tem_titulo" = "false" ] && [ "$tem_desc" = "false" ] && [ "$tem_task" = "false" ] && [ "$tem_alvo" = "false" ] \
-     && [ "$tem_posicao" = "false" ] && [ "$tem_com" = "false" ]; then
+     && [ "$tem_posicao" = "false" ] && [ "$tem_com" = "false" ] && [ "$tem_gera" = "false" ]; then
     ajuda_recusar_uso tarefas insumo \
       --codigo "argumento-ausente" \
       --onde "tarefas insumo editar" \
       --recebido "$card $iid" \
       --regra "tarefas insumo editar exige ao menos um campo a alterar" \
-      --cura "Informe ao menos um campo em tarefas insumo editar: --vira, --titulo, --alvo/--sem-alvo, --posicao, --com, --desc/--desc-stdin ou --task/--sem-task." \
+      --cura "Informe ao menos um campo em tarefas insumo editar: --vira, --titulo, --alvo/--sem-alvo, --gera/--sem-gera, --posicao, --com, --desc/--desc-stdin ou --task/--sem-task." \
       --proximo "tarefas insumo editar --help"
   fi
   _INSUMO_ALVO_FUTURA=false
@@ -3376,8 +3532,10 @@ insumo_editar() {
   if [ "$tem_alvo" = "true" ] && [ "$sem_alvo" = "false" ]; then
     _insumo_conferir_alvo_fichario "$alvo"
   fi
+  _insumo_montar_gera "tarefas insumo editar" "${gera[@]}" || return $?
   local payload body
   payload=$(jq -n \
+    --argjson tg "$tem_gera" --argjson gera "$_GERA_LISTA" \
     --argjson tv "$tem_vira" --arg v "$vira" \
     --argjson tt "$tem_titulo" --arg t "$titulo" \
     --argjson td "$tem_desc" --arg c "$desc" \
@@ -3385,6 +3543,7 @@ insumo_editar() {
     --argjson ta "$tem_alvo" --argjson sa "$sem_alvo" --arg alvo "$alvo" --argjson fut "$_INSUMO_ALVO_FUTURA" \
     --argjson tp "$tem_posicao" --arg posicao "$posicao" --argjson tc "$tem_com" --arg com "$com" \
     '{}
+     + (if $tg then {gera: $gera} else {} end)
      + (if $tp then {posicao: $posicao} else {} end)
      + (if $tc then {com_quem_esta: $com} else {} end)
      + (if $tv then {vira: $v} else {} end)
@@ -3393,13 +3552,15 @@ insumo_editar() {
      + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)
      + (if $ta then (if $sa then {trata_de: null, trata_de_futura: false} else {trata_de: $alvo, trata_de_futura: $fut} end) else {} end)')
   body=$(printf '%s' "$payload" | envia PATCH "/itens/$card/insumos/$iid") || return $?
-  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-    "$JQ_INSUMO_REGUA"'"insumo #\(.id) do item \($it) editado"
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" --argjson sg "$sem_gera" \
+    "$JQ_INSUMO_REGUA$JQ_INSUMO_GERA"'"insumo #\(.id) do item \($it) editado"
      + insumo_regua
-     + (if (.trata_de // "") != "" then " (alvo: \(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end))" else "" end)'
+     + (if (.trata_de // "") != "" then " (alvo: \(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end))" else "" end)
+     + (insumo_gera | if . != "" then " · gera: \(.)" elif $sg then " · gera: lista vazia" else "" end)'
   if [ -n "$_INSUMO_ALVO_AVISO" ]; then
     printf '%s\n' "$_INSUMO_ALVO_AVISO"
   fi
+  printf '%s' "$_GERA_AVISOS"
   local vira_final alvo_final
   vira_final=$(printf '%s' "$body" | jq -r '.vira // ""')
   alvo_final=$(printf '%s' "$body" | jq -r '.trata_de // ""')
@@ -3593,7 +3754,7 @@ insumo_ler() {
   if printf '%s' "$resp" | jq -e '.integrado_task_id != null and (.integrado_task_rotulo // .integrado_task_chave // "") == ""' >/dev/null 2>&1; then
     mapa=$(mapa_de "$card")
   fi
-  printf '%s' "$resp" | jq -r --argjson m "$mapa" "$JQ_ROT$JQ_INSUMO_REGUA"'
+  printf '%s' "$resp" | jq -r --argjson m "$mapa" "$JQ_ROT$JQ_INSUMO_REGUA$JQ_INSUMO_GERA"'
     def task_rot:
       if (.integrado_task_rotulo // "") != "" then .integrado_task_rotulo
       elif (.integrado_task_chave // "") != "" then (rotk(.integrado_task_chave) // .integrado_task_chave)
@@ -3602,6 +3763,7 @@ insumo_ler() {
     "# Insumo #\(.id) · \(.titulo)",
     "estado: \(.estado)\(insumo_regua) · vira: \(.vira) · autor: \(.autor // "anônimo")",
     (if (.trata_de // "") != "" then "alvo: \(.trata_de)\(if .trata_de_futura then " (ficha a nascer)" else "" end)" else empty end),
+    (insumo_gera | if . != "" then "gera: \(.)" else empty end),
     (if .integrado_em then "integrado em: \(.integrado_em)" else empty end),
     (if .integrado_task_id then "task: \(task_rot)" else empty end),
     (if .motivo_descarte then "motivo do descarte: \(.motivo_descarte)" else empty end),
@@ -3626,12 +3788,18 @@ insumo_integrar() {
     esac
   done
   [ -n "$em" ] || ajuda_recusar_uso tarefas insumo --codigo "argumento-ausente" --onde "tarefas insumo integrar" --recebido "$card $iid" --cura 'Informe --em "<destino>" em tarefas insumo integrar.' --proximo "tarefas insumo integrar --help"
-  local payload body
-  payload=$(jq -n --arg em "$em" --arg tid "$task_id" \
-    '{integrado_em: $em} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
+  # A leitura que falha não impede a integração: sem a lista no pedido, a API mantém a gravada.
+  local gravado payload body
+  gravado=$(PF_DESFECHO_ARQUIVO="" busca GET "/itens/$card/insumos/$iid" 2>/dev/null) || gravado='{}'
+  _insumo_reconferir_gera "$gravado"
+  payload=$(jq -n --arg em "$em" --arg tid "$task_id" --argjson gera "$_GERA_LISTA" \
+    '{integrado_em: $em}
+     + (if $tid != "" then {integrado_task_id: $tid} else {} end)
+     + (if ($gera | length) > 0 then {gera: $gera} else {} end)')
   body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos/$iid/integrar") || return $?
   printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
     '"insumo #\(.id) do item \($it) integrado em \(.integrado_em)"'
+  printf '%s' "$_GERA_AVISOS"
   _registrar_escopo_sessao "$card"
 }
 

@@ -1,5 +1,5 @@
 verbo: tarefas
-versao: "2.0.0"
+versao: "2.1.0"
 resumo: Conduz cards (ideia, épico, feature, story, task, incidente e pequena entrega) no rastreador da demanda captada à entrega.
 atendente: servico:verbos:tarefas
 capacidades:
@@ -439,14 +439,19 @@ operacoes:
     resumo: Administra rascunhos de insumo de um card e lista rascunhos abertos por alvo (criar, editar, listar, ler, integrar, descartar e apagar).
     forma:
       - "tarefas insumo <chave> [--estado em-escrita|integrado|descartado] [--json]"
-      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
-      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>|--sem-task]"
+      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--gera <chave>]... [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
+      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--gera <chave>...|--sem-gera] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>|--sem-task]"
       - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo ler <chave> <iid> [--json]"
       - "tarefas insumo integrar <chave> <iid> --em \"<destino>\" [--task <chave>]"
       - "tarefas insumo descartar <chave> <iid> --motivo \"<txt>\""
       - "tarefas insumo apagar <chave> <iid>"
+    opcoes:
+      - opcao: "--gera <chave>"
+        resumo: "Item que o rascunho gera, em criar e editar: classe, <classe>:<slug> ou card:<número>. Repete-se para cada item; em editar, as chaves informadas trocam a lista inteira."
+      - opcao: "--sem-gera"
+        resumo: Esvazia a lista do que o rascunho gera, só em editar.
     exemplo: "tarefas insumo listar --abertos"
     obrigacao:
       manda:
@@ -472,7 +477,7 @@ operacoes:
       volta:
         - nome: insumo
           tipo: object
-          significado: Metadados, alvo e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira. O rascunho em escrita traz a posição e com quem está (a cadeira designada ou dono).
+          significado: Metadados, alvo e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira. O rascunho em escrita traz a posição e com quem está (a cadeira designada ou dono). Todo rascunho traz em gera a lista do que ele gera, com o nome de cada item achado e a marca de ficha a nascer.
           pode_faltar: false
       muda: Sem efeito em listar e ler; cria, edita, integra, descarta ou apaga insumo do card.
       repeticao: repete-com-a-mesma-chave
@@ -482,6 +487,9 @@ operacoes:
       - card-entregue
       - insumo-inexistente
       - insumo-estado-invalido
+      - lista-do-que-gera-ausente
+      - valor-fora-do-registro
+      - combinacao-invalida
       - argumento-invalido
       - motivo-ausente
       - sujeito-ausente
@@ -1358,6 +1366,14 @@ codigos:
     diagnostico: "O estado atual do insumo não admite a operação pedida."
     cura: "Leia o insumo para conferir o estado vigente e escolha o ato admitido."
     proximo: "tarefas insumo listar {card}"
+  - codigo: lista-do-que-gera-ausente
+    classe_saida: erro
+    saida: 2
+    atos: [insumo]
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "O rascunho só fica em apresentado com a lista do que ele gera."
+    cura: "Repita a chamada com --gera <chave>, uma opção para cada item que o rascunho gera."
+    proximo: "tarefas insumo --help"
   - codigo: card-entregue
     classe_saida: engano
     saida: 1
