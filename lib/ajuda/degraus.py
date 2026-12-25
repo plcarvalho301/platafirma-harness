@@ -76,6 +76,11 @@ class EspecificacaoAjuda:
         return None
 
 
+def _recuar_exemplo(exemplo: str) -> list[str]:
+    """Recua cada linha do exemplo em dois espaços, para o bloco de várias linhas sair copiável inteiro."""
+    return [f"  {linha}" if linha.strip() else "" for linha in exemplo.splitlines()] or [""]
+
+
 def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
     """Renderiza o degrau 1 (`<verbo> --help`) com resumo por ato e ponteiro para o degrau 2."""
     linhas: list[str] = [
@@ -98,7 +103,7 @@ def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
         linhas.append("")
         linhas.append("exemplos:")
         for ex in espec.exemplos[:2]:
-            linhas.append(f"  {ex}")
+            linhas.extend(_recuar_exemplo(ex))
 
     if espec.tem_ficha:
         linhas.append("")
@@ -140,7 +145,7 @@ def _renderizar_degrau_2(
 
     linhas.append("")
     linhas.append("exemplo:")
-    linhas.append(f"  {entrada.exemplo}")
+    linhas.extend(_recuar_exemplo(entrada.exemplo))
     if espec.tem_ficha:
         linhas.append("")
         linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
