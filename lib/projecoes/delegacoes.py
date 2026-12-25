@@ -56,7 +56,7 @@ PECAS_REGIME_ESPECIAL: frozenset[str] = frozenset(
         "cofre-externo",
     }
 )
-# O código do diagrama monta a tarefa destas duas: compilam sem recorte, instrução nem parâmetros.
+# O código do diagrama monta a tarefa destas duas: compilam sem instrução nem parâmetros.
 CADEIRINHAS_SEM_INSTRUCAO: frozenset[str] = frozenset({"auditor-de-plano", "critico-de-figura"})
 SAIDAS_OBRIGATORIAS_FECHO: tuple[str, ...] = (
     "concluiu",
@@ -763,8 +763,6 @@ def _compilar_cadeirinha(
     erros: list[ErroDelegacaoItem] = []
     if not frase:
         erros.append(ErroDelegacaoItem(slug, "frase", REGRA_FONTE, "ficha sem frase"))
-    if not recorte and slug not in CADEIRINHAS_SEM_INSTRUCAO:
-        erros.append(ErroDelegacaoItem(slug, "recorte", REGRA_FONTE, "ficha sem recorte"))
 
     aceitos = _alvos_da_classe(ficha, "usa", "llm")
     erros.extend(_conferir_modelos_da_fonte(slug, aceitos, fonte))
