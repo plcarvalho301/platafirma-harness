@@ -328,6 +328,12 @@ def _chave_da_ficha(chave: str, classe: str) -> str:
     return chave if ":" in chave else f"{classe}:{chave}"
 
 
+def _abrir_ficha(chave: str, classe: str) -> str:
+    """A chamada que mostra o campo; em classe e dicionário, a consulta não traz a definição."""
+    ato = "ler" if classe in {"shape", "dicionario"} else "consultar"
+    return f"busca {ato} {shlex.quote(chave)}"
+
+
 def procurar_nas_fichas(
     frase: Frase, linhas: Sequence[Mapping[str, Any]], limite: int
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -358,7 +364,7 @@ def procurar_nas_fichas(
                     "campo": str(ln["campo"]),
                     "trecho": trecho,
                     "vezes": vezes,
-                    "abrir": f"busca consultar {shlex.quote(chave)}",
+                    "abrir": _abrir_ficha(chave, str(ln["classe"])),
                 }
             )
     return achados, _contagem(CAMPOS, lidos=len(ordenadas), casaram=casaram, limite=limite)

@@ -151,3 +151,4 @@ teste_consumidor:
   camadas: [1, 2, 3]
   consumidores:
     - stack:verbos
+    - stack:leitor-escritor
