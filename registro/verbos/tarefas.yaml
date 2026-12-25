@@ -260,7 +260,7 @@ operacoes:
           - flag: "--alvo <chave>"
             resumo: ficha ou classe que o rascunho muda (<classe>:<slug>, uma só por insumo)
           - flag: "--gera <chave>"
-            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número>; repita a opção para cada item"
+            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número ou chave>; repita a opção para cada item"
           - flag: "--posicao <posicao>"
             resumo: posição em que o rascunho nasce (pedido, prometido, executando ou apresentado); sem ela, pedido
           - flag: "--com <cadeira|dono>"
@@ -286,7 +286,7 @@ operacoes:
           - flag: "--sem-alvo"
             resumo: remove o alvo gravado no insumo
           - flag: "--gera <chave>"
-            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número>; repita a opção para cada item, porque as chaves informadas trocam a lista inteira"
+            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número ou chave>; repita a opção para cada item, porque as chaves informadas trocam a lista inteira"
           - flag: "--sem-gera"
             resumo: esvazia a lista do que o rascunho gera
           - flag: "--posicao <posicao>"

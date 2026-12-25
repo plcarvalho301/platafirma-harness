@@ -1,5 +1,5 @@
 verbo: tarefas
-versao: "2.1.0"
+versao: "2.1.1"
 resumo: Conduz cards (ideia, épico, feature, story, task, incidente e pequena entrega) no rastreador da demanda captada à entrega.
 atendente: servico:verbos:tarefas
 capacidades:
@@ -449,9 +449,13 @@ operacoes:
       - "tarefas insumo apagar <chave> <iid>"
     opcoes:
       - opcao: "--gera <chave>"
-        resumo: "Item que o rascunho gera, em criar e editar: classe, <classe>:<slug> ou card:<número>. Repete-se para cada item; em editar, as chaves informadas trocam a lista inteira."
+        resumo: "Item que o rascunho gera, em criar e editar: classe, <classe>:<slug> ou card:<número ou chave>. Repete-se para cada item; em editar, as chaves informadas trocam a lista inteira. Classe ou card que não existe é recusado, e a ficha que ainda não existe entra marcada como a nascer. Com o fichário fora do ar, o item entra com aviso, sem conferência. O integrar confere de novo a lista gravada, sem impedir a integração."
       - opcao: "--sem-gera"
         resumo: Esvazia a lista do que o rascunho gera, só em editar.
+      - opcao: "--posicao <posicao>"
+        resumo: "Posição do rascunho em escrita: pedido, prometido, executando ou apresentado. Em criar, sem ela, pedido. Em editar, vai a qualquer uma, em qualquer ordem, sem mudar com quem o rascunho está."
+      - opcao: "--com <cadeira|dono>"
+        resumo: "Com quem o rascunho em escrita está. Em criar, sem ela, a cadeira que chama; na leitura, sem ninguém declarado, a cadeira dona do card. Em editar, não muda a posição. Só se diz dono quando a cadeira depende de um ato à mão dele."
     exemplo: "tarefas insumo listar --abertos"
     obrigacao:
       manda:
@@ -1304,8 +1308,8 @@ codigos:
     classe_saida: erro
     saida: 2
     regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O valor informado está fora do registro ou do catálogo de cadeiras da casa."
-    cura: "Informe um valor presente na lista de válidos devolvida no diagnóstico."
+    diagnostico: "O valor informado está fora do registro ou do catálogo de cadeiras da casa, ou um item de --gera aponta classe ou card que não existe."
+    cura: "Informe um valor presente na lista de válidos devolvida no diagnóstico, ou corrija o item de --gera que a recusa nomeia."
     proximo: "tarefas estados"
   - codigo: recusa-de-papel
     classe_saida: bloqueio
