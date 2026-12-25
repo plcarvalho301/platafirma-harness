@@ -1,7 +1,8 @@
 """Montagem textual da ajuda do verbo (degrau 1) e da ajuda do ato (degrau 2).
 
 O degrau 1 cabe em 4096 bytes e lista uma linha por ato com até dois exemplos.
-O degrau 2 cabe em 2048 bytes e mostra apenas a sinopse POSIX, opções e exemplo do ato pedido.
+O degrau 2 cabe em 2048 bytes e mostra apenas a sinopse POSIX, opções e exemplo do ato pedido, sem o
+ponteiro para o documento do verbo, que só o degrau 1 traz.
 """
 from __future__ import annotations
 
@@ -146,9 +147,6 @@ def _renderizar_degrau_2(
     linhas.append("")
     linhas.append("exemplo:")
     linhas.extend(_recuar_exemplo(entrada.exemplo))
-    if espec.tem_ficha:
-        linhas.append("")
-        linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
     return "\n".join(linhas) + "\n"
 
 

@@ -520,12 +520,9 @@ def _subcomandos_por_ato(bruto: Mapping[str, Any]) -> dict[str, set[str]]:
 def _acrescentar_ajuda_dos_baldes(espec: Any, pasta: Path | None, ajuda_atos: dict[str, str]) -> list[str]:
     """Põe em `ajuda_atos` a ajuda de cada balde e devolve os nomes aceitos, vazios em verbo sem balde."""
     nomes: list[str] = []
-    ponteiro = f"ficha: busca ler verbo:{espec.verbo}" if espec.tem_ficha else ""
     for ato, sub in ((a, s) for a in espec.atos for s in a.subcomandos if s.campos_por_balde is not None):
         chave_sub = f"{ato.nome} {sub.nome}"
-        baldes = montar_ajuda_dos_baldes(
-            pasta, f"{espec.verbo} {chave_sub}", sub.campos_por_balde, ponteiro=ponteiro
-        )
+        baldes = montar_ajuda_dos_baldes(pasta, f"{espec.verbo} {chave_sub}", sub.campos_por_balde)
         if not baldes.frases:
             continue
         ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})

@@ -53,8 +53,6 @@ def montar_ajuda_dos_baldes(
     pasta: Path | None,
     comando: str,
     declarado: Mapping[str, Any],
-    *,
-    ponteiro: str = "",
 ) -> AjudaDosBaldes:
     """Monta a ajuda dos baldes ativos de `pasta`.
 
@@ -79,7 +77,7 @@ def montar_ajuda_dos_baldes(
         frase = str(frases_declaradas.get(slug) or registro.get("nome") or slug)
         dona = str(_mapa(registro.get("governanca")).get("cadeira_dona") or "").removeprefix("cadeira:")
         frases[slug] = f"{frase} ({dona})" if dona else frase
-        textos[slug] = _texto_do_balde(f"{comando} {slug}", frases[slug], registro["dados"], formas, ponteiro)
+        textos[slug] = _texto_do_balde(f"{comando} {slug}", frases[slug], registro["dados"], formas)
     return AjudaDosBaldes(textos=textos, frases=frases)
 
 
@@ -108,7 +106,6 @@ def _texto_do_balde(
     frase: str,
     dados: Mapping[str, Any],
     formas: Mapping[str, Any],
-    ponteiro: str,
 ) -> str:
     obrigatorios = _mapa(dados.get("obrigatorios"))
     opcionais = _mapa(dados.get("opcionais"))
@@ -136,8 +133,6 @@ def _texto_do_balde(
             "exemplo (troque o que está entre < e >):",
             f"  {linha_do_exemplo}",
         ]
-        if ponteiro:
-            linhas += ["", ponteiro]
         return "\n".join(linhas) + "\n"
 
     for nome, bruto in opcionais.items():
