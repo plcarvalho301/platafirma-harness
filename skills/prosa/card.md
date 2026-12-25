@@ -1,17 +1,34 @@
 # Card
 
-Como se escrevem o corpo do card em cada fluxo, os itens do inventário da feature e o comentário no rastreador. A estrutura dos três blocos (entrada, miolo e saída), os estágios e as guardas do rastreador moram em `busca ler referencia:card` e no molde do fluxo (`tarefas fluxo ler <fluxo>`); a redação específica de cada fluxo fica em `card/<fluxo>.md`. Quando este guia e a classe brigarem, vale a classe.
+Como se escrevem o corpo do card em cada fluxo, o título, os itens do inventário da feature e o comentário no rastreador. Este guia e o guia do fluxo bastam para redigir; as seções que o rastreador cobra em cada estágio saem de `tarefas fluxo ler <fluxo>`. Abra `busca ler referencia:card` só quando a dúvida for o que o card é: nível, fluxo, troca de caminho, quem responde ou onde ele espera o dono. Quando este guia e a classe brigarem, vale a classe.
 
 O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê o inventário e o plano técnico e precisa de exatidão. O corpo se escreve para o dono, e o inventário, para quem constrói.
 
 ## Fluxos do card
 
-Abra o guia do fluxo antes de redigir o primeiro rascunho:
+Abra só o guia do fluxo em que o card corre, antes do primeiro rascunho:
 
 - `card/criar-frente.md` — épico em criar frente.
 - `card/desenhar-solucao.md` — feature em desenhar solução.
 - `card/especificar-entregas.md` — feature em especificar entregas (junto com `generos/proposta.md`).
 - `card/construir-entrega.md` — story em construir entrega.
+
+## O corpo em três blocos
+
+O Pedido abre o card, em até três frases, com o que foi encomendado nas palavras de quem pediu. Depois vêm oito campos, iguais em todos os fluxos:
+
+| Bloco | Campos | O que guarda |
+|---|---|---|
+| Entrada | Problema, Resultado esperado e Premissas | o combinado com o dono: o ponto de partida e os limites |
+| Miolo | Diagnóstico, Propostas e Riscos | o trabalho da cadeira: investigação, comparação e incerteza |
+| Saída | Compromissos e Avaliação | o combinado com o dono: o que se entrega e como se confere |
+
+- **O miolo é solto.** Escreva e reescreva nele sem perguntar.
+- **A entrada e a saída são o combinado.** Elas valem como aprovadas pelo dono até ele reclamar. Antes de escrever ou mudar o texto delas, leve a mudança a ele como proposta pronta, com o que muda e por quê, e siga com o resto do trabalho.
+- **Troque em vez de acrescentar.** O card é texto móvel: a informação nova substitui o texto que ela muda, porque o card que só cresce obriga quem chega a descobrir o que ainda vale.
+- **A decisão do dono entra no campo que ela decide,** com a alternativa que ele descartou e, quando mudou um documento da casa, a chave da referência onde passou a morar. Ela não ganha seção nem marca própria e não fica em comentário, porque fechar o card apaga os comentários.
+- **Cada coisa no seu campo.** A restrição do tipo «não pode fazer X» vai às Premissas, e a entrega fica só na Saída. Os rascunhos em escrita são as propostas do miolo, e o campo Propostas diz como eles se ligam e respondem ao Problema.
+- **Só o que foi pedido.** Teste, lint, prova automática, portão e conferência a mais só entram no card quando o dono os pediu com todas as letras.
 
 ## Em todo o card
 
@@ -27,17 +44,29 @@ Abra o guia do fluxo antes de redigir o primeiro rascunho:
 
 ## Título
 
-- **No épico:** o que passa a ser verdade, e para quem («As cadeiras trabalham só na casa nova»).
-- **Na feature:** a coisa que vai existir, pelo nome que quem a usa daria a ela.
-- **Na story:** a mudança entregue, sem nome interno de arquivo, metáfora nem dois-pontos seguido de lista.
+O título é o rótulo do cartão no quadro e nomeia a mudança que o card traz, pelo nome comum. Quem lê só o título sabe o que o card quer fazer e até onde ele vai. Ele cabe em duas linhas; o que excede vai ao corpo.
+
+- **No épico:** o paradigma novo, dito como o que passa a ser verdade e para quem («As cadeiras trabalham só na casa nova»).
+- **Na feature:** a coisa que passa a existir ou a mudar, pelo nome que quem a usa daria a ela.
+- **Na story:** o verbo da mudança e onde ela acontece («Remover a trava que impede esvaziar seção de card»), sem nome interno de arquivo, metáfora nem dois-pontos seguido de lista.
+- **Na task:** o passo com verbo, o que muda e onde.
+- **Na ideia:** o nome da mudança como ela se enxerga na captura; a explicação vai ao corpo livre.
+
+O título nomeia a mudança, e não a solução que a cadeira escolheu: o nome de uma alternativa da comparação não vira o nome do card. Ele acompanha o escopo. Quem muda o Pedido, o Problema, as Propostas ou os Compromissos relê o título no mesmo ato e o troca com `tarefas editar <card> --titulo "<título>"` quando o escopo cresceu, encolheu ou mudou de lugar.
+
+## Task, ideia e pequena entrega
+
+- **Task:** diga o que muda naquele passo, em que arquivos, que referência abrir se travar e como se vê que deu certo. A task com plano de vários passos é story.
+- **Ideia:** título e produto bastam, e o corpo é livre.
+- **Pequena entrega:** o plano vai na tabela dos Compromissos, uma linha por conserto, e a Avaliação recebe o que se viu de cada um no ar.
 
 ## O inventário da feature
 
-Cada item se lê sem o corpo, porque a aba do card e a leitura da story o servem sozinho. Classe, chave e ligações são campos do item, e o texto não os repete.
+Cada item se lê sem o corpo, porque a aba do card e a leitura da story o servem sozinho. Classe, chave e ligações são campos do item, e o texto não os repete. A feature sai da lapidação com o inventário completo: ao menos uma peça ou um produto documental principal, cada peça com a classe e a regra dela ou a marca de sem regra, cada regra com frase, porquê e ao menos um caso, e cada produto documental com classe, ato, natureza e autoria.
 
 ### Peça
 
-Escreva o nome da coisa como substantivo e o que ela faz para quem a usa, numa frase: «A aba Inventário, na tela do card aberto, que mostra ao dono as três listas, uma peça por vez.» Ação não é peça («criar o comando X» é tarefa de story). O comportamento da peça é regra dela.
+Escreva o nome da coisa como substantivo e o que ela faz para quem a usa, numa frase: «A aba Inventário, na tela do card aberto, que mostra ao dono as três listas, uma peça por vez.» Ação não é peça («criar o comando X» é tarefa de story). O comportamento da peça é regra dela, e documento é produto documental.
 
 ### Regra de negócio
 
