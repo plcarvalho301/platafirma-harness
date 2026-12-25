@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/comparador-de-frases/comparacao/v1.schema.json",
+  "title": "Comparação de uma frase com um texto",
+  "description": "Forma aberta do que Comparacao.como_dict devolve (biblioteca:comparador-de-frases). Campo novo é aceito, e quem lê ignora o que não conhece.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["total", "achados"],
+  "properties": {
+    "total": {"description": "Todas as ocorrências da frase no texto, sem sobreposição. O que passa do número de achados ficou de fora.", "type": "integer", "minimum": 0},
+    "achados": {"description": "As primeiras ocorrências, na ordem do texto, até o limite pedido.", "type": "array", "items": {"$ref": "#/$defs/achado"}}
+  },
+  "$defs": {
+    "achado": {
+      "description": "Uma ocorrência, na forma de Achado.como_dict.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["linha", "trecho", "degrau"],
+      "properties": {
+        "linha": {"description": "Linha em que a frase começa, contada a partir de 1.", "type": "integer", "minimum": 1},
+        "trecho": {"description": "O texto em volta da frase como foi escrito, em uma linha só, com reticências no lado cortado.", "type": "string", "minLength": 1},
+        "degrau": {"description": "Como a frase casou. Nesta versão só sai literal, e quem lê aceita valor novo.", "type": "string", "minLength": 1}
+      }
+    }
+  },
+  "examples": [
+    {"total": 1, "achados": [{"linha": 2, "trecho": "Leia o Código da Casa antes.", "degrau": "literal"}]},
+    {"total": 0, "achados": []}
+  ]
+}

@@ -1,0 +1,153 @@
+# Contrato publicado de biblioteca:comparador-de-frases. Muda no mesmo commit que lib/comparador_de_frases.
+versao: 1.0.0
+nome: comparador-de-frases
+resumo: >-
+  Diz se uma frase aparece num texto já lido por quem chama, sem distinguir acento, maiúscula nem
+  sequência de espaços, e, quando pedem, quantas vezes, em que linhas e com que trechos.
+provedora:
+  stack: stack:verbos
+  componente: componente:comparador-de-frases
+ponto_de_entrada: platafirma-harness@lib/comparador_de_frases/__init__.py
+somente_biblioteca_padrao: true
+simbolos:
+  - nome: VERSAO_CONTRATO
+    tipo: constante
+    resumo: Versão semântica deste contrato.
+  - nome: Frase
+    tipo: tipo
+    resumo: >-
+      A frase preparada uma vez por Frase(texto) e reusada em todos os textos. Vazia ou só com
+      espaços, é aceita e não casa com nada.
+    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/entrada/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: casa
+        assinatura: "casa(texto: str) -> bool"
+        resumo: Diz se a frase aparece no texto e para na primeira ocorrência.
+      - nome: comparar
+        assinatura: "comparar(texto: str, *, limite: int = 1, largura: int = 160) -> Comparacao"
+        resumo: Conta as ocorrências e descreve as primeiras, até o limite.
+  - nome: Comparacao
+    tipo: tipo
+    resumo: >-
+      O resultado num texto só, com total, que conta todas as ocorrências sem sobreposição, e
+      achados, na ordem do texto.
+    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com total e achados.
+  - nome: Achado
+    tipo: tipo
+    resumo: >-
+      Uma ocorrência, com linha contada a partir de 1, trecho em uma linha só e degrau, que nesta
+      versão é sempre literal.
+    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com linha, trecho e degrau.
+operacoes:
+  - nome: casa
+    resumo: Responde a quem lista se a frase aparece no texto.
+    forma:
+      - "Frase(texto: str).casa(texto: str) -> bool"
+    exemplo: Frase("codigo").casa("Código Python")
+    obrigacao:
+      manda:
+        - nome: frase
+          tipo: string
+          significado: A frase procurada, dada uma vez ao construir Frase.
+          pode_faltar: false
+        - nome: texto
+          tipo: string
+          significado: A chave ou o rótulo do item que se filtra.
+          pode_faltar: false
+      credencial: Nenhuma. Quem chama já decidiu o que pode ler.
+      antes: []
+    contrapartida:
+      volta:
+        - nome: casa
+          tipo: boolean
+          significado: Verdadeiro quando, e só quando, comparar devolveria total maior que zero.
+          pode_faltar: false
+      muda: nada
+      repeticao: so-le
+    recusas: []
+    pura: true
+  - nome: comparar
+    resumo: Responde a quem procura no texto quantas vezes a frase aparece, em que linhas e com que trechos.
+    forma:
+      - "Frase(texto: str).comparar(texto: str, *, limite: int = 1, largura: int = 160) -> Comparacao"
+    exemplo: Frase("codigo da casa").comparar("Leia o Código\nda  Casa antes.", limite=10)
+    obrigacao:
+      manda:
+        - nome: frase
+          tipo: string
+          significado: A frase procurada, dada uma vez ao construir Frase.
+          pode_faltar: false
+        - nome: texto
+          tipo: string
+          significado: O texto original do documento ou do campo, sem limpeza prévia.
+          pode_faltar: false
+        - nome: limite
+          tipo: integer
+          significado: Quantos achados descrever; zero devolve só o total.
+          limites: Zero ou mais.
+          pode_faltar: true
+          se_faltar: Descreve um achado.
+        - nome: largura
+          tipo: integer
+          significado: Tamanho máximo do trecho, em caracteres.
+          limites: Um ou mais. Abaixo de três, o trecho traz só o começo da frase.
+          pode_faltar: true
+          se_faltar: Usa 160 caracteres.
+      credencial: Nenhuma. Quem chama já decidiu o que pode ler.
+      antes: []
+    contrapartida:
+      volta:
+        - nome: comparacao
+          tipo: object
+          significado: O total de ocorrências e os achados descritos.
+          pode_faltar: false
+          esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+      muda: nada
+      repeticao: so-le
+    recusas: []
+    pura: true
+esquemas:
+  entrada:
+    - platafirma-harness@registro/esquemas/comparador-de-frases/entrada/v1.schema.json
+  saida:
+    - platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+carga:
+  variaveis:
+    - PLATAFIRMA_RELEASE
+    - PF_HARNESS_DIR
+  caminho_padrao: /opt/platafirma/current/harness/lib/comparador_de_frases/__init__.py
+  limpa_modulos: true
+  recarga_de_codigo: so-no-arranque
+  servicos_a_reiniciar:
+    - leitor.service
+concorrencia: >-
+  A mesma Frase serve a vários fios ao mesmo tempo, porque é imutável e a biblioteca não guarda
+  estado entre chamadas.
+falha:
+  recuo: >-
+    Texto sem a frase não é erro: casa devolve falso, e comparar devolve total zero sem achados.
+  excecoes:
+    - TypeError quando a frase ou o texto não é str, ou quando limite ou largura não é int.
+    - ValueError quando limite é negativo ou largura é menor que 1.
+    - Falha de importação na carga quando o pacote não existe na release.
+invariantes_quebra:
+  - Mudar que escritas contam como a mesma, inclusive passar a exigir palavra inteira.
+  - Dar a casa e a comparar regras diferentes.
+  - Contar a linha a partir de zero ou devolver o trecho sem o acento e a maiúscula do texto.
+  - Remover ou renomear um dos quatro nomes de __all__, um método ou um atributo de Comparacao ou de Achado.
+  - Importar pacote de terceiro ou importar módulo interno dentro de função.
+teste_consumidor:
+  camadas: [1, 2, 3]
+  consumidores:
+    - stack:verbos

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/comparador-de-frases/entrada/v1.schema.json",
+  "title": "Entrada do comparador de frases",
+  "description": "Forma fechada do que entra em biblioteca:comparador-de-frases: a frase, dada uma vez em Frase(texto), e os argumentos de cada comparação. A face de listar recebe só a frase e o texto.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["frase"],
+  "properties": {
+    "frase": {"description": "A frase procurada. Vazia ou só com espaços é aceita e não casa com texto nenhum.", "type": "string"},
+    "texto": {"description": "O texto original em que se procura, sem limpeza prévia, porque a linha e o trecho saem dele.", "type": "string"},
+    "limite": {"description": "Máximo de achados descritos; zero devolve só o total. Só em comparar.", "type": "integer", "minimum": 0, "default": 1},
+    "largura": {"description": "Tamanho máximo do trecho, em caracteres. Só em comparar.", "type": "integer", "minimum": 1, "default": 160}
+  },
+  "examples": [
+    {"frase": "codigo da casa", "texto": "Título\nLeia o Código\nda  Casa antes."},
+    {"frase": "codigo", "texto": "gabarito:codigo-python", "limite": 0}
+  ]
+}
