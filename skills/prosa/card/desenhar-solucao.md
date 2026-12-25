@@ -10,7 +10,7 @@ Como escrever o corpo da feature que compara caminhos e fixa um desenho antes de
 | Resultado esperado | entrada | o efeito buscado, a medida que o mostra e as cenas no presente que o concretizam |
 | Premissas | entrada | teto e restrições de tamanho da solução, o que não entra no desenho com destino e toda restrição do tipo «não pode fazer X» |
 | Diagnóstico | miolo | o que se mediu ou leu e muda a comparação |
-| Propostas | miolo | a tabela das alternativas comparadas, com o que cada uma ganha e cede |
+| Propostas | miolo | como os rascunhos do desenho se ligam e respondem ao Problema, com a tabela das alternativas comparadas que levou a eles, sem repetir o desenho de cada rascunho |
 | Riscos | miolo | os quatro riscos de produto em cada alternativa, o que se perde e o que fica em aberto |
 | Compromissos | saída | o desenho escolhido, única entrega do fluxo |
 | Avaliação | saída | conferências que mostram que a decisão e os documentos que a registram fecharam |
