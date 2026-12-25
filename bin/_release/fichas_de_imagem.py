@@ -83,7 +83,7 @@ def _ficha_nova(imagem: Imagem, stacks: list[str]) -> dict[str, Any]:
     return {
         "classe": CLASSE_IMAGEM,
         "chave": f"{CLASSE_IMAGEM}:{imagem.nome}-{_hex_curto(imagem.digest)}",
-        "dados": {"como-nasce": imagem.como_nasce, "onde-mora": "instancia", "quem-le": "no-ar"},
+        "dados": {"como-nasce": imagem.como_nasce, "onde-mora": "instancia"},
         "ligacoes": {"virtualiza": stacks},
     }
 

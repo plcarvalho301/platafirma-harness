@@ -1,6 +1,6 @@
 """Transporte e formatação do pedido de laudo (`casa verificar ... --laudo`) ao motor de frases.
 
-O cliente chama `POST /laudo` no loopback do serviço `servico:olaria:motor-frases`
+O cliente chama `POST /laudo` no loopback do motor `motor:olaria:frases-da-ontologia`
 (`http://127.0.0.1:8104` por padrão, sobrescritível por `MOTOR_FRASES_URL`), sem enviar
 `OLARIA_CHAVE` nem credenciais de banco (trava de isolamento da story #5208).
 O juiz por modelo fica desligado por padrão (`com_juiz=False`) e só é acionado quando

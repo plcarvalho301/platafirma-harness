@@ -80,6 +80,8 @@ SELECT count(*) AS total
  WHERE s.slug = $1
 """
 
+SQL_SLUG_DAS_CLASSES = "SELECT uuid::text AS uuid, slug FROM casa.shape WHERE uuid = ANY ($1::uuid[]) ORDER BY slug"
+
 SQL_VALORES_DO_DICIONARIO = """
 SELECT v.slug, v.rotulo
   FROM casa.valor v
@@ -558,7 +560,6 @@ COLUNAS_SHAPE: dict[str, ColunaFixa] = {
         ColunaFixa("categoria", "shape", "dicionario", dicionario_slug="categoria"),
         ColunaFixa("estrato", "shape", "dicionario", dicionario_slug="estrato"),
         ColunaFixa("rigidez", "shape", "dicionario", dicionario_slug="rigidez"),
-        ColunaFixa("modulo", "shape", "dicionario", dicionario_slug="modulo"),
         ColunaFixa("relacao_com_mae", "shape", "dicionario", dicionario_slug="tipo-de-relacao"),
         ColunaFixa("genero", "shape", "dicionario", dicionario_slug="genero-de-prosa"),
         ColunaFixa("genero_referencia", "shape", "dicionario", dicionario_slug="genero-de-prosa"),
@@ -578,7 +579,6 @@ COLUNAS_DICIONARIO: dict[str, ColunaFixa] = {
         ColunaFixa("do_framework", "dicionario", "booleano"),
         ColunaFixa("endereco_das_entradas", "dicionario", "texto"),
         ColunaFixa("resumo", "dicionario", "texto"),
-        ColunaFixa("modulo", "dicionario", "dicionario", dicionario_slug="modulo"),
         ColunaFixa("estrato", "dicionario", "dicionario", dicionario_slug="estrato"),
     )
 }
@@ -1192,13 +1192,15 @@ class SessaoLeitura:
         return self._con.consultar(_sql_arquivo("catalogo_da_classe.sql"), list(classes_uuids))
 
     def universo_das_classes(self, classes_uuids: Sequence[str]) -> list[dict[str, Any]]:
-        """Lê `modulo` e `universo_fechado` das classes do plano pelo Retrato."""
+        """Junta ao uuid de cada classe do plano o que o leitor único diz de onde ela mora."""
         lista = [str(u) for u in classes_uuids if u]
         if not lista:
             return []
-        if hasattr(self._con, "universo_das_classes"):
-            return list(self._con.universo_das_classes(lista))
-        return self._con.consultar(_sql_arquivo("universo_modulo.sql"), lista)
+        slug_por_uuid = {str(ln["uuid"]): str(ln["slug"]) for ln in self._con.consultar(SQL_SLUG_DAS_CLASSES, lista)}
+        alcance = {
+            str(a["classe"]): a for a in self._con.alcance_das_classes(sorted(set(slug_por_uuid.values())))
+        }
+        return [{"uuid": uid, **alcance[slug]} for uid, slug in slug_por_uuid.items() if slug in alcance]
 
     def caminhar_ligacao(self, pred: PredicadoLigacao) -> dict[str, NoAlcance]:
         sql = _sql_arquivo("alcance_nivel.sql")

@@ -222,9 +222,9 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["modulos", "fechado", "cobertura_integral"],
+          "required": ["moradas", "fechado", "cobertura_integral"],
           "properties": {
-            "modulos": {
+            "moradas": {
               "type": "array",
               "items": {"type": "string"}
             },

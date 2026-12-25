@@ -1,5 +1,4 @@
 -- resolver_nomes — que fichas cada termo nomeia, e por que passo.
--- Fonte: platafirma-casa@referencias/instancias/verbo/busca.md, seção «resolver_nomes».
 -- Roda no retrato do leitor, pelo papel analise_leitura, com o parâmetro ligado.
 -- $1 text[]  o termo inteiro e os cortes, na ordem em que o verbo os gerou
 WITH pedido AS MATERIALIZED (

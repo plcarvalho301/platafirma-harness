@@ -289,8 +289,8 @@ class Retrato:
     def resta(self) -> float:
         return self._prazo - (time.monotonic() - self._inicio)
 
-    def consultar(self, sql: str, *parametros: Any) -> list[dict[str, Any]]:
-        """Executa `sql` com `$1…$n` ligados a `parametros` na transação aberta do leitor único."""
+    def _pedir(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Envia uma operação na sessão aberta e devolve a resposta aceita pelo leitor."""
         if self._sock is None:
             raise RuntimeError("retrato fechado")
         resta = self.resta()
@@ -303,11 +303,6 @@ class Retrato:
                 regra=_REGRA,
                 cura="o prazo da chamada acabou antes da consulta",
             )
-        payload = {
-            "operacao": "consultar",
-            "sql": sql,
-            "parametros": [_adaptar_parametro(p) for p in parametros],
-        }
         try:
             self._sock.settimeout(max(0.05, resta + FOLGA_LEITURA))
             enviar_quadro_json(self._sock, payload)
@@ -328,8 +323,11 @@ class Retrato:
             raise _recusa_transporte(exc, self._socket_path) from None
         if not resp.get("ok"):
             raise _recusa_de_resposta(resp, self._socket_path)
-        linhas = resp.get("linhas")
-        if not isinstance(linhas, list):
+        return resp
+
+    def _lista_da_resposta(self, resp: Mapping[str, Any], campo: str) -> list[dict[str, Any]]:
+        lista = resp.get(campo)
+        if not isinstance(lista, list):
             raise Recusa(
                 5,
                 "falha-interna",
@@ -338,7 +336,23 @@ class Retrato:
                 regra=_REGRA,
                 cura="a consulta do retrato não voltou em lista JSON; abra incidente",
             )
-        return linhas
+        return lista
+
+    def consultar(self, sql: str, *parametros: Any) -> list[dict[str, Any]]:
+        """Executa `sql` com `$1…$n` ligados a `parametros` na transação aberta do leitor único."""
+        resp = self._pedir(
+            {
+                "operacao": "consultar",
+                "sql": sql,
+                "parametros": [_adaptar_parametro(p) for p in parametros],
+            }
+        )
+        return self._lista_da_resposta(resp, "linhas")
+
+    def alcance_das_classes(self, classes: Sequence[str]) -> list[dict[str, Any]]:
+        """Pergunta ao leitor onde cada classe mora e se o fichário guarda todas as instâncias dela."""
+        resp = self._pedir({"operacao": "alcance", "classes": list(classes)})
+        return self._lista_da_resposta(resp, "alcance")
 
     def resolver_nomes(self, termos: Sequence[str]) -> list[dict[str, Any]]:
         """Resolve que fichas cada termo nomeia pela consulta `resolver_nomes.sql`."""

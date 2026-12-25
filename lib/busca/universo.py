@@ -3,7 +3,8 @@
 Contratos:
 - platafirma-casa@referencias/instancias/interface-de-verbo/busca.md, «Obrigações» e «O que trava o contrato»;
 - política 0009 (sem volta de release nem visões versionadas);
-- política 0012 (leitura do banco casa apenas pelo Retrato do leitor único).
+- política 0012 (leitura do banco casa apenas pelo Retrato do leitor único);
+- padrao-de-interface:soquete-do-leitor, operação alcance: quem diz onde a classe mora é o leitor.
 """
 from __future__ import annotations
 
@@ -19,32 +20,32 @@ from . import catalogo_db as casa_db
 from .pedido import Pedido
 
 REGRA_UNIVERSO = "interface-de-verbo:busca §Obrigações"
-MODULOS_COBERTURA_INTEGRAL = frozenset({"casa"})
 _RE_DIGEST_V1 = re.compile(r"^v1:[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
 class UniversoClasse:
-    """Declaração de módulo e fechamento de uma classe lida no Retrato."""
+    """Onde uma classe mora e o que a falta de ficha dela prova, pelo que o leitor único respondeu."""
 
     uuid: str
     classe: str
-    modulo: str | None
-    universo_fechado: bool | None
+    morada: str
+    universo_fechado: bool
+    fichario_inteiro: bool
 
 
 @dataclass(frozen=True)
 class AvaliacaoUniverso:
     """Resultado da avaliação do universo consultado e da decisão de certeza."""
 
-    modulos: tuple[str, ...]
+    moradas: tuple[str, ...]
     fechado: bool
     cobertura_integral: bool
     motivo_varredura: str | None = None
 
     def como_dict(self) -> dict[str, Any]:
         return {
-            "modulos": list(self.modulos),
+            "moradas": list(self.moradas),
             "fechado": self.fechado,
             "cobertura_integral": self.cobertura_integral,
         }
@@ -116,12 +117,12 @@ def avaliar_universo(
     classe_slug: str | None = None,
     classes_omitidas: Sequence[str] = (),
 ) -> AvaliacaoUniverso:
-    """Lê `modulo` e `universo_fechado` das classes no Retrato e decide cobertura integral."""
+    """Pergunta ao leitor onde moram as classes e decide se a falta de ficha prova a inexistência."""
     uuids_unicos = list(dict.fromkeys(str(u) for u in classes_uuids if u))
     omitidas = tuple(dict.fromkeys(str(c) for c in classes_omitidas if c))
     if not uuids_unicos:
         return AvaliacaoUniverso(
-            modulos=(),
+            moradas=(),
             fechado=False,
             cobertura_integral=False,
             motivo_varredura="nenhuma classe no plano",
@@ -131,50 +132,41 @@ def avaliar_universo(
         linhas = sessao.universo_das_classes(uuids_unicos)
     except Recusa:
         raise
-    except Exception as exc:  # noqa: BLE001 - falha de banco ao ler universo_fechado sai 3
+    except Exception as exc:  # noqa: BLE001 - falha ao perguntar onde a classe mora sai 3
         prox = f"busca consultar --classe {classe_slug}" if classe_slug else "busca consultar --classe shape"
         raise Recusa(
             3,
             "banco-indisponivel",
-            onde="universo_fechado",
+            onde="alcance",
             recebido=classe_slug or uuids_unicos[0],
             regra=REGRA_UNIVERSO,
-            cura=f"o banco casa não respondeu ao ler universo_fechado ({type(exc).__name__})",
+            cura=f"o leitor único não disse onde a classe mora ({type(exc).__name__})",
             proximo=prox,
         ) from None
 
     por_uuid = _indexar_linhas_universo(linhas)
     infos = [por_uuid[u] for u in uuids_unicos if u in por_uuid]
-    modulos = tuple(sorted({i.modulo for i in infos if i.modulo}))
+    moradas = tuple(sorted({i.morada for i in infos}))
 
     if len(infos) < len(uuids_unicos):
         return AvaliacaoUniverso(
-            modulos=modulos,
+            moradas=moradas,
             fechado=False,
             cobertura_integral=False,
-            motivo_varredura="classe do plano sem declaração de módulo no fichário",
+            motivo_varredura="o leitor não disse onde mora alguma classe do plano",
         )
 
-    abertos = sorted({i.modulo or "desconhecido" for i in infos if i.universo_fechado is not True})
-    parciais = sorted(
-        {
-            i.modulo
-            for i in infos
-            if i.universo_fechado is True and i.modulo not in MODULOS_COBERTURA_INTEGRAL and i.modulo
-        }
-    )
-    todos_fechados = not abertos
-    cobertura_integral = todos_fechados and not parciais and not omitidas and all(
-        i.modulo in MODULOS_COBERTURA_INTEGRAL for i in infos
-    )
-    if cobertura_integral:
-        return AvaliacaoUniverso(modulos=modulos, fechado=True, cobertura_integral=True)
-
+    parciais = [i.classe for i in infos if not i.fichario_inteiro]
+    motivo: str | None = None
+    if parciais:
+        motivo = f"o fichário não guarda todas as instâncias de {', '.join(sorted(parciais))}"
+    elif omitidas:
+        motivo = "cobertura parcial por acesso (classes filhas fora do escopo)"
     return AvaliacaoUniverso(
-        modulos=modulos,
-        fechado=todos_fechados,
-        cobertura_integral=False,
-        motivo_varredura=_motivo_varredura(modulos, abertos, parciais, omitidas),
+        moradas=moradas,
+        fechado=all(i.universo_fechado for i in infos),
+        cobertura_integral=motivo is None,
+        motivo_varredura=motivo,
     )
 
 
@@ -184,34 +176,14 @@ def _indexar_linhas_universo(linhas: Sequence[Mapping[str, Any]]) -> dict[str, U
         uid = str(ln.get("uuid") or "")
         if not uid:
             continue
-        mod_raw = ln.get("modulo")
-        mod = str(mod_raw).strip() if mod_raw is not None and str(mod_raw).strip() else None
-        uf_raw = ln.get("universo_fechado")
-        uf = bool(uf_raw) if uf_raw is not None else None
         por_uuid[uid] = UniversoClasse(
             uuid=uid,
             classe=str(ln.get("classe") or ""),
-            modulo=mod,
-            universo_fechado=uf,
+            morada=str(ln.get("morada") or ""),
+            universo_fechado=ln.get("universo_fechado") is True,
+            fichario_inteiro=ln.get("fichario_inteiro") is True,
         )
     return por_uuid
-
-
-def _motivo_varredura(
-    modulos: Sequence[str],
-    abertos: Sequence[str],
-    parciais: Sequence[str],
-    omitidas: Sequence[str] = (),
-) -> str:
-    if len(modulos) > 1:
-        return f"módulos mistos ({', '.join(modulos)})"
-    if abertos:
-        return f"módulo aberto ({', '.join(abertos)})"
-    if parciais:
-        return f"fichas parciais no fichário (módulo {', '.join(parciais)})"
-    if omitidas:
-        return "cobertura parcial por acesso (classes filhas fora do escopo)"
-    return "cobertura parcial no fichário"
 
 
 def montar_certeza(
