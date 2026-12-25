@@ -28,7 +28,6 @@ operacoes:
     exemplo: "preferencia escrever tema escuro"
 
 exemplos:
-  - "preferencia ler tema"
   - "preferencia ler vistas --json"
   - "preferencia escrever tema escuro"
 
