@@ -16,6 +16,7 @@ SCHEMA_ID_BASE = "https://ops.platafirma.org/schemas/recepcao"
 SCHEMA_VERSAO_MAIOR = "v1"
 
 _RE_REDIRECIONAMENTO = re.compile(r"(?:^|\s)<\s+[^\s<>]")
+_RE_LINHA_STDIN = re.compile(r"^\s*# stdin:", re.MULTILINE)
 _RE_LENDO_STDIN = re.compile(r"\blendo\b[^\n.;]*\bentrada padrão\b", re.IGNORECASE)
 
 
@@ -46,7 +47,7 @@ def operacao_usa_stdin(op: Mapping[str, Any]) -> bool:
             if "|->" in texto or _RE_REDIRECIONAMENTO.search(texto):
                 return True
         exemplo = str(bloco.get("exemplo") or "")
-        if exemplo and _RE_REDIRECIONAMENTO.search(exemplo):
+        if exemplo and (_RE_REDIRECIONAMENTO.search(exemplo) or _RE_LINHA_STDIN.search(exemplo)):
             return True
     resumo = str(op.get("resumo") or "")
     return bool(resumo and _RE_LENDO_STDIN.search(resumo))
