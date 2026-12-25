@@ -58,6 +58,7 @@ def _ficha_limpa_condicao(item: Mapping[str, Any]) -> dict[str, Any]:
         "chave": str(item["chave"]),
         "classe": str(item["classe"]),
         "rotulo": item.get("rotulo"),
+        "titulo": item.get("titulo"),
         "estado": item.get("estado"),
         "caminho": item.get("caminho"),
     }

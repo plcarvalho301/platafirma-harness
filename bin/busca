@@ -89,6 +89,7 @@ from busca.retorno import (
     montar_retorno_nome,
     renderizar,
 )
+from busca.titulo_do_documento import chaves_do_conjunto, fichas_com_titulo, titulos_dos_documentos
 from busca.universo import (
     avaliar_universo,
     descrever_condicao_pedido,
@@ -828,6 +829,10 @@ def ato_consultar(
                 )
                 cond_txt = descrever_condicao_pedido(ped, condicao_nome=res_nome.get("condicao"))
                 res_nome = dict(res_nome)
+                res_nome["consulta"] = {
+                    **consulta_nome,
+                    "fichas": fichas_com_titulo(consulta_nome.get("fichas") or (), raiz),
+                }
                 res_nome["universo"] = aval.como_dict()
                 res_nome["certeza"] = montar_certeza(
                     aval,
@@ -840,6 +845,8 @@ def ato_consultar(
                 digest_ok = validar_digest_legivel(res_nome.get("digest"), termo=ped.termo)
                 res_nome = dict(res_nome)
                 res_nome["digest"] = digest_ok
+                if res_nome.get("fichas"):
+                    res_nome["fichas"] = fichas_com_titulo(res_nome["fichas"], raiz)
             reg = montar_retorno_nome(ped, res_nome, teto_bytes=teto_bytes)
         else:
             plano = montar_plano(sessao, ped)
@@ -881,7 +888,7 @@ def ato_consultar(
             reg = montar_retorno_condicao(
                 ped,
                 plano.classe_slug,
-                res_db,
+                {**res_db, "fichas": fichas_com_titulo(res_db.get("fichas") or (), raiz)},
                 valores_vz,
                 teto_bytes=teto_bytes,
                 ligacoes_opostas=ligs_opostas,
@@ -1581,7 +1588,8 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
     """`busca ler shape:<classe> --fichas`: o conjunto inteiro das fichas da classe, no YAML que `casa recompor` aceita.
 
     Vai pela forma `ler_fichas_da_classe` do leitor único (montagem da Olaria). O cabeçalho sai como comentário
-    YAML, para que a saída inteira passe direto a `casa ensaiar recompor <classe> <versão> -`.
+    YAML, para que a saída inteira passe direto a `casa ensaiar recompor <classe> <versão> -`. Só o JSON traz
+    `titulos`, porque o YAML volta para a escrita e o título não é campo de ficha.
     """
     from cliente_io.leitor import (
         ClienteLeitor,
@@ -1643,11 +1651,13 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
             _escrever_recusa_json(rec_resp, erro, saida=exit_code or 5, ato="ler")
         return exit_code or 5
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
+    corpo = str(res.get("yaml") or "")
     if como_json:
-        saida.write(json.dumps({**dict(res), "chave": f"shape:{classe}", "parcial": False}, ensure_ascii=False) + "\n")
+        titulos = titulos_dos_documentos(classe, chaves_do_conjunto(corpo), release_raiz(kw.get("release")))
+        conjunto = {**dict(res), "titulos": titulos, "chave": f"shape:{classe}", "parcial": False}
+        saida.write(json.dumps(conjunto, ensure_ascii=False) + "\n")
         saida.flush()
         return exit_code
-    corpo = str(res.get("yaml") or "")
     saida.write(f"# shape:{classe} · versão {res.get('versao') or ''} · fichas · inteiro\n")
     saida.write(corpo if corpo.endswith("\n") or not corpo else corpo + "\n")
     saida.flush()

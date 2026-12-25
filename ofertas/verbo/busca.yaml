@@ -1,5 +1,5 @@
 verbo: busca
-versao: "1.2.0"
+versao: "1.3.0"
 resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
 atendente: servico:verbos:busca
 capacidades:
@@ -81,7 +81,7 @@ operacoes:
       volta:
         - nome: fichas
           tipo: array
-          significado: Conjunto exato de fichas em páginas com digest do universo.
+          significado: Conjunto exato de fichas em páginas com digest do universo. Cada ficha traz em titulo o primeiro cabeçalho do documento publicado dela, nulo quando não há documento.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
@@ -99,7 +99,7 @@ operacoes:
       - "busca ler desenho:<id> [--json]"
       - "busca ler desenho:<id>!imagem [--json]"
       - "busca ler laudo:ontologia:<uuid> [--linhas <faixa>] [--verboso] [--json]"
-      - "busca ler shape:<classe> --fichas"
+      - "busca ler shape:<classe> --fichas [--json]"
       - "busca ler projecao:<slug> [--json]"
     exemplo: "busca ler shape:verbo"
     obrigacao:
@@ -116,6 +116,10 @@ operacoes:
           tipo: string
           significado: Texto, YAML ou JSON precedido pelo cabeçalho fixo com chave, versão e parte (teto de leitura de 4 MiB para desenho). Em desenho:<id>, devolve título, versão, formato, conteúdo editável e ligações, sem a imagem (desenho em HTML devolve os campos existentes mais o formato); em desenho:<id>!imagem, devolve só o SVG (em HTML sai 1).
           pode_faltar: false
+        - nome: titulos
+          tipo: object
+          significado: Em shape:<classe> --fichas --json, o título do documento de cada ficha, pela chave. A ficha sem documento fica fora.
+          pode_faltar: true
       muda: "nada"
       repeticao: so-le
     recusas:

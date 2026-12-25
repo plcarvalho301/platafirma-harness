@@ -84,11 +84,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["chave", "classe", "rotulo", "estado", "caminho"],
+        "required": ["chave", "classe", "rotulo", "titulo", "estado", "caminho"],
         "properties": {
           "chave": {"type": "string"},
           "classe": {"type": "string"},
           "rotulo": {"type": ["string", "null"]},
+          "titulo": {"type": ["string", "null"]},
           "estado": {"type": ["string", "null"]},
           "caminho": {
             "oneOf": [

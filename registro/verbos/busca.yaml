@@ -61,7 +61,7 @@ operacoes:
       - flag: "--cursor <tok>"
         resumo: retoma a paginação da consulta por condição
       - flag: "--json"
-        resumo: emite o resultado em JSON
+        resumo: emite o resultado em JSON, com o título do documento de cada ficha
     exemplo: "busca consultar lousa"
 
   - nome: ler
@@ -101,7 +101,7 @@ operacoes:
       - flag: "--verboso"
         resumo: no laudo da ontologia, lista os avisos de ligação opcional ausente (9.11)
       - flag: "--fichas"
-        resumo: em shape:<classe>, lê o conjunto inteiro das fichas da classe no YAML que casa recompor aceita
+        resumo: em shape:<classe>, lê o conjunto inteiro das fichas da classe no YAML que casa recompor aceita; com --json, traz também o título do documento de cada ficha
       - flag: "--json"
         resumo: emite cabeçalho e conteúdo em JSON
     exemplo: "busca ler referencia:verbo --termo \"códigos de saída\""
