@@ -100,6 +100,7 @@ operacoes:
     recusas:
       - caminho-solto-recusado
       - card-terminal
+      - insumo-pelo-card
       - chave-inexistente
       - caminho-protegido
       - projecao-nao-autorizada
@@ -139,6 +140,7 @@ operacoes:
       repeticao: so-le
     recusas:
       - classe-desconhecida
+      - insumo-pelo-card
       - combinacao-invalida
       - continuacao-ilegivel
       - continuacao-divergente
@@ -224,6 +226,16 @@ codigos:
     regra: "verbo:busca"
     diagnostico: "O card está em estado terminal e fica fora da leitura comum."
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
+  - codigo: insumo-pelo-card
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+      - listar
+    regra: "verbo:busca"
+    diagnostico: "O insumo só se lê pelo card dele, e a busca não o abre nem o lista."
+    cura: "Liste e leia os insumos pelo card, em tarefas insumo."
+    proximo: "tarefas insumo --help"
   - codigo: projecao-nao-autorizada
     classe_saida: quebra
     saida: 3

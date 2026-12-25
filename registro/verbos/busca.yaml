@@ -391,6 +391,13 @@ codigos:
     diagnostico: "O card {chave} está em estado terminal e fica fora da leitura comum."
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
     proximo: "busca ler-analise card:{chave}"
+  - codigo: insumo-pelo-card
+    situacao: lugar-errado
+    atos: [ler, listar]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "O insumo só se lê pelo card dele, e a busca não o abre nem o lista."
+    cura: "Liste e leia os insumos pelo card, em tarefas insumo."
+    proximo: "tarefas insumo --help"
   - codigo: card-ativo
     situacao: lugar-errado
     atos: [ler-analise]
