@@ -250,6 +250,8 @@ EVENTOS_FORA_DA_PARTICAO = frozenset(
         "orcamento_sangria_gravada",
         "orcamento_escape_sangria",
         "orcamento_descanso_recusado",
+        "passe_restabelecido",
+        "passe_nao_restabelecido",
         "lote",
     }
 )
