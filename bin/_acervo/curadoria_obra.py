@@ -2117,7 +2117,8 @@ def acao_espelhos(ato: str, obra: str | None, autor: str, aplicar: bool, como_js
     for it in data.get("itens", []):
         extra = ""
         if ato == "expurgar":
-            extra = f"  aposentada em {it.get('aposentada_em')} · regenerável {'sim' if it.get('regeneravel') else 'não'}"
+            regeneravel = {True: "sim", False: "não"}.get(it.get("regeneravel"), "não apurado (conversor dormindo)")
+            extra = f"  aposentada em {it.get('aposentada_em')} · regenerável {regeneravel}"
         print(f"  {it.get('bucket')}/espelho/{str(it.get('fonte_versao')).split(':')[-1][:12]}…/{str(it.get('digest'))[:12]}{extra}")
     if data.get("modo") != "aplicado":
         print("  (plano seco — repita com --apply para gravar)")
