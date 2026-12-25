@@ -175,7 +175,8 @@ def _atender_ajuda_classe(ctx: _ContextoVerbo, palavras: Sequence[str], ato: str
 
     O leitor que não responde vira recusa, para a classe não passar por desconhecida.
     """
-    from .classes import renderizar_ajuda_classe  # só a ajuda por classe abre o cliente do leitor
+    # Import tardio: os outros pedidos de ajuda não precisam carregar o cliente do leitor.
+    from .classes import renderizar_ajuda_classe
 
     verbo = ctx.espec.verbo
     try:

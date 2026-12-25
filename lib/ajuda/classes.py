@@ -41,7 +41,13 @@ def renderizar_ajuda_classe(verbo: str, classe: str, *, ato: str = "") -> str | 
     valores = {slug: _valores_do_dicionario(slug, onde) for slug in sorted(dicionarios)}
     texto = ""
     for encolher in (_ENCOLHER_NADA, _ENCOLHER_TEXTO_LIVRE, _ENCOLHER_OPCIONAIS):
-        texto = _montar_texto(verbo, classe, ato, restricoes, valores, encolher)
+        linhas = [
+            f"campos da ficha de {classe} (a classe inteira: busca ler shape:{classe})",
+            *_linhas_dos_campos(restricoes, valores, encolher),
+            "",
+            f"ajuda do ato: {verbo} {ato or '<ato>'} --help",
+        ]
+        texto = "\n".join(linhas) + "\n"
         if len(texto.encode("utf-8")) <= TETO_ATO_BYTES:
             break
     return texto
@@ -90,14 +96,9 @@ def _valores_do_dicionario(slug: str, onde: str) -> tuple[str, ...]:
     return tuple(str(valor["slug"]) for valor in definicao.get("valores") or ())
 
 
-def _montar_texto(
-    verbo: str,
-    classe: str,
-    ato: str,
-    restricoes: Sequence[Mapping[str, Any]],
-    valores: Mapping[str, Sequence[str]],
-    encolher: int,
-) -> str:
+def _linhas_dos_campos(
+    restricoes: Sequence[Mapping[str, Any]], valores: Mapping[str, Sequence[str]], encolher: int
+) -> list[str]:
     campos = [r for r in restricoes if r.get("tipo_de_valor") != "secao"]
     secoes = [r for r in restricoes if r.get("tipo_de_valor") == "secao"]
     opcionais = [r for r in campos if not r.get("minimo")]
@@ -107,7 +108,7 @@ def _montar_texto(
         if encolher == _ENCOLHER_OPCIONAIS
         or (encolher == _ENCOLHER_TEXTO_LIVRE and r.get("tipo_de_valor") == "texto")
     ]
-    linhas = [f"campos da ficha de {classe} (a classe inteira: busca ler shape:{classe})"]
+    linhas: list[str] = []
     for titulo, grupo in (
         ("obrigatórios", [r for r in campos if r.get("minimo")]),
         ("opcionais", [r for r in opcionais if r not in so_nome]),
@@ -123,8 +124,7 @@ def _montar_texto(
     if secoes:
         nomes = ", ".join(f"{r['propriedade']}{' (obrigatória)' if r.get('minimo') else ''}" for r in secoes)
         linhas += ["", f"seções do documento, fora da ficha: {nomes}"]
-    linhas += ["", f"ajuda do ato: {verbo} {ato or '<ato>'} --help"]
-    return "\n".join(linhas) + "\n"
+    return linhas
 
 
 def _aceita(restricao: Mapping[str, Any], valores: Mapping[str, Sequence[str]], *, curto: bool) -> str:
