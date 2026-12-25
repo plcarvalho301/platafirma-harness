@@ -310,6 +310,36 @@ codigos_comuns:
     diagnostico: "O ato {ato} não está declarado no verbo {verbo}."
     cura: "Escolha um ato declarado pelo verbo e consulte a ajuda dele."
     proximo: "{verbo} {ato_sugerido} --help"
+  - codigo: ajuda-no-lugar-do-ato
+    situacao: nao-cumpre-a-regra
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "O pedido de ajuda veio no campo ato em {verbo}, em vez de ir em args."
+    cura: 'Envie --help em args, nunca em ato (sozinho ou no lote). Para a ajuda geral do verbo, omita ato e envie {"args": ["--help"]}; para a ajuda de um ato, envie {"ato": "<ato>", "args": ["--help"]}.'
+    proximo: "{verbo} --help"
+    fatos:
+      ato_alvo:
+        obrigatorio: false
+        significado: "Ato válido do verbo que a chamada trouxe em args."
+      atos_aceitos:
+        obrigatorio: false
+        significado: "Atos que a entrada aceita, quando nela o ato é obrigatório e a ajuda geral não se pede."
+    moldes:
+      - id: ajuda-com-ato-obrigatorio
+        exige_fatos: [ato_alvo, atos_aceitos]
+        cura: 'Envie o ato no campo ato e --help em args: {"ato": "{ato_alvo}", "args": ["--help"]}. Atos aceitos nesta entrada: {atos_aceitos}.'
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato_alvo}"
+          args: ["--help"]
+      - id: ajuda-com-ato-em-args
+        exige_fatos: [ato_alvo]
+        cura: 'Envie o ato no campo ato e --help em args (sozinho ou no lote): {"ato": "{ato_alvo}", "args": ["--help"]}. Para a ajuda geral do verbo, omita ato e envie {"args": ["--help"]}.'
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato_alvo}"
+          args: ["--help"]
   - codigo: flag-desconhecida
     situacao: nome-errado
     regra: "referencia:verbo#ato-ou-flag"
