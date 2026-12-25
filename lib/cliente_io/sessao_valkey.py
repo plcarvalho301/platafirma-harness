@@ -85,7 +85,8 @@ _LUA_GRAVAR_GIRO = (
 )
 
 # KEYS: dono do prazo (vínculo ou subsessão), entregas e, se houver, os giros que dão partida
-# ao contador ausente. Sem o dono, a sessão acabou. As entregas vencem com ele, sem estendê-lo.
+# ao contador ausente. Sem o dono, a sessão acabou. As entregas vencem com ele, sem estendê-lo,
+# e o hash lido inteiro tem teto: cada comparação retira o que passou da distância.
 _LUA_REGISTRAR_ENTREGA = (
     "local prazo = redis.call('PTTL', KEYS[1])\n"
     "if prazo == -2 then\n"
@@ -345,14 +346,6 @@ def _exigir_sessao_id(sessao_id: str) -> str:
     if not sid:
         raise ValueError("sessao_id não pode ser vazio")
     return sid
-
-
-def _preparar_entrega(
-    sessao_id: str, impressoes: Sequence[str], distancia: int, comparar: bool
-) -> tuple[str, tuple[str, ...]]:
-    if distancia < 0:
-        raise ValueError(f"distancia não pode ser negativa ({distancia})")
-    return _exigir_sessao_id(sessao_id), tuple(impressoes) if comparar else ()
 
 
 def _comparar_em_memoria(
@@ -856,11 +849,24 @@ class _OperacoesComunsSessao:
         distancia: int,
         comparar: bool = True,
     ) -> EntregaRegistrada:
-        raise NotImplementedError
+        """Soma uma chamada e diz qual já entregou cada impressão, até `distancia` chamadas atrás.
+
+        A impressão nova ou vencida passa a apontar esta chamada. Com `distancia=0`, todas passam
+        a apontá-la, e nenhuma outra sai. Com `comparar=False`, só soma.
+        """
+        if distancia < 0:
+            raise ValueError(f"distancia não pode ser negativa ({distancia})")
+        alvos = tuple(impressoes) if comparar else ()
+        return self._somar_e_comparar(_exigir_sessao_id(sessao_id), alvos, distancia)
 
     def numerar(self, sessao_id: str) -> int | None:
         """Soma uma chamada que não passa pela comparação; sem sessão viva, devolve `None`."""
-        return self.registrar_entrega(sessao_id, (), distancia=0, comparar=False).giro
+        return self._somar_e_comparar(_exigir_sessao_id(sessao_id), (), 0).giro
+
+    def _somar_e_comparar(
+        self, sid: str, impressoes: tuple[str, ...], distancia: int
+    ) -> EntregaRegistrada:
+        raise NotImplementedError
 
     def gravar_campo(
         self, sessao_id: str, campo: str, valor: Any, *, ttl_s: int | None = None
@@ -1195,22 +1201,11 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         plano = self._pool.executar([("HGETALL", chave_giros_sessao(sessao_id))])[0] or []
         return _ordenar_giros(dict(zip(plano[0::2], plano[1::2], strict=False)))
 
-    def registrar_entrega(
-        self,
-        sessao_id: str,
-        impressoes: Sequence[str],
-        *,
-        distancia: int,
-        comparar: bool = True,
+    def _somar_e_comparar(
+        self, sid: str, impressoes: tuple[str, ...], distancia: int
     ) -> EntregaRegistrada:
-        """Soma uma chamada e diz qual já entregou cada impressão, até `distancia` chamadas atrás.
-
-        A impressão nova ou vencida passa a apontar esta chamada. Com `distancia=0`, todas passam
-        a apontá-la, e nenhuma outra sai. Com `comparar=False`, só soma.
-        """
-        sid, alvos = _preparar_entrega(sessao_id, impressoes, distancia, comparar)
         chaves = (chave_vinculo_sessao(sid), chave_entregas_sessao(sid), chave_giros_sessao(sid))
-        return registrar_entrega_em(self._pool, chaves, alvos, distancia=distancia)
+        return registrar_entrega_em(self._pool, chaves, impressoes, distancia=distancia)
 
     def esquecer(self, sessao_id: str) -> None:
         """Esquece o que já foi entregue, sem zerar o número das chamadas."""
@@ -1502,19 +1497,13 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             copia = dict(self._giros.get(chave_giros_sessao(sessao_id), {}))
         return _ordenar_giros(copia)
 
-    def registrar_entrega(
-        self,
-        sessao_id: str,
-        impressoes: Sequence[str],
-        *,
-        distancia: int,
-        comparar: bool = True,
+    def _somar_e_comparar(
+        self, sid: str, impressoes: tuple[str, ...], distancia: int
     ) -> EntregaRegistrada:
-        sid, alvos = _preparar_entrega(sessao_id, impressoes, distancia, comparar)
         chave = chave_entregas_sessao(sid)
         with self._lock:
             if chave_vinculo_sessao(sid) not in self._vinculos:
-                return EntregaRegistrada(None, (None,) * len(alvos))
+                return EntregaRegistrada(None, (None,) * len(impressoes))
             entregas = self._entregas.setdefault(chave, {})
             if _CAMPO_GIRO not in entregas:
                 registrados = self._giros.get(chave_giros_sessao(sid), {})
@@ -1522,7 +1511,9 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             entregas[_CAMPO_GIRO] += 1
             self._entregas_ttls[chave] = self._vinculos_ttls[chave_vinculo_sessao(sid)]
             giro = entregas[_CAMPO_GIRO]
-            return EntregaRegistrada(giro, _comparar_em_memoria(entregas, alvos, giro, distancia))
+            return EntregaRegistrada(
+                giro, _comparar_em_memoria(entregas, impressoes, giro, distancia)
+            )
 
     def esquecer(self, sessao_id: str) -> None:
         chave = chave_entregas_sessao(_exigir_sessao_id(sessao_id))
