@@ -14,7 +14,7 @@ from pathlib import Path
 FORMA_PADRAO = "listagem"
 _FORMAS = frozenset({"json", FORMA_PADRAO, "relatorio", "log"})
 _LINHAS_DO_CABECALHO = 80
-_SO_LE = "sim — só lê"
+_SO_LE = ("sim — só lê", "sim — so le")
 _RE_CHAVE = re.compile(r"^#\s*(forma|poda|instancia)\s*:\s*(\S+)")
 _RE_VOLTA = re.compile(r"^#\s*volta\s*:\s*([\w-]+)\s*=\s*(.*?)\s*$")
 _RE_ATO_E_ACAO = re.compile(r"([\w-]+)\s*\(([^,)]*),")
@@ -53,7 +53,7 @@ def _separar(valor: str) -> frozenset[str]:
 
 def _atos_que_escrevem(linha: str) -> set[str]:
     volta = _RE_VOLTA.match(linha)
-    escrevem = {volta[1]} if volta and volta[2] and volta[2] != _SO_LE else set()
+    escrevem = {volta[1]} if volta and volta[2] and volta[2] not in _SO_LE else set()
     if linha.lstrip().startswith("#") and "atos:" in linha:
         escrevem.update(
             ato for ato, acao in _RE_ATO_E_ACAO.findall(linha) if "escrita" in acao.lower()
