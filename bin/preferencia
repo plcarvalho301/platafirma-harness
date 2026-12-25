@@ -282,6 +282,15 @@ def ato_escrever(args: argparse.Namespace) -> int:
 
 def ato_escrever_vistas(args: argparse.Namespace) -> int:
     """Troca a lista inteira de vistas pela da entrada padrão, se a versão lida ainda vale."""
+    if not args.versao:
+        return recusar_uso(
+            "preferencia",
+            "escrever",
+            DetalheRecusaUso(
+                codigo="argumento-ausente",
+                fatos={"argumento": "--versao", "formato": "a versão que preferencia ler vistas devolveu"},
+            ),
+        )
     versao = None
     if args.versao != VERSAO_VAZIA:
         try:
@@ -357,15 +366,6 @@ def main(argv: list[str] | None = None) -> int:
     das_vistas = ato == "escrever" and pos[:1] == [VISTAS]
     if len(pos) != (_N_ARGS_ESCREVER if ato == "escrever" and not das_vistas else 1):
         return recusar_uso("preferencia", ato, DetalheRecusaUso(recebido=" ".join(pos)))
-    if das_vistas and not versao:
-        return recusar_uso(
-            "preferencia",
-            ato,
-            DetalheRecusaUso(
-                codigo="argumento-ausente",
-                fatos={"argumento": "--versao", "formato": "a versão que preferencia ler vistas devolveu"},
-            ),
-        )
     if versao is not None and not das_vistas:
         return recusar_flag("preferencia", ato, "--versao")
 
