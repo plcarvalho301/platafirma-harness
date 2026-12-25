@@ -1584,12 +1584,27 @@ def _classe_de_fichas(resto: list[str]) -> tuple[str, bool] | Recusa:
     return classe, como_json
 
 
+def _escrever_conjunto(classe: str, res: Mapping[str, Any], *, saida: TextIO, release: Path | None) -> None:
+    """Escreve o conjunto em YAML ou, com a `release`, em JSON com o título do documento de cada ficha.
+
+    O YAML sai sem os títulos porque volta para a escrita, e o título não é campo de ficha.
+    """
+    corpo = str(res.get("yaml") or "")
+    if release is not None:
+        titulos = titulos_dos_documentos(classe, chaves_do_conjunto(corpo), release)
+        conjunto = {**res, "titulos": titulos, "chave": f"shape:{classe}", "parcial": False}
+        saida.write(json.dumps(conjunto, ensure_ascii=False) + "\n")
+    else:
+        saida.write(f"# shape:{classe} · versão {res.get('versao') or ''} · fichas · inteiro\n")
+        saida.write(corpo if corpo.endswith("\n") or not corpo else corpo + "\n")
+    saida.flush()
+
+
 def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
     """`busca ler shape:<classe> --fichas`: o conjunto inteiro das fichas da classe, no YAML que `casa recompor` aceita.
 
     Vai pela forma `ler_fichas_da_classe` do leitor único (montagem da Olaria). O cabeçalho sai como comentário
-    YAML, para que a saída inteira passe direto a `casa ensaiar recompor <classe> <versão> -`. Só o JSON traz
-    `titulos`, porque o YAML volta para a escrita e o título não é campo de ficha.
+    YAML, para que a saída inteira passe direto a `casa ensaiar recompor <classe> <versão> -`.
     """
     from cliente_io.leitor import (
         ClienteLeitor,
@@ -1651,16 +1666,7 @@ def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any
             _escrever_recusa_json(rec_resp, erro, saida=exit_code or 5, ato="ler")
         return exit_code or 5
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
-    corpo = str(res.get("yaml") or "")
-    if como_json:
-        titulos = titulos_dos_documentos(classe, chaves_do_conjunto(corpo), release_raiz(kw.get("release")))
-        conjunto = {**dict(res), "titulos": titulos, "chave": f"shape:{classe}", "parcial": False}
-        saida.write(json.dumps(conjunto, ensure_ascii=False) + "\n")
-        saida.flush()
-        return exit_code
-    saida.write(f"# shape:{classe} · versão {res.get('versao') or ''} · fichas · inteiro\n")
-    saida.write(corpo if corpo.endswith("\n") or not corpo else corpo + "\n")
-    saida.flush()
+    _escrever_conjunto(classe, res, saida=saida, release=release_raiz(kw.get("release")) if como_json else None)
     return exit_code
 
 
