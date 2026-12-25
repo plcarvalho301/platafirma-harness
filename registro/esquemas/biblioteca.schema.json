@@ -272,8 +272,10 @@
           "enum": [
             "constante",
             "tipo",
-            "funcao"
-          ]
+            "funcao",
+            "protocolo"
+          ],
+          "description": "O que o nome é. Protocolo é a lista de operações que a biblioteca espera de um objeto de quem a chama: não tem instância nem esquema, e se descreve em metodos."
         },
         "resumo": {
           "type": "string",
@@ -332,6 +334,23 @@
             "required": [
               "esquema",
               "imutavel"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tipo": {
+                "const": "protocolo"
+              }
+            },
+            "required": [
+              "tipo"
+            ]
+          },
+          "then": {
+            "required": [
+              "metodos"
             ]
           }
         }

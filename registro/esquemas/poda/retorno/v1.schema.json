@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/poda/retorno/v1.schema.json",
+  "title": "Retorno de verbo que entra na poda",
+  "description": "Forma fechada de Retorno (biblioteca:poda): o que o verbo devolveu e a chamada que o produziu.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verbo", "ato", "binario", "texto", "saida"],
+  "properties": {
+    "verbo": {"description": "Slug do verbo que produziu o retorno.", "type": "string"},
+    "ato": {"description": "Ato pedido pela cadeira. Vale quando argv não traz argumento posicional.", "type": "string"},
+    "binario": {"description": "Caminho do executável do verbo. É do cabeçalho deste arquivo que saem os atos que escrevem, a forma do retorno e o perfil de limpeza.", "type": "string"},
+    "texto": {"description": "A saída padrão do verbo, antes de paginar.", "type": "string"},
+    "saida": {"description": "Código de saída do verbo. De 2 em diante, o texto passa como veio.", "type": "integer"},
+    "argv": {"description": "A chamada como a porta a executou, com o executável na primeira posição.", "type": "array", "items": {"type": "string"}, "default": []},
+    "faces": {
+      "description": "As faces do verbo no registro da porta, por nome.",
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "instancia": {"description": "Nome que vem antes do ato na chamada.", "type": "string"},
+          "sem_instancia": {"description": "Atos que se chamam sem esse nome.", "type": "array", "items": {"type": "string"}}
+        }
+      },
+      "default": null
+    },
+    "imagens": {"description": "Impressão digital SHA-256, em hexadecimal, dos bytes de cada imagem, na ordem de entrega.", "type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "default": []},
+    "reenviar": {"description": "A cadeira pediu o conteúdo inteiro outra vez.", "type": "boolean", "default": false},
+    "parcial": {"description": "O texto é um pedaço do retorno, e por isso não entra na comparação.", "type": "boolean", "default": false}
+  },
+  "examples": [
+    {"verbo": "busca", "ato": "ler", "binario": "/opt/platafirma/current/harness/bin/busca", "texto": "# Código Python\n", "saida": 0, "argv": ["busca", "ler", "gabarito:codigo-python"]}
+  ]
+}

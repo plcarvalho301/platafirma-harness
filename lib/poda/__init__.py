@@ -1,36 +1,11 @@
-"""Poda de retornos no harness: lava ruído e tira repetição, sem cortar por tamanho.
+"""Poda: limpa o retorno de um verbo e decide se a cadeira recebe o conteúdo ou a linha de igualdade.
 
-Executável por processo via `python -m poda` a partir de `lib`,
-sem importação pelo processo da porta no core.
+É o único ponto que outra stack importa (biblioteca:poda). Todo import interno fica no topo:
+quem carrega o pacote pela release o tira de `sys.modules` em seguida, e o import feito na
+hora da chamada não acharia mais os módulos.
 """
-from __future__ import annotations
 
-from .poda import (
-    LedgerSessao,
-    atos_que_escrevem,
-    derrama,
-    eh_cosmetica,
-    eh_escrita,
-    lavar,
-    linha_humana,
-    perfil_verbo,
-    podar_envelope,
-    podar_texto,
-    resolver_ato,
-    sha_servido,
-)
+from ._decisao import Poda, RegistroDeEntregas, Retorno, Servido, podar
 
-__all__ = [
-    "LedgerSessao",
-    "atos_que_escrevem",
-    "derrama",
-    "eh_cosmetica",
-    "eh_escrita",
-    "lavar",
-    "linha_humana",
-    "perfil_verbo",
-    "podar_envelope",
-    "podar_texto",
-    "resolver_ato",
-    "sha_servido",
-]
+VERSAO_CONTRATO = "1.0.0"
+__all__ = ["VERSAO_CONTRATO", "Poda", "RegistroDeEntregas", "Retorno", "Servido", "podar"]

@@ -1,0 +1,138 @@
+# Contrato publicado de biblioteca:poda. Muda no mesmo commit que lib/poda.
+versao: 1.0.0
+nome: poda
+resumo: >-
+  Limpa o retorno de um verbo e decide, com a resposta do registro de entregas, se a cadeira recebe
+  o conteúdo ou a linha que diz em qual chamada da sessão ele já saiu. Não pagina nem abre conexão.
+provedora:
+  stack: stack:verbos
+  componente: componente:poda
+ponto_de_entrada: platafirma-harness@lib/poda/__init__.py
+somente_biblioteca_padrao: true
+simbolos:
+  - nome: VERSAO_CONTRATO
+    tipo: constante
+    resumo: Versão semântica deste contrato.
+  - nome: Poda
+    tipo: tipo
+    resumo: >-
+      O retorno limpo, com texto, sha, lavado, escrita, ato, forma, perfil, bytes_produzidos,
+      linhas_total e falha. Só podar o constrói.
+    esquema: platafirma-harness@registro/esquemas/poda/poda/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: registrar
+        assinatura: "registrar(registro: RegistroDeEntregas, sessao_id: str, *, distancia: int = 15, max_imagens: int = 4) -> Servido"
+        resumo: >-
+          Soma uma chamada à sessão, numa ida só ao registro com texto e imagens juntos, e devolve o
+          conteúdo ou a linha de igualdade. Repetir a chamada soma outra vez.
+  - nome: RegistroDeEntregas
+    tipo: protocolo
+    resumo: >-
+      O que a poda espera do objeto que guarda as entregas. Cada operação acontece inteira ou não
+      acontece, mesmo com chamadas simultâneas da mesma sessão.
+    metodos:
+      - nome: registrar_entrega
+        assinatura: "registrar_entrega(sessao_id: str, impressoes: Sequence[str], *, distancia: int, comparar: bool = True)"
+        resumo: >-
+          Soma uma chamada e devolve giro, o número dela, e referencias, com o número da chamada que
+          entregou cada impressão até distancia chamadas atrás. A impressão que não estava passa a
+          apontar a chamada nova. Com distancia zero, todas passam. Com comparar falso, só soma. Sem
+          sessão viva, giro é nulo e nada se grava.
+      - nome: numerar
+        assinatura: "numerar(sessao_id: str) -> int | None"
+        resumo: Soma uma chamada que não passa pela poda; sem sessão viva, devolve nulo.
+      - nome: esquecer
+        assinatura: "esquecer(sessao_id: str) -> None"
+        resumo: Apaga as impressões digitais e mantém o número da última chamada. Repetir não é erro.
+  - nome: Retorno
+    tipo: tipo
+    resumo: >-
+      O que o verbo devolveu e a chamada que o produziu, com verbo, ato, binario, texto e saida
+      obrigatórios. Os outros campos só entram por nome.
+    esquema: platafirma-harness@registro/esquemas/poda/retorno/v1.schema.json
+    imutavel: true
+  - nome: Servido
+    tipo: tipo
+    resumo: >-
+      O que a porta entrega à cadeira, com giro, texto, modo, giro_ref, bytes_servidos e imagens.
+    esquema: platafirma-harness@registro/esquemas/poda/servido/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com os mesmos seis campos.
+  - nome: podar
+    tipo: funcao
+    resumo: Limpa um retorno e resolve o ato efetivo, sem ler nem gravar a sessão.
+operacoes:
+  - nome: podar
+    resumo: Limpa um retorno em memória e devolve a Poda, pronta para registrar.
+    forma:
+      - "podar(retorno: Retorno) -> Poda"
+    exemplo: >-
+      podar(Retorno(verbo="busca", ato="ler", binario=caminho, texto=texto, saida=0))
+    obrigacao:
+      manda:
+        - nome: retorno
+          tipo: object
+          significado: >-
+            O retorno inteiro do verbo, antes de paginar. O cabeçalho lido é o do arquivo em
+            binario, o executável do verbo na release do harness.
+          pode_faltar: false
+          esquema: platafirma-harness@registro/esquemas/poda/retorno/v1.schema.json
+      credencial: Leitura do executável do verbo na release do harness.
+      antes:
+        - A chamada roda fora do laço de eventos.
+        - O retorno que é só um pedaço vem marcado como parcial.
+    contrapartida:
+      volta:
+        - nome: poda
+          tipo: object
+          significado: O texto limpo, a impressão digital dele e o que o cabeçalho do verbo declara.
+          pode_faltar: false
+          esquema: platafirma-harness@registro/esquemas/poda/poda/v1.schema.json
+      muda: nada
+      repeticao: so-le
+    recusas: []
+    pura: true
+esquemas:
+  entrada:
+    - platafirma-harness@registro/esquemas/poda/retorno/v1.schema.json
+  saida:
+    - platafirma-harness@registro/esquemas/poda/poda/v1.schema.json
+    - platafirma-harness@registro/esquemas/poda/servido/v1.schema.json
+carga:
+  variaveis:
+    - PLATAFIRMA_RELEASE
+    - PF_HARNESS_DIR
+  caminho_padrao: /opt/platafirma/current/harness/lib/poda/__init__.py
+  limpa_modulos: true
+  recarga_de_codigo: so-no-arranque
+  servicos_a_reiniciar:
+    - porta.service
+    - porta-telas.service
+    - porta-delegacao.service
+    - porta-cadeirinha-senior.service
+concorrencia: >-
+  Vários fios podem chamar ao mesmo tempo. O cabeçalho de cada verbo fica em memória e troca por uma
+  referência só quando o arquivo muda. A ordem entre chamadas da mesma sessão é do registro.
+falha:
+  recuo: >-
+    Erro na limpeza devolve a Poda com o texto original e falha preenchido, fora da comparação.
+    Cabeçalho do verbo ilegível conta como escrita, e o conteúdo vai inteiro.
+  excecoes:
+    - TypeError quando um campo de Retorno ou um argumento tem tipo errado, ou quando o registro não tem as três operações.
+    - ValueError quando sessao_id é vazio ou quando distancia ou max_imagens é negativo.
+    - A exceção do registro, como ele a levanta, quando registrar_entrega falha.
+    - Falha de importação na carga quando o pacote não existe na release.
+invariantes_quebra:
+  - Remover ou renomear um dos seis nomes de __all__, um método ou um campo dos tipos.
+  - Trocar pela linha de igualdade uma escrita, um erro, um pedaço de retorno ou um texto que não seja maior que ela.
+  - Pedir a RegistroDeEntregas operação nova, ou aceitar que esquecer zere o número da sessão.
+  - Ir ao registro mais de uma vez por retorno.
+  - Ler variável de ambiente, importar pacote de terceiro ou importar módulo interno dentro de função.
+teste_consumidor:
+  camadas: [1, 2, 3]
+  consumidores:
+    - stack:porta

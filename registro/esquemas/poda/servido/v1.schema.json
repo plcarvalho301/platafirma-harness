@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/poda/servido/v1.schema.json",
+  "title": "O que a porta entrega à cadeira depois da poda",
+  "description": "Forma aberta do que Servido.como_dict devolve (biblioteca:poda). Campo novo é aceito, e quem lê ignora o que não conhece.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["giro", "texto", "modo", "giro_ref", "bytes_servidos", "imagens"],
+  "properties": {
+    "giro": {"description": "Número desta chamada na sessão; nulo quando a sessão já foi encerrada.", "type": ["integer", "null"], "minimum": 1},
+    "texto": {"description": "O texto limpo ou, no modo igual, a linha que o substitui. O texto da linha não é prometido a programa: decida por modo e giro_ref.", "type": "string"},
+    "modo": {"description": "inteiro quando o texto vai completo; igual quando vai a linha no lugar dele.", "enum": ["inteiro", "igual"]},
+    "giro_ref": {"description": "Número da chamada que já entregou o conteúdo; nulo no modo inteiro.", "type": ["integer", "null"], "minimum": 1},
+    "bytes_servidos": {"description": "Tamanho de texto, em bytes.", "type": "integer", "minimum": 0},
+    "imagens": {"description": "A decisão de cada imagem do retorno, na ordem em que entraram.", "type": "array", "items": {"$ref": "#/$defs/imagem"}}
+  },
+  "$defs": {
+    "imagem": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["sha256", "estado", "giro_ref"],
+      "properties": {
+        "sha256": {"description": "Impressão digital dos bytes da imagem.", "type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "estado": {"description": "anexada vai na resposta; podada já foi entregue; excedente passou do teto de imagens e não conta como entregue.", "enum": ["anexada", "podada", "excedente"]},
+        "giro_ref": {"description": "Número da chamada que entregou a imagem podada. É o desta chamada quando a imagem aparece duas vezes nela, e nulo nos outros estados.", "type": ["integer", "null"], "minimum": 1}
+      }
+    }
+  },
+  "examples": [
+    {"giro": 41, "texto": "[igual ao giro 38 — sha 3cef213594bd, 9120 bytes não reenviados; inteiro=true reenvia]", "modo": "igual", "giro_ref": 38, "bytes_servidos": 89, "imagens": []}
+  ]
+}

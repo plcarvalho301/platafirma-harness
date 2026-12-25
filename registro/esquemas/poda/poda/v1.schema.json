@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/poda/poda/v1.schema.json",
+  "title": "Retorno limpo pela poda",
+  "description": "Forma aberta dos atributos públicos de Poda (biblioteca:poda). Campo novo é aceito, e quem lê ignora o que não conhece.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["texto", "sha", "lavado", "escrita", "ato", "forma", "perfil", "bytes_produzidos", "linhas_total", "falha"],
+  "properties": {
+    "texto": {"description": "O texto limpo. Sem ruído, é o próprio texto que entrou.", "type": "string"},
+    "sha": {"description": "SHA-256 inteiro dos bytes do texto limpo, em hexadecimal.", "type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "lavado": {
+      "description": "O que saiu do texto: cor de terminal (ansi), branco sobrando (branco) ou linhas idênticas (repeticao). Quem lê aceita valor novo.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "escrita": {"description": "O ato efetivo escreve, ou o cabeçalho do verbo não pôde ser lido.", "type": "boolean"},
+    "ato": {"description": "O ato que a chamada rodou, depois de resolver a instância do verbo.", "type": "string"},
+    "forma": {"description": "A forma do retorno que o verbo declara; listagem quando ele não declara.", "enum": ["json", "listagem", "relatorio", "log"]},
+    "perfil": {"description": "O perfil de limpeza declarado para o ato, ou vazio.", "enum": ["cosmetica", ""]},
+    "bytes_produzidos": {"description": "Tamanho do texto que entrou, em bytes.", "type": "integer", "minimum": 0},
+    "linhas_total": {"description": "Linhas do texto que entrou.", "type": "integer", "minimum": 0},
+    "falha": {"description": "Tipo e mensagem do erro que interrompeu a limpeza, com o texto original em texto. Vazio sem erro.", "type": "string"}
+  }
+}

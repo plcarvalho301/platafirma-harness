@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .poda import podar_envelope
+from ._processo import podar_envelope
 
 
 def main() -> int:
