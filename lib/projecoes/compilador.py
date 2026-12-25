@@ -26,7 +26,7 @@ import stat
 import sys
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -137,13 +137,28 @@ def raiz_projecoes(
     override = (amb.get("PF_PROJECOES_DIR") or "").strip()
     if override:
         return Path(override)
-    prod_raiz = (
-        amb.get("PROD_RAIZ")
-        or amb.get("PF_RELEASE_RAIZ")
-        or amb.get("PLATAFIRMA_RELEASE_RAIZ")
-        or "/opt/platafirma"
-    ).strip()
-    return Path(prod_raiz) / "projecoes"
+    return _raiz_producao(amb) / "projecoes"
+
+
+def _raiz_producao(amb: Mapping[str, str]) -> Path:
+    return Path(
+        (
+            amb.get("PROD_RAIZ")
+            or amb.get("PF_RELEASE_RAIZ")
+            or amb.get("PLATAFIRMA_RELEASE_RAIZ")
+            or "/opt/platafirma"
+        ).strip()
+    )
+
+
+def _pasta_dos_baldes(arvore_core: Path | str | None, env: Mapping[str, str] | None) -> Path | None:
+    """Registro dos baldes na árvore pedida ou, sem ela, na release corrente de platafirma-core."""
+    if arvore_core is not None:
+        arvore = Path(arvore_core)
+    else:
+        arvore = _raiz_producao(os.environ if env is None else env) / "platafirma-core" / "current"
+    pasta = arvore.resolve() / "registros" / "baldes"
+    return pasta if pasta.is_dir() else None
 
 
 def dir_current(
@@ -1276,6 +1291,15 @@ def _anexar_textos_instrucao(por_classe: dict[str, list[dict[str, Any]]]) -> str
     return _digest_canonico(textos)
 
 
+def _digest_dos_baldes(pasta: Path | None) -> str:
+    """Digest do registro dos baldes, que muda sem trocar a fornada nem as fontes do harness."""
+    if pasta is None:
+        return ""
+    from ajuda.baldes import digest_dos_baldes
+
+    return digest_dos_baldes(pasta)
+
+
 def _indexar_por_slug(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     indice: dict[str, dict[str, Any]] = {}
     for item in fichas:
@@ -1293,6 +1317,7 @@ class _ContextoCompostos:
     revisao: str
     compilado_em: str
     base_projecoes: Path | None = None
+    pasta_baldes: Path | None = None
 
 
 def _compilar_artefatos_compostos(
@@ -1384,6 +1409,7 @@ def _compilar_artefatos_compostos(
                 sha=ctx.revisao,
                 saida_dir=dir_ajuda,
                 consultar_fichario=lambda: dados_ajuda,
+                pasta_baldes=ctx.pasta_baldes,
             )
         except gerar_ajuda.FalhaCompilacaoAjuda as exc:
             raise ErroCompilacaoProjecao(str(exc)) from exc
@@ -1872,14 +1898,7 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
         with tempfile.TemporaryDirectory(prefix="projecoes-ensaio-") as tmp_dir:
             estagio_ensaio = Path(tmp_dir)
             if ped.ctx_compostos is not None:
-                ctx_tmp = _ContextoCompostos(
-                    arvore_harness=ped.ctx_compostos.arvore_harness,
-                    estagio=estagio_ensaio,
-                    fornada=ped.ctx_compostos.fornada,
-                    revisao=ped.ctx_compostos.revisao,
-                    compilado_em=ped.ctx_compostos.compilado_em,
-                    base_projecoes=ped.base,
-                )
+                ctx_tmp = replace(ped.ctx_compostos, estagio=estagio_ensaio, base_projecoes=ped.base)
                 ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_tmp, ped.por_classe))
             fornada = next(iter(ped.pacotes_json.values()))[2]["procedencia"]["fornada"]
             return _calcular_digest_global(fornada, ped.digest_fontes, ped.indice_projecoes)
@@ -1892,14 +1911,7 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
             _gravar_json_canonico(estagio / arq, payload)
 
         if ped.ctx_compostos is not None:
-            ctx_com_estagio = _ContextoCompostos(
-                arvore_harness=ped.ctx_compostos.arvore_harness,
-                estagio=estagio,
-                fornada=ped.ctx_compostos.fornada,
-                revisao=ped.ctx_compostos.revisao,
-                compilado_em=ped.ctx_compostos.compilado_em,
-                base_projecoes=ped.base,
-            )
+            ctx_com_estagio = replace(ped.ctx_compostos, estagio=estagio, base_projecoes=ped.base)
             ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_com_estagio, ped.por_classe))
 
         proc0 = next(iter(ped.pacotes_json.values()))[2]["procedencia"]
@@ -1978,6 +1990,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     *,
     raiz: Path | str | None = None,
     arvore_harness: Path | str | None = None,
+    arvore_core: Path | str | None = None,
     revisao: str = "local",
     leitor: Any = None,
     ativar: bool = False,
@@ -1993,6 +2006,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     arvore_path = Path(arvore_harness) if arvore_harness is not None else None
     digest_fontes = _digest_fontes_harness(arvore_path) if incluir_compostos else ""
     digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
+    pasta_baldes = _pasta_dos_baldes(arvore_core, env)
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
@@ -2000,7 +2014,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
         if digest_fontes:
             digest_textos = _anexar_textos_instrucao(por_classe)
-            digest_fontes = _digest_canonico([digest_fontes, digest_textos])
+            digest_fontes = _digest_canonico([digest_fontes, digest_textos, _digest_dos_baldes(pasta_baldes)])
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc, digest_fluxos_atual=digest_fluxos)
 
@@ -2032,6 +2046,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
             fornada=fornada,
             revisao=revisao,
             compilado_em=ts,
+            pasta_baldes=pasta_baldes,
         )
         if incluir_compostos and arvore_path is not None
         else None
@@ -2068,6 +2083,7 @@ def _cmd_compilar(ns: argparse.Namespace) -> int:
         res = compilar_projecoes(
             raiz=ns.raiz,
             arvore_harness=ns.arvore,
+            arvore_core=ns.arvore_core,
             revisao=ns.revisao,
             ativar=ns.ativar,
             ensaio=ns.ensaio,
@@ -2174,6 +2190,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_comp = sub.add_parser("compilar")
     p_comp.add_argument("--raiz", default=None)
     p_comp.add_argument("--arvore", default=None)
+    p_comp.add_argument("--arvore-core", default=None)
     p_comp.add_argument("--revisao", default="local")
     p_comp.add_argument("--ativar", action="store_true")
     p_comp.add_argument("--ensaio", action="store_true")

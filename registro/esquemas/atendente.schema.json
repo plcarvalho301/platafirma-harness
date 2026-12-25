@@ -380,6 +380,15 @@
                 "type": "string",
                 "minLength": 1
               },
+              "campos_por_balde": {
+                "type": "object",
+                "description": "Desdobra a ajuda do subcomando por balde. Os campos saem do registro dos baldes; aqui ficam a frase de cada balde e a forma de escrever cada valor.",
+                "additionalProperties": false,
+                "properties": {
+                  "frases": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+                  "formas": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+                }
+              },
               "resumo": {
                 "type": "string",
                 "minLength": 1

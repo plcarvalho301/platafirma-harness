@@ -214,6 +214,22 @@ operacoes:
     subcomandos_detalhe:
       - nome: balde
         resumo: admite item novo em balde declarado com autoria autenticada pela sessão (proibido mencionar testes)
+        campos_por_balde:
+          frases:
+            debito-tecnico: débito em código ou configuração
+            achado: achado de segurança
+            desvio: desvio operacional em serviço
+            ontologia: desconformidade de classe, ficha ou termo
+            interfaces: quebra de contrato de verbo, api ou recepção
+            delegacoes: falha observada em delegação
+            processo: desvio de processo ou instrução
+          formas:
+            raio: "<repo>@<caminho>"
+            stack: "<stack>"
+            interface: "<verbo|api|recepcao>:<slug>"
+            processo: "<processo|instrucao>:<slug>"
+            delegacao: "delegacao:<slug>"
+            classe_tocada: "shape:<classe>"
         uso:
           - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:

@@ -38,6 +38,7 @@ except ModuleNotFoundError:  # pragma: no cover
         os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
     raise
 
+from .baldes import montar_ajuda_dos_baldes
 from .degraus import (
     TETO_ATO_BYTES,
     TETO_VERBO_BYTES,
@@ -111,6 +112,7 @@ class ContextoCompilacao:
     porta_dados: Mapping[str, Any]
     fichario: DadosFicharioAjuda
     casa_dir: Path | None = None
+    pasta_baldes: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,6 +499,16 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         "ajuda_verbo": ajuda_verbo,
         "ajuda_atos": ajuda_atos,
     }
+    for chave_sub, declarado in _subcomandos_por_balde(bruto):
+        baldes = montar_ajuda_dos_baldes(
+            ctx.pasta_baldes,
+            f"{slug} {chave_sub}",
+            declarado,
+            ponteiro=f"ficha: busca ler verbo:{slug}" if espec.tem_ficha else "",
+        )
+        ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})
+        if baldes.frases:
+            corpo_sem_proc["baldes"] = list(baldes.frases)
     if bruto.get("multiclasse") and isinstance(ctx.fichario.esquema_classes, Mapping):
         corpo_sem_proc["esquema_classes"] = dict(ctx.fichario.esquema_classes)
     return slug, corpo_sem_proc, []
@@ -510,6 +522,16 @@ def _subcomandos_por_ato(bruto: Mapping[str, Any]) -> dict[str, set[str]]:
             if subs:
                 mapa[str(op["nome"])] = subs
     return mapa
+
+
+def _subcomandos_por_balde(bruto: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """Pares (`<ato> <subcomando>`, bloco `campos_por_balde`) dos subcomandos que se desdobram por balde."""
+    return [
+        (f"{op['nome']} {sub['nome']}", sub["campos_por_balde"])
+        for op in bruto.get("operacoes") or ()
+        for sub in op.get("subcomandos_detalhe") or ()
+        if "campos_por_balde" in sub
+    ]
 
 
 def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str, str], list[ErroCompilacaoAjuda]]:
@@ -595,8 +617,12 @@ def compilar_ajuda(
     saida_dir: Path | None = None,
     ensaio: bool = False,
     consultar_fichario: Callable[[], DadosFicharioAjuda] | None = None,
+    pasta_baldes: Path | None = None,
 ) -> ResultadoCompilacaoAjuda:
-    """Valida e compila todos os arquivos em `registro/verbos/` e `mapa.yaml`."""
+    """Valida e compila todos os arquivos em `registro/verbos/` e `mapa.yaml`.
+
+    `pasta_baldes` é o registro dos baldes; sem ela, a ajuda sai sem o texto de cada balde, com aviso.
+    """
     raiz = Path(arvore).resolve()
     esquema_path = raiz / "registro" / "esquemas" / "atendente.schema.json"
     porta_path = raiz / "registro" / "porta.yaml"
@@ -610,6 +636,7 @@ def compilar_ajuda(
         catalogo_atos=yaml.safe_load(atos_path.read_text(encoding="utf-8")) or {},
         porta_dados=yaml.safe_load(porta_path.read_text(encoding="utf-8")) or {},
         fichario=(consultar_fichario or consultar_fichario_olaria)(),
+        pasta_baldes=pasta_baldes,
     )
 
     arquivos_verbos = sorted(verbos_dir.glob("*.yaml")) if verbos_dir.is_dir() else []

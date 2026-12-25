@@ -4506,6 +4506,11 @@ compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   arvore_harness="$(_arvore_harness_para_projecoes "$repo" "$sha")" || return 0
   local args=(compilar --raiz "$PROJECOES_DIR" --arvore "$arvore_harness" --revisao "$sha" --json)
   [ "$modo_ensaio" -eq 0 ] || args+=(--ensaio)
+  # Só na subida de platafirma-core a árvore candidata difere da corrente, que o compilador já acha sozinho;
+  # nas outras, a opção quebraria a volta a um harness anterior a ela.
+  if [ "$repo" = "platafirma-core" ] && [ -d "$PROD_RAIZ/$repo/$sha" ]; then
+    args+=(--arvore-core "$PROD_RAIZ/$repo/$sha")
+  fi
   local saida rc_pr=0
   saida="$(PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m projecoes.compilador "${args[@]}")" || rc_pr=$?
   if [ "$rc_pr" -ne 0 ]; then
