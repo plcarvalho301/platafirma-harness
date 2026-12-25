@@ -39,7 +39,7 @@ contrapartida:
       pode_faltar: false
     - nome: atos
       tipo: array
-      significado: Ajuda estruturada em degraus dos atos, opções e exemplos do verbo derivados de verbo, ato, gatilho, shape e registro/verbos/*.yaml.
+      significado: Ajuda estruturada em degraus dos atos, opções e exemplos do verbo derivados de verbo, ato, gatilho, registro/verbos/*.yaml e do registro dos baldes (platafirma-core@registros/baldes/*.yaml).
       pode_faltar: false
   muda: nada
   repeticao: so-le

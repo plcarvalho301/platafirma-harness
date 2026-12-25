@@ -1389,17 +1389,11 @@ def _compilar_artefatos_compostos(
         verbos = _indexar_por_slug("verbo", por_classe.get("verbo", ()))
         atos = _indexar_por_slug("ato", por_classe.get("ato", ()))
         gatilhos = _indexar_por_slug("gatilho", por_classe.get("gatilho", ()))
-        shapes_map = {
-            _slug_da_ficha(s, "shape"): dict(s)
-            for s in por_classe.get("shape", ())
-            if _slug_da_ficha(s, "shape")
-        }
         dados_ajuda = gerar_ajuda.DadosFicharioAjuda(
             fornada=ctx.fornada,
             verbos=verbos,
             atos=atos,
             gatilhos=gatilhos,
-            esquema_classes={"classes": shapes_map} if shapes_map else None,
         )
         dir_ajuda = ctx.estagio / "ajuda"
         dir_ajuda.mkdir(parents=True, exist_ok=True)
@@ -1421,7 +1415,7 @@ def _compilar_artefatos_compostos(
             digests_ajuda[arq_yaml.stem] = dig_y
         extras["ajuda"] = {
             "arquivo": "ajuda",
-            "ficha": ["classe:verbo", "classe:ato", "classe:gatilho", "classe:shape"],
+            "ficha": ["classe:verbo", "classe:ato", "classe:gatilho"],
             "digest": _digest_canonico(digests_ajuda),
         }
 

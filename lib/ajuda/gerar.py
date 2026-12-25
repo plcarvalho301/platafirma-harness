@@ -99,7 +99,6 @@ class DadosFicharioAjuda:
     verbos: Mapping[str, Mapping[str, Any]]
     atos: Mapping[str, Mapping[str, Any]]
     gatilhos: Mapping[str, Mapping[str, Any]]
-    esquema_classes: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +169,7 @@ def _indexar_lista_fichas(classe: str, fichas: Sequence[Mapping[str, Any]]) -> d
 
 
 def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFicharioAjuda:
-    """Consulta `verbo`, `ato`, `gatilho` e `shape` pelo leitor único (política 0012)."""
+    """Consulta `verbo`, `ato` e `gatilho` pelo leitor único (política 0012)."""
     del env
     from projecoes.compilador import (
         _abrir_cliente_leitor,
@@ -184,21 +183,18 @@ def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFich
         f_verbo, brutos_verbo = _ler_classe_pelo_leitor(leitor, ctx, "verbo")
         f_ato, brutos_ato = _ler_classe_pelo_leitor(leitor, ctx, "ato")
         f_gat, brutos_gat = _ler_classe_pelo_leitor(leitor, ctx, "gatilho")
-        f_shape, brutos_shape = _ler_classe_pelo_leitor(leitor, ctx, "shape")
     except Exception as exc:
         raise ErroOlariaIndisponivel(f"leitor único indisponível ao compilar ajuda: {exc}") from exc
 
     verbos = _indexar_lista_fichas("verbo", brutos_verbo)
     atos = _indexar_lista_fichas("ato", brutos_ato)
     gatilhos = _indexar_lista_fichas("gatilho", brutos_gat)
-    shapes = _indexar_lista_fichas("shape", brutos_shape)
-    fornada = f_verbo or f_ato or f_gat or f_shape or "desconhecida"
+    fornada = f_verbo or f_ato or f_gat or "desconhecida"
     return DadosFicharioAjuda(
         fornada=fornada,
         verbos=verbos,
         atos=atos,
         gatilhos=gatilhos,
-        esquema_classes={"classes": shapes} if shapes else None,
     )
 
 
@@ -502,8 +498,6 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
     nomes_dos_baldes = _acrescentar_ajuda_dos_baldes(espec, ctx.pasta_baldes, ajuda_atos)
     if nomes_dos_baldes:
         corpo_sem_proc["baldes"] = nomes_dos_baldes
-    if bruto.get("multiclasse") and isinstance(ctx.fichario.esquema_classes, Mapping):
-        corpo_sem_proc["esquema_classes"] = dict(ctx.fichario.esquema_classes)
     return slug, corpo_sem_proc, []
 
 
