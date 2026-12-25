@@ -213,7 +213,7 @@ operacoes:
       - balde
     subcomandos_detalhe:
       - nome: balde
-        resumo: admite item novo em balde declarado com autoria autenticada pela sessão (proibido mencionar testes)
+        resumo: "admite item em balde declarado (por balde: fila enviar balde <slug> --help; proibido mencionar testes)"
         campos_por_balde:
           frases:
             debito-tecnico: débito em código ou configuração
@@ -234,26 +234,26 @@ operacoes:
           - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
           - flag: "--texto <texto>"
-            resumo: descrição do fato admitido (ou posicional após <slug>)
+            resumo: fato medido (ou posicional após <slug>)
           - flag: "--medido-em <AAAA-MM-DD>"
-            resumo: data em que o fato foi medido
+            resumo: data da medição (obrigatório)
           - flag: "--onde <texto>"
-            resumo: evidência de onde o fato foi medido
+            resumo: evidência de onde foi medido (obrigatório)
           - flag: "--esperado <texto>"
-            resumo: estado ou comportamento esperado
-          - flag: "--chave <chave>"
-            resumo: chave explícita do item (padrão alocado atomicamente no servidor pelo schema)
+            resumo: estado ou comportamento esperado (obrigatório)
           - flag: "--dado <chave=valor>"
-            resumo: campo obrigatório ou opcional do schema do balde (repetível; campos lista_texto aceitam um item por opção)
+            resumo: campo próprio do balde; repita um por item nos campos que aceitam vários
+          - flag: "--chave <chave>"
+            resumo: "chave explícita (padrão: alocada no servidor)"
           - flag: "--etiqueta <chave>"
-            resumo: etiqueta de ficha associada ao evento (repetível)
+            resumo: etiqueta de ficha do evento (repetível)
           - flag: "--apoio <chave>"
-            resumo: evidência ou apoio associado ao evento (repetível)
+            resumo: apoio do evento (repetível)
           - flag: "--causa <uuid>"
-            resumo: identificador UUID do evento que causou a admissão
+            resumo: UUID do evento causador
           - flag: "--json"
-            resumo: emite balde, chave, evento_id e resultado em JSON
-        exemplo: "fila enviar balde debito-tecnico \"exemplo\" --medido-em 2026-12-10 --onde \"bin/fila:10\" --esperado \"corrigir\" --dado raio=platafirma-harness@bin/fila --dado raio=platafirma-harness@bin/_fila/baldes.py --dado stack=verbos"
+            resumo: saída em JSON (balde, chave, evento_id, resultado)
+        exemplo: "fila enviar balde debito-tecnico \"<descrição do débito>\" --medido-em <AAAA-MM-DD> --onde \"<repo>@<caminho>:<linha>\" --esperado \"<esperado>\" --dado raio=<repo>@<caminho> --dado stack=<stack>"
     exemplo: "fila enviar produto --tipo pedido --assunto \"revisar diff\" --corpo \"PR pronto\""
 
   - nome: tipos

@@ -508,6 +508,39 @@ def construir_recusa_combinacao_invalida(
     )
 
 
+def _atender_ajuda_subcomando(
+    ctx: _ContextoVerbo, nome_ato: str, palavras: Sequence[str]
+) -> RespostaDespacho | None:
+    """Ajuda do subcomando que abre `palavras`, ou None quando a primeira palavra não é um subcomando.
+
+    No subcomando que se desdobra por balde, a palavra logo depois dele é o nome do balde: devolve a ajuda
+    desse balde, ou a recusa com os nomes certos. Sem a lista compilada, sai o texto geral.
+    """
+    texto = ctx.texto_subcomando(nome_ato, palavras[0])
+    if texto is None:
+        return None
+    ato = ctx.espec.ato_por_nome(nome_ato)
+    sub = ato.subcomando_por_nome(palavras[0]) if ato is not None else None
+    balde = palavras[1] if len(palavras) > 1 and not palavras[1].startswith("-") else ""
+    baldes = (ctx.compilado or {}).get("baldes")
+    if balde and baldes and sub is not None and sub.campos_por_balde is not None:
+        if balde not in baldes:
+            verbo = ctx.espec.verbo
+            parecidos = difflib.get_close_matches(balde, baldes, n=1, cutoff=0.6)
+            rec = construir_recusa_valor_fora_da_lista(
+                verbo,
+                ato.nome,
+                "balde",
+                balde,
+                baldes,
+                equivalente=parecidos[0] if parecidos else "",
+                onde=f"{verbo} {ato.nome} {sub.nome} <slug> --help",
+            )
+            return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec, verbo=verbo, ato=ato.nome)
+        texto = str(ctx.compilado["ajuda_atos"].get(f"{ato.nome} {sub.nome} {balde}", texto))
+    return RespostaDespacho(atendido=True, saida=0, stdout=texto, stderr=ctx.aviso_offline)
+
+
 def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> RespostaDespacho:
     verbo = ctx.espec.verbo
     alvos = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and tok not in MARCAS_AJUDA_PALAVRA]
@@ -517,9 +550,9 @@ def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> Resposta
     alvo = alvos[0]
     if ctx.espec.ato_por_nome(alvo) is not None:
         if len(alvos) >= MIN_ARGS_CLI:
-            texto_sub = ctx.texto_subcomando(alvo, alvos[1])
-            if texto_sub is not None:
-                return RespostaDespacho(atendido=True, saida=0, stdout=texto_sub, stderr=ctx.aviso_offline)
+            resposta_sub = _atender_ajuda_subcomando(ctx, alvo, alvos[1:])
+            if resposta_sub is not None:
+                return resposta_sub
         return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_ato(alvo), stderr=ctx.aviso_offline)
 
     if ctx.espec.multiclasse:
@@ -563,9 +596,9 @@ def _atender_ajuda_pos_ato(ctx: _ContextoVerbo, ato_pedido: str, resto: Sequence
 
     posicionais_ato = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and not tok.startswith("-")]
     if posicionais_ato:
-        texto_sub = ctx.texto_subcomando(ato_pedido, posicionais_ato[0])
-        if texto_sub is not None:
-            return RespostaDespacho(atendido=True, saida=0, stdout=texto_sub, stderr=ctx.aviso_offline)
+        resposta_sub = _atender_ajuda_subcomando(ctx, ato_pedido, resto[resto.index(posicionais_ato[0]) :])
+        if resposta_sub is not None:
+            return resposta_sub
 
     texto_ato = ctx.texto_ato(ato_pedido)
     if ctx.espec.multiclasse and posicionais_ato:

@@ -499,16 +499,21 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         "ajuda_verbo": ajuda_verbo,
         "ajuda_atos": ajuda_atos,
     }
-    for chave_sub, declarado in _subcomandos_por_balde(bruto):
-        baldes = montar_ajuda_dos_baldes(
-            ctx.pasta_baldes,
-            f"{slug} {chave_sub}",
-            declarado,
-            ponteiro=f"ficha: busca ler verbo:{slug}" if espec.tem_ficha else "",
-        )
-        ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})
-        if baldes.frases:
-            corpo_sem_proc["baldes"] = list(baldes.frases)
+    for ato in espec.atos:
+        for sub in ato.subcomandos:
+            if sub.campos_por_balde is None:
+                continue
+            chave_sub = f"{ato.nome} {sub.nome}"
+            baldes = montar_ajuda_dos_baldes(
+                ctx.pasta_baldes,
+                f"{slug} {chave_sub}",
+                sub.campos_por_balde,
+                ponteiro=f"ficha: busca ler verbo:{slug}" if espec.tem_ficha else "",
+            )
+            ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})
+            if baldes.frases:
+                ajuda_atos[chave_sub] = montar_ajuda_subcomando(espec, ato.nome, sub.nome, baldes=baldes.frases)
+                corpo_sem_proc["baldes"] = list(baldes.frases)
     if bruto.get("multiclasse") and isinstance(ctx.fichario.esquema_classes, Mapping):
         corpo_sem_proc["esquema_classes"] = dict(ctx.fichario.esquema_classes)
     return slug, corpo_sem_proc, []
@@ -522,16 +527,6 @@ def _subcomandos_por_ato(bruto: Mapping[str, Any]) -> dict[str, set[str]]:
             if subs:
                 mapa[str(op["nome"])] = subs
     return mapa
-
-
-def _subcomandos_por_balde(bruto: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
-    """Pares (`<ato> <subcomando>`, bloco `campos_por_balde`) dos subcomandos que se desdobram por balde."""
-    return [
-        (f"{op['nome']} {sub['nome']}", sub["campos_por_balde"])
-        for op in bruto.get("operacoes") or ()
-        for sub in op.get("subcomandos_detalhe") or ()
-        if "campos_por_balde" in sub
-    ]
 
 
 def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str, str], list[ErroCompilacaoAjuda]]:

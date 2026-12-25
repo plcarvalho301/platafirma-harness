@@ -45,6 +45,7 @@ class EntradaAto:
     subcomandos: tuple[EntradaAto, ...] = ()
     aliases: tuple[str, ...] = ()
     exige_sessao: bool | None = None
+    campos_por_balde: Mapping[str, Any] | None = None
 
     def subcomando_por_nome(self, nome: str) -> EntradaAto | None:
         """Localiza um subcomando declarado deste ato pelo nome exato, ou devolve None."""
@@ -105,7 +106,13 @@ def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
     return "\n".join(linhas) + "\n"
 
 
-def _renderizar_degrau_2(espec: EspecificacaoAjuda, entrada: EntradaAto, *, mostrar_subcomandos: bool = False) -> str:
+def _renderizar_degrau_2(
+    espec: EspecificacaoAjuda,
+    entrada: EntradaAto,
+    *,
+    mostrar_subcomandos: bool = False,
+    lista_de_baldes: Sequence[str] = (),
+) -> str:
     linhas: list[str] = []
     for idx, forma in enumerate(entrada.uso):
         prefixo = "uso: " if idx == 0 else "     "
@@ -120,6 +127,9 @@ def _renderizar_degrau_2(espec: EspecificacaoAjuda, entrada: EntradaAto, *, most
         largura_sub = max(max(len(s.nome) for s in entrada.subcomandos), 10)
         for sub in entrada.subcomandos:
             linhas.append(f"  {sub.nome.ljust(largura_sub)}  {sub.resumo}")
+
+    if lista_de_baldes:
+        linhas += ["", *lista_de_baldes]
 
     if entrada.flags:
         linhas.append("")
@@ -145,15 +155,33 @@ def montar_ajuda_ato(espec: EspecificacaoAjuda, nome_ato: str) -> str | None:
     return _renderizar_degrau_2(espec, ato, mostrar_subcomandos=True)
 
 
-def montar_ajuda_subcomando(espec: EspecificacaoAjuda, nome_ato: str, nome_sub: str) -> str | None:
-    """Renderiza o degrau 2 de um subcomando (`<verbo> <ato> <subcomando> --help`)."""
+def montar_ajuda_subcomando(
+    espec: EspecificacaoAjuda,
+    nome_ato: str,
+    nome_sub: str,
+    *,
+    baldes: Mapping[str, str] | None = None,
+) -> str | None:
+    """Renderiza o degrau 2 de um subcomando (`<verbo> <ato> <subcomando> --help`).
+
+    `baldes` traz a frase de cada balde que o subcomando aceita. Quando o texto com as frases passa do
+    teto, a lista fica só com os nomes.
+    """
     ato = espec.ato_por_nome(nome_ato)
     if ato is None:
         return None
     sub = ato.subcomando_por_nome(nome_sub)
     if sub is None:
         return None
-    return _renderizar_degrau_2(espec, sub, mostrar_subcomandos=False)
+    if not baldes:
+        return _renderizar_degrau_2(espec, sub)
+    titulo = f"baldes (campos e exemplo: {espec.verbo} {ato.nome} {sub.nome} <slug> --help):"
+    largura = max(map(len, baldes))
+    com_frases = [titulo, *(f"  {nome.ljust(largura)}  {frase}" for nome, frase in baldes.items())]
+    texto = _renderizar_degrau_2(espec, sub, lista_de_baldes=com_frases)
+    if len(texto.encode("utf-8")) <= TETO_ATO_BYTES:
+        return texto
+    return _renderizar_degrau_2(espec, sub, lista_de_baldes=[titulo, f"  {', '.join(baldes)}"])
 
 
 def _ler_yaml(caminho: Path) -> dict[str, Any]:
@@ -329,6 +357,7 @@ def construir_especificacao(
                         exemplo=str(sub.get("exemplo") or "").strip(),
                         escrita=bool(op.get("escrita", False)),
                         ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
+                        campos_por_balde=sub.get("campos_por_balde"),
                     )
                 )
             aliases_bruto = op.get("aliases")
