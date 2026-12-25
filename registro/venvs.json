@@ -102,11 +102,6 @@
     "lock": "conversor/uv.lock",
     "teste": "conversor"
   },
-  "casa-site": {
-    "familia": "platafirma-conhecimento",
-    "lock": "casa-site/requirements.txt",
-    "teste": "casa-site/tests"
-  },
   "_eventos": "suite do servico do banco de eventos de plataforma (corpo do épico 4274, #3918): rota de escrita e API de leitura em platafirma-core deploy/eventos/servico. Testa regra pura e rotas HTTP contra repositorio de memoria, sem banco nem rede; o SQL se prova por ensaio no banco, fora do portao. Usa o requirements.txt pinado de producao.",
   "eventos": {
     "familia": "platafirma-core",

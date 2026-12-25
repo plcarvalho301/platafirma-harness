@@ -26,13 +26,6 @@
       "servico": "acervo-api"
     },
     {
-      "id": "platafirma-conhecimento/casa-site/Dockerfile",
-      "repositorio": "platafirma-conhecimento",
-      "dockerfile": "casa-site/Dockerfile",
-      "modo": "servico",
-      "origem": "https://casa.platafirma.org"
-    },
-    {
       "id": "platafirma-conhecimento/wiki/Dockerfile",
       "repositorio": "platafirma-conhecimento",
       "dockerfile": "wiki/Dockerfile",

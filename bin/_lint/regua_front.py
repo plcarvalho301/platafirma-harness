@@ -1,8 +1,8 @@
 """regua_front — detector da régua de front da Taipa no serviço de lint (#4847, #4918).
 
 Executa `node regua/lint.mjs` sobre `platafirma-ui` (perfil `pleno`, regime bloqueante,
-na própria árvore candidata) e sobre os diretórios de tela mapeados de `platafirma-core`,
-`platafirma-conhecimento` e `platafirma-harness` (perfis `html-proprio` e `ponte-terceiro`,
+na própria árvore candidata) e sobre os diretórios de tela mapeados de `platafirma-core`
+e `platafirma-harness` (perfis `html-proprio` e `ponte-terceiro`,
 regime de aviso, invocando `regua/lint.mjs` e `taipa/contrato.json` da release servida de
 `platafirma-ui`). Quando a release servida de `platafirma-ui`, o binário `node`, o script
 ou o contrato falham, o prazo de 20s estoura, a saída é 5 ou inesperada ou o JSON é
@@ -50,9 +50,6 @@ MAPA_TELAS_POR_REPOSITORIO: Mapping[str, tuple[EntradaMapaTela, ...]] = {
     "platafirma-core": (
         EntradaMapaTela("landing", PERFIL_HTML_PROPRIO),
         EntradaMapaTela("keycloak-themes/platafirma/login", PERFIL_PONTE_TERCEIRO),
-    ),
-    "platafirma-conhecimento": (
-        EntradaMapaTela("casa-site", PERFIL_PONTE_TERCEIRO),
     ),
 }
 

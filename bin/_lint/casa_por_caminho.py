@@ -52,7 +52,7 @@ ISENTOS_MIGRACAO_SQL = (
     "rag/db/init/161_grant_mineracao_ocel.sql",
 )
 # Arquivos em transição pertencentes a F4376 / E3650 (retirada do suporte da casa velha,
-# casa-site, vault-ontologia e bloco temporário de tombamento do posto).
+# vault-ontologia e bloco temporário de tombamento do posto).
 ISENTOS_TRANSICAO_E3650 = (
     "bin/acervo",
     "bin/_acervo/_identidade.py",
@@ -60,8 +60,6 @@ ISENTOS_TRANSICAO_E3650 = (
     "bin/_acervo/listar",
     "bin/_acervo/curadoria_obra.py",
     "registro/venvs.json",
-    "casa-site/publicar.py",
-    "casa-site/tests/test_publicar.py",
     "rag/tests/test_casa_admissao.py",
     "posto/AGENTS.md",
     "posto/gerado/claude-ai/preferencias.md",
