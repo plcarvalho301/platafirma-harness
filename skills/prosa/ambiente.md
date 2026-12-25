@@ -11,7 +11,9 @@ O leitor é o modelo ou a pessoa no meio de outra tarefa. Ele não para para ler
 - **A primeira linha decide.** Quem bate o olho lê só ela. Ela diz quando a coisa serve ou, na mensagem de erro, o que falhou.
 - **De cada fonte que existe:** o pedido do dono, o desfecho de outra execução e o estado do ambiente. A passagem de um processo a outro e o alerta são as deixas que mais faltam, porque aparecem num retorno, e não em voz alta.
 - **Mesmo sem pedido.** Quando o erro comum é o agente resolver sozinho, diga que vale mesmo que ninguém peça.
-- **Termina num ato,** e uma condição de começo por texto. Dois começos diferentes são dois textos.
+- **Na descrição de skill, um começo e um ato.** Dois começos diferentes são dois textos.
+- **Na descrição de verbo, vários começos com a fronteira clara.** O verbo reúne vários atos. Cada começo vai com as palavras em que aparece na fita, e a negativa nomeia o verbo que atende o caso parecido.
+- **SEMPRE só onde quem age tende a resolver sozinho,** sem chamar o recurso. Quando as palavras do pedido já bastam para acionar, ele sobra.
 - **Curto.** O texto está em toda sessão, ao lado de todos os outros.
 
 ## Na mensagem de erro e no retorno
