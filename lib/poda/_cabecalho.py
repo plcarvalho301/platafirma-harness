@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
+from pathlib import Path
 
 FORMA_PADRAO = "listagem"
 _FORMAS = frozenset({"json", FORMA_PADRAO, "relatorio", "log"})
@@ -125,5 +126,5 @@ def resolver_ato(
         instancias |= cabecalho.instancias
     if primeiro in sem_instancia:
         return primeiro
-    sem_declaracao = (os.path.basename(argv[0]), primeiro) in _INSTANCIAS_SEM_DECLARACAO
+    sem_declaracao = (Path(argv[0]).name, primeiro) in _INSTANCIAS_SEM_DECLARACAO
     return posicionais[1] if primeiro in instancias or sem_declaracao else primeiro
