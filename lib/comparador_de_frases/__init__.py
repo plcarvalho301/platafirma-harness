@@ -8,4 +8,4 @@ seguida, e o import feito na hora da chamada não acharia mais os módulos.
 from ._comparacao import Achado, Comparacao, Frase
 
 VERSAO_CONTRATO = "1.0.0"
-__all__ = ["VERSAO_CONTRATO", "Frase", "Comparacao", "Achado"]
+__all__ = ["VERSAO_CONTRATO", "Achado", "Comparacao", "Frase"]

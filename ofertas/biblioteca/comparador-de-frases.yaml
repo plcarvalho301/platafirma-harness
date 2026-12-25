@@ -13,6 +13,28 @@ simbolos:
   - nome: VERSAO_CONTRATO
     tipo: constante
     resumo: Versão semântica deste contrato.
+  - nome: Achado
+    tipo: tipo
+    resumo: >-
+      Uma ocorrência, com linha contada a partir de 1, trecho em uma linha só e degrau, que nesta
+      versão é sempre literal.
+    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com linha, trecho e degrau.
+  - nome: Comparacao
+    tipo: tipo
+    resumo: >-
+      O resultado num texto só, com total, que conta todas as ocorrências sem sobreposição, e
+      achados, na ordem do texto.
+    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com total e achados.
   - nome: Frase
     tipo: tipo
     resumo: >-
@@ -27,28 +49,6 @@ simbolos:
       - nome: comparar
         assinatura: "comparar(texto: str, *, limite: int = 1, largura: int = 160) -> Comparacao"
         resumo: Conta as ocorrências e descreve as primeiras, até o limite.
-  - nome: Comparacao
-    tipo: tipo
-    resumo: >-
-      O resultado num texto só, com total, que conta todas as ocorrências sem sobreposição, e
-      achados, na ordem do texto.
-    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
-    imutavel: true
-    metodos:
-      - nome: como_dict
-        assinatura: "como_dict() -> dict[str, Any]"
-        resumo: Cópia serializável em JSON, com total e achados.
-  - nome: Achado
-    tipo: tipo
-    resumo: >-
-      Uma ocorrência, com linha contada a partir de 1, trecho em uma linha só e degrau, que nesta
-      versão é sempre literal.
-    esquema: platafirma-harness@registro/esquemas/comparador-de-frases/comparacao/v1.schema.json
-    imutavel: true
-    metodos:
-      - nome: como_dict
-        assinatura: "como_dict() -> dict[str, Any]"
-        resumo: Cópia serializável em JSON, com linha, trecho e degrau.
 operacoes:
   - nome: casa
     resumo: Responde a quem lista se a frase aparece no texto.
