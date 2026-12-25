@@ -85,11 +85,12 @@ _LUA_GRAVAR_GIRO = (
 )
 
 # KEYS: dono do prazo (vínculo ou subsessão), entregas e, se houver, os giros que dão partida
-# ao contador ausente. Sem o dono, a sessão acabou. As entregas vencem com ele, sem estendê-lo,
-# e o hash lido inteiro tem teto: cada comparação retira o que passou da distância.
+# ao contador ausente. Sem o dono, ou com a subsessão revogada, a sessão acabou. As entregas vencem
+# com ele, sem estendê-lo, e o hash lido inteiro tem teto: cada comparação retira o que passou da
+# distância.
 _LUA_REGISTRAR_ENTREGA = (
     "local prazo = redis.call('PTTL', KEYS[1])\n"
-    "if prazo == -2 then\n"
+    "if prazo == -2 or redis.call('HGET', KEYS[1], 'revogado') == '1' then\n"
     "  return nil\n"
     "end\n"
     "local giro = redis.call('HGET', KEYS[2], 'giro')\n"
