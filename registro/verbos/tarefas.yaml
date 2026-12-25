@@ -360,17 +360,17 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a mudança de estágio do card
-    resumo: transita um card ou task para o próximo estado válido do fluxo
+    resumo: "muda o estágio de um card ou task (<card>.t<n>). `tarefas fluxo <card>` mostra os estágios e os campos obrigatórios em cada um; campo obrigatório vazio recusa a passagem. Pular estágios exige `--encadear`; fechar com comentários ou filhas abertas exige `--cascata`; recuar, despriorizar, descartar, reclassificar terminal ou fechar incidente sem mudança causadora exige `--motivo`"
     uso:
-      - "tarefas mover <id> <estado> [--motivo <txt>] [--cascata] [--encadear]"
+      - "tarefas mover <card> <estado> [--motivo \"<texto>\"] [--cascata] [--encadear]"
     flags:
       - flag: "--motivo <txt>"
-        resumo: justificativa da transição quando exigida
+        resumo: "justificativa da passagem (texto livre; em `despriorizada`, código fixo do fluxo)"
       - flag: "--cascata"
-        resumo: "confirma o fechamento que apaga os comentários do card e das filhas abertas que fecham junto; as filhas vão a cancelada sem confirmação"
+        resumo: "confirma fechamento que apaga comentários do card e cancela filhas abertas"
       - flag: "--encadear"
-        resumo: passa por cada estado do meio até o destino, um por transição, tudo ou nada
-    exemplo: "tarefas mover 4485.t7 em-execucao"
+        resumo: "percorre estágios intermediários de avanço até o destino, tudo ou nada"
+    exemplo: "tarefas mover <card> <estado> --motivo \"<justificativa>\""
 
   - nome: fechar
     ato_catalogo: escrever
@@ -470,14 +470,14 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a mudança do card pai
-    resumo: lista filhas, subordina um card a um pai ou desvincula o filho do pai
+    resumo: "lista filhas de `<pai>` (sem subcomando `listar`), subordina `<filho>` a `<pai>` ou remove o vínculo com `--sem-pai`. Não aceita `--json` nem opera tasks: para ler ou mover uma task, use `tarefas ler <card>.t<n>` ou `tarefas mover <card>.t<n> <estado>`"
     uso:
       - "tarefas sub <pai> [<filho>]"
       - "tarefas sub <filho> --sem-pai"
     flags:
       - flag: "--sem-pai"
-        resumo: remove o vínculo de pai do card filho
-    exemplo: "tarefas sub 3650"
+        resumo: "remove o vínculo de pai do card `<filho>`"
+    exemplo: "tarefas sub <pai> <filho>"
 
   - nome: ordenar
     ato_catalogo: escrever

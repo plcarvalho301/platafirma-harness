@@ -200,31 +200,78 @@ operacoes:
     operacao: o disparo da rotina
     resumo: despacha cadeirinha júnior, pleno ou sênior, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou rotina
     uso:
-      - "ops despachar delegacao <cadeirinha> --param <obrigatório>=<valor>... [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
-      - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao=<texto> [--param alvo=<classe ou chave>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
-      - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param instrucao=<instrucao:slug> [--param entrada=<texto>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+      - "ops despachar delegacao [<cadeirinha>] --param <chave>=<valor>... [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar rotina <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline ou à delegação; os obrigatórios e os modelos de cada cadeirinha saem em ops listar fichario delegacao. Sem chave, a senioridade decide quem roda. A júnior e a pleno se montam na hora com papel e instrucao, e o alvo é obrigatório quando gravam. A sênior abre a cadeira dita, com ofício, voz e postura, e só recebe instrução com ficha, dita pela chave; o que a instrução pede para começar vai em entrada, e as aceitas saem em ops ler fichario delegacao senior. Em modelo Claude, conta=plano gasta a cota da assinatura e conta=api, o padrão, gasta o crédito de API
+        resumo: "passa parâmetro nomeado ao pipeline ou à delegação (repetível); as três formas de delegação e os parâmetros de cada uma saem em ops despachar delegacao --help"
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"
         resumo: chave de idempotência da execução
       - flag: "--json"
         resumo: emite o retorno ou envelope de parada em JSON
-    exemplo: "ops despachar delegacao --param papel=ler --param senioridade=junior --param instrucao='Abra politica:0014 e devolva o trecho que separa as duas formas de delegação.'"
+    subcomandos:
+      - delegacao
+      - pipeline
+      - rotina
+    subcomandos_detalhe:
+      - nome: delegacao
+        resumo: >-
+          despacha cadeirinha pronta (ops listar fichario delegacao), feita na hora
+          (papel + senioridade + instrucao; alvo obrigatório ao gravar) ou sênior
+          (senioridade=senior + cadeira + instrucao fichada; lista em ops ler fichario delegacao senior)
+        uso:
+          - "ops despachar delegacao <cadeirinha> --param <chave>=<valor>... [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+          - "ops despachar delegacao --param papel=<ler|escrever|julgar> --param senioridade=<junior|pleno> --param instrucao='<texto>' [--param alvo=<chave>] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+          - "ops despachar delegacao --param senioridade=senior --param cadeira=<slug> --param instrucao=instrucao:<slug> [--param entrada='<texto>'] [--param modelo=<slug>] [--param conta=<api|plano>] [--pedido <id>] [--json]"
+        flags:
+          - flag: "--param <chave>=<valor>"
+            resumo: passa parâmetro nomeado (repetível); aceita modelo=<slug> e, em Claude, conta=plano (assinatura) ou conta=api (crédito de API, padrão)
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência do despacho
+          - flag: "--json"
+            resumo: emite retorno ou envelope de parada em JSON
+        exemplo: "ops despachar delegacao --param papel=ler --param senioridade=junior --param instrucao='<o que abrir e devolver>' --json"
+      - nome: pipeline
+        resumo: >-
+          despacha pipeline compilado ou operacional (backup, restaurar-backup, copiar-lousas,
+          dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) pelo slug; a palavra
+          pipeline é opcional, e o andamento se lê em ops ler execucao <chave>
+        uso:
+          - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
+        flags:
+          - flag: "--param <chave>=<valor>"
+            resumo: passa parâmetro nomeado ao pipeline (repetível)
+          - flag: "--fan-out <n>"
+            resumo: dispara n execuções paralelas até o teto declarado
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência da execução
+          - flag: "--json"
+            resumo: emite o retorno ou envelope de parada em JSON
+        exemplo: "ops despachar pipeline esteira --param repositorio=<repositorio> --param card=<card>"
+      - nome: rotina
+        resumo: roda agora, pelo slug, uma rotina declarada (lista em ops listar fichario rotina)
+        uso:
+          - "ops despachar rotina <slug>"
+          - "ops despachar rotina:<slug>"
+        exemplo: "ops despachar rotina <slug>"
+    exemplo: "ops despachar delegacao --param papel=ler --param senioridade=junior --param instrucao='<o que abrir e devolver>' --json"
 
   - nome: promover
     ato_catalogo: despachar
     escrita: true
     operacao: a promoção da release
-    resumo: põe no ar, na revisão dita da main, uma stack (release:<stack>) ou todas as de um repositório (PF_PROMOCAO_PARALELO=2 em lote)
+    resumo: >-
+      põe no ar revisão da main de uma stack ou família. Família com stack (código)
+      exige <sha|tag> explícito — em lote, use <familia>@<sha> ou release:<stack>:<sha>;
+      só família sem stack (como platafirma-casa) dispensa revisão
     uso:
-      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
-      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
-      - "ops promover <alvo1> <alvo2> [...] [--json] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <familia> <sha|tag> [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
+      - "ops promover <familia-sem-stack> [<sha>] [--reconstruir] [--reversao] [--json]"
+      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
+      - "ops promover <alvo1> <alvo2> [...] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
     flags:
       - flag: "--etapa <montar|trocar>"
         resumo: executa apenas a fatia montar ou trocar quando chamado pelo pipeline da promoção
@@ -240,7 +287,7 @@ operacoes:
         resumo: confirma lotes pendentes ao promover platafirma-conhecimento
       - flag: "--json"
         resumo: emite o resultado estruturado do lote ou do pipeline em JSON
-    exemplo: "ops promover platafirma-casa platafirma-porta"
+    exemplo: "ops promover platafirma-casa platafirma-harness@<sha> --json"
 
   - nome: subir
     ato_catalogo: despachar
