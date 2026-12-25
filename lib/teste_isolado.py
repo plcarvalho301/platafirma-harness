@@ -29,7 +29,7 @@ except ImportError:
 PREFIXOS = (
     "PLATAFIRMA_", "PF_", "RAG_", "MOTOR_", "MEM_", "FILA_", "SESSAO_", "MW_",
     "KROKI_", "ACESSO_", "PDP_", "OPS_", "SEG_", "TAREFAS_", "REC_", "CHAT_",
-    "INFRA_", "OIDC_", "MINUTA_", "PERSONA_", "AGREGADOR_", "ACERVO_", "CORPUS_",
+    "INFRA_", "OIDC_", "MINUTA_", "PERSONA_", "ACERVO_", "CORPUS_",
     "JUIZ_", "OLLAMA_",
 )
 

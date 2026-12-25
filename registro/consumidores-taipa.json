@@ -58,13 +58,6 @@
       "origem": "https://auth.platafirma.org",
       "stack": "core",
       "servico": "keycloak"
-    },
-    {
-      "id": "platafirma-harness/controle/Dockerfile",
-      "repositorio": "platafirma-harness",
-      "dockerfile": "controle/Dockerfile",
-      "modo": "servico",
-      "origem": "https://harness.platafirma.org"
     }
   ]
 }

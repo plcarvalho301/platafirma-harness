@@ -54,9 +54,6 @@ MAPA_TELAS_POR_REPOSITORIO: Mapping[str, tuple[EntradaMapaTela, ...]] = {
     "platafirma-conhecimento": (
         EntradaMapaTela("casa-site", PERFIL_PONTE_TERCEIRO),
     ),
-    "platafirma-harness": (
-        EntradaMapaTela("controle/harness_controle", PERFIL_HTML_PROPRIO),
-    ),
 }
 
 

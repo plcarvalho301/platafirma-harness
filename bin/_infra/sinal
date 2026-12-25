@@ -7,7 +7,7 @@
 # componente: componente:verbo-infra
 """sinal — coleta o estado de saude dos servicos e escreve o arquivo de sinal.
 
-Contrato com o agregador do plano de controle (#297): ele le ESTE arquivo e nao
+Contrato com quem le o sinal: o leitor le ESTE arquivo e nao
 conhece healthcheck nenhum. Tres regras que o formato existe para sustentar:
 
   - servico sem sonda entra na lista como `sem-sinal`, nunca some dela;
@@ -91,7 +91,6 @@ ESTADOS_COLETA_VALIDOS = frozenset({"no-ar", "degradado", "fora", "sem-sinal"})
 # O cloudflared resolve a porta dinamicamente de `--metrics` no compose do core.
 POR_SONDA_EXTERNA = [
     ("oauth2-proxy", POSTO, "http://oauth2-proxy:4180/ping", None, None),
-    ("oauth2-proxy-harness", POSTO, "http://oauth2-proxy-harness:4180/ping", None, None),
 ]
 CLOUDFLARED_HOST = "cloudflared"
 RECUPERACOES_SEGUIDAS_PADRAO = 3
@@ -449,7 +448,7 @@ def _conteiner_por_host(host: str) -> str | None:
 def contendor_do_servico(nome: str) -> str | None:
     """Nome do contendor do servico, ou None quando nao ha (unit systemd, gpu, runtime) ou nao se
     resolve. A sonda externa guarda o host da rede, nao o nome do contendor do compose: acha-se por
-    `docker ps`, e so vale se for um unico (oauth2-proxy nao pode pegar oauth2-proxy-harness)."""
+    `docker ps`, e so vale se for um unico (oauth2-proxy nao pode pegar oauth2-proxy-casa)."""
     if nome in POR_HEALTHCHECK:
         return POR_HEALTHCHECK[nome]
     if nome == "cloudflared":

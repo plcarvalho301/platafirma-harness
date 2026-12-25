@@ -152,7 +152,6 @@ echo
 UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
 echo "== unit de systemd em $UNIT_DIR"
 UNITS=(
-  "controle/systemd/harness-agregador.service|habilita"
   "deploy-harness/sinal.service|alvo-de-timer"
   "deploy-harness/sinal.timer|habilita"
   "deploy-harness/comportamento.service|alvo-de-timer"

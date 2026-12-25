@@ -37,7 +37,7 @@ executa contra a instância real. O detalhe está em `docs/instalacao-e-bancada.
 teste rodar platafirma-harness --portao
 ```
 
-Roda a lista do portão (`controle/tests/VERDES`), a mesma que o `hooks/pre-push` julga. Passou
+Roda a lista do portão (`testes/VERDES`), a mesma que o `hooks/pre-push` julga. Passou
 quando sai `suite VERDE` e exit 0. Com mais de uma bancada aberta do harness, nomeie a bancada no
 lugar do repo (`platafirma-harness@<card>-<slug>`). Suítes com ambiente próprio:
 `teste rodar recuperacao` e `teste rodar ops` (ver o README de `recuperacao/`).
@@ -49,7 +49,6 @@ lugar do repo (`platafirma-harness@<card>-<slug>`). Suítes com ambiente própri
 | `bin/` | os verbos de operação; sub-ato mora em `bin/_<verbo>/`, fora do PATH |
 | `abertura/` | persona, chapéu e caderno de cada cadeira, que `monta-sessao` injeta |
 | `agente/` | pacote da conta da fábrica: `CLAUDE.md`, `settings.json`, hook de porta e instalador |
-| `controle/` | plano de controle: agregador de estado e tela; [README](controle/README.md) |
 | `recuperacao/` | biblioteca do Recuperador: envelope, adaptadores, disjuntor, PEP, cache; [README](recuperacao/README.md) |
 | `politica-acesso/` | PDP, política e projeção de sujeitos, com a matriz sujeito × fonte |
 | `pesquisa/` | biblioteca do verbo `pesquisar` (SearXNG e extração) |

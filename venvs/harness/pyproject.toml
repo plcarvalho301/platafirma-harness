@@ -20,7 +20,6 @@
 #   starlette   lib/verificador/servidor_visual.py e coleta_visual.py (carga de servidor-das-telas/app.py em loopback)
 #   jinja2      lib/verificador/servidor_visual.py (templates do servidor das telas em loopback)
 #   uvicorn     lib/verificador/servidor_visual.py (servidor ASGI efemero em 127.0.0.1)
-# controle/harness_controle/agregador.py (harness-agregador.service) nao importa terceiro.
 # Lock novo = hash novo = venv novo na proxima promocao; nunca se instala a mao no venv.
 [project]
 name = "venv-harness"

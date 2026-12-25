@@ -2272,7 +2272,7 @@ reiniciar_porta() {
   local repo="$1" sha="${2:-}" atual="${3:-}"
   PORTA_REINICIAR_POR_BIBLIOTECA=0
   if [ "$repo" = "$FAMILIA_BIN" ]; then
-    # Promover o harness converge clones e units e reinicia o agregador (#4693), sem reiniciar a porta.
+    # Promover o harness converge clones e units, sem reiniciar a porta.
     local inst="$PLATAFIRMA_RELEASE/harness/deploy-harness/instalar" saida_i rc_i=0
     local xdg="${XDG_RUNTIME_DIR:-}" dbus="${DBUS_SESSION_BUS_ADDRESS:-}"
     if [ -n "$xdg" ] && [ -d "$xdg" ] && [ ! -O "$xdg" ]; then
@@ -2291,22 +2291,6 @@ reiniciar_porta() {
     if command -v systemctl >/dev/null 2>&1; then
       XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
         systemctl --user daemon-reload >/dev/null 2>&1 || true
-      if [ "${PF_RELEASE_AGREGADOR:-1}" != "1" ]; then
-        printf 'agregador: restart desligado (PF_RELEASE_AGREGADOR=0) — reinicie com: ops reiniciar harness-agregador\n'
-      elif XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
-        systemctl --user cat harness-agregador.service >/dev/null 2>&1; then
-        local out_ag="" rc_ag=0 st_ag=""
-        out_ag="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
-          systemctl --user restart harness-agregador.service 2>&1)" || rc_ag=$?
-        if [ "$rc_ag" -eq 0 ]; then
-          st_ag="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
-            systemctl --user is-active harness-agregador.service 2>/dev/null || true)"
-          printf 'agregador: harness-agregador.service reiniciada (%s)\n' "${st_ag:-?}"
-        else
-          printf 'agregador: AVISO — systemctl --user restart harness-agregador.service saiu %s: %s\n' \
-            "$rc_ag" "$(tail -n 1 <<<"$out_ag")" >&2
-        fi
-      fi
     fi
     _reiniciar_coleta_pesquisa "$repo" "$sha" "$atual"
     if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then

@@ -9,8 +9,8 @@
 #   o IAM virar dependência de abrir conversa, sem ganho nenhum — a referência
 #   `fita.persona` é lógica e não pede JOIN.
 #
-# Stack própria, e não um serviço no compose de `harness-controle`, porque ali o ciclo de
-# vida é o da TELA: `deploy harness-controle down` levaria a memória de trabalho junto.
+# Stack própria, e não um serviço no compose de outra, porque derrubar a outra levaria a
+# memória de trabalho junto.
 #
 # Porta: 5432 é do acervo, 5433 do motor, 5434 do Postgres de sistema, 5435 do identidade
 # e 5436 do mdm-rh (medido, não presumido: o 5436 recusou o bind na primeira subida).
