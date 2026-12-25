@@ -1,6 +1,6 @@
 # Deixa de ambiente
 
-A deixa de ambiente é o guia do gênero deixa: o texto que o leitor não pediu nem recebeu empurrado, mas que estava ali quando ele agiu, como a maçaneta da porta. São deixas de ambiente o gatilho, a descrição de ferramenta e de skill, a mensagem de erro e o retorno de um ato. Esta régua vence o registro do gênero; no gatilho, leia também `busca ler referencia:gatilho`, que fixa as regras próprias da classe.
+A deixa de ambiente é o guia do gênero deixa: o texto que o leitor não pediu nem recebeu empurrado, mas que estava ali quando ele agiu, como a maçaneta da porta. São deixas de ambiente o gatilho, a descrição de ferramenta e de skill, a mensagem de erro e o retorno de um ato. Esta régua vence o registro do gênero.
 
 - **Registro padrão:** voz impositiva; intento fazer; densidade enxuta; língua praticante.
 

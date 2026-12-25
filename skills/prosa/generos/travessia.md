@@ -3,7 +3,7 @@
 Mostrar como o valor chega a quem o recebe.
 
 - **Registro padrão:** voz descritiva; intento entender; densidade corrente; língua praticante.
-- **Classes:** fluxo de valor, ciclo e jornada. Para jornada, leia também `busca ler referencia:jornada`, que traz os tipos de passo próprios da classe.
+- **Classes:** fluxo de valor, ciclo e jornada.
 - **Pergunta do leitor:** como o valor atravessa os estágios, quem participa e o que dispara cada passagem?
 
 ## O que entrega

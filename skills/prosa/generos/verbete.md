@@ -3,7 +3,7 @@
 Fazer entender um conceito do mundo, válido em qualquer organização que tenha as mesmas obras.
 
 - **Registro padrão:** voz expositiva; intento entender na abertura e conferir nas seções; densidade desenvolvida; língua especialista.
-- **Onde vale:** verbete de conceito gravado no banco do tesauro. Leia antes `busca ler referencia:conceito` (sem ler `shape:conceito`), que fixa a abertura, o mínimo obrigatório de seções, o repertório por família e o verbete de topo. Referência de classe da casa usa `generos/explicacao.md` ou `generos/diretriz.md`, e especificação de peça ou recorte da casa usa `generos/especificacao.md`, nunca verbete.
+- **Onde vale:** verbete de conceito gravado no banco do tesauro. Referência de classe da casa usa `generos/explicacao.md` ou `generos/diretriz.md`, e especificação de peça ou recorte da casa usa `generos/especificacao.md`, nunca verbete.
 - **Pergunta do leitor:** o que é este conceito, como age, o que parece com ele e não é e como aparece num caso real do campo?
 
 O leitor é o especialista que conhece o campo e encontra este recorte pela primeira vez. O verbete pressupõe o vocabulário compartilhado pelos pares e não explica o básico do campo. A abertura serve para leitura corrida; as seções servem para consulta direta.

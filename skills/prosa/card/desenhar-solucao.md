@@ -1,6 +1,6 @@
 # Card em desenhar solução
 
-Como escrever o corpo da feature que compara caminhos e fixa um desenho antes de circular e antes de ir ao dono. Leia junto com `card.md` e `tarefas fluxo ler desenhar-solucao`. Não use `generos/proposta.md` neste fluxo: o trabalho aqui é comparar alternativas, e não defender uma troca já fechada.
+Como escrever o corpo da feature que compara caminhos e fixa um desenho antes de circular e antes de ir ao dono. Leia junto com `card.md`. Não use `generos/proposta.md` neste fluxo: o trabalho aqui é comparar alternativas, e não defender uma troca já fechada.
 
 ## Os oito campos neste fluxo
 

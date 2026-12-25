@@ -1,6 +1,6 @@
 # Card em construir entrega
 
-Como escrever o corpo da story (card de entrega) antes de gravar. Leia junto com `card.md` e `tarefas fluxo ler construir-entrega`; o molde do plano sai de `tarefas modelo story refinada`. Quem lê precisa enxergar de imediato o que a cadeira dona contratou em linguagem comum e separá-lo do plano técnico que a executora desenhou.
+Como escrever o corpo da story (card de entrega) antes de gravar. Leia junto com `card.md`. Quem lê precisa enxergar de imediato o que a cadeira dona contratou em linguagem comum e separá-lo do plano técnico que a executora desenhou.
 
 ## Os oito campos neste fluxo
 

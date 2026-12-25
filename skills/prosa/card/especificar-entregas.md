@@ -1,6 +1,6 @@
 # Card em especificar entregas
 
-Como escrever o corpo da feature que desmonta uma solução conhecida em entregas apostáveis, antes de circular e antes da aposta. Leia junto com `card.md`, `generos/proposta.md`, `vozes/argumentativa.md` e `tarefas fluxo ler especificar-entregas`. O dono precisa conseguir apostar lendo só a feature.
+Como escrever o corpo da feature que desmonta uma solução conhecida em entregas apostáveis, antes de circular e antes da aposta. Leia junto com `card.md`, `generos/proposta.md` e `vozes/argumentativa.md`. O dono precisa conseguir apostar lendo só a feature.
 
 ## Os oito campos neste fluxo
 

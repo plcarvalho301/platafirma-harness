@@ -1,6 +1,6 @@
 # Card
 
-Como se escrevem o corpo do card em cada fluxo, o título, os itens do inventário da feature e o comentário no rastreador. Este guia e o guia do fluxo bastam para redigir; as seções que o rastreador cobra em cada estágio saem de `tarefas fluxo ler <fluxo>`. Abra `busca ler referencia:card` só quando a dúvida for o que o card é: nível, fluxo, troca de caminho, quem responde ou onde ele espera o dono. Quando este guia e a classe brigarem, vale a classe.
+Como se escrevem o corpo do card em cada fluxo, o título, os itens do inventário da feature e o comentário no rastreador. Este guia e o guia do fluxo bastam para redigir. Quando este guia e a classe brigarem, vale a classe.
 
 O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê o inventário e o plano técnico e precisa de exatidão. O corpo se escreve para o dono, e o inventário, para quem constrói.
 
@@ -92,4 +92,4 @@ Nomeie o documento que nasce, muda ou sai, sem repetir a classe, o ato, a nature
 
 ## O comentário
 
-Para escrever comentário no rastreador, leia `busca ler referencia:comentario` (regras próprias da classe) junto com `generos/micropublicacao.md` e `vozes/argumentativa.md`.
+Para escrever comentário no rastreador, siga `generos/micropublicacao.md` e `vozes/argumentativa.md`.

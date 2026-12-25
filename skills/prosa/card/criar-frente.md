@@ -1,6 +1,6 @@
 # Card em criar frente
 
-Como escrever o corpo do épico (a frente de trabalho) antes de circular e antes de ir ao dono. Leia junto com `card.md` e `tarefas fluxo ler criar-frente`. O teste do épico é simples: quem propuser uma funcionalidade amanhã precisa decidir, lendo só o épico, se ela cabe nele.
+Como escrever o corpo do épico (a frente de trabalho) antes de circular e antes de ir ao dono. Leia junto com `card.md`. O teste do épico é simples: quem propuser uma funcionalidade amanhã precisa decidir, lendo só o épico, se ela cabe nele.
 
 ## Os oito campos neste fluxo
 

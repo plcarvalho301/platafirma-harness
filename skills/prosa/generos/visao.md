@@ -3,7 +3,7 @@
 Fazer quem vai aderir a uma solução entender o modelo dela e reconhecer nele o próprio problema.
 
 - **Registro padrão:** voz expositiva; intento entender; densidade desenvolvida; língua especialista.
-- **Classes:** produto (leia antes `busca ler referencia:produto` e `busca ler shape:produto`) e estratégia da organização. Quando a classe declara seções, a régua delas vence a deste arquivo.
+- **Classes:** produto e estratégia da organização. Quando a classe declara seções, a régua delas vence a deste arquivo.
 - **Pergunta do leitor:** que problema é este, em que modelo ele acontece e para onde a solução vai em cada parte dele, seja qual for a forma de implementá-la?
 
 Quem lê precisa sair convencido de que o modelo traduz o problema dele, lendo do começo ao fim com cada seção preparando a seguinte.
