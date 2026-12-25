@@ -1,0 +1,7 @@
+# Onde cada ficha de `artefato` que mora na release tem o arquivo servido no host.
+# Formato: chave da ficha -> <repositorio>@<caminho na árvore da release>.
+# Lido por `bin/_release/gravar_release.py` na promoção para manter `digest` em dia.
+artefatos:
+  "artefato:pyproject-porta": platafirma-porta@venvs/porta/pyproject.toml
+  "artefato:uv-lock-porta": platafirma-porta@venvs/porta/uv.lock
+  "artefato:tabela-de-harnesses": platafirma-posto@harnesses/tabela.yaml

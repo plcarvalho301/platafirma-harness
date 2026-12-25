@@ -27,6 +27,10 @@ for _pasta in (_PASTA_LIB, _PASTA_ATUAL):
         sys.path.insert(0, _pasta)
 
 from cliente_io.escritor_borda import gerar_uuidv7
+from fichas_de_artefato import (
+    ErroFichasDeArtefato,
+    acertar_fichas_de_artefato,
+)
 from fichas_de_imagem import (
     ErroFichasDeImagem,
     acertar_fichas_de_imagem,
@@ -399,8 +403,12 @@ def _acertar_imagens(
     return asdict(acertar_fichas_de_imagem(cli, no_ar, sem_digest_previos=faltando))
 
 
+def _acertar_artefatos(cli: ClienteOlaria, prod_raiz: Path) -> dict[str, Any]:
+    return asdict(acertar_fichas_de_artefato(cli, prod_raiz))
+
+
 def gravar_release(promocao: Promocao, env: Mapping[str, str]) -> dict[str, Any]:
-    """Grava as linhas da promoção no golden e acerta no fichário a release e as imagens.
+    """Grava as linhas da promoção no golden e acerta no fichário a release, as imagens e os artefatos.
 
     Devolve `estado` `concluida`, ou `linha-pendente` com o `motivo` quando o golden ou a ficha
     não se gravou. A ficha se refaz inteira do golden, e por isso a promoção seguinte completa.
@@ -433,6 +441,10 @@ def gravar_release(promocao: Promocao, env: Mapping[str, str]) -> dict[str, Any]
     try:
         resultado["imagens"] = _acertar_imagens(cli, linhas, topologia, host)
     except (ErroOlaria, ErroFichasDeImagem) as exc:
+        print(f"{exc}; a próxima promoção completa", file=sys.stderr)
+    try:
+        resultado["artefatos"] = _acertar_artefatos(cli, raiz)
+    except (ErroOlaria, ErroFichasDeArtefato) as exc:
         print(f"{exc}; a próxima promoção completa", file=sys.stderr)
     return resultado
 
