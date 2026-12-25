@@ -358,8 +358,14 @@ def _carregar_fichas_producao(
         )
     if retrato is None:
         return {}, {}, {}, {}, {}
+    # O motor é serviço e tem ficha só na classe dele. O que roda dentro de outro serviço não declara contêiner.
+    motores_em_conteiner = {
+        chave: ficha
+        for chave, ficha in _carregar_classe_retrato(retrato, "motor").items()
+        if _primeiro_str(ficha.dados, "conteiner")
+    }
     return (
-        _carregar_classe_retrato(retrato, "servico"),
+        {**_carregar_classe_retrato(retrato, "servico"), **motores_em_conteiner},
         _carregar_classe_retrato(retrato, "stack"),
         _carregar_classe_retrato(retrato, "imagem"),
         _carregar_classe_retrato(retrato, "release"),
