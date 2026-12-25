@@ -1246,7 +1246,7 @@ class ProvedorServidorDasTelas:
             rota_base = {
                 "tela:hub": "/",
                 "tela:lousa": ROTAS_SUBVISTA_LOUSA.get(subvista or "cadeiras", "/lousa/"),
-                "tela:fichario": ROTAS_SUBVISTA_FICHARIO.get(subvista or "catalogo", "/fichario/"),
+                "tela:fichario": ROTAS_SUBVISTA_FICHARIO.get(subvista or "catalogo", "/fichario/catalogo"),
                 "tela:figuras": "/figuras/",
             }.get(alvo_chave, "/")
             for largura in recorte.larguras:
