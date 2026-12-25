@@ -76,7 +76,7 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
     raise ErroDelegacao(
         SAIDA_USO,
         "tarefa-ausente",
-        "informe a tarefa em --param tarefa=... ou no JSON de entrada",
+        "informe os parâmetros da delegação em --param ou no JSON de entrada",
     )
 
 
