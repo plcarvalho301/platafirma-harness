@@ -16,7 +16,7 @@ from . import (
     RegistroExecucao,
 )
 from .armazenamento import agora_utc_iso
-from .fontes import ler_documento_casa, ler_fonte, rodar_verbo
+from .fontes import ler_fonte, rodar_verbo
 
 _MODELO_POR_LEITOR: Mapping[str, str] = {
     "haiku": "claude-haiku",
@@ -144,13 +144,8 @@ def _chamadas_de_leitura(fonte: FonteCaso, texto: str) -> list[str]:
     return [f"{base} --linhas {ini}-{fim}" for ini, fim in _faixas_de_linhas(texto)]
 
 
-def _montar_tarefa_leitura_direta(
-    caso: CasoBateria,
-    *,
-    instrucao_leitor: str,
-    cache_fontes: dict[str, str],
-) -> str:
-    """Encargo da cadeira que lê a fonte inteira ela mesma.
+def _montar_entrada_leitura_direta(caso: CasoBateria, *, cache_fontes: dict[str, str]) -> str:
+    """O que entra na instrução de leitura quando a cadeira lê a fonte inteira ela mesma.
 
     A fonte vai por chamada, e não colada na mensagem, porque o Antigravity corta a mensagem longa.
     """
@@ -162,11 +157,10 @@ def _montar_tarefa_leitura_direta(
     chamadas_txt = "\n".join(chamadas)
     return (
         "Leia você mesma a fonte inteira pelas chamadas da lista de leitura, todas elas e uma vez "
-        "cada, e só depois responda à pergunta cumprindo exatamente a instrução abaixo. Não procure "
+        "cada, e só depois responda à pergunta cumprindo exatamente a instrução. Não procure "
         "por termo, não delegue e não abra outra fonte. Faça cada chamada da lista sozinha, sem lote: "
         "a superfície corta o meio do retorno que passa de 9,8 KB, e o lote junta as fatias num só. "
         "Pode disparar várias no mesmo turno.\n\n"
-        f"{instrucao_leitor.strip()}\n\n"
         f"## Alvo\n\n{_montar_alvo_caso(caso)}\n\n"
         f"## Pergunta\n\n{caso.pergunta}\n\n"
         f"## Lista de leitura\n\n{chamadas_txt}\n"
@@ -361,7 +355,6 @@ def despachar_caso(
     leitor: str,
     prazo_abs: float,
     cache_fontes: dict[str, str],
-    instrucao_leitor: str | None = None,
 ) -> RegistroExecucao:
     """Dispara uma repetição de um caso para o leitor escolhido e recolhe o resultado."""
     modelo_slug = _MODELO_POR_LEITOR.get(leitor)
@@ -383,11 +376,14 @@ def despachar_caso(
         ]
         entrada = None
     else:
-        inst = instrucao_leitor if instrucao_leitor is not None else ler_documento_casa(_INSTRUCAO_LEITOR_CHAVE)
-        tarefa = _montar_tarefa_leitura_direta(caso, instrucao_leitor=inst, cache_fontes=cache_fontes)
         args = ["despachar", "delegacao", "senior", "--json"]
         entrada = json.dumps(
-            {"cadeira": "ia", "modelo": modelo_slug, "tarefa": tarefa},
+            {
+                "cadeira": "ia",
+                "modelo": modelo_slug,
+                "instrucao": _INSTRUCAO_LEITOR_CHAVE,
+                "entrada": _montar_entrada_leitura_direta(caso, cache_fontes=cache_fontes),
+            },
             ensure_ascii=False,
         )
 
@@ -445,7 +441,7 @@ def despachar_caso(
 
 
 def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
-    """Mede o gasto fixo de abertura de uma cadeirinha sênior no Neon sem fonte."""
+    """Mede o gasto fixo de abertura da leitura direta no Neon, com a instrução dela e sem fonte."""
     args = [
         "despachar",
         "delegacao",
@@ -455,7 +451,9 @@ def medir_abertura_direta(prazo_abs: float) -> dict[str, Any]:
         "--param",
         "modelo=gemini",
         "--param",
-        "tarefa=Responda apenas com a palavra ok, sem chamar ferramentas.",
+        f"instrucao={_INSTRUCAO_LEITOR_CHAVE}",
+        "--param",
+        "entrada=Não há alvo nem pergunta. Responda apenas com a palavra ok, sem chamar ferramentas.",
         "--json",
     ]
     proc = rodar_verbo("ops", args, timeout_s=_TIMEOUT_DESPACHO_S)
