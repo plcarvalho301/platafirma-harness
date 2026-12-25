@@ -499,21 +499,9 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         "ajuda_verbo": ajuda_verbo,
         "ajuda_atos": ajuda_atos,
     }
-    for ato in espec.atos:
-        for sub in ato.subcomandos:
-            if sub.campos_por_balde is None:
-                continue
-            chave_sub = f"{ato.nome} {sub.nome}"
-            baldes = montar_ajuda_dos_baldes(
-                ctx.pasta_baldes,
-                f"{slug} {chave_sub}",
-                sub.campos_por_balde,
-                ponteiro=f"ficha: busca ler verbo:{slug}" if espec.tem_ficha else "",
-            )
-            ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})
-            if baldes.frases:
-                ajuda_atos[chave_sub] = montar_ajuda_subcomando(espec, ato.nome, sub.nome, baldes=baldes.frases)
-                corpo_sem_proc["baldes"] = list(baldes.frases)
+    nomes_dos_baldes = _acrescentar_ajuda_dos_baldes(espec, ctx.pasta_baldes, ajuda_atos)
+    if nomes_dos_baldes:
+        corpo_sem_proc["baldes"] = nomes_dos_baldes
     if bruto.get("multiclasse") and isinstance(ctx.fichario.esquema_classes, Mapping):
         corpo_sem_proc["esquema_classes"] = dict(ctx.fichario.esquema_classes)
     return slug, corpo_sem_proc, []
@@ -527,6 +515,23 @@ def _subcomandos_por_ato(bruto: Mapping[str, Any]) -> dict[str, set[str]]:
             if subs:
                 mapa[str(op["nome"])] = subs
     return mapa
+
+
+def _acrescentar_ajuda_dos_baldes(espec: Any, pasta: Path | None, ajuda_atos: dict[str, str]) -> list[str]:
+    """Põe em `ajuda_atos` a ajuda de cada balde e devolve os nomes aceitos, vazios em verbo sem balde."""
+    nomes: list[str] = []
+    ponteiro = f"ficha: busca ler verbo:{espec.verbo}" if espec.tem_ficha else ""
+    for ato, sub in ((a, s) for a in espec.atos for s in a.subcomandos if s.campos_por_balde is not None):
+        chave_sub = f"{ato.nome} {sub.nome}"
+        baldes = montar_ajuda_dos_baldes(
+            pasta, f"{espec.verbo} {chave_sub}", sub.campos_por_balde, ponteiro=ponteiro
+        )
+        if not baldes.frases:
+            continue
+        ajuda_atos.update({f"{chave_sub} {balde}": texto for balde, texto in baldes.textos.items()})
+        ajuda_atos[chave_sub] = montar_ajuda_subcomando(espec, ato.nome, sub.nome, baldes=baldes.frases)
+        nomes = list(baldes.frases)
+    return nomes
 
 
 def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str, str], list[ErroCompilacaoAjuda]]:
