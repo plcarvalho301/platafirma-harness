@@ -1,5 +1,5 @@
 verbo: preferencia
-resumo: lê e grava a preferência da pessoa autenticada na sessão (hoje tema da tela)
+resumo: lê e grava a preferência da pessoa autenticada na sessão (o tema da tela e as vistas salvas no Início)
 
 operacoes:
   - nome: ler
@@ -10,17 +10,32 @@ operacoes:
       - "preferencia ler <preferencia> [--json]"
     flags:
       - flag: "--json"
-        resumo: devolve preferência, valor e motivo estruturados em JSON
+        resumo: devolve preferência, valor, motivo e versão estruturados em JSON
     exemplo: "preferencia ler tema"
 
   - nome: escrever
     ato_catalogo: escrever
     escrita: true
-    resumo: grava o novo valor da preferência para o sujeito da sessão e informa o anterior
+    resumo: grava o novo valor da preferência para o sujeito da sessão; a lista de vistas vem inteira na entrada padrão, com a versão lida
     uso:
-      - "preferencia escrever <preferencia> <valor>"
+      - "preferencia escrever tema <valor> [--json]"
+      - "preferencia escrever vistas --versao <versao> [--json]"
+    flags:
+      - flag: "--versao <versao>"
+        resumo: versão que preferencia ler vistas devolveu, ou nenhuma na primeira gravação; só vale em vistas
+      - flag: "--json"
+        resumo: devolve o que foi gravado em JSON, com o valor anterior no tema e a versão nova nas vistas
     exemplo: "preferencia escrever tema escuro"
 
 exemplos:
   - "preferencia ler tema"
+  - "preferencia ler vistas --json"
   - "preferencia escrever tema escuro"
+
+codigos:
+  - codigo: vistas-fora-da-forma
+    situacao: nao-cumpre-a-regra
+    regra: "verbo:preferencia"
+    diagnostico: "A lista de vistas não tem a forma aceita: {defeito}."
+    cura: "Envie na entrada padrão uma lista JSON em que cada vista traz id, nome, pergunta, icone e endereco."
+    proximo: "preferencia ler vistas --json"

@@ -4,7 +4,7 @@
 # dono: engenharia
 # papel: especialista
 # classe: B
-# use para: ler ou gravar a preferência da pessoa da sessão (hoje só o tema da tela: claro, escuro ou sistema)
+# use para: ler ou gravar a preferência da pessoa da sessão (o tema da tela e as vistas salvas no Início)
 # atos: ler (leitura, preferencia), escrever (escrita, preferencia)
 # forma: texto
 # le: ler=sessao.preferencia_sujeito
@@ -19,20 +19,25 @@
 # o PF_SUJEITO que a porta injeta, então ninguém lê nem grava a preferência de outro, por
 # construção. A tabela e a migração são a 0101 (sessao/migracao/).
 #
-# O vocabulário de cada preferência mora aqui, sem CHECK no banco (dados, no #3449): o
-# contrato do valor vale enquanto este verbo for o único escritor. Por isso `ler` trata
-# valor fora do vocabulário como «sem preferência» e nunca o devolve.
+# A forma de cada preferência mora aqui, sem CHECK no banco (dados, no #3449): o contrato do
+# valor vale enquanto este verbo for o único escritor. Por isso `ler` nunca devolve valor
+# fora da forma: diz o motivo no lugar dele.
 #
 #   preferencia ler tema                  o valor, ou só a linha `motivo: sem preferência gravada`
 #   preferencia escrever tema <valor>     grava e diz o valor anterior; `sistema` é o desfazer
+#   preferencia ler vistas --json         a lista de vistas da pessoa e a versão dela
+#   preferencia escrever vistas --versao <versao> < lista.json
+#                                         troca a lista inteira, se ela ainda é a da versão lida
 #
-# Saída: 0 (inclui «sem preferência»), 2 uso ou valor fora do vocabulário, 3 sem PF_SUJEITO,
-# 5 banco que não respondeu (não se confunde com «sem preferência»).
+# Saída: 0 (inclui «sem preferência»), 2 uso, valor fora da forma ou versão vencida,
+# 3 sem PF_SUJEITO, 5 banco que não respondeu (não se confunde com «sem preferência»).
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+from datetime import datetime
 
 HARNESS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if os.path.join(HARNESS_DIR, "lib") not in sys.path:
@@ -50,21 +55,48 @@ _N_ARGS_ESCREVER = 2
 SEGREDO = "harness-sessao/SESSAO_PG_PASSWORD"
 
 VOCABULARIO = {"tema": ("claro", "escuro", "sistema")}
+VISTAS = "vistas"
+PREFERENCIAS = (*VOCABULARIO, VISTAS)
 SEM_PREFERENCIA = "sem preferência gravada"
 FORA_DO_VOCABULARIO = "valor gravado fora do vocabulário, tratado como vazio"
+FORA_DA_FORMA = "valor gravado fora da forma"
+
+# A versão de quem nunca gravou: quem lê a recebe e a devolve ao gravar a primeira lista.
+VERSAO_VAZIA = "nenhuma"
+CAMPOS_DA_VISTA = frozenset({"id", "nome", "pergunta", "icone", "endereco"})
+_RE_IDENTIFICADOR = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 EXIT_USO, EXIT_SEM_SUJEITO, EXIT_BANCO = 2, 3, 5
 
-SQL_LER = "SELECT valor FROM sessao.preferencia_sujeito WHERE sujeito = %s AND preferencia = %s"
+SQL_LER = "SELECT valor, atualizado_em FROM sessao.preferencia_sujeito WHERE sujeito = %s AND preferencia = %s"
 SQL_GRAVAR = (
     "INSERT INTO sessao.preferencia_sujeito (sujeito, preferencia, valor) VALUES (%s, %s, %s) "
     "ON CONFLICT (sujeito, preferencia) "
     "DO UPDATE SET valor = EXCLUDED.valor, atualizado_em = now()"
 )
+# A comparação da versão e a troca vão num comando só: entre duas escritas ao mesmo tempo, a segunda
+# espera a trava da linha, encontra a hora nova e não troca nada.
+SQL_ESTREAR = (
+    "INSERT INTO sessao.preferencia_sujeito (sujeito, preferencia, valor, atualizado_em) "
+    "VALUES (%s, %s, %s, clock_timestamp()) "
+    "ON CONFLICT (sujeito, preferencia) DO NOTHING RETURNING atualizado_em"
+)
+SQL_TROCAR = (
+    "UPDATE sessao.preferencia_sujeito SET valor = %s, atualizado_em = clock_timestamp() "
+    "WHERE sujeito = %s AND preferencia = %s AND atualizado_em = %s RETURNING atualizado_em"
+)
 
 
 class BancoMudo(Exception):
     """O banco não respondeu: o verbo declara e sai 5, nunca finge «sem preferência»."""
+
+
+class VersaoVencida(Exception):
+    """A lista gravada mudou depois da versão que a chamada trouxe."""
+
+    def __init__(self, atual: str) -> None:
+        super().__init__(atual)
+        self.atual = atual
 
 
 def _senha_pg() -> str:
@@ -92,8 +124,8 @@ def _conecta():
         raise BancoMudo(f"sessao-db não respondeu ({type(e).__name__})") from None
 
 
-def le_do_banco(sujeito: str, preferencia: str) -> str | None:
-    """O valor gravado, ou None quando a pessoa nunca escolheu."""
+def le_do_banco(sujeito: str, preferencia: str) -> tuple[str | None, str]:
+    """O valor gravado e a versão dele; None e a versão vazia quando a pessoa nunca escolheu."""
     con = _conecta()
     try:
         with con.cursor() as cur:
@@ -103,7 +135,7 @@ def le_do_banco(sujeito: str, preferencia: str) -> str | None:
         raise BancoMudo(f"leitura em sessao.preferencia_sujeito falhou ({type(e).__name__})") from None
     finally:
         con.close()
-    return linha[0] if linha else None
+    return (linha[0], linha[1].isoformat()) if linha else (None, VERSAO_VAZIA)
 
 
 def grava_no_banco(sujeito: str, preferencia: str, valor: str) -> str | None:
@@ -122,6 +154,61 @@ def grava_no_banco(sujeito: str, preferencia: str, valor: str) -> str | None:
     return linha[0] if linha else None
 
 
+def troca_no_banco(sujeito: str, preferencia: str, valor: str, versao: datetime | None) -> str:
+    """Troca o valor se a versão ainda vale e devolve a nova; `versao` None estreia a preferência.
+
+    Levanta VersaoVencida, sem gravar, quando outra escrita chegou antes.
+    """
+    con = _conecta()
+    try:
+        with con.cursor() as cur:
+            if versao is None:
+                cur.execute(SQL_ESTREAR, (sujeito, preferencia, valor))
+            else:
+                cur.execute(SQL_TROCAR, (valor, sujeito, preferencia, versao))
+            gravada = cur.fetchone()
+            if gravada is None:
+                cur.execute(SQL_LER, (sujeito, preferencia))
+                atual = cur.fetchone()
+        con.commit()
+    except Exception as e:  # noqa: BLE001
+        raise BancoMudo(f"escrita em sessao.preferencia_sujeito falhou ({type(e).__name__})") from None
+    finally:
+        con.close()
+    if gravada is None:
+        raise VersaoVencida(atual[1].isoformat() if atual else VERSAO_VAZIA)
+    return gravada[0].isoformat()
+
+
+def defeito_da_vista(vista: object) -> str:
+    """O que falta ou sobra numa vista; vazio quando ela está na forma."""
+    if not isinstance(vista, dict) or set(vista) != CAMPOS_DA_VISTA:
+        return "cada vista traz só id, nome, pergunta, icone e endereco"
+    if not all(isinstance(valor, str) for valor in vista.values()):
+        return "todo campo da vista é texto"
+    if not vista["nome"].strip():
+        return "a vista está sem nome"
+    if not (_RE_IDENTIFICADOR.fullmatch(vista["id"]) and _RE_IDENTIFICADOR.fullmatch(vista["icone"])):
+        return "id e icone levam só minúsculas, números e hífen"
+    if not vista["endereco"].startswith("/") or vista["endereco"].startswith("//"):
+        return "o endereco começa com uma barra só, sem domínio"
+    return ""
+
+
+def abrir_vistas(texto: str) -> tuple[list[dict[str, str]] | None, str]:
+    """A lista de vistas escrita em JSON, ou None e o motivo de ela não servir."""
+    try:
+        vistas = json.loads(texto)
+    except ValueError:
+        return None, "o texto não é JSON"
+    if not isinstance(vistas, list):
+        return None, "o JSON não é uma lista"
+    defeito = next((d for d in map(defeito_da_vista, vistas) if d), "")
+    if not defeito and len({vista["id"] for vista in vistas}) != len(vistas):
+        defeito = "duas vistas têm o mesmo id"
+    return (None, defeito) if defeito else (vistas, "")
+
+
 def _sujeito() -> str:
     s = os.environ.get("PF_SUJEITO", "").strip()
     if not s:
@@ -131,74 +218,123 @@ def _sujeito() -> str:
     return s
 
 
-def _preferencia_valida(nome: str, ato: str = "ler") -> str:
-    if nome not in VOCABULARIO:
-        validas = ", ".join(sorted(VOCABULARIO))
-        rc = recusar_uso(
-            "preferencia",
-            ato,
-            DetalheRecusaUso(
-                codigo="preferencia-desconhecida",
-                onde=f"preferencia {ato} <preferencia>",
-                recebido=nome,
-                regra=f"A preferência precisa pertencer ao vocabulário declarado ({validas}).",
-                cura=f"Use uma preferência válida: {validas}.",
-            ),
-        )
-        sys.exit(rc)
-    return nome
+def _recusar_valor(ato: str, campo: str, valor: str, validos: tuple[str, ...]) -> int:
+    return recusar_uso(
+        "preferencia",
+        ato,
+        DetalheRecusaUso(
+            codigo="valor-fora-da-lista",
+            recebido=valor,
+            fatos={"campo": campo, "valor": valor, "validos": list(validos)},
+        ),
+    )
 
 
-def _banco_mudo(e: BancoMudo) -> None:
+def _banco_mudo(e: BancoMudo) -> int:
     sys.stderr.write(f"preferencia: {e}\n")
-    sys.exit(EXIT_BANCO)
+    return EXIT_BANCO
 
 
 def ato_ler(args: argparse.Namespace) -> int:
-    preferencia = _preferencia_valida(args.preferencia, "ler")
+    preferencia = args.preferencia
     sujeito = _sujeito()
     try:
-        valor = le_do_banco(sujeito, preferencia)
+        gravado, versao = le_do_banco(sujeito, preferencia)
     except BancoMudo as e:
-        _banco_mudo(e)
+        return _banco_mudo(e)
+    valor: object = gravado
     motivo = None
-    if valor is None:
+    if gravado is None:
         motivo = SEM_PREFERENCIA
-    elif valor not in VOCABULARIO[preferencia]:
+    elif preferencia == VISTAS:
+        valor, defeito = abrir_vistas(gravado)
+        motivo = f"{FORA_DA_FORMA}: {defeito}" if defeito else None
+    elif gravado not in VOCABULARIO[preferencia]:
         valor, motivo = None, FORA_DO_VOCABULARIO
     if args.json:
-        print(json.dumps({"preferencia": preferencia, "valor": valor, "motivo": motivo},
+        print(json.dumps({"preferencia": preferencia, "valor": valor, "motivo": motivo, "versao": versao},
                          ensure_ascii=False))
-    elif valor is not None:
-        print(valor)
-    else:
+    elif valor is None:
         print(f"motivo: {motivo}")
+    elif preferencia == VISTAS:
+        print("\n".join([f"versao: {versao}", *(f"{v['nome']} · {v['endereco']}" for v in valor)]))
+    else:
+        print(valor)
     return 0
 
 
 def ato_escrever(args: argparse.Namespace) -> int:
-    preferencia = _preferencia_valida(args.preferencia, "escrever")
+    preferencia = args.preferencia
     if args.valor not in VOCABULARIO[preferencia]:
-        valores = ", ".join(VOCABULARIO[preferencia])
-        rc = recusar_uso(
-            "preferencia",
-            "escrever",
-            DetalheRecusaUso(
-                codigo="valor-fora-do-vocabulario",
-                onde=f"preferencia escrever {preferencia} <valor>",
-                recebido=args.valor,
-                regra=f"O valor de '{preferencia}' precisa pertencer ao vocabulário ({valores}).",
-                cura=f"Use um dos valores aceitos: {valores}.",
-            ),
-        )
-        sys.exit(rc)
+        return _recusar_valor("escrever", "<valor>", args.valor, VOCABULARIO[preferencia])
     sujeito = _sujeito()
     try:
         anterior = grava_no_banco(sujeito, preferencia, args.valor)
     except BancoMudo as e:
-        _banco_mudo(e)
-    print(f"{preferencia}: {anterior if anterior is not None else SEM_PREFERENCIA} → {args.valor}")
+        return _banco_mudo(e)
+    if args.json:
+        print(json.dumps({"preferencia": preferencia, "valor": args.valor, "anterior": anterior},
+                         ensure_ascii=False))
+    else:
+        print(f"{preferencia}: {anterior if anterior is not None else SEM_PREFERENCIA} → {args.valor}")
     return 0
+
+
+def ato_escrever_vistas(args: argparse.Namespace) -> int:
+    """Troca a lista inteira de vistas pela da entrada padrão, se a versão lida ainda vale."""
+    versao = None
+    if args.versao != VERSAO_VAZIA:
+        try:
+            versao = datetime.fromisoformat(args.versao)
+        except ValueError:
+            versao = None
+        if versao is None or versao.tzinfo is None:
+            return recusar_uso("preferencia", "escrever", DetalheRecusaUso(recebido=args.versao))
+    vistas, defeito = abrir_vistas(sys.stdin.read())
+    if vistas is None:
+        return recusar_uso(
+            "preferencia",
+            "escrever",
+            DetalheRecusaUso(codigo="vistas-fora-da-forma", fatos={"defeito": defeito}),
+        )
+    sujeito = _sujeito()
+    try:
+        nova = troca_no_banco(sujeito, VISTAS, json.dumps(vistas, ensure_ascii=False), versao)
+    except VersaoVencida as e:
+        return recusar_uso(
+            "preferencia",
+            "escrever",
+            DetalheRecusaUso(
+                codigo="versao-divergente",
+                recebido=args.versao,
+                fatos={"versao_enviada": args.versao, "versao_atual": e.atual, "chave": VISTAS},
+            ),
+        )
+    except BancoMudo as e:
+        return _banco_mudo(e)
+    if args.json:
+        print(json.dumps({"preferencia": VISTAS, "valor": vistas, "versao": nova}, ensure_ascii=False))
+    else:
+        print(f"vistas: {len(vistas)} · versao: {nova}")
+    return 0
+
+
+def _separar_argumentos(ato: str, resto: list[str]) -> tuple[list[str], bool, str | None, str]:
+    """Posicionais, se pediu JSON, a versão e a opção que o ato não conhece."""
+    posicionais: list[str] = []
+    como_json = False
+    versao = None
+    fila = iter(resto)
+    for tok in fila:
+        if tok == "--json":
+            como_json = True
+        elif ato == "escrever" and tok.split("=", 1)[0] == "--versao":
+            versao = tok.split("=", 1)[1] if "=" in tok else next(fila, "")
+        elif tok.startswith("-"):
+            return posicionais, como_json, versao, tok
+        else:
+            posicionais.append(tok)
+    return posicionais, como_json, versao, ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -213,39 +349,31 @@ def main(argv: list[str] | None = None) -> int:
     if ato not in ("ler", "escrever"):
         return recusar_ato("preferencia", ato)
 
-    resto = args_lista[1:]
-    como_json = False
-    pos: list[str] = []
-    for tok in resto:
-        if ato == "ler" and tok == "--json":
-            como_json = True
-        elif tok.startswith("-"):
-            return recusar_flag("preferencia", ato, tok)
-        else:
-            pos.append(tok)
-
-    if ato == "ler":
-        if len(pos) != 1:
-            return recusar_uso(
-                "preferencia",
-                "ler",
-                DetalheRecusaUso(
-                    recebido=" ".join(pos) or None,
-                    regra="preferencia ler exige <preferencia>",
-                ),
-            )
-        return ato_ler(argparse.Namespace(ato="ler", preferencia=pos[0], json=como_json))
-
-    if len(pos) != _N_ARGS_ESCREVER:
+    pos, como_json, versao, desconhecida = _separar_argumentos(ato, args_lista[1:])
+    if desconhecida:
+        return recusar_flag("preferencia", ato, desconhecida)
+    if pos and pos[0] not in PREFERENCIAS:
+        return _recusar_valor(ato, "<preferencia>", pos[0], PREFERENCIAS)
+    das_vistas = ato == "escrever" and pos[:1] == [VISTAS]
+    if len(pos) != (_N_ARGS_ESCREVER if ato == "escrever" and not das_vistas else 1):
+        return recusar_uso("preferencia", ato, DetalheRecusaUso(recebido=" ".join(pos)))
+    if das_vistas and not versao:
         return recusar_uso(
             "preferencia",
-            "escrever",
+            ato,
             DetalheRecusaUso(
-                recebido=" ".join(pos) or None,
-                regra="preferencia escrever exige <preferencia> e <valor>",
+                codigo="argumento-ausente",
+                fatos={"argumento": "--versao", "formato": "a versão que preferencia ler vistas devolveu"},
             ),
         )
-    return ato_escrever(argparse.Namespace(ato="escrever", preferencia=pos[0], valor=pos[1]))
+    if versao is not None and not das_vistas:
+        return recusar_flag("preferencia", ato, "--versao")
+
+    if ato == "ler":
+        return ato_ler(argparse.Namespace(preferencia=pos[0], json=como_json))
+    if das_vistas:
+        return ato_escrever_vistas(argparse.Namespace(versao=versao, json=como_json))
+    return ato_escrever(argparse.Namespace(preferencia=pos[0], valor=pos[1], json=como_json))
 
 
 if __name__ == "__main__":

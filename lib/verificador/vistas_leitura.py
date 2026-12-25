@@ -263,6 +263,7 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("fichario", "busca", "ler", ("shape:shape", "--fichas", "--json")),
     ("fichario", "busca", "consultar", ("tela", "--json")),
     ("fichario", "tarefas", "insumo", ("listar", "--abertos", "--json")),
+    ("fichario", "preferencia", "ler", ("vistas", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_FIGURA_CONTRATUAL}", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_DIAGRAMA_CONTRATUAL}", "--json")),
 )
@@ -484,6 +485,26 @@ def _envelope_raro_fichario(
     vazio = estado == "vazio"
     if verbo == "tarefas" and ato == "insumo":
         return _envelope_ok({"itens": []})
+    if verbo == "preferencia" and ato == "ler":
+        if vazio:
+            return _envelope_ok(
+                {"preferencia": "vistas", "valor": None, "motivo": "sem preferência gravada", "versao": "nenhuma"}
+            )
+        vista_salva = {
+            "id": "telas-do-hub",
+            "nome": "Telas do hub",
+            "pergunta": "Que telas o hub da casa serve?",
+            "icone": "lista",
+            "endereco": "/fichas/tela",
+        }
+        return _envelope_ok(
+            {
+                "preferencia": "vistas",
+                "valor": [vista_salva],
+                "motivo": None,
+                "versao": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00+00:00",
+            }
+        )
     if verbo == "busca" and ato == "ler":
         alvo = _extrair_subcomando_posicional(args) or ""
         if alvo == "shape:shape":
@@ -752,7 +773,7 @@ class ClienteVistasLeitura:
 
         if proc.returncode in (3, 5):
             # Em `preferencia ler tema`, saída 3 indica preferência ainda não gravada (cai no tema do recorte).
-            if verbo == "preferencia" and ato == "ler" and proc.returncode == 3:
+            if verbo == "preferencia" and ato == "ler" and args[:1] == ("tema",) and proc.returncode == 3:
                 resp_tema = _envelope_ok({"preferencia": "tema", "valor": self._tema})
                 self._registrar_leitura(
                     RegistroAtoLido(

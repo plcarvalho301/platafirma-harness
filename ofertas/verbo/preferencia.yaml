@@ -1,6 +1,6 @@
 verbo: preferencia
-versao: "1.0.0"
-resumo: Interface de linha de comando para ler e gravar preferências de exibição e canal do usuário.
+versao: "1.1.0"
+resumo: Interface de linha de comando para ler e gravar o tema da tela e as vistas salvas de cada pessoa.
 atendente: servico:verbos:canal
 capacidades:
   - capacidade:canais
@@ -8,67 +8,120 @@ forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "preferencia ler --json"
+  - "preferencia ler tema --json"
+  - "preferencia ler vistas --json"
 operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê as preferências gravadas do sujeito.
+    resumo: Lê uma preferência gravada do sujeito.
     forma:
-      - "preferencia ler [<chave>] [--json]"
+      - "preferencia ler <preferencia> [--json]"
     exemplo: "preferencia ler tema --json"
     obrigacao:
       manda:
-        - nome: chave
+        - nome: preferencia
           tipo: string
-          significado: Nome opcional da preferência consultada.
-          pode_faltar: true
+          significado: Nome da preferência consultada, tema ou vistas.
+          pode_faltar: false
       credencial: "Sessão ativa do sujeito."
       antes: []
     contrapartida:
       volta:
-        - nome: preferencias
-          tipo: object
-          significado: Mapa de chaves e valores de preferência.
+        - nome: valor
+          tipo: string
+          significado: Valor do tema ou, em vistas, a lista com id, nome, pergunta, icone e endereco de cada uma. Vem nulo quando não há o que devolver, e o motivo diz por quê.
+          pode_faltar: false
+        - nome: motivo
+          tipo: string
+          significado: Por que o valor veio nulo, seja preferência nunca gravada ou valor gravado fora da forma.
+          pode_faltar: true
+        - nome: versao
+          tipo: string
+          significado: Versão do valor gravado, que a escrita das vistas devolve; vale nenhuma quando a pessoa nunca gravou.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
     recusas:
-      - chave-inexistente
+      - valor-fora-da-lista
+      - forma-invalida
   - nome: escrever
     ato_catalogo: escrever
     modo: escrita
     resumo: Grava ou atualiza uma preferência do sujeito.
     forma:
-      - "preferencia escrever <chave> <valor> [--json]"
+      - "preferencia escrever tema <valor> [--json]"
+      - "preferencia escrever vistas --versao <versao> [--json]"
     exemplo: "preferencia escrever tema escuro --json"
     obrigacao:
       manda:
-        - nome: chave
+        - nome: preferencia
           tipo: string
-          significado: Nome da preferência declarada.
+          significado: Nome da preferência gravada, tema ou vistas.
           pode_faltar: false
         - nome: valor
           tipo: string
-          significado: Valor compatível com a preferência.
-          pode_faltar: false
+          significado: Valor do tema (claro, escuro ou sistema). Em vistas, a lista inteira em JSON vem pela entrada padrão.
+          pode_faltar: true
+        - nome: versao
+          tipo: string
+          significado: Versão que a leitura das vistas devolveu, ou nenhuma na primeira gravação.
+          pode_faltar: true
       credencial: "Sessão ativa do sujeito."
       antes: []
     contrapartida:
       volta:
-        - nome: gravado
-          tipo: boolean
-          significado: Confirmação da gravação.
+        - nome: valor
+          tipo: string
+          significado: Valor que ficou gravado.
           pode_faltar: false
-      muda: "Atualiza a preferência gravada para o sujeito."
+        - nome: anterior
+          tipo: string
+          significado: Tema que valia antes, para desfazer.
+          pode_faltar: true
+        - nome: versao
+          tipo: string
+          significado: Versão nova da lista de vistas.
+          pode_faltar: true
+      muda: "Atualiza a preferência gravada para o sujeito. A lista de vistas é trocada inteira, e só quando a versão enviada ainda é a gravada."
       repeticao: repete-sem-efeito-novo
     recusas:
+      - valor-fora-da-lista
+      - argumento-ausente
       - forma-invalida
+      - vistas-fora-da-forma
+      - versao-divergente
 codigos:
-  - codigo: chave-inexistente
-    classe_saida: engano
-    saida: 1
+  - codigo: valor-fora-da-lista
+    classe_saida: erro
+    saida: 2
     regra: "verbo:preferencia"
-    diagnostico: "A chave de preferência informada não existe."
-    cura: "Liste as preferências com preferencia ler."
-    proximo: "preferencia ler --json"
+    diagnostico: "A preferência ou o valor do tema está fora da lista aceita."
+    cura: "Use tema ou vistas, e no tema um destes valores: claro, escuro ou sistema."
+  - codigo: argumento-ausente
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:preferencia"
+    diagnostico: "A gravação das vistas chegou sem a versão lida."
+    cura: "Leia as vistas e envie em --versao a versão que voltou."
+    proximo: "preferencia ler vistas --json"
+  - codigo: forma-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:preferencia"
+    diagnostico: "A chamada não segue nenhuma das formas do ato."
+    cura: "Refaça a chamada por uma das formas da ajuda do ato."
+  - codigo: vistas-fora-da-forma
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:preferencia"
+    diagnostico: "A lista de vistas enviada não tem a forma aceita."
+    cura: "Envie uma lista JSON em que cada vista traz id, nome, pergunta, icone e endereco."
+    proximo: "preferencia ler vistas --json"
+  - codigo: versao-divergente
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:preferencia"
+    diagnostico: "A lista de vistas mudou depois da versão enviada."
+    cura: "Leia as vistas de novo, refaça a mudança sobre elas e envie com a versão nova."
+    proximo: "preferencia ler vistas --json"
