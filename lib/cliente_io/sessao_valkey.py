@@ -7,6 +7,8 @@ sobre o estado da sessão viva (regras 4596.r41 e 4596.r45):
   - `sessao:{<id>}:chapeu`  (STRING JSON, EX 48 h): cópia do chapéu vestido para a busca;
   - `sessao:{<id>}:estado`  (HASH, EX 48 h): foco, pilha de processos, empate, sinais, cursores e contadores;
   - `sessao:{<id>}:giros`   (HASH, EX 48 h): registro de controle de cada chamada servida, um campo por giro.
+  - `sessao:{<id>}:entregas` (HASH, vence com o vínculo): número da última chamada e, por conteúdo
+    entregue, a impressão digital com o número da chamada que o entregou.
 
 Nenhuma chave de sessão nasce sob `lousa:`. Leituras preservam queda aditiva para `sessao:<id>`
 enquanto sessões anteriores à virada expiram naturalmente em 48 horas.
@@ -21,7 +23,7 @@ import socket
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 TTL_SESSAO_S = 172_800
 PRAZO_LOUSA_S = TTL_SESSAO_S
@@ -36,6 +38,7 @@ ESTAGIOS_ORCAMENTO = ("normal", "aviso", "catraca")
 _LIMIAR_AVISO_PADRAO = 250_000
 _LIMIAR_CATRACA_PADRAO = 320_000
 _RESPOSTA_ACUMULO_LEN = 2
+_CAMPO_GIRO = "giro"
 
 _LUA_ACUMULAR_TOKENS = (
     "if redis.call('EXISTS', KEYS[1]) == 0 then\n"
@@ -78,6 +81,61 @@ _LUA_GRAVAR_GIRO = (
     "end\n"
     "redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])\n"
     "redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))\n"
+    "return 1\n"
+)
+
+# KEYS: dono do prazo (vínculo ou subsessão), entregas e, se houver, os giros que dão partida
+# ao contador ausente. Sem o dono, a sessão acabou. As entregas vencem com ele, sem estendê-lo.
+_LUA_REGISTRAR_ENTREGA = (
+    "local prazo = redis.call('PTTL', KEYS[1])\n"
+    "if prazo == -2 then\n"
+    "  return nil\n"
+    "end\n"
+    "local giro = redis.call('HGET', KEYS[2], 'giro')\n"
+    "if not giro then\n"
+    "  giro = 0\n"
+    "  for _, campo in ipairs(KEYS[3] and redis.call('HKEYS', KEYS[3]) or {}) do\n"
+    "    giro = math.max(giro, tonumber(campo) or 0)\n"
+    "  end\n"
+    "end\n"
+    "giro = giro + 1\n"
+    "redis.call('HSET', KEYS[2], 'giro', giro)\n"
+    "local resposta = {giro}\n"
+    "if #ARGV > 1 then\n"
+    "  local distancia = tonumber(ARGV[1])\n"
+    "  local vistas = {}\n"
+    "  local plano = redis.call('HGETALL', KEYS[2])\n"
+    "  for i = 1, #plano, 2 do\n"
+    "    local impressao, origem = plano[i], tonumber(plano[i + 1])\n"
+    "    if impressao ~= 'giro' then\n"
+    "      if giro - origem <= distancia then\n"
+    "        vistas[impressao] = origem\n"
+    "      elseif distancia > 0 then\n"
+    "        redis.call('HDEL', KEYS[2], impressao)\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  for i = 2, #ARGV do\n"
+    "    local origem = vistas[ARGV[i]]\n"
+    "    if not origem then\n"
+    "      redis.call('HSET', KEYS[2], ARGV[i], giro)\n"
+    "      vistas[ARGV[i]] = giro\n"
+    "    end\n"
+    "    resposta[i] = origem or 0\n"
+    "  end\n"
+    "end\n"
+    "if prazo >= 0 then\n"
+    "  redis.call('PEXPIRE', KEYS[2], prazo)\n"
+    "end\n"
+    "return resposta\n"
+)
+
+_LUA_ESQUECER_ENTREGAS = (
+    "for _, campo in ipairs(redis.call('HKEYS', KEYS[1])) do\n"
+    "  if campo ~= 'giro' then\n"
+    "    redis.call('HDEL', KEYS[1], campo)\n"
+    "  end\n"
+    "end\n"
     "return 1\n"
 )
 
@@ -147,6 +205,16 @@ class ErroValkey(RuntimeError):
     """Falha de comunicação ou protocolo com o Valkey."""
 
 
+class EntregaRegistrada(NamedTuple):
+    """Número da chamada e, para cada impressão pedida, o da chamada que já a entregou.
+
+    Sem sessão viva, `giro` é `None`. A impressão pedida duas vezes aponta a própria chamada.
+    """
+
+    giro: int | None
+    referencias: tuple[int | None, ...]
+
+
 def chave_sessao(sessao_id: str) -> str:
     """Chave legada `sessao:<id>` usada apenas em leitura de transição e limpeza."""
     return f"sessao:{sessao_id}"
@@ -177,19 +245,25 @@ def chave_giros_sessao(sessao_id: str) -> str:
     return f"sessao:{{{sessao_id}}}:giros"
 
 
+def chave_entregas_sessao(sessao_id: str) -> str:
+    """Chave canônica da parte `entregas` (`sessao:{<id>}:entregas`)."""
+    return f"sessao:{{{sessao_id}}}:entregas"
+
+
 def chave_lousa(sessao_id: str, entidade: str) -> str:
     """Chave legada sob `lousa:{<id>}:*`, usada apenas para limpeza e leitura de transição."""
     return f"lousa:{{{sessao_id}}}:{entidade}"
 
 
 def chaves_sessao_canonicas(sessao_id: str) -> tuple[str, ...]:
-    """As cinco chaves canônicas da sessão viva sob o prazo único de 48 horas."""
+    """As seis chaves canônicas da sessão viva sob o prazo único de 48 horas."""
     return (
         chave_vinculo_sessao(sessao_id),
         chave_roteiro_sessao(sessao_id),
         chave_chapeu_sessao(sessao_id),
         chave_estado_sessao(sessao_id),
         chave_giros_sessao(sessao_id),
+        chave_entregas_sessao(sessao_id),
     )
 
 
@@ -264,6 +338,43 @@ def _preparar_registro_giro(
     if isinstance(giro, bool) or not isinstance(giro, int) or giro <= 0:
         raise ValueError(f"giro deve ser inteiro positivo, recebido {giro!r}")
     return sid, str(giro), json.dumps(dict(registro), ensure_ascii=False)
+
+
+def _exigir_sessao_id(sessao_id: str) -> str:
+    sid = str(sessao_id or "").strip()
+    if not sid:
+        raise ValueError("sessao_id não pode ser vazio")
+    return sid
+
+
+def _preparar_entrega(
+    sessao_id: str, impressoes: Sequence[str], distancia: int, comparar: bool
+) -> tuple[str, tuple[str, ...]]:
+    if distancia < 0:
+        raise ValueError(f"distancia não pode ser negativa ({distancia})")
+    return _exigir_sessao_id(sessao_id), tuple(impressoes) if comparar else ()
+
+
+def _comparar_em_memoria(
+    entregas: dict[str, int], impressoes: Sequence[str], giro: int, distancia: int
+) -> tuple[int | None, ...]:
+    """Faz sobre o dicionário a mesma comparação do roteiro `_LUA_REGISTRAR_ENTREGA`."""
+    if impressoes and distancia > 0:
+        vencidas = [
+            impressao
+            for impressao, origem in entregas.items()
+            if impressao != _CAMPO_GIRO and giro - origem > distancia
+        ]
+        for impressao in vencidas:
+            del entregas[impressao]
+    referencias: list[int | None] = []
+    for impressao in impressoes:
+        origem = entregas.get(impressao)
+        if origem is None or giro - origem > distancia:
+            entregas[impressao] = giro
+            origem = None
+        referencias.append(origem)
+    return tuple(referencias)
 
 
 def _ordenar_giros(bruto: Mapping[str, str]) -> dict[int, dict[str, Any]]:
@@ -588,7 +699,13 @@ class PoolRESP2:
         except queue.Full:
             conn.fechar()
 
-    def executar(self, comandos: Sequence[Sequence[Any]]) -> list[Any]:
+    def executar(
+        self, comandos: Sequence[Sequence[Any]], *, repetir_apos_timeout: bool = True
+    ) -> list[Any]:
+        """Envia os comandos numa ida só e repete uma vez se a conexão do pool caiu.
+
+        No timeout o servidor pode já ter executado: quem soma passa `repetir_apos_timeout=False`.
+        """
         if not comandos:
             return []
         conn, reutilizada = self._emprestar()
@@ -599,7 +716,10 @@ class PoolRESP2:
             conexao_cortada = isinstance(exc, ErroValkey) and (
                 "cortada" in str(exc) or "incompleta" in str(exc)
             )
-            if reutilizada and (not isinstance(exc, ErroValkey) or conexao_cortada):
+            pode_repetir = repetir_apos_timeout or not isinstance(exc, TimeoutError)
+            if reutilizada and pode_repetir and (
+                not isinstance(exc, ErroValkey) or conexao_cortada
+            ):
                 conn_nova = self._abrir_conexao()
                 try:
                     respostas = conn_nova.enviar_e_ler(comandos)
@@ -621,6 +741,30 @@ class PoolRESP2:
             except queue.Empty:
                 break
             conn.fechar()
+
+
+def registrar_entrega_em(
+    pool: PoolRESP2, chaves: Sequence[str], impressoes: Sequence[str], *, distancia: int
+) -> EntregaRegistrada:
+    """Soma uma chamada e compara as impressões nas chaves dadas, numa ida só.
+
+    `chaves` traz o dono do prazo, as entregas e, se houver, os giros. A subsessão passa as dela.
+    """
+    resp = pool.executar(
+        [("EVAL", _LUA_REGISTRAR_ENTREGA, len(chaves), *chaves, distancia, *impressoes)],
+        repetir_apos_timeout=False,
+    )[0]
+    if resp is None:
+        return EntregaRegistrada(None, (None,) * len(impressoes))
+    if not isinstance(resp, list) or len(resp) != len(impressoes) + 1:
+        raise ErroValkey(f"resposta inesperada ao registrar entrega: {resp!r}")
+    giro, *origens = resp
+    return EntregaRegistrada(giro, tuple(origem or None for origem in origens))
+
+
+def esquecer_entregas_em(pool: PoolRESP2, chave_entregas: str) -> None:
+    """Apaga as impressões digitais da chave dada e mantém o número da última chamada."""
+    pool.executar([("EVAL", _LUA_ESQUECER_ENTREGAS, 1, chave_entregas)])
 
 
 @runtime_checkable
@@ -673,6 +817,16 @@ class RepositorioSessao(Protocol):
     ) -> bool: ...
     def ler_giro(self, sessao_id: str, giro: int) -> dict[str, Any] | None: ...
     def ler_giros(self, sessao_id: str) -> dict[int, dict[str, Any]]: ...
+    def registrar_entrega(
+        self,
+        sessao_id: str,
+        impressoes: Sequence[str],
+        *,
+        distancia: int,
+        comparar: bool = True,
+    ) -> EntregaRegistrada: ...
+    def numerar(self, sessao_id: str) -> int | None: ...
+    def esquecer(self, sessao_id: str) -> None: ...
     def limpar_sessao(self, sessao_id: str) -> bool: ...
     def ttl_sessao(self, sessao_id: str) -> int: ...
     def renovar_lousa(self, sessao_id: str) -> int: ...
@@ -693,6 +847,20 @@ class _OperacoesComunsSessao:
         self, sessao_id: str, revisao_lida: int, mudancas: Mapping[str, Any], delta: Mapping[str, Any] | None = None, *, ttl_s: int | None = None
     ) -> int | None:
         raise NotImplementedError
+
+    def registrar_entrega(
+        self,
+        sessao_id: str,
+        impressoes: Sequence[str],
+        *,
+        distancia: int,
+        comparar: bool = True,
+    ) -> EntregaRegistrada:
+        raise NotImplementedError
+
+    def numerar(self, sessao_id: str) -> int | None:
+        """Soma uma chamada que não passa pela comparação; sem sessão viva, devolve `None`."""
+        return self.registrar_entrega(sessao_id, (), distancia=0, comparar=False).giro
 
     def gravar_campo(
         self, sessao_id: str, campo: str, valor: Any, *, ttl_s: int | None = None
@@ -763,7 +931,7 @@ def _pares_hash(mapa: Mapping[str, str]) -> list[str]:
 
 
 class RepositorioSessaoValkey(_OperacoesComunsSessao):
-    """Armazena as cinco partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
+    """Armazena as seis partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
 
     def __init__(  # noqa: PLR0913 — opções de conexão ou pool injetado
         self,
@@ -1027,8 +1195,29 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         plano = self._pool.executar([("HGETALL", chave_giros_sessao(sessao_id))])[0] or []
         return _ordenar_giros(dict(zip(plano[0::2], plano[1::2], strict=False)))
 
+    def registrar_entrega(
+        self,
+        sessao_id: str,
+        impressoes: Sequence[str],
+        *,
+        distancia: int,
+        comparar: bool = True,
+    ) -> EntregaRegistrada:
+        """Soma uma chamada e diz qual já entregou cada impressão, até `distancia` chamadas atrás.
+
+        A impressão nova ou vencida passa a apontar esta chamada. Com `distancia=0`, todas passam
+        a apontá-la, e nenhuma outra sai. Com `comparar=False`, só soma.
+        """
+        sid, alvos = _preparar_entrega(sessao_id, impressoes, distancia, comparar)
+        chaves = (chave_vinculo_sessao(sid), chave_entregas_sessao(sid), chave_giros_sessao(sid))
+        return registrar_entrega_em(self._pool, chaves, alvos, distancia=distancia)
+
+    def esquecer(self, sessao_id: str) -> None:
+        """Esquece o que já foi entregue, sem zerar o número das chamadas."""
+        esquecer_entregas_em(self._pool, chave_entregas_sessao(_exigir_sessao_id(sessao_id)))
+
     def limpar_sessao(self, sessao_id: str) -> bool:
-        """Remove as cinco partes e chaves legadas, preservando `lousa:trabalho:*`."""
+        """Remove as seis partes e chaves legadas, preservando `lousa:trabalho:*`."""
         removidas = self._pool.executar([("DEL", *chaves_sessao_limpeza(sessao_id))])[0]
         return bool(isinstance(removidas, int) and removidas > 0)
 
@@ -1040,7 +1229,7 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         return int(ttl_leg) if isinstance(ttl_leg, int) else -2
 
     def renovar_lousa(self, sessao_id: str) -> int:
-        """Renova as cinco partes da sessão a 48 horas fixas."""
+        """Renova as seis partes da sessão a 48 horas fixas."""
         prazo = TTL_SESSAO_S
         self._pool.executar(self._comandos_renovar_partes(sessao_id, prazo))
         return prazo
@@ -1068,6 +1257,8 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         self._roteiros_ttls: dict[str, int] = {}
         self._giros: dict[str, dict[str, str]] = {}
         self._giros_ttls: dict[str, int] = {}
+        self._entregas: dict[str, dict[str, int]] = {}
+        self._entregas_ttls: dict[str, int] = {}
         self.renovacoes_lousa: list[tuple[str, int]] = []
 
     def _renovar_partes_unlocked(self, sessao_id: str, prazo: int) -> None:
@@ -1086,6 +1277,9 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         ch_g = chave_giros_sessao(sessao_id)
         if ch_g in self._giros:
             self._giros_ttls[ch_g] = prazo
+        ch_ent = chave_entregas_sessao(sessao_id)
+        if ch_ent in self._entregas:
+            self._entregas_ttls[ch_ent] = prazo
 
     def _bruto_vinculo_unlocked(self, sessao_id: str) -> dict[str, str] | None:
         ch_v = chave_vinculo_sessao(sessao_id)
@@ -1308,6 +1502,35 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             copia = dict(self._giros.get(chave_giros_sessao(sessao_id), {}))
         return _ordenar_giros(copia)
 
+    def registrar_entrega(
+        self,
+        sessao_id: str,
+        impressoes: Sequence[str],
+        *,
+        distancia: int,
+        comparar: bool = True,
+    ) -> EntregaRegistrada:
+        sid, alvos = _preparar_entrega(sessao_id, impressoes, distancia, comparar)
+        chave = chave_entregas_sessao(sid)
+        with self._lock:
+            if chave_vinculo_sessao(sid) not in self._vinculos:
+                return EntregaRegistrada(None, (None,) * len(alvos))
+            entregas = self._entregas.setdefault(chave, {})
+            if _CAMPO_GIRO not in entregas:
+                registrados = self._giros.get(chave_giros_sessao(sid), {})
+                entregas[_CAMPO_GIRO] = max(map(int, registrados), default=0)
+            entregas[_CAMPO_GIRO] += 1
+            self._entregas_ttls[chave] = self._vinculos_ttls[chave_vinculo_sessao(sid)]
+            giro = entregas[_CAMPO_GIRO]
+            return EntregaRegistrada(giro, _comparar_em_memoria(entregas, alvos, giro, distancia))
+
+    def esquecer(self, sessao_id: str) -> None:
+        chave = chave_entregas_sessao(_exigir_sessao_id(sessao_id))
+        with self._lock:
+            entregas = self._entregas.get(chave)
+            if entregas:
+                self._entregas[chave] = {_CAMPO_GIRO: entregas[_CAMPO_GIRO]}
+
     def ler_lousa(self, sessao_id: str, entidade: str) -> dict[str, Any] | None:
         chave = chave_lousa(sessao_id, entidade)
         with self._lock:
@@ -1335,6 +1558,7 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
                 (self._estados, self._estados_ttls, ch_est),
                 (self._roteiros, self._roteiros_ttls, ch_r),
                 (self._giros, self._giros_ttls, chave_giros_sessao(sessao_id)),
+                (self._entregas, self._entregas_ttls, chave_entregas_sessao(sessao_id)),
             ):
                 if mapa.pop(k, None) is not None:
                     removeu = True

@@ -7,7 +7,7 @@
 # use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta ou um item da lousa (ler), anotar ponteiros e notas do dono na lousa (anotar), encerrar item da lousa (riscar) e encerrar o expediente na despedida do dono (descansar)
 # atos: abrir (escrita, sessao), ler (leitura, sessao), anotar (escrita, lousa), riscar (escrita, lousa), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · anotar -> expediente/lousa · riscar -> expediente/lousa · descansar -> expediente/encerramento
-# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga essas chaves, o registro de chamadas sessao:{<id>}:giros e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
+# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga essas chaves, o registro de chamadas sessao:{<id>}:giros, o de entregas sessao:{<id>}:entregas e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
 # consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura: abrir e pauta), descanso, bin/_expediente/lousa.py (anotar, riscar e ler item)
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador
