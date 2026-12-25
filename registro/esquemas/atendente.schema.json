@@ -364,6 +364,17 @@
             "minLength": 1
           }
         },
+        "subcomandos_de_verbo": {
+          "type": "object",
+          "description": "Tira os subcomandos da operação das operações de outro verbo, a fonte dona do texto: a ajuda de cada um sai do registro dele, com a chamada trocada pela desta operação. Aqui ficam o verbo de origem, as operações que não viram subcomando e a frase curta de cada um.",
+          "additionalProperties": false,
+          "required": ["verbo", "frases"],
+          "properties": {
+            "verbo": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+            "fora": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}},
+            "frases": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+          }
+        },
         "subcomandos_detalhe": {
           "type": "array",
           "items": {

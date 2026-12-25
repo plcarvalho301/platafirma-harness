@@ -44,6 +44,7 @@ from .degraus import (
     TETO_VERBO_BYTES,
     OpcoesCarregamentoEspecificacao,
     construir_especificacao,
+    derivar_subcomandos_de_verbo,
     ficha_verbo_legivel_na_casa,
     gravar_texto_atomico,
     montar_ajuda_ato,
@@ -464,6 +465,11 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         )
     if erros:
         return slug, None, erros
+
+    try:
+        bruto = derivar_subcomandos_de_verbo(bruto, caminho_yaml.parent)
+    except OSError as exc:
+        return slug, None, [ErroCompilacaoAjuda(slug, "esquema", "verbo-de-origem-ausente", str(exc))]
 
     frase_gat = _frase_do_gatilho(ctx.fichario.gatilhos, slug)
     ficha_verbo = ctx.fichario.verbos.get(slug)

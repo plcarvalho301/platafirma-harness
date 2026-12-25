@@ -37,7 +37,7 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a consulta ao fichário
-    resumo: consulta fichas da casa por nome ou por condição
+    resumo: consulta fichas da casa por nome ou por condição sobre uma classe; todo filtro exige --classe, com classes em busca listar shape e ligações em busca listar tipo-de-ligacao
     uso:
       - "busca consultar <termo> [--ligacoes com|sem] [--json]"
       - "busca consultar --classe <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao [saida:|chegada:]<p>[/<1..8>]=<alvo>] [--sem-ligacao [saida:|chegada:]<p>[=<alvo>]] [--estado <e>] [--filhas] [--cursor <tok>] [--json]"
@@ -45,11 +45,11 @@ operacoes:
       - flag: "--classe <classe>"
         resumo: consulta por condição sobre uma classe de ficha
       - flag: "--prop <p>=<v>"
-        resumo: filtra fichas pela propriedade e valor
+        resumo: filtra fichas pela propriedade e valor (repetível)
       - flag: "--sem-prop <p>[=<v>]"
         resumo: filtra fichas sem a propriedade ou sem o valor
       - flag: "--ligacao [saida:|chegada:]<p>[/<1..8>]=<alvo>"
-        resumo: filtra fichas pela ligação com o alvo (1 a 8 passos)
+        resumo: "filtra pela ligação até <classe>:<slug> (padrão saida; 1 a 8 passos)"
       - flag: "--sem-ligacao [saida:|chegada:]<p>[=<alvo>]"
         resumo: filtra fichas sem a ligação (passo direto)
       - flag: "--estado <e>"
@@ -62,7 +62,7 @@ operacoes:
         resumo: retoma a paginação da consulta por condição
       - flag: "--json"
         resumo: emite o resultado em JSON, com o título do documento de cada ficha
-    exemplo: "busca consultar lousa"
+    exemplo: "busca consultar --classe <classe> --ligacao <tipo-de-ligacao>=<classe-alvo>:<slug>"
 
   - nome: ler
     ato_catalogo: ler
@@ -172,19 +172,39 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a coleta fora da casa
-    resumo: coleta na web aberta pela conta isolada (pf-coleta) e publica lotes assinados na área de troca; puxar-lote fica reservado ao dono via pf osint
+    resumo: coleta na web aberta pela conta isolada (pf-coleta), em texto direto por padrão; puxar-lote é exclusivo do dono via pf osint
     uso:
-      - "busca coletar <consultar|api|resolver|ler|percorrer|reter|historico|manifesto|citacoes|saude|bancada|publicar-lote> [args...]"
+      - "busca coletar <subato> [args...]"
     flags:
       - flag: "--trabalho <slug>"
-        resumo: nome do trabalho no depósito isolado da coleta
+        resumo: nome do trabalho no depósito isolado
       - flag: "--custodia"
-        resumo: grava bruto, derivado e manifesto no depósito da conta isolada
+        resumo: grava bruto, derivado e manifesto no depósito
       - flag: "--md"
         resumo: formata a saída em Markdown legível
       - flag: "--json"
-        resumo: emite o envelope estruturado em JSON (padrão)
-    exemplo: "busca coletar saude"
+        resumo: emite o envelope em JSON (padrão)
+    subcomandos_de_verbo:
+      verbo: pesquisar
+      fora:
+        - puxar-lote
+      frases:
+        consultar: metabusca web categorizada por domínio e idioma
+        api: lista ou consulta APIs públicas do catálogo
+        resolver: resolve domínio, DOI, ISBN, CNPJ ou ORCID
+        ler: lê página, PDF com OCR ou arquivo custodiado
+        percorrer: percorre site em largura e grava grafo sob custódia
+        reter: baixa e custodia bruto íntegro de URLs no depósito
+        historico: consulta ou lê capturas no Wayback Machine
+        manifesto: lista artefatos, conexões e falhas do trabalho
+        exportar: prepara envio de itens custodiados para a MediaWiki
+        citacoes: confere citações de relatório contra o depósito
+        saude: verifica metabusca, cobertura web, navegador e OCR
+        bancada: roda comando livre sem rede sobre arquivos do depósito
+        publicar-lote: empacota, assina e publica trabalho na área de troca
+        trabalhos: lista trabalhos custodiados ou descarta por slug
+        tarefa: lista, acompanha, retoma ou cancela tarefas assíncronas
+    exemplo: "busca coletar consultar \"<consulta>\" --cat <geral|ciencia|codigo|social> --idioma <pt|en|auto>"
 
 exemplos:
   - "busca consultar lousa"

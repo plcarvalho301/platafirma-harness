@@ -197,6 +197,55 @@ def _ler_yaml(caminho: Path) -> dict[str, Any]:
     return dict(bruto) if isinstance(bruto, Mapping) else {}
 
 
+def _trocar_chamada(texto: str, origem: str, chamada: str) -> str:
+    """Troca, no começo de cada linha, o nome do verbo de origem pela chamada da operação que o serve."""
+    return "\n".join(
+        f"{chamada}{linha[len(origem):]}" if linha.startswith(f"{origem} ") else linha for linha in texto.splitlines()
+    )
+
+
+def derivar_subcomandos_de_verbo(verbo_dados: Mapping[str, Any], pasta_verbos: Path) -> dict[str, Any]:
+    """Preenche `subcomandos_detalhe` da operação que tira os subcomandos das operações de outro verbo.
+
+    A ajuda de cada subcomando sai do registro do verbo de origem, a fonte dona do texto, com a chamada
+    `<origem> <operação>` trocada por `<verbo> <ato> <operação>` e a frase curta no lugar do resumo. As
+    operações listadas em `fora` não viram subcomando. Levanta `OSError` se o registro de origem faltar.
+    """
+    operacoes = verbo_dados.get("operacoes")
+    if not isinstance(operacoes, list) or not any(
+        isinstance(op, Mapping) and isinstance(op.get("subcomandos_de_verbo"), Mapping) for op in operacoes
+    ):
+        return dict(verbo_dados)
+    verbo = str(verbo_dados.get("verbo") or "").strip()
+    novas: list[Any] = []
+    for op in operacoes:
+        decl = op.get("subcomandos_de_verbo") if isinstance(op, Mapping) else None
+        if not isinstance(decl, Mapping):
+            novas.append(op)
+            continue
+        origem = str(decl.get("verbo") or "").strip()
+        fonte = _ler_yaml(pasta_verbos / f"{origem}.yaml")
+        fora = {str(nome).strip() for nome in decl.get("fora") or ()}
+        frases = decl.get("frases") if isinstance(decl.get("frases"), Mapping) else {}
+        chamada = f"{verbo} {op.get('nome')}"
+        derivados: list[dict[str, Any]] = []
+        for op_fonte in fonte.get("operacoes") or ():
+            nome = str(op_fonte.get("nome") or "").strip() if isinstance(op_fonte, Mapping) else ""
+            if not nome or nome in fora:
+                continue
+            derivados.append(
+                {
+                    "nome": nome,
+                    "resumo": str(frases.get(nome) or op_fonte.get("resumo") or "").strip(),
+                    "uso": [_trocar_chamada(str(u), origem, chamada) for u in op_fonte.get("uso") or ()],
+                    "flags": list(op_fonte.get("flags") or ()),
+                    "exemplo": _trocar_chamada(str(op_fonte.get("exemplo") or ""), origem, chamada),
+                }
+            )
+        novas.append({**op, "subcomandos_detalhe": [*(op.get("subcomandos_detalhe") or ()), *derivados]})
+    return {**verbo_dados, "operacoes": novas}
+
+
 def ficha_verbo_legivel_na_casa(verbo: str, casa_dir: Path | None = None) -> bool:
     """Indica se `busca ler verbo:<verbo>` resolve documento na árvore publicada da casa."""
     base = casa_dir
@@ -438,7 +487,7 @@ def carregar_especificacao_fontes(
     atos_path = raiz / "registro" / "atos.yaml"
     porta_path = raiz / "registro" / "porta.yaml"
 
-    verbo_dados = _ler_yaml(verbo_path)
+    verbo_dados = derivar_subcomandos_de_verbo(_ler_yaml(verbo_path), verbo_path.parent)
     catalogo_atos = _ler_yaml(atos_path) if atos_path.is_file() else {}
     porta_dados = _ler_yaml(porta_path) if porta_path.is_file() else {}
     tem_ficha = (

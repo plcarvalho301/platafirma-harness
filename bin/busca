@@ -1688,13 +1688,8 @@ def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) 
 
 
 def _atender_ajuda_busca(argv: list[str], *, saida: TextIO, erro: TextIO) -> int | None:
-    delegar_ajuda_coleta = (
-        len(argv) >= _MIN_ARGS_COM_INSTANCIA
-        and argv[0] == "coletar"
-        and argv[1] not in ("-h", "--help", "--ajuda")
-    )
-    if delegar_ajuda_coleta:
-        return None
+    # A ajuda de cada subato de coletar é compilada do registro do verbo interno com a chamada pela
+    # busca; o pedido de ajuda não se repassa a ele, porque ele ensinaria a chamada que a cadeira não alcança.
     resp_ajuda = avaliar_pedido_ajuda("busca", argv)
     if not resp_ajuda.atendido:
         return None
