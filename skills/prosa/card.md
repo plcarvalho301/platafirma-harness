@@ -17,7 +17,11 @@ Abra o guia do fluxo antes de redigir o primeiro rascunho:
 
 - **Cada seção se lê sozinha.** O dono lê uma seção sem as outras. O termo da casa leva o nome comum ao lado na primeira vez em cada seção, e o nome que só outra seção explica não entra.
 - **Uma palavra para cada coisa.** O termo que nomeia duas coisas no mesmo card obriga quem lê a adivinhar qual é. Dê um nome a cada coisa e não o troque.
-- **O item pela chave ou pelo nome.** Em qualquer seção, peça, regra e produto documental se citam pela chave do item (`5000.r3`) ou pelo nome, e nunca pela posição numa lista, porque a posição muda quando um item sai.
+- **Sem ponteiro para o próprio card.** O texto não manda ler outra parte do card nem um rascunho dele, porque quem lê já tem o card na frente e o ponteiro só interrompe. Escreva ali o que importa para decidir e corte o resto.
+  - Ruim: «O contrato de cada ato e o que muda em cada régua estão no rascunho 517.»
+  - Bom: «Cada ato passa a fazer sempre a mesma coisa, e nenhum deles recusa por regra própria.»
+- **A corrente pelo conteúdo.** O vínculo entre problema, proposta e compromisso aparece no que o texto diz: o compromisso repete em palavras o critério, o fato ou a alternativa de que saiu, sem remeter ao campo onde ele foi escrito.
+- **O item pelo nome.** No corpo, a peça, a regra ou o produto documental de que a frase trata aparece pelo nome. A chave do item (`5000.r3`) serve ao comentário e à story que cita regra do pai. A posição numa lista não serve em lugar nenhum, porque muda quando um item sai.
 - **O que o rastreador guarda fica fora.** Ordem, estado, executor, bloqueio e data de decisão aparecem na tela do card, e o texto que os repete envelhece sem aviso.
 - **Seções emprestadas.** A regra de negócio segue a régua da regra em `generos/diretriz.md`; a conferência de saída segue a régua dos itens em `generos/verificacao.md`; a falha que contesta proposta segue `generos/revisao.md`.
 
