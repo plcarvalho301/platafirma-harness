@@ -51,19 +51,19 @@ ESTADOS_VISUAIS_TELA = frozenset({"cheio", "vazio", "carregando", "erro", "velho
 DIMENSOES_RECORTE_VISUAL = frozenset({"largura", "tema", "estado", "exemplo", "subvista"})
 TETO_COMBINACOES_RECORTE_VISUAL = 8
 SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
-ROTAS_SUBVISTA_FICHARIO: Mapping[str, str] = MappingProxyType(
+ROTAS_SUBVISTA_CASA: Mapping[str, str] = MappingProxyType(
     {
-        "inicio": "/fichario/",
-        "catalogo": "/fichario/catalogo",
-        "resultados": "/fichario/busca?frase=restri%C3%A7%C3%A3o+sem+base",
-        "fichario": "/fichario/fichas",
-        "desfechos": "/fichario/desfechos",
-        "delegacoes": "/fichario/delegacoes",
-        "painel-da-cadeirinha": "/fichario/delegacoes/operador-do-fichario",
-        "situacao": "/fichario/ficha/situacao:falta-algo",
+        "inicio": "/",
+        "catalogo": "/catalogo",
+        "resultados": "/busca?frase=restri%C3%A7%C3%A3o+sem+base",
+        "fichario": "/fichas",
+        "desfechos": "/desfechos",
+        "delegacoes": "/delegacoes",
+        "painel-da-cadeirinha": "/delegacoes/operador-do-fichario",
+        "situacao": "/ficha/situacao:falta-algo",
     }
 )
-SUBVISTAS_FICHARIO = tuple(ROTAS_SUBVISTA_FICHARIO)
+SUBVISTAS_CASA = tuple(ROTAS_SUBVISTA_CASA)
 ROTAS_SUBVISTA_LOUSA: Mapping[str, str] = MappingProxyType(
     {
         "cadeiras": "/lousa/",
@@ -79,7 +79,7 @@ SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "tela:rastreador": SUBVISTAS_RASTREADOR,
         "tela:lousa": SUBVISTAS_LOUSA,
-        "tela:fichario": SUBVISTAS_FICHARIO,
+        "tela:casa": SUBVISTAS_CASA,
         "tela:figuras": SUBVISTAS_FIGURAS,
     }
 )
@@ -90,7 +90,6 @@ TELAS_VISUAIS_COBERTAS = frozenset(
     {
         "tela:hub",
         "tela:lousa",
-        "tela:fichario",
         "tela:figuras",
         "tela:rastreador",
         "tela:casa",
@@ -101,10 +100,9 @@ ESTADOS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "tela:hub": ("cheio", "erro"),
         "tela:lousa": ORDEM_ESTADOS_VISUAIS_TELA,
-        "tela:fichario": ORDEM_ESTADOS_VISUAIS_TELA,
+        "tela:casa": ORDEM_ESTADOS_VISUAIS_TELA,
         "tela:figuras": ("cheio", "carregando", "erro", "velho"),
         "tela:rastreador": ORDEM_ESTADOS_VISUAIS_TELA,
-        "tela:casa": ("cheio",),
     }
 )
 ESTADOS_POR_EXEMPLO_HUB: Mapping[str, tuple[str, ...]] = MappingProxyType(

@@ -12,7 +12,7 @@ deriva_de:
 leitor:
   - "biblioteca:desfechante"
   - "verbo:busca"
-  - "tela:fichario"
+  - "tela:casa"
   - "componente:porta"
   - "componente:leitura"
 procedencia:

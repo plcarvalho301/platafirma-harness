@@ -12,7 +12,7 @@ leitor:
   - "porta-delegacao"
   - "verbo:ops"
   - "verbo:busca"
-  - "tela:fichario"
+  - "tela:casa"
 procedencia:
   campos:
     - fornada

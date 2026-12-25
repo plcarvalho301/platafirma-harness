@@ -52,18 +52,19 @@ from .tipos import (
 
 _REGRA_COLETA_VISUAL = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
 _ATIVOS_TAIPA_OBRIGATORIOS = ("pf-ui.css", "pf-ui.js", "versao.txt")
-_TELAS_SERVIDOR = frozenset({"tela:hub", "tela:lousa", "tela:fichario", "tela:figuras"})
+_TELAS_SERVIDOR = frozenset({"tela:hub", "tela:lousa", "tela:casa", "tela:figuras"})
 _VERBOS_PADRAO_VISTA: Mapping[str, tuple[str, ...]] = {
     "hub": ("ops", "tarefas"),
     "lousa": ("expediente", "busca"),
-    "fichario": ("busca", "tarefas"),
+    "casa": ("busca", "tarefas"),
     "figuras": ("busca",),
 }
 _VERBOS_LEITOR = frozenset({"busca", "expediente", "ops"})
 _EXTENSOES_AUXILIARES_EXEMPLO = frozenset({".html", ".css", ".js", ".mjs", ".svg", ".json"})
 _ARQUIVOS_TAIPA_RESERVADOS = frozenset({"pf-ui.css", "pf-ui.js", "versao.txt"})
 _CANDIDATOS_BUNDLE_RASTREADOR = ("dist-tela", "app/rastreador/dist", "dist/rastreador")
-_CANDIDATOS_SITE_CASA = ("casa-site/site", "site", "dist-site", "dist")
+# A pasta de app/ de cada tela do servidor das telas; a da Casa guarda o nome da primeira aba dela.
+_PASTA_DA_TELA: Mapping[str, str] = {"lousa": "lousa", "casa": "fichario", "figuras": "figuras"}
 _REGRA_SUJEITO_VISUAL = "politica:0004 · 2026.5180.r3"
 
 
@@ -336,11 +337,11 @@ def _validar_carga_servidor_telas(
 ) -> str:
     arq_app = dir_servidor / "app.py"
     _validar_arquivo_python_ast(arq_app, exigir_funcao="criar_app")
-    slug = alvo_chave.split(":", 1)[-1]
-    if slug in ("lousa", "fichario", "figuras"):
-        pasta_app = dir_servidor / "app" / slug
+    pasta = _PASTA_DA_TELA.get(alvo_chave.split(":", 1)[-1])
+    if pasta:
+        pasta_app = dir_servidor / "app" / pasta
         if not pasta_app.is_dir():
-            pasta_app = dir_servidor.parent.parent / "app" / slug
+            pasta_app = dir_servidor.parent.parent / "app" / pasta
         _validar_arquivo_python_ast(pasta_app / "rotas.py")
 
     forcar_asgi = (env.get("PF_VERIFICADOR_CARREGAR_ASGI") or "").strip().lower() in {
@@ -445,7 +446,7 @@ def _sondar_estado_cheio(
 ) -> dict[str, Any]:
     if recorte is None or "cheio" not in recorte.estados:
         return {}
-    if alvo_chave == "tela:casa" or (alvo_chave == "tela:hub" and recorte.exemplos):
+    if alvo_chave == "tela:hub" and recorte.exemplos:
         return {"modo": "estatico"}
     if alvo_chave == "tela:rastreador":
         return _sondar_rastreador_cheio(sondas, deadline, alvo_chave)
@@ -604,137 +605,46 @@ def _colher_producao(
             sondas_estado_cheio=sondas_cheio,
         )
 
-    if alvo.chave == "tela:rastreador":
-        cont_rast = _localizar_conteiner_ativo(
-            conteineres,
-            projeto="rastreador-tela",
-            servico="rastreador-tela",
-            fallback_nome="rastreador-tela",
-        )
-        digest_rast = _exigir_digest_conteiner(cont_rast, "rastreador-tela/rastreador-tela")
-        digests["rastreador-tela"] = digest_rast
-        id_rast = str(cont_rast.get("id") or cont_rast.get("nome") or "rastreador-tela")
-        dir_tela = sondas.extrair_arquivo_conteiner(
-            id_rast,
-            "/usr/share/nginx/html",
-            tmp_dir / "rastreador-tela",
-            _prazo_restante_ms(deadline, "rastreador-tela:/usr/share/nginx/html"),
-        )
-        if not any(dir_tela.glob("*.html")):
-            raise _recusa_coleta(
-                "rastreador-tela:/usr/share/nginx/html",
-                "nenhum arquivo HTML encontrado na imagem de rastreador-tela",
-            )
-        return PacoteVisualColhido(
-            plano="producao",
-            alvo=alvo.chave,
-            retrato_base=f"{digest_rast}+taipa:{_digest_curto(digest_taipa)}",
-            dir_taipa=dir_taipa,
-            cabecalhos_conf=arq_cab,
-            dir_tela=dir_tela,
-            digests=digests,
-            origem="conteiner:rastreador-tela",
-            sujeito=sujeito,
-            sondas_estado_cheio=sondas_cheio,
-        )
-
-    cont_casa = _localizar_conteiner_ativo(
+    cont_rast = _localizar_conteiner_ativo(
         conteineres,
-        projeto="casa-site",
-        servico="site-casa",
-        fallback_nome="casa-site-site-casa-1",
+        projeto="rastreador-tela",
+        servico="rastreador-tela",
+        fallback_nome="rastreador-tela",
     )
-    digest_casa = _exigir_digest_conteiner(cont_casa, "casa-site/site-casa")
-    digests["site-casa"] = digest_casa
-    id_casa = str(cont_casa.get("id") or cont_casa.get("nome") or "casa-site-site-casa-1")
-    dir_site = sondas.extrair_arquivo_conteiner(
-        id_casa,
+    digest_rast = _exigir_digest_conteiner(cont_rast, "rastreador-tela/rastreador-tela")
+    digests["rastreador-tela"] = digest_rast
+    id_rast = str(cont_rast.get("id") or cont_rast.get("nome") or "rastreador-tela")
+    dir_tela = sondas.extrair_arquivo_conteiner(
+        id_rast,
         "/usr/share/nginx/html",
-        tmp_dir / "casa-site",
-        _prazo_restante_ms(deadline, "casa-site:/usr/share/nginx/html"),
+        tmp_dir / "rastreador-tela",
+        _prazo_restante_ms(deadline, "rastreador-tela:/usr/share/nginx/html"),
     )
-    if not (dir_site / "index.html").is_file():
+    if not any(dir_tela.glob("*.html")):
         raise _recusa_coleta(
-            "casa-site:/usr/share/nginx/html",
-            "index.html ausente na imagem do site da casa (casa-site/site-casa)",
+            "rastreador-tela:/usr/share/nginx/html",
+            "nenhum arquivo HTML encontrado na imagem de rastreador-tela",
         )
     return PacoteVisualColhido(
         plano="producao",
         alvo=alvo.chave,
-        retrato_base=f"{digest_casa}+taipa:{_digest_curto(digest_taipa)}",
+        retrato_base=f"{digest_rast}+taipa:{_digest_curto(digest_taipa)}",
         dir_taipa=dir_taipa,
         cabecalhos_conf=arq_cab,
-        dir_tela=dir_site,
+        dir_tela=dir_tela,
         digests=digests,
-        origem="conteiner:casa-site-site-casa",
+        origem="conteiner:rastreador-tela",
         sujeito=sujeito,
         sondas_estado_cheio=sondas_cheio,
     )
 
 
-def _achar_dir_compilado(raiz: Path, candidatos: Sequence[str], *, exige_index: bool) -> Path | None:
+def _achar_dir_compilado(raiz: Path, candidatos: Sequence[str]) -> Path | None:
     for rel in candidatos:
         pasta = raiz / rel
-        if not pasta.is_dir():
-            continue
-        if exige_index and (pasta / "index.html").is_file():
-            return pasta
-        if not exige_index and any(pasta.glob("*.html")):
+        if pasta.is_dir() and any(pasta.glob("*.html")):
             return pasta
     return None
-
-
-def _colher_bancada_casa(
-    *,
-    card: str,
-    bancada_base: Path,
-    sondas: SondasHost,
-    pilha: ExitStack,
-    deadline: float,
-    sujeito: str = "",
-) -> PacoteVisualColhido:
-    wt_casa = bancada_base / "wt" / "platafirma-conhecimento" / card
-    if not wt_casa.is_dir():
-        raise _recusa_coleta(
-            f"platafirma-conhecimento/{card}",
-            f"bancada do card '{card}' ausente em {wt_casa}",
-        )
-    dir_site = _achar_dir_compilado(wt_casa, _CANDIDATOS_SITE_CASA, exige_index=True)
-    if dir_site is None:
-        raise _recusa_coleta(
-            f"platafirma-conhecimento/{card}",
-            f"bancada do card '{card}' sem site da casa compilado (esperado index.html em casa-site/site ou dist)",
-        )
-    wt_ui = bancada_base / "wt" / "platafirma-ui" / card
-    dir_taipa_ui = wt_ui / "dist"
-    cab_conf: Path | None = None
-    digests: dict[str, str] = {}
-    if dir_taipa_ui.is_dir():
-        _exigir_ativos_taipa(dir_taipa_ui, f"bancada:platafirma-ui/{card}/dist")
-        dir_taipa = dir_taipa_ui
-        cand_cab = wt_ui / "cabecalhos.conf"
-        cab_conf = cand_cab if cand_cab.is_file() else None
-    else:
-        tmp_dir = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-bc-")))
-        conteineres = sondas.listar_conteineres(_prazo_restante_ms(deadline, "tela:casa"))
-        dir_taipa, cab_conf, digest_taipa = _colher_taipa_producao(sondas, conteineres, tmp_dir, deadline)
-        digests["taipa"] = digest_taipa
-    sha = _head_git_curto(wt_casa)
-    h_comp = _hash_arquivos([dir_site / "index.html", *(dir_taipa / n for n in _ATIVOS_TAIPA_OBRIGATORIOS)])
-    return PacoteVisualColhido(
-        plano="construcao",
-        alvo="tela:casa",
-        retrato_base=f"bancada:{card}@{sha}-{h_comp}",
-        dir_taipa=dir_taipa,
-        cabecalhos_conf=cab_conf,
-        dir_tela=dir_site,
-        digests=digests,
-        origem=f"bancada:platafirma-conhecimento/{card}",
-        card=card,
-        sujeito=sujeito,
-        raiz_bancada=wt_casa,
-        sondas_estado_cheio={"modo": "estatico"},
-    )
 
 
 def _obter_taipa_bancada(
@@ -831,16 +741,6 @@ def _colher_bancada(
             card,
             "raiz da bancada não configurada ou inacessível (PLATAFIRMA_BANCADA / ~/.config/platafirma/bancada)",
         )
-    if alvo.chave == "tela:casa":
-        return _colher_bancada_casa(
-            card=card,
-            bancada_base=bancada_base,
-            sondas=sondas,
-            pilha=pilha,
-            deadline=deadline,
-            sujeito=sujeito,
-        )
-
     wt_ui = bancada_base / "wt" / "platafirma-ui" / card
     if not wt_ui.is_dir():
         raise _recusa_coleta(
@@ -919,7 +819,7 @@ def _colher_bancada(
             sondas_estado_cheio=sondas_cheio,
         )
 
-    dir_tela = _achar_dir_compilado(wt_ui, _CANDIDATOS_BUNDLE_RASTREADOR, exige_index=False)
+    dir_tela = _achar_dir_compilado(wt_ui, _CANDIDATOS_BUNDLE_RASTREADOR)
     if dir_tela is None:
         raise _recusa_coleta(
             f"platafirma-ui/{card}",

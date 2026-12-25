@@ -692,7 +692,7 @@ codigos:
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
     diagnostico: "O alvo {alvo} está fora do recorte visual coberto."
-    cura: "Informe uma das telas habilitadas (tela:hub, tela:lousa, tela:fichario, tela:figuras, tela:rastreador ou tela:casa) ou exemplos sob tela:hub."
+    cura: "Informe uma das telas habilitadas (tela:hub, tela:casa, tela:lousa, tela:figuras ou tela:rastreador) ou exemplos sob tela:hub."
     proximo: "ops verificar --help"
   - codigo: estado-nao-aplicavel
     situacao: nao-cumpre-a-regra

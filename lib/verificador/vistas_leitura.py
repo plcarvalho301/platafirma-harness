@@ -1,7 +1,7 @@
 """vistas_leitura — cliente interno somente leitura de vistas de canal (card #5201).
 
 Implementa o adaptador injetável `EnviarPortaFn` para `ClientePortaDasTelas` das quatro telas
-do servidor das telas (`tela:hub`, `tela:lousa`, `tela:fichario` e `tela:figuras`):
+do servidor das telas (`tela:hub`, `tela:lousa`, `tela:casa` e `tela:figuras`):
 
 - valida cada ato (unitário ou em lote, até 12 itens) contra `projecoes/current/vistas-canal.json`,
   exigindo `escrita: false` (e subcomando `listar` ou `ler` em atos duais como `tarefas insumo`);
@@ -260,10 +260,10 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("lousa", "tarefas", "listar-tudo", ("--campos", "id,titulo", "--json")),
     ("lousa", "expediente", "ler", ("lousa", "--cadeira", "engenharia", "--json")),
     ("lousa", "busca", "listar", ("desenho", "--json")),
-    ("fichario", "busca", "ler", ("shape:shape", "--fichas", "--json")),
-    ("fichario", "busca", "consultar", ("tela", "--json")),
-    ("fichario", "tarefas", "insumo", ("listar", "--abertos", "--json")),
-    ("fichario", "preferencia", "ler", ("vistas", "--json")),
+    ("casa", "busca", "ler", ("shape:shape", "--fichas", "--json")),
+    ("casa", "busca", "consultar", ("tela", "--json")),
+    ("casa", "tarefas", "insumo", ("listar", "--abertos", "--json")),
+    ("casa", "preferencia", "ler", ("vistas", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_FIGURA_CONTRATUAL}", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_DIAGRAMA_CONTRATUAL}", "--json")),
 )
@@ -358,7 +358,6 @@ def _envelope_raro_hub(
                 "telas": [
                     {"id": "casa", "rotulo": "Casa", "href": "/", "posicao": 1, "face": "casa"},
                     {"id": "lousa", "rotulo": "Lousa", "href": "/lousa/", "posicao": 2, "face": "lousa"},
-                    {"id": "fichario", "rotulo": "Fichário", "href": "/fichario/", "posicao": 3, "face": "fichario"},
                 ]
             }
         )
@@ -473,7 +472,7 @@ def _envelope_raro_lousa(
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista lousa")
 
 
-def _envelope_raro_fichario(
+def _envelope_raro_casa(
     verbo: str,
     ato: str,
     args: Sequence[str],
@@ -532,7 +531,7 @@ def _envelope_raro_fichario(
                 "total": 1,
             }
         )
-    return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista fichario")
+    return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista casa")
 
 
 def _svg_diagrama_contratual() -> str:
@@ -837,8 +836,8 @@ class ClienteVistasLeitura:
             )
         elif vista == "lousa":
             st, resp = _envelope_raro_lousa(verbo, ato, estado=estado)
-        elif vista == "fichario":
-            st, resp = _envelope_raro_fichario(verbo, ato, args, estado=estado)
+        elif vista == "casa":
+            st, resp = _envelope_raro_casa(verbo, ato, args, estado=estado)
         elif vista == "figuras":
             st, resp = _envelope_raro_figuras(verbo, ato, args, estado=estado)
         else:

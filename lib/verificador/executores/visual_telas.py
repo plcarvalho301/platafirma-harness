@@ -2,9 +2,8 @@
 
 Expõe o protocolo `ProvedorOrigemTela` (ponto de extensão para #5201 plugar o servidor das
 telas e o adaptador do rastreador) e entrega servidores efêmeros somente leitura em loopback
-para páginas de exemplo (`tela:hub` com `--recorte exemplo=...`) e para o site da casa
-(`tela:casa`), conduzindo um único Chromium sequencial sob `trava_vaga_visual` e gravando
-`manifesto.json` v1 a cada captura concluída.
+para páginas de exemplo (`tela:hub` com `--recorte exemplo=...`), conduzindo um único Chromium
+sequencial sob `trava_vaga_visual` e gravando `manifesto.json` v1 a cada captura concluída.
 """
 from __future__ import annotations
 
@@ -35,7 +34,7 @@ from ..servidor_visual import (
 )
 from ..tipos import (
     REGUA_CONFERIR_TELAS_BANCADA,
-    ROTAS_SUBVISTA_FICHARIO,
+    ROTAS_SUBVISTA_CASA,
     ROTAS_SUBVISTA_LOUSA,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -62,7 +61,7 @@ ALTURA_VIEWPORT = 900
 # `sandbox="allow-scripts"`) em 1/dpr na captura `full_page=True` quando `device_scale_factor > 1`.
 ESCALA_MESA = 1
 ESCALA_CELULAR = 1
-# No celular o Fichário oculta as tabelas e só mostra a região de resultados depois de uma busca
+# No celular a Casa oculta as tabelas e só mostra a região de resultados depois de uma busca
 # pelo nome; o termo casa com a ficha do envelope contratual em `vistas_leitura`.
 _TERMO_BUSCA_CELULAR = "lousa"
 _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR = frozenset({"vazio", "carregando", "velho"})
@@ -1068,167 +1067,8 @@ class ProvedorExemplosTaipa:
             _encerrar_servidor_http(servidor, thread)
 
 
-class ProvedorSiteCasa:
-    """Serve `tela:casa` (estático + `/taipa/*` + rotas GET de montagem de `pf-casca`)."""
-
-    def suporta(self, alvo_chave: str, recorte: RecorteVisual) -> bool:
-        del recorte
-        return alvo_chave == "tela:casa"
-
-    def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
-        itens: list[CombinacaoVisual] = []
-        for largura in recorte.larguras:
-            for tema in recorte.temas:
-                for estado in recorte.estados:
-                    itens.append(
-                        CombinacaoVisual(
-                            alvo=alvo_chave,
-                            largura=largura,
-                            tema=tema,
-                            estado=estado,
-                            rota="/",
-                        )
-                    )
-        return tuple(itens)
-
-    @contextmanager
-    def abrir(
-        self,
-        alvo: AlvoVerificado,
-        pacote: PacoteVisualColhido,
-        recorte: RecorteVisual,
-    ) -> Iterator[OrigemServida]:
-        if pacote.dir_tela is None or not pacote.dir_tela.is_dir():
-            raise Recusa(
-                3,
-                "dependencia-sem-resposta",
-                onde="coleta-visual",
-                recebido=sanitizar_recebido(alvo.chave),
-                regra=_REGRA_VISUAL_TELAS,
-                cura="pacote visual de tela:casa sem diretório do site compilado",
-            )
-        if not pacote.dir_taipa.is_dir():
-            raise Recusa(
-                3,
-                "dependencia-sem-resposta",
-                onde="coleta-visual",
-                recebido=sanitizar_recebido(alvo.chave),
-                regra=_REGRA_VISUAL_TELAS,
-                cura="pacote visual de tela:casa sem diretório da Taipa",
-            )
-        for estado in recorte.estados:
-            validar_estado_aplicavel(alvo.chave, estado, recorte.exemplos)
-        raiz_site = pacote.dir_tela.resolve()
-        raiz_taipa = pacote.dir_taipa.resolve()
-        cabecalhos = parsear_cabecalhos_conf(pacote.cabecalhos_conf)
-        trilha = ColetorTrilhaServidor()
-        estado_tema = {"valor": recorte.temas[0] if recorte.temas else "claro"}
-        url_ref = {"base": ""}
-
-        def _payload_api(caminho: str) -> bytes | None:
-            if caminho == "/api/preferencia/tema":
-                return json.dumps({"valor": estado_tema["valor"]}).encode("utf-8")
-            if caminho == "/api/faces":
-                return json.dumps(
-                    {
-                        "telas": [
-                            {
-                                "id": "casa",
-                                "rotulo": "Casa",
-                                "href": f"{url_ref['base']}/",
-                                "posicao": 1,
-                                "face": "casa",
-                            }
-                        ]
-                    }
-                ).encode("utf-8")
-            if caminho == "/api/espera-dono":
-                return json.dumps(
-                    {
-                        "do_dono": {
-                            "perguntas": [],
-                            "prontos_para_aposta": [],
-                            "em_homologacao": [],
-                            "total": 0,
-                        },
-                        "com_cadeiras": {"cards": [], "abertos": 0, "orfaos": 0},
-                        "gerado_em": "2026-12-20T00:00:00Z",
-                    }
-                ).encode("utf-8")
-            return None
-
-        class _HandlerCasa(BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-                del format, args
-
-            def _recusar_escrita(self) -> None:
-                caminho = unquote(urlsplit(self.path).path)
-                metodo = str(self.command or "POST").upper()
-                trilha.registrar_escrita_bloqueada(
-                    metodo, caminho, 405, f"método {metodo} recusado no servidor de tela:casa"
-                )
-                self.send_response(405)
-                self.send_header("Allow", "GET, HEAD")
-                self.end_headers()
-
-            do_POST = _recusar_escrita
-            do_PUT = _recusar_escrita
-            do_PATCH = _recusar_escrita
-            do_DELETE = _recusar_escrita
-
-            def _servir(self, *, enviar_corpo: bool) -> None:
-                caminho = unquote(urlsplit(self.path).path)
-                api_bytes = _payload_api(caminho)
-                if api_bytes is not None:
-                    trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, 200, "estatico")
-                    _enviar_bytes_http(
-                        self,
-                        api_bytes,
-                        "application/json; charset=utf-8",
-                        cabecalhos,
-                        enviar_corpo=enviar_corpo,
-                    )
-                    return
-                if caminho.startswith("/taipa/"):
-                    rel_taipa = caminho.removeprefix("/taipa/")
-                    status, arq = _resolver_arquivo_estatico(raiz_taipa, rel_taipa, tentar_index=False)
-                else:
-                    status, arq = _resolver_arquivo_estatico(raiz_site, caminho, tentar_index=True)
-                trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, status, "estatico")
-                if status != 200 or arq is None:
-                    self.send_response(status)
-                    self.end_headers()
-                    return
-                corpo = arq.read_bytes()
-                tipo = _TIPOS_CONTEUDO.get(arq.suffix.lower(), "application/octet-stream")
-                cabs_ef = cabecalhos_para_caminho(caminho, cabecalhos)
-                _enviar_bytes_http(self, corpo, tipo, cabs_ef, enviar_corpo=enviar_corpo)
-
-            def do_GET(self) -> None:
-                self._servir(enviar_corpo=True)
-
-            def do_HEAD(self) -> None:
-                self._servir(enviar_corpo=False)
-
-        servidor, thread, url_base = _subir_servidor_http(_HandlerCasa, alvo.chave)
-        url_ref["base"] = url_base
-
-        def _atualizar_tema(novo_tema: str) -> None:
-            estado_tema["valor"] = novo_tema
-
-        try:
-            yield OrigemServida(
-                url_base=url_base,
-                cabecalhos_aplicados=tuple(nome for nome, _ in cabecalhos),
-                atualizar_tema=_atualizar_tema,
-                trilha=trilha,
-            )
-        finally:
-            _encerrar_servidor_http(servidor, thread)
-
-
 class ProvedorServidorDasTelas:
-    """Serve as quatro telas do servidor das telas (`hub`, `lousa`, `fichario`, `figuras`) em 127.0.0.1."""
+    """Serve as quatro telas do servidor das telas (`hub`, `lousa`, `casa`, `figuras`) em 127.0.0.1."""
 
     def suporta(self, alvo_chave: str, recorte: RecorteVisual) -> bool:
         if alvo_chave not in TELAS_SERVIDOR_ASGI:
@@ -1238,7 +1078,7 @@ class ProvedorServidorDasTelas:
     def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
         subvistas: tuple[str | None, ...] = (
             tuple(recorte.subvistas)
-            if alvo_chave in ("tela:lousa", "tela:fichario", "tela:figuras") and recorte.subvistas
+            if alvo_chave in ("tela:lousa", "tela:casa", "tela:figuras") and recorte.subvistas
             else (None,)
         )
         itens: list[CombinacaoVisual] = []
@@ -1246,7 +1086,7 @@ class ProvedorServidorDasTelas:
             rota_base = {
                 "tela:hub": "/",
                 "tela:lousa": ROTAS_SUBVISTA_LOUSA.get(subvista or "cadeiras", "/lousa/"),
-                "tela:fichario": ROTAS_SUBVISTA_FICHARIO.get(subvista or "catalogo", "/fichario/catalogo"),
+                "tela:casa": ROTAS_SUBVISTA_CASA.get(subvista or "catalogo", "/catalogo"),
                 "tela:figuras": "/figuras/",
             }.get(alvo_chave, "/")
             for largura in recorte.larguras:
@@ -1337,7 +1177,6 @@ class ProvedorRastreador:
 
 PROVEDORES_ORIGEM_TELA: tuple[ProvedorOrigemTela, ...] = (
     ProvedorExemplosTaipa(),
-    ProvedorSiteCasa(),
     ProvedorServidorDasTelas(),
     ProvedorRastreador(),
 )
@@ -1511,7 +1350,7 @@ def _avaliar_combinacao_tela(
         else comb.rota
     )
     if (
-        comb.alvo == "tela:fichario"
+        comb.alvo == "tela:casa"
         and comb.largura <= LARGURA_CELULAR
         and comb.estado in _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR
     ):

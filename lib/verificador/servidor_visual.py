@@ -3,7 +3,7 @@
 Fornece servidores efêmeros vinculados exclusivamente a `127.0.0.1:0` (encerrados em `finally`)
 para as famílias de tela da casa:
 
-- Quatro telas do servidor das telas (`tela:hub`, `tela:lousa`, `tela:fichario`, `tela:figuras`):
+- Quatro telas do servidor das telas (`tela:hub`, `tela:lousa`, `tela:casa`, `tela:figuras`):
   hospeda o `criar_app` real de `taipa/servidor-das-telas/app.py` via `uvicorn` em thread
   dedicada com `ClienteVistasLeitura` injetado em `enviar_porta`, `/taipa/*` servido de
   `pacote.dir_taipa` sob `cabecalhos.conf` (com CSP sandbox em `/taipa/icones/*.svg`),
@@ -48,7 +48,7 @@ from .coleta_visual import (
 )
 from .sondas_host import SondasHost
 from .tipos import (
-    ROTAS_SUBVISTA_FICHARIO,
+    ROTAS_SUBVISTA_CASA,
     ROTAS_SUBVISTA_LOUSA,
     PacoteVisualColhido,
     RecorteVisual,
@@ -64,7 +64,7 @@ from .vistas_leitura import (
 _REGRA_SERVIDOR_VISUAL = "politica:0001 · politica:0004 · politica:0007 · 2026.5180.r3"
 CSP_SANDBOX_ICONE_SVG = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 METODOS_LEITURA_HTTP = frozenset({"GET", "HEAD"})
-TELAS_SERVIDOR_ASGI = frozenset({"tela:hub", "tela:lousa", "tela:fichario", "tela:figuras"})
+TELAS_SERVIDOR_ASGI = frozenset({"tela:hub", "tela:lousa", "tela:casa", "tela:figuras"})
 _ARRANQUE_UVICORN_TIMEOUT_S = 8.0
 
 _RE_ADD_HEADER = re.compile(r'^\s*add_header\s+([A-Za-z0-9-]+)\s+"([^"]*)"\s*(?:always)?\s*;')
@@ -779,7 +779,7 @@ def abrir_servidor_das_telas(
     release_raiz: Path | None = None,
     prazo_s: float = 60.0,
 ) -> Iterator[ServidorLocalAtivo]:
-    """Sobe em `127.0.0.1:0` o servidor ASGI real para `tela:hub|lousa|fichario|figuras`."""
+    """Sobe em `127.0.0.1:0` o servidor ASGI real para `tela:hub|lousa|casa|figuras`."""
     if alvo_chave not in TELAS_SERVIDOR_ASGI:
         raise _recusa_servidor(
             alvo_chave,
@@ -908,8 +908,8 @@ def abrir_servidor_das_telas(
             return "/"
         if alvo_chave == "tela:lousa":
             return ROTAS_SUBVISTA_LOUSA[subvista or "cadeiras"]
-        if alvo_chave == "tela:fichario":
-            return ROTAS_SUBVISTA_FICHARIO[subvista or "catalogo"]
+        if alvo_chave == "tela:casa":
+            return ROTAS_SUBVISTA_CASA[subvista or "catalogo"]
         if alvo_chave == "tela:figuras":
             if subvista == "diagrama":
                 return f"/figuras/{UUID_DIAGRAMA_CONTRATUAL}"
