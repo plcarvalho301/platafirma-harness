@@ -33,14 +33,17 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a criação da ficha
-    resumo: cria uma ou mais fichas ou classes a partir de YAML
+    resumo: >-
+      cria fichas, classes ou itens de catálogo a partir de YAML (ensaie antes com casa ensaiar criar -).
+      No topo entram só: classe, classes, dicionarios, tipos_de_ligacao, axiomas, tipos_de_evento e fichas.
+      Use - nos args com o YAML em stdin. Campos e ligações da classe: casa --help <classe>
     uso:
       - "casa criar [<classe>] <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--pedido <uuid7>"
-        resumo: chave de idempotência da gravação
+        resumo: chave de idempotência
       - flag: "--json"
-        resumo: devolve o recibo estruturado em JSON
+        resumo: recibo em JSON
     alvo:
       - argumentos: []
         entrada:
@@ -56,7 +59,18 @@ operacoes:
             - {em: fichas, chave: chave, campo_classe: classe}
             - {em: classes, chave: slug, classe: shape}
             - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
-    exemplo: "casa criar capacidade novo.yaml"
+    exemplo: |-
+      casa criar -
+      # stdin:
+      fichas:
+        - classe: capacidade
+          chave: capacidade:<slug>
+          dados:
+            rotulo: <rotulo>
+            diferenciacao: <diferencial|propria|generica>
+          ligacoes:
+            esta-sob-autoridade-de:
+              - cadeira:<slug_cadeira>
 
   - nome: trocar
     ato_catalogo: escrever
@@ -92,22 +106,28 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a gravação do documento da casa
-    resumo: grava documento golden ou referência de platafirma-casa (versão é o hash git da 1ª linha de busca ler, não o UUIDv7 da ficha)
+    resumo: >-
+      grava documento golden, referência ou HTML de stdin. Alterar exige --versao (hash git da 1ª linha
+      de busca ler, nunca UUIDv7); criar novo usa --formato inteiro sem --versao. Referência de classe
+      usa shape:<classe> --documento referencia (nunca referencia:<classe>)
     uso:
-      - "casa gravar <classe> <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
-      - "casa gravar <classe>:<chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe>:<slug> --versao <sha_git> [--documento golden|referencia|html] [--formato trecho|patch|inteiro] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe>:<slug> [--documento golden|referencia|html] --formato inteiro [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--versao <sha_git>"
-        resumo: hash git hexadecimal da 1ª linha de busca ler (não passe UUIDv7 de ficha)
+        resumo: hash git de busca ler (obrigatória ao alterar; proibida ao criar)
       - flag: "--documento golden|referencia|html"
-        resumo: escolhe qual documento gravar (golden, referencia ou html irmão de figura)
-      - flag: "--formato inteiro|trecho|patch"
-        resumo: 'formato da entrada: inteiro, patch (unified diff) ou trecho, um JSON {"antes": "<texto atual>", "depois": "<texto novo>"}, com "todos": true para trocar todas as ocorrências'
+        resumo: golden, referencia ou html irmão de figura
+      - flag: "--formato trecho|patch|inteiro"
+        resumo: 'trecho: 1 JSON {"antes":"...","depois":"..."} ("todos":true opcional; sem lista); patch: diff unificado de 1 arquivo (---/+++ e @@ exatos); inteiro: texto todo'
       - flag: "--pedido <uuid7>"
-        resumo: chave de idempotência da gravação
+        resumo: chave de idempotência
       - flag: "--json"
-        resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa gravar shape:processo --versao <sha_git> --documento referencia --formato inteiro < processo.md"
+        resumo: recibo em JSON
+    exemplo: |-
+      casa gravar shape:<classe> --versao <sha_git> --documento referencia --formato trecho
+      # stdin:
+      {"antes": "<texto exato do documento>", "depois": "<texto novo>"}
 
   - nome: retirar
     ato_catalogo: escrever
@@ -143,13 +163,18 @@ operacoes:
     ato_catalogo: escrever
     escrita: false
     operacao: o ensaio da mudança no fichário
-    resumo: valida uma mudança YAML sem gravar no fichário (com versão UUIDv7 infere trocar)
+    resumo: >-
+      valida mudança YAML sem gravar (sem subforma infere criar; com UUIDv7 na linha infere trocar).
+      No topo do YAML entram só: classe, classes, dicionarios, tipos_de_ligacao, axiomas, tipos_de_evento
+      e fichas. Use - nos args com o YAML em stdin. Em trocar, a versão sai de versao_ficha em busca ler
+      e _remendo: true altera só os campos enviados. Campos da classe: casa --help <classe>
     uso:
-      - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao_uuid7>]] <arquivo.yaml|-> [--json]"
-      - "casa ensaiar <classe> <chave> <versao_uuid7> <arquivo.yaml|-> [--json]"
+      - "casa ensaiar criar [<classe>] <arquivo.yaml|-> [--json]"
+      - "casa ensaiar trocar [<classe> <chave> <versao_uuid7>] <arquivo.yaml|-> [--json]"
+      - "casa ensaiar recompor <classe> <versao_uuid7> <arquivo.yaml|-> [--json]"
     flags:
       - flag: "--json"
-        resumo: devolve o diagnóstico do ensaio em JSON
+        resumo: diagnóstico em JSON
     alvo:
       - argumentos: []
         entrada:
@@ -186,7 +211,19 @@ operacoes:
             - {em: fichas, chave: chave, campo_classe: classe}
             - {em: classes, chave: slug, classe: shape}
             - {em: tipos_de_ligacao, chave: slug, classe: tipo-de-ligacao}
-    exemplo: "casa ensaiar trocar capacidade arquitetura <versao_uuid7> arquitetura.yaml"
+    exemplo: |-
+      casa ensaiar trocar -
+      # stdin:
+      fichas:
+        - classe: capacidade
+          chave: capacidade:<slug>
+          versao: <versao_uuid7>
+          _remendo: true
+          dados:
+            rotulo: <rotulo>
+          ligacoes:
+            esta-sob-autoridade-de:
+              - cadeira:<slug_cadeira>
 
   - nome: apagar
     ato_catalogo: apagar

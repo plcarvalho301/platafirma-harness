@@ -86,15 +86,20 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura do histórico da bancada
-    resumo: lista commits recentes da bancada ou de um caminho
+    resumo: >-
+      lista commits recentes de uma bancada já aberta ou de um caminho posicional nela (padrão: 20).
+      Aceita só o substrato bancada (nunca repositorio:<repo> nem só o nome do repositório). Em
+      repositório de código, <item> (número do card ou turno:<id>) é obrigatório antes de <caminho>;
+      só platafirma-casa dispensa <item>
     uso:
-      - "dev historico bancada <repositorio> [<item>] [<caminho>] [--n <N>] [--json]"
+      - "dev historico bancada <repositorio> <item> [<caminho>] [--n <N>] [--json]"
+      - "dev historico bancada platafirma-casa [<caminho>] [--n <N>] [--json]"
     flags:
       - flag: "--n <N>"
-        resumo: limita a quantidade de commits exibidos
+        resumo: quantidade máxima de commits (padrão 20; não usa -n nem --limite)
       - flag: "--json"
-        resumo: emite o histórico em JSON
-    exemplo: "dev historico bancada platafirma-harness 4499 --n 10"
+        resumo: emite o histórico estruturado em JSON
+    exemplo: "dev historico bancada <repositorio> <item> <caminho> --n 10"
 
   - nome: diff
     ato_catalogo: ler
@@ -114,17 +119,28 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a gravação do arquivo de código
-    resumo: grava arquivo na bancada lendo o conteúdo exclusivamente da entrada padrão
+    resumo: >-
+      grava arquivo em bancada aberta de repositório de código lendo o conteúdo só de stdin
+      (em platafirma-casa é recusado: use casa gravar). <item> é o número do card ou turno:<id>;
+      <versao> é opcional e vem do SHA-1 do blob na 1ª linha (ou campo sha em --json) de
+      dev ler bancada <repositorio> <item> <caminho>
     uso:
-      - "dev gravar bancada <repositorio> [<item>] <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+      - "dev gravar bancada <repositorio> <item> <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
     flags:
       - flag: "--formato <f>"
-        resumo: formato da entrada (inteiro, trecho ou patch)
+        resumo: >-
+          inteiro (padrão, arquivo completo em stdin), trecho (arquivo existente; um JSON em stdin:
+          {"antes": "<texto>", "depois": "<texto>"} e opcional "todos": true) ou patch (arquivo
+          existente; diff unificado estrito de 1 arquivo com --- a/<arq>, +++ b/<arq> e
+          @@ -l,c +l,c @@ exatos)
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
       - flag: "--json"
-        resumo: emite o recibo estruturado em JSON
-    exemplo: "dev gravar bancada platafirma-harness 4499 lib/dev/borda.py"
+        resumo: emite o recibo estruturado em JSON (traz o novo sha)
+    exemplo: |-
+      dev gravar bancada <repositorio> <item> <caminho> <sha-do-dev-ler> --formato trecho
+      # stdin:
+      {"antes": "<trecho-unico-atual>", "depois": "<trecho-novo>"}
 
   - nome: retirar
     ato_catalogo: escrever
