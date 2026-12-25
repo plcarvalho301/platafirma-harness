@@ -674,9 +674,9 @@
           ]
         },
         "login": {
-          "description": "Chave da ficha de login que governa autenticação e emissão de credencial nesta borda.",
+          "description": "Chave da ficha de padrão de interface ou login que governa autenticação e emissão de credencial nesta borda.",
           "type": "string",
-          "pattern": "^login:[a-z0-9-]+$"
+          "pattern": "^(?:login|padrao-de-interface):[a-z0-9-]+$"
         }
       }
     },
