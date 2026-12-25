@@ -3,7 +3,7 @@
 Dizer como a peça ou o recorte é hoje, de modo que se confira contra ela. Nome alternativo: spec.
 
 - **Registro padrão:** voz descritiva; intento conferir; densidade desenvolvida; língua especialista.
-- **Classes:** peças construídas (serviço, inclusive o que roda por baixo de um verbo, stack, host, motor, componente, canal, experiência, tela, lousa, roteiro, habilidade, pipeline, esteira, delegação, rotina, repositório) e recortes (capacidade, casa, conjunto de dados).
+- **Classes:** peças construídas (serviço, inclusive o que roda por baixo de um verbo, stack, host, motor, componente, canal, experiência, tela, lousa, roteiro, habilidade, pipeline, delegação, rotina, repositório) e recortes (capacidade, casa, conjunto de dados).
 - **Pergunta do leitor:** o que esta peça faz no todo, de que é feita, como roda e como se confere? No recorte: o que cabe aqui, onde termina e quem decide?
 
 Três leitores chegam ao texto. O primeiro é de fora da técnica, o dono ou uma cadeira de outra matéria, e precisa saber onde a coisa está no todo e o que para se ela cair; para ele, o lugar no todo vai em língua praticante. O segundo vai mexer nela e precisa do que não está na declaração. O terceiro volta quando algo quebrou, para saber o que a coisa deveria ser.
@@ -30,7 +30,7 @@ No recorte:
 ## Ganchos
 
 - Como se promove e reverte (stack).
-- Passo a passo com guardas e recusa única (pipeline e esteira).
+- Passo a passo com guardas e recusa única (pipeline).
 - Teto de autonomia (delegação e rotina).
 - Blocos, prazos e durabilidade (lousa e roteiro).
 - Composição de telas e pontos de entrada (canal e experiência).

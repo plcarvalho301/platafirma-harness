@@ -874,7 +874,7 @@
       ]
     },
     "seguranca_protocolo": {
-      "description": "Invariantes normativos de segurança do protocolo (OAuth 2.1, RFC 9700, RFC 9207, MCP Spec 2026-07-28, referencia:login e referencia:autenticacao).",
+      "description": "Invariantes normativos de segurança do protocolo (OAuth 2.1, RFC 9700, RFC 9207, MCP Spec 2026-07-28, referencia:login e controle-de-seguranca:autenticacao).",
       "type": "object",
       "additionalProperties": false,
       "required": [
