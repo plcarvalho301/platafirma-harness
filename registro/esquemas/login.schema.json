@@ -57,7 +57,6 @@
             "portao-web-confidencial",
             "porta-delegacao-loopback",
             "cadeirinha-senior-loopback",
-            "cadeira-delegada-loopback",
             "borda-mtls"
           ]
         },
@@ -232,7 +231,7 @@
         {
           "if": {
             "properties": {
-              "perfil": { "enum": ["porta-delegacao-loopback", "cadeirinha-senior-loopback", "cadeira-delegada-loopback"] }
+              "perfil": { "enum": ["porta-delegacao-loopback", "cadeirinha-senior-loopback"] }
             },
             "required": ["perfil"]
           },
@@ -1120,7 +1119,6 @@
             "portao-web",
             "porta-delegacao",
             "cadeirinha-senior",
-            "cadeira-delegada",
             "borda-mtls"
           ]
         },
@@ -1201,7 +1199,6 @@
             "portao-web",
             "porta-delegacao",
             "cadeirinha-senior",
-            "cadeira-delegada",
             "borda-mtls"
           ]
         },

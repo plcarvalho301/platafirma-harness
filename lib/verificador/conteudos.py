@@ -57,8 +57,6 @@ from .tipos import (
     REGUA_CONFERIR_TELAS_PRODUCAO,
     REGUA_PROSA_REGISTRO,
     REGUAS_VISUAL_TELAS,
-    SERVICO_OLARIA,
-    SERVICO_OLARIA_ANTIGO,
     SLUGS_GABARITO_PROSA_NOMINAIS,
     AlvoColhido,
     AlvoVerificado,
@@ -85,17 +83,7 @@ HIERARQUIA_PRODUCAO: Mapping[str, str] = {
     "stack": "servico",
 }
 _SQL_LINHAGEM_CLASSE = """
-WITH RECURSIVE anc(uuid, slug, mae, prof) AS (
-  SELECT s.uuid, s.slug, s.mae, 0
-    FROM casa.shape s
-   WHERE s.slug = $1
-  UNION ALL
-  SELECT p.uuid, p.slug, p.mae, a.prof + 1
-    FROM casa.shape p
-    JOIN anc a ON p.uuid = a.mae
-   WHERE a.prof < 16
-)
-SELECT slug FROM anc ORDER BY prof ASC
+SELECT ancestral AS slug FROM casa_leitura.linhagem_das_classes WHERE classe = $1 ORDER BY nivel
 """
 REGISTRO_PADRAO_GENERO: Mapping[str, tuple[str, str, str]] = {
     "verbete": ("entender", "desenvolvida", "especialista"),
@@ -325,8 +313,6 @@ class FicharioBanco:
         )
         apoia = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
         apoia_se_em = str(apoia[0]).strip() if apoia else None
-        if apoia_se_em == SERVICO_OLARIA_ANTIGO:
-            apoia_se_em = SERVICO_OLARIA
         contra = _primeiro(campos.get("contra-o-que")) or "construcao"
         versao = (
             _primeiro(campos.get("rev"))

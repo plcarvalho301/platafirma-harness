@@ -805,12 +805,6 @@ codigos:
     diagnostico: "A lista de tipos de ligação não aceita ligação de identidade."
     cura: "Remova o tipo de ligação de identidade do catálogo."
     proximo: ""
-  - codigo: shape-com-mae-sem-relacao
-    situacao: nao-cumpre-a-regra
-    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
-    diagnostico: "A classe {classe} declara mãe sem dizer se herda dela."
-    cura: "Diga a mãe por herda-de, quando a filha herda as exigências dela, ou por agrupa-se-em, quando só fica embaixo."
-    proximo: ""
   - codigo: shape-afrouxa-a-mae
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"

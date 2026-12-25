@@ -68,8 +68,6 @@ REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 REGRA_DELEGACAO_UNICA = "2026.4777.r1"
 CHAVE_FEITA_NA_HORA = "feita-na-hora"
-# Quem aprendeu o despacho pelo nome anterior da sênior continua chegando nela.
-CHAVE_ANTIGA_DA_SENIOR = "cadeira"
 CLASSES_DESPACHO_ACEITAS: frozenset[str] = frozenset({"pipeline", "delegacao"})
 
 _RE_KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -563,8 +561,6 @@ def _escolher_pela_senioridade(
     ditos = dict(parametros)
     if classe != "delegacao":
         return chave, ditos
-    if chave == CHAVE_ANTIGA_DA_SENIOR:
-        return SENIORIDADE_SENIOR, ditos
     senior = str(ditos.get("senioridade") or "").strip() == SENIORIDADE_SENIOR
     if senior and chave in (CHAVE_FEITA_NA_HORA, SENIORIDADE_SENIOR):
         del ditos["senioridade"]
