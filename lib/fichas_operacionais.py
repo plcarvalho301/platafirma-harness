@@ -547,7 +547,8 @@ def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> d
 def registro_cadencia(leitor: Any = None) -> dict[str, Any]:
     """A cadência da sonda das fichas de `instrumento`: `padrao_s`, `eixos`, `stacks` e `servicos`.
 
-    O eixo é o último segmento da chave do instrumento, sem o prefixo `sinal-` (`instrumento:sinal-cpu` → cpu). Instrumento ligado por `faz-parte-de`
+    O eixo é o último segmento da chave do instrumento, sem o prefixo `sinal-` ou `coleta-`
+    (`instrumento:coleta-cpu` ou `instrumento:sinal-cpu` → cpu). Instrumento ligado por `faz-parte-de`
     a um serviço (`servico:<stack>:<serviço>`) vale para o serviço, `<stack>/<serviço>`; ligado a uma stack, para a stack.
     """
     cli = leitor if leitor is not None else abrir_leitor()
@@ -556,7 +557,8 @@ def registro_cadencia(leitor: Any = None) -> dict[str, Any]:
     servicos: dict[str, Any] = {}
     for ficha in fichas_da_classe(CLASSE_INSTRUMENTO, cli):
         padrao = _um(_dados(ficha), "padrao-s")
-        eixo = _slug(str(ficha.get("chave") or "")).rsplit(":", 1)[-1].removeprefix("sinal-")
+        nome = _slug(str(ficha.get("chave") or "")).rsplit(":", 1)[-1]
+        eixo = nome.removeprefix("coleta-") if nome.startswith("coleta-") else nome.removeprefix("sinal-")
         if padrao is None or eixo not in EIXOS:
             continue
         pai = _saida(ficha, "faz-parte-de")
