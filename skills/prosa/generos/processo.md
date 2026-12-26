@@ -8,6 +8,8 @@ Levar quem executa da entrada ao resultado.
 
 A voz é a descritiva, a mais genérica, porque o processo junta fronteira, inclinação e condução do trabalho. No passo de procedimento ou instrução, o texto começa pelo verbo do ato.
 
+O texto que ensina o dono e a cadeira a fazer juntos, quando nenhum dos dois sabe ainda, usa `generos/tutorial.md`.
+
 Três leitores chegam ao texto. Quem executa, no meio do trabalho, lê o passo ou a manobra em que está. Quem recebe o resultado precisa saber o que vem pronto. O dono volta quando o processo travou, para achar o passo que faltou, a fronteira mal traçada ou a passagem mal definida.
 
 ## O que entrega

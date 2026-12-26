@@ -33,9 +33,9 @@ Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência 
 | Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `generos/disposicao.md` e `vozes/expositiva.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
 | Gatilho, descrição de ferramenta ou skill, mensagem de erro, retorno de ato | `ambiente.md` e `vozes/impositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-ambiente` |
 
-### Os vinte e dois gêneros, guias, vozes e gabaritos
+### Os vinte e três gêneros, guias, vozes e gabaritos
 
-O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (referência de classe) do molde da classe (`shape`), que a instrução de publicar manda ler. Use o guia e a voz desta pasta antes de redigir, e passe o gabarito correspondente na conferência depois do rascunho:
+O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (referência de classe) do molde da classe (`shape`), que a instrução de publicar manda ler. Use o guia e a voz desta pasta antes de redigir, e passe o gabarito correspondente na conferência depois do rascunho. O texto que ensina o dono e a cadeira a fazer juntos usa `tutorial`, mesmo quando a classe aponta `processo`:
 
 | Gênero | Guia nesta pasta | Voz | Gabarito no servidor |
 |---|---|---|---|
@@ -58,6 +58,7 @@ O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (re
 | `revisao` | `generos/revisao.md` | `vozes/argumentativa.md` | `gabarito:prosa-revisao` |
 | `runbook` | `generos/runbook.md` | `vozes/impositiva.md` | `gabarito:prosa-runbook` |
 | `travessia` | `generos/travessia.md` | `vozes/descritiva.md` | `gabarito:prosa-travessia` |
+| `tutorial` | `generos/tutorial.md` | `vozes/expositiva.md` | `gabarito:prosa-tutorial` |
 | `verbete` | `generos/verbete.md` | `vozes/expositiva.md` | `gabarito:verbete-conceito` |
 | `verificacao` | `generos/verificacao.md` | `vozes/impositiva.md` | `gabarito:prosa-verificacao` |
 | `visao` | `generos/visao.md` | `vozes/expositiva.md` | `gabarito:prosa-visao` |
