@@ -3,6 +3,8 @@ resumo: acha o que a casa e o acervo têm, pelo sentido, pela consulta ou pela c
 
 operacoes:
   - nome: buscar
+    aliases:
+      - procurar
     ato_catalogo: ler
     escrita: false
     operacao: a busca

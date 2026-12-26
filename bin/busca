@@ -48,7 +48,7 @@ if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
         _argv_cli = _argv_cli[1:]
     if (
         _argv_cli
-        and _argv_cli[0] == "buscar"
+        and _argv_cli[0] in ("buscar", "procurar")
         and not any(a in ("-h", "--help", "ajuda", "--ajuda") for a in _argv_cli[1:])
     ):
         if _pede_casa(_argv_cli[1:]):
@@ -124,7 +124,9 @@ _MIN_ARGS_COM_INSTANCIA = 2              # instância ("rag") seguida de pelo me
 _PRAZO_MOTOR = 120.0                     # segundos: o teto padrão da porta para o motor
 _PRAZO_PESQUISAR = 300.0                 # segundos: percursos e leituras na coleta isolada
 _SUBATOS_PESQUISAR_RESERVADOS = frozenset({"puxar-lote"})
-_VARIANTES_DE_ATO = {"pesquisar": "coletar"}  # nomes antigos que executam; espelha aliases do registro
+_ALIASES_DE_ATO = {"procurar": "buscar"}      # nomes vigentes que executam sem aviso de depreciação
+_VARIANTES_DE_ATO = {"pesquisar": "coletar"}  # nomes antigos que executam com aviso; espelha aliases do registro
+_COLUNAS_ITEM_SUMARIO = 4
 _RE_ATOS_CABECALHO = re.compile(r"^#\s*atos:\s*(.+)$", re.MULTILINE)
 
 
@@ -1117,6 +1119,29 @@ def _fatiar_texto_laudo(
     return f"{cab} · {parte}", "\n".join(selecionadas), proximo
 
 
+def _formatar_sumario_texto(sumario: Any) -> str:
+    """Formata o sumário em uma linha por entrada com título, faixa real e tamanho em linhas."""
+    if isinstance(sumario, list) and all(
+        isinstance(it, (list, tuple))
+        and len(it) == _COLUNAS_ITEM_SUMARIO
+        and isinstance(it[0], int)
+        and isinstance(it[2], int)
+        and isinstance(it[3], int)
+        for it in sumario
+    ):
+        linhas_fmt: list[str] = []
+        for nivel, titulo, ini, fim in sumario:
+            indent = "  " * max(0, nivel - 1)
+            qtd = max(1, fim - ini + 1)
+            unidade = "linha" if qtd == 1 else "linhas"
+            faixa = f"linha {ini}" if ini == fim else f"linhas {ini}-{fim}"
+            linhas_fmt.append(f"{indent}{titulo} · {faixa} ({qtd} {unidade})")
+        return "\n".join(linhas_fmt)
+    if isinstance(sumario, (Mapping, list)):
+        return json.dumps(sumario, ensure_ascii=False, indent=2)
+    return str(sumario)
+
+
 def _renderizar_item_ler_texto(
     res: Mapping[str, Any],
     saida: TextIO,
@@ -1153,12 +1178,7 @@ def _renderizar_item_ler_texto(
     if conteudo:
         saida.write(conteudo if conteudo.endswith("\n") else conteudo + "\n")
     elif res.get("sumario") is not None:
-        sumario = res["sumario"]
-        texto_sum = (
-            json.dumps(sumario, ensure_ascii=False, indent=2)
-            if isinstance(sumario, (Mapping, list))
-            else str(sumario)
-        )
+        texto_sum = _formatar_sumario_texto(res["sumario"])
         if texto_sum:
             saida.write(texto_sum if texto_sum.endswith("\n") else texto_sum + "\n")
     avisos = list(res.get("avisos") or ())
@@ -1730,7 +1750,9 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
     aviso_variante = ""
-    if argv and argv[0] in _VARIANTES_DE_ATO:
+    if argv and argv[0] in _ALIASES_DE_ATO:
+        argv = [_ALIASES_DE_ATO[argv[0]], *argv[1:]]
+    elif argv and argv[0] in _VARIANTES_DE_ATO:
         antigo, argv = argv[0], [_VARIANTES_DE_ATO[argv[0]], *argv[1:]]
         aviso_variante = f"busca {antigo} é o nome antigo de busca {argv[0]}; use busca {argv[0]}"
     rc_ajuda = _atender_ajuda_busca(argv, saida=saida, erro=erro)

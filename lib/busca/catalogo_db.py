@@ -95,6 +95,31 @@ SELECT f.uuid::text AS uuid, f.chave_humana AS chave, c.slug AS classe, c.uuid::
  WHERE f.chave_humana = $1
 """
 
+_RE_URL_FIGURA_TERMO = re.compile(
+    r"^https?://casa\.platafirma\.org/figuras/([a-z0-9][a-z0-9-]{3,63})(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
+
+SQL_CONSULTAR_DESENHOS = """
+SELECT d.id::text AS id,
+       d.tipo,
+       v.titulo,
+       v.formato,
+       v.numero
+  FROM figuras.desenho d
+  JOIN LATERAL (
+    SELECT titulo, formato, numero
+      FROM figuras.versao
+     WHERE desenho_id = d.id
+     ORDER BY numero DESC
+     LIMIT 1
+  ) v ON TRUE
+ WHERE d.id::text = $1
+    OR casa.normalizar(v.titulo) = casa.normalizar($2)
+ ORDER BY v.numero DESC, d.id
+ LIMIT 20
+"""
+
 SQL_MOLDE = """
 SELECT 'golden' AS fonte, g.tipo AS tipo, g.endereco AS endereco
   FROM casa.golden g WHERE g.ficha = $1::uuid
@@ -974,6 +999,24 @@ class SessaoLeitura:
         if not linhas or "total" not in linhas[0]:
             return None
         return int(linhas[0]["total"])
+
+    def consultar_desenhos(self, termo: str) -> list[dict[str, Any]]:
+        """Procura desenhos publicados pelo identificador, endereço ou título normalizado."""
+        if not self.autorizar("desenho"):
+            return []
+        if hasattr(self._con, "consultar_desenhos"):
+            return list(self._con.consultar_desenhos(termo))
+        if not isinstance(self._con, Retrato):
+            return []
+        limpo = termo.strip()
+        m_url = _RE_URL_FIGURA_TERMO.fullmatch(limpo)
+        if m_url is not None:
+            ident = m_url.group(1).lower()
+        elif limpo.lower().startswith(("desenho:", "figura:", "diagrama:")):
+            ident = limpo.split(":", 1)[1].split("!", 1)[0].strip().lower()
+        else:
+            ident = limpo.lower()
+        return list(self._con.consultar(SQL_CONSULTAR_DESENHOS, ident, limpo))
 
     def filhas_da_classe_brutas(self, classe_uuid: str) -> list[tuple[str, str]]:
         linhas = self._con.consultar(SQL_FILHAS_DA_CLASSE, classe_uuid)

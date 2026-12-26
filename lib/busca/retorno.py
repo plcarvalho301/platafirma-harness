@@ -132,6 +132,8 @@ def _renderizar_modo_nome(reg: Mapping[str, Any]) -> str:
                     linhas.append(f"proximo: {pr['chamada']} ({n} {rot_n})")
                 else:
                     linhas.append(f"proximo: {pr['chamada']}")
+            elif pr.get("tipo") == "ler" and pr.get("chamada"):
+                linhas.append(f"proximo: {pr['chamada']}")
         return "\n".join(linhas) + "\n"
     for f in fichas:
         defin = " ".join(str(f.get("definicao") or "").split())

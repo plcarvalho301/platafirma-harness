@@ -699,6 +699,28 @@ def eh_caminho_solto(arg: str) -> bool:
     )
 
 
+_RE_URL_FIGURA = re.compile(
+    r"^https?://casa\.platafirma\.org/figuras/([a-z0-9][a-z0-9-]{3,63})(?:[/?#][^!]*)?(![a-z0-9._/-]+)?$",
+    re.IGNORECASE,
+)
+_RE_FIGURA_UUID = re.compile(
+    r"^(?:figura|diagrama):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(![a-z0-9._/-]+)?$",
+    re.IGNORECASE,
+)
+
+
+def normalizar_chave_figura(chave: str) -> str:
+    """Converte endereço publicado ou chave UUID de figura na chave lógica `desenho:<id>`."""
+    limpa = chave.strip()
+    m_url = _RE_URL_FIGURA.fullmatch(limpa)
+    if m_url is not None:
+        return f"desenho:{m_url.group(1).lower()}{m_url.group(2) or ''}"
+    m_uuid = _RE_FIGURA_UUID.fullmatch(limpa)
+    if m_uuid is not None:
+        return f"desenho:{m_uuid.group(1).lower()}{m_uuid.group(2) or ''}"
+    return chave
+
+
 def validar_chave(
     chave: str, *, verbo: str, permitir_slug_curto: bool = False
 ) -> tuple[str | None, str | None, Recusa | None]:
@@ -713,6 +735,7 @@ def validar_chave(
             cura="informe uma chave lógica como <classe>:<slug>",
             proximo=f"{verbo} listar",
         )
+    chave = normalizar_chave_figura(chave)
     if eh_caminho_solto(chave):
         m_tmp = _RE_CAMINHO_VAR_TMP.search(chave)
         if m_tmp and ".." not in m_tmp.group(1).split("/"):
@@ -1001,12 +1024,13 @@ def _extrair_chaves_ler(est: _EstadoLer, *, verbo: str) -> tuple[str | None, lis
     chaves_ok: list[str] = []
     membro_unico: str | None = None
     for ch in brutas:
-        base, mem, err = validar_chave(ch, verbo=verbo, permitir_slug_curto=classe is not None)
+        ch_norm = normalizar_chave_figura(ch)
+        base, mem, err = validar_chave(ch_norm, verbo=verbo, permitir_slug_curto=classe is not None)
         if err or base is None:
             if err:
                 est.erros.append(err)
             continue
-        chaves_ok.append(ch)
+        chaves_ok.append(ch_norm)
         if mem is not None and membro_unico is None:
             membro_unico = mem
     return classe, chaves_ok, membro_unico

@@ -605,6 +605,46 @@ def _consultar_conceito_declarado(
     }
 
 
+def _consultar_desenho_publicado(
+    sessao: casa_db.SessaoLeitura,
+    termo: str,
+    digest: str | None,
+) -> dict[str, Any] | None:
+    if not hasattr(sessao, "consultar_desenhos"):
+        return None
+    desenhos = sessao.consultar_desenhos(termo)
+    if not desenhos:
+        return None
+    fichas = [
+        {
+            "chave": f"desenho:{d['id']}",
+            "classe": "desenho",
+            "rotulo": str(d.get("titulo") or ""),
+            "estado": None,
+            "caminho": None,
+            "passo": 1,
+            "definicao": f"{d.get('tipo') or 'desenho'} em {d.get('formato') or ''}, versão {d.get('numero')}",
+        }
+        for d in desenhos
+        if d.get("id")
+    ]
+    if not fichas:
+        return None
+    proximo = (
+        [{"tipo": "ler", "chamada": f"busca ler {fichas[0]['chave']}"}]
+        if len(fichas) == 1
+        else None
+    )
+    return {
+        "tipo_resultado": "nome-casou",
+        "termo": termo,
+        "digest": digest,
+        "fichas": fichas,
+        "ficha": None,
+        "proximo": proximo,
+    }
+
+
 def registrar_termo_nao_casou(
     termo: str,
     ped: Pedido,
@@ -728,6 +768,10 @@ def consultar_por_nome(
         res_conceito = dict(res_conceito)
         res_conceito["digest"] = res.digest
         return res_conceito
+
+    res_desenho = _consultar_desenho_publicado(sessao, termo, res.digest)
+    if res_desenho is not None:
+        return res_desenho
 
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
     classes_todas: list[str] = []
