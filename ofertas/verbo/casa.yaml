@@ -294,7 +294,7 @@ operacoes:
   - nome: retirar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Remove de platafirma-casa o documento golden ou a referência órfã, pela chave.
+    resumo: Remove de platafirma-casa o documento golden ou a referência órfã pela chave, inclusive de classe já retirada do catálogo.
     forma:
       - 'casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html|fonte|plano] [--pedido <uuid7>] [--json]'
     exemplo: 'casa retirar verbo verbo:memoria'
@@ -308,7 +308,7 @@ operacoes:
         - {nome: recibo, tipo: object, significado: 'Documento removido e a revisão gravada.', pode_faltar: false}
       muda: 'Remove o documento da área da casa; a ficha fica.'
       repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, alvo-inexistente, acesso-negado]
   - nome: recompor
     ato_catalogo: apagar
     modo: escrita
@@ -392,14 +392,14 @@ operacoes:
     modo: escrita
     resumo: Abre ou encerra nome alternativo de uma ficha.
     forma:
-      - 'casa nomes abrir <termo> <chave> <origem> [--pedido <uuid7>] [--json]'
+      - 'casa nomes abrir <termo> <chave> <sinonimia|curadoria|renomeacao> [--pedido <uuid7>] [--json]'
       - 'casa nomes encerrar <termo> <chave> [--pedido <uuid7>] [--json]'
-    exemplo: 'casa nomes abrir lousa-mesa lousa uso'
+    exemplo: 'casa nomes abrir lousa-mesa lousa sinonimia'
     obrigacao:
       manda:
         - {nome: termo, tipo: string, significado: 'Nome alternativo.', pode_faltar: false}
         - {nome: chave, tipo: string, significado: 'Ficha que o nome aponta.', pode_faltar: false}
-        - {nome: origem, tipo: string, significado: 'De onde o nome veio, ao abrir.', pode_faltar: true}
+        - {nome: origem, tipo: string, significado: 'Origem do nome ao abrir: sinonimia, curadoria ou renomeacao.', pode_faltar: true}
       credencial: 'Concessão de escrita sobre a classe.'
       antes: []
     contrapartida:
@@ -407,7 +407,7 @@ operacoes:
         - {nome: recibo, tipo: object, significado: 'Nome aberto ou encerrado e a fornada.', pode_faltar: false}
       muda: 'Muda por quais nomes a busca acha a ficha.'
       repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
+    recusas: [forma-invalida, alvo-inexistente, nome-origem-invalida, conteudo-recusado, acesso-negado]
   - nome: gerar
     ato_catalogo: ler
     modo: leitura
@@ -514,11 +514,25 @@ codigos:
       - recompor
       - ensaiar
       - gravar
+      - retirar
+      - apagar
+      - renomear
+      - transitar
+      - nomes
       - verificar
     regra: "verbo:casa#o-que-trava"
     diagnostico: "A ficha, a classe ou o documento apontado na chamada não existe."
     cura: "Confira a chave da ficha, do documento ou do destino da ligação. Para ficha nova, use a forma criar; para documento numerado novo, informe a chave com o número e o trecho."
     proximo: "busca listar <classe>"
+  - codigo: nome-origem-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - nomes
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A origem enviada para abrir nome alternativo não vale no fichário."
+    cura: "Use uma das três origens aceitas: sinonimia, curadoria ou renomeacao."
+    proximo: "casa nomes --help"
   - codigo: versao-divergente
     classe_saida: erro
     saida: 2

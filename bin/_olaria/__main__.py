@@ -40,7 +40,7 @@ _ATOS_ESCRITOR = frozenset(
 )
 _ATOS_SEM_ENTRADA = frozenset({"retirar", "renomear", "apagar", "transitar", "gerar"})
 _ATOS_ENVELOPE = frozenset({"criar", "trocar", "recompor", "ensaiar"})
-_ATOS_COM_ALVO = _ATOS_ENVELOPE | {"gravar", "retirar"}
+_ATOS_COM_ALVO = _ATOS_ENVELOPE | {"gravar", "retirar", "transitar"}
 _ONDE_GENERICO = "olaria"
 _CODIGOS_DE_QUANTIDADE = frozenset({"ficha-abaixo-do-minimo", "ficha-acima-do-maximo"})
 # A Olaria conta a falta como {"<propriedade>": n, "minimo": m}; a propriedade vem primeiro.

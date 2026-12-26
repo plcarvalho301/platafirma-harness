@@ -133,7 +133,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a retirada do documento da casa
-    resumo: remove documento golden ou referência órfão de platafirma-casa pela chave canônica da classe via escritor único
+    resumo: remove documento golden ou referência órfão de platafirma-casa pela chave canônica da classe via escritor único, inclusive de classe já retirada do catálogo
     uso:
       - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html|fonte|plano] [--pedido <uuid7>] [--json]"
     flags:
@@ -281,9 +281,9 @@ operacoes:
     porque: abre ou encerra nomes alternativos no vocabulário controlado da casa, sem forma equivalente no catálogo
     escrita: true
     operacao: a mudança dos nomes alternativos da ficha
-    resumo: abre ou encerra nomes alternativos de fichas no índice
+    resumo: abre ou encerra nomes alternativos de fichas no índice (origem ao abrir: sinonimia, curadoria ou renomeacao)
     uso:
-      - "casa nomes abrir <termo> <chave> <origem> [--pedido <uuid7>] [--json]"
+      - "casa nomes abrir <termo> <chave> <sinonimia|curadoria|renomeacao> [--pedido <uuid7>] [--json]"
       - "casa nomes encerrar <termo> <chave> [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--pedido <uuid7>"
@@ -296,7 +296,7 @@ operacoes:
     alvo:
       - argumentos: [abrir, "<livre>", "<chave>", "<livre>"]
       - argumentos: [encerrar, "<livre>", "<chave>"]
-    exemplo: "casa nomes abrir lousa-mesa lousa uso"
+    exemplo: "casa nomes abrir lousa-mesa lousa sinonimia"
 
   - nome: gerar
     modo: leitura
@@ -1104,6 +1104,36 @@ codigos:
           verbo: "busca"
           ato: "listar"
           args: ["{classe}"]
+  - codigo: alvo-inexistente
+    situacao: nao-existe
+    atos: [transitar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O documento apontado em casa transitar não existe no fichário."
+    cura: "Confira a chave do documento e liste a classe dele antes de repetir a transição."
+    proximo: "busca listar {classe}"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave do documento que não existe."
+      classe:
+        obrigatorio: false
+        significado: "Classe do documento que não existe."
+    moldes:
+      - id: alvo-transitar-inexistente
+        exige_fatos: [classe]
+        cura: "Confira a chave do documento e liste a classe {classe} antes de repetir a transição."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "listar"
+          args: ["{classe}"]
+  - codigo: nome-origem-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [nomes]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A origem enviada para abrir nome alternativo não vale no fichário."
+    cura: "Use uma das três origens aceitas: sinonimia, curadoria ou renomeacao."
+    proximo: "casa nomes --help"
   - codigo: versao-divergente
     situacao: nao-cumpre-a-regra
     atos: [trocar, recompor, ensaiar, gravar]
