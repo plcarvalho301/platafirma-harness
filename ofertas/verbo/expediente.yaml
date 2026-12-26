@@ -4,6 +4,7 @@ resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (
 atendente: servico:verbos:comportamento
 capacidades:
   - capacidade:comportamento
+  - capacidade:memoria
 forma_de_entrega: servico-na-porta
 criticidade: A
 leitura_do_que_entra: recusa-o-desconhecido
