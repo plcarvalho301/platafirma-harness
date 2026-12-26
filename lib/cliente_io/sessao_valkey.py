@@ -8,19 +8,25 @@ sobre o estado da sessão viva (regras 4596.r41 e 4596.r45):
   - `sessao:{<id>}:estado`  (HASH, EX 48 h): foco, pilha de processos, empate, sinais, cursores e contadores;
   - `sessao:{<id>}:giros`   (HASH, EX 48 h): registro de controle de cada chamada servida, um campo por giro.
   - `sessao:{<id>}:entregas` (HASH, vence com o vínculo): número da última chamada e, por conteúdo
-    entregue, a impressão digital com o número da chamada que o entregou.
+    entregue, a impressão digital com o número da chamada que o entregou;
+  - `sessao:{<id>}:leituras` (HASH, EX 48 h): bytes já lidos de cada alvo, com o digest do conteúdo;
+  - `sessao:{<id>}:retornos` (HASH, vence com o vínculo): retornos guardados para paginar, com o
+    registro e o texto comprimido de cada número.
 
 Nenhuma chave de sessão nasce sob `lousa:`. Leituras preservam queda aditiva para `sessao:<id>`
 enquanto sessões anteriores à virada expiram naturalmente em 48 horas.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
 import queue
 import socket
 import threading
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Protocol, runtime_checkable
@@ -38,6 +44,7 @@ ESTAGIOS_ORCAMENTO = ("normal", "aviso", "catraca")
 _LIMIAR_AVISO_PADRAO = 250_000
 _LIMIAR_CATRACA_PADRAO = 320_000
 _RESPOSTA_ACUMULO_LEN = 2
+_RESPOSTA_LEITURA_LEN = 2
 _CAMPO_GIRO = "giro"
 
 _LUA_ACUMULAR_TOKENS = (
@@ -141,6 +148,45 @@ _LUA_ESQUECER_ENTREGAS = (
     "return 1\n"
 )
 
+# KEYS[1] é o vínculo: sem ele a sessão acabou, e a leitura não a recria.
+_LUA_ACUMULAR_LEITURA = (
+    "if redis.call('EXISTS', KEYS[1]) == 0 then\n"
+    "  return nil\n"
+    "end\n"
+    "local campo, digest = ARGV[1], ARGV[2]\n"
+    "local total = tonumber(ARGV[3])\n"
+    "local reiniciado = 0\n"
+    "local atual = redis.call('HGET', KEYS[2], campo)\n"
+    "local sep = atual and string.find(atual, '|', 1, true)\n"
+    "if sep then\n"
+    "  if string.sub(atual, 1, sep - 1) == digest then\n"
+    "    total = total + (tonumber(string.sub(atual, sep + 1)) or 0)\n"
+    "  else\n"
+    "    reiniciado = 1\n"
+    "  end\n"
+    "end\n"
+    "redis.call('HSET', KEYS[2], campo, digest .. '|' .. string.format('%.0f', total))\n"
+    "redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4]))\n"
+    "return {total, reiniciado}\n"
+)
+
+# KEYS: dono do prazo (vínculo ou subsessão) e retornos. Os retornos vencem com o dono, sem estendê-lo.
+_LUA_GUARDAR_RETORNO = (
+    "local prazo = redis.call('PTTL', KEYS[1])\n"
+    "if prazo == -2 or redis.call('HGET', KEYS[1], 'revogado') == '1' then\n"
+    "  return nil\n"
+    "end\n"
+    "local numero = redis.call('HINCRBY', KEYS[2], 'ultimo', 1)\n"
+    "redis.call('HSET', KEYS[2], numero .. ':registro', ARGV[1])\n"
+    "if ARGV[2] then\n"
+    "  redis.call('HSET', KEYS[2], numero .. ':texto', ARGV[2])\n"
+    "end\n"
+    "if prazo >= 0 then\n"
+    "  redis.call('PEXPIRE', KEYS[2], prazo)\n"
+    "end\n"
+    "return numero\n"
+)
+
 _LUA_TROCAR_ESTADO = (
     "local cur = tonumber(redis.call('HGET', KEYS[1], 'revisao') or '0') or 0\n"
     "local esp = tonumber(ARGV[1])\n"
@@ -217,6 +263,13 @@ class EntregaRegistrada(NamedTuple):
     referencias: tuple[int | None, ...]
 
 
+class RetornoGuardado(NamedTuple):
+    """Registro do retorno guardado e o texto dele, ou `None` quando o conteúdo não é texto."""
+
+    registro: dict[str, Any]
+    texto: str | None
+
+
 def chave_sessao(sessao_id: str) -> str:
     """Chave legada `sessao:<id>` usada apenas em leitura de transição e limpeza."""
     return f"sessao:{sessao_id}"
@@ -252,13 +305,23 @@ def chave_entregas_sessao(sessao_id: str) -> str:
     return f"sessao:{{{sessao_id}}}:entregas"
 
 
+def chave_leituras_sessao(sessao_id: str) -> str:
+    """Chave canônica da parte `leituras` (`sessao:{<id>}:leituras`)."""
+    return f"sessao:{{{sessao_id}}}:leituras"
+
+
+def chave_retornos_sessao(sessao_id: str) -> str:
+    """Chave canônica da parte `retornos` (`sessao:{<id>}:retornos`)."""
+    return f"sessao:{{{sessao_id}}}:retornos"
+
+
 def chave_lousa(sessao_id: str, entidade: str) -> str:
     """Chave legada sob `lousa:{<id>}:*`, usada apenas para limpeza e leitura de transição."""
     return f"lousa:{{{sessao_id}}}:{entidade}"
 
 
 def chaves_sessao_canonicas(sessao_id: str) -> tuple[str, ...]:
-    """As seis chaves canônicas da sessão viva sob o prazo único de 48 horas."""
+    """As oito chaves canônicas da sessão viva sob o prazo único de 48 horas."""
     return (
         chave_vinculo_sessao(sessao_id),
         chave_roteiro_sessao(sessao_id),
@@ -266,6 +329,8 @@ def chaves_sessao_canonicas(sessao_id: str) -> tuple[str, ...]:
         chave_estado_sessao(sessao_id),
         chave_giros_sessao(sessao_id),
         chave_entregas_sessao(sessao_id),
+        chave_leituras_sessao(sessao_id),
+        chave_retornos_sessao(sessao_id),
     )
 
 
@@ -761,6 +826,44 @@ def esquecer_entregas_em(pool: PoolRESP2, chave_entregas: str) -> None:
     pool.executar([("EVAL", _LUA_ESQUECER_ENTREGAS, 1, chave_entregas)])
 
 
+def guardar_retorno_em(
+    pool: PoolRESP2, chaves: Sequence[str], registro: Mapping[str, Any], texto: str | None
+) -> int | None:
+    """Numera e guarda um retorno na chave dada; sem o dono do prazo vivo, devolve `None`.
+
+    `chaves` traz o dono do prazo e os retornos. O texto vai comprimido, porque a memória é a mesma
+    da lousa, e em base64, porque o cliente lê toda resposta como UTF-8.
+    """
+    comando: list[Any] = [
+        "EVAL", _LUA_GUARDAR_RETORNO, 2, *chaves, json.dumps(dict(registro), ensure_ascii=False)
+    ]
+    if texto is not None:
+        comando.append(base64.b64encode(zlib.compress(texto.encode("utf-8", "replace"))))
+    numero = pool.executar([comando], repetir_apos_timeout=False)[0]
+    if numero is None:
+        return None
+    if not isinstance(numero, int):
+        raise ErroValkey(f"resposta inesperada ao guardar retorno: {numero!r}")
+    return numero
+
+
+def ler_retorno_em(pool: PoolRESP2, chave_retornos: str, numero: int) -> RetornoGuardado | None:
+    """Lê o retorno guardado sob o número na chave dada, ou `None` quando ela não o tem."""
+    registro_bruto, texto_bruto = pool.executar(
+        [("HMGET", chave_retornos, f"{int(numero)}:registro", f"{int(numero)}:texto")]
+    )[0]
+    registro = _carregar_json_dict(registro_bruto)
+    if registro is None:
+        return None
+    if texto_bruto is None:
+        return RetornoGuardado(registro, None)
+    try:
+        texto = zlib.decompress(base64.b64decode(texto_bruto, validate=True)).decode("utf-8")
+    except (binascii.Error, zlib.error, ValueError) as exc:
+        raise ErroValkey(f"retorno guardado ilegível na sessão: {exc}") from exc
+    return RetornoGuardado(registro, texto)
+
+
 @runtime_checkable
 class RepositorioSessao(Protocol):
     """Contrato único de leitura e escrita por parte da sessão na memória de trabalho."""
@@ -821,6 +924,19 @@ class RepositorioSessao(Protocol):
     ) -> EntregaRegistrada: ...
     def numerar(self, sessao_id: str) -> int | None: ...
     def esquecer(self, sessao_id: str) -> None: ...
+    def acumular_leitura(
+        self,
+        sessao_id: str,
+        alvo: str,
+        delta_bytes: int,
+        *,
+        digest: str = "",
+        ttl_s: int | None = None,
+    ) -> tuple[int, bool] | None: ...
+    def guardar_retorno(
+        self, sessao_id: str, registro: Mapping[str, Any], texto: str | None = None
+    ) -> int | None: ...
+    def ler_retorno(self, sessao_id: str, numero: int) -> RetornoGuardado | None: ...
     def limpar_sessao(self, sessao_id: str) -> bool: ...
     def ttl_sessao(self, sessao_id: str) -> int: ...
     def renovar_lousa(self, sessao_id: str) -> int: ...
@@ -863,6 +979,30 @@ class _OperacoesComunsSessao:
     def numerar(self, sessao_id: str) -> int | None:
         """Soma uma chamada que não passa pela comparação; sem sessão viva, devolve `None`."""
         return self._somar_e_comparar(_exigir_sessao_id(sessao_id), (), 0).giro
+
+    def acumular_leitura(
+        self,
+        sessao_id: str,
+        alvo: str,
+        delta_bytes: int,
+        *,
+        digest: str = "",
+        ttl_s: int | None = None,
+    ) -> tuple[int, bool] | None:
+        """Soma os bytes lidos de um alvo e diz se a conta recomeçou, por o conteúdo ter mudado.
+
+        Sem sessão viva, devolve `None`.
+        """
+        sid = _exigir_sessao_id(sessao_id)
+        campo = hashlib.sha256(alvo.encode("utf-8")).hexdigest()[:24]
+        return self._somar_leitura(
+            sid, campo, digest.replace("|", "").strip(), int(delta_bytes), _prazo_efetivo(ttl_s)
+        )
+
+    def _somar_leitura(
+        self, sid: str, campo: str, digest: str, delta: int, prazo: int
+    ) -> tuple[int, bool] | None:
+        raise NotImplementedError
 
     def _somar_e_comparar(
         self, sid: str, impressoes: tuple[str, ...], distancia: int
@@ -938,7 +1078,7 @@ def _pares_hash(mapa: Mapping[str, str]) -> list[str]:
 
 
 class RepositorioSessaoValkey(_OperacoesComunsSessao):
-    """Armazena as seis partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
+    """Armazena as oito partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
 
     def __init__(  # noqa: PLR0913 — opções de conexão ou pool injetado
         self,
@@ -1212,9 +1352,48 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         """Esquece o que já foi entregue, sem zerar o número das chamadas."""
         esquecer_entregas_em(self._pool, chave_entregas_sessao(_exigir_sessao_id(sessao_id)))
 
+    def _somar_leitura(
+        self, sid: str, campo: str, digest: str, delta: int, prazo: int
+    ) -> tuple[int, bool] | None:
+        resp = self._pool.executar(
+            [
+                (
+                    "EVAL",
+                    _LUA_ACUMULAR_LEITURA,
+                    2,
+                    chave_vinculo_sessao(sid),
+                    chave_leituras_sessao(sid),
+                    campo,
+                    digest,
+                    delta,
+                    prazo,
+                )
+            ],
+            repetir_apos_timeout=False,
+        )[0]
+        if resp is None:
+            return None
+        if not isinstance(resp, list) or len(resp) != _RESPOSTA_LEITURA_LEN:
+            raise ErroValkey(f"resposta inesperada ao acumular leitura: {resp!r}")
+        total, reiniciado = resp
+        return int(total), bool(reiniciado)
+
+    def guardar_retorno(
+        self, sessao_id: str, registro: Mapping[str, Any], texto: str | None = None
+    ) -> int | None:
+        """Guarda um retorno e devolve o número dele; sem sessão viva, devolve `None`."""
+        sid = _exigir_sessao_id(sessao_id)
+        chaves = (chave_vinculo_sessao(sid), chave_retornos_sessao(sid))
+        return guardar_retorno_em(self._pool, chaves, registro, texto)
+
+    def ler_retorno(self, sessao_id: str, numero: int) -> RetornoGuardado | None:
+        return ler_retorno_em(
+            self._pool, chave_retornos_sessao(_exigir_sessao_id(sessao_id)), numero
+        )
+
     def limpar_sessao(self, sessao_id: str) -> bool:
-        """Remove as seis partes e chaves legadas, preservando `lousa:trabalho:*`."""
-        removidas = self._pool.executar([("DEL", *chaves_sessao_limpeza(sessao_id))])[0]
+        """Remove as oito partes e chaves legadas, preservando `lousa:trabalho:*`."""
+        removidas = self._pool.executar([("UNLINK", *chaves_sessao_limpeza(sessao_id))])[0]
         return bool(isinstance(removidas, int) and removidas > 0)
 
     def ttl_sessao(self, sessao_id: str) -> int:
@@ -1225,7 +1404,7 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         return int(ttl_leg) if isinstance(ttl_leg, int) else -2
 
     def renovar_lousa(self, sessao_id: str) -> int:
-        """Renova as seis partes da sessão a 48 horas fixas."""
+        """Renova as oito partes da sessão a 48 horas fixas."""
         prazo = TTL_SESSAO_S
         self._pool.executar(self._comandos_renovar_partes(sessao_id, prazo))
         return prazo
@@ -1255,6 +1434,10 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         self._giros_ttls: dict[str, int] = {}
         self._entregas: dict[str, dict[str, int]] = {}
         self._entregas_ttls: dict[str, int] = {}
+        self._leituras: dict[str, dict[str, tuple[str, int]]] = {}
+        self._leituras_ttls: dict[str, int] = {}
+        self._retornos: dict[str, list[RetornoGuardado]] = {}
+        self._retornos_ttls: dict[str, int] = {}
         self.renovacoes_lousa: list[tuple[str, int]] = []
 
     def _renovar_partes_unlocked(self, sessao_id: str, prazo: int) -> None:
@@ -1276,6 +1459,12 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         ch_ent = chave_entregas_sessao(sessao_id)
         if ch_ent in self._entregas:
             self._entregas_ttls[ch_ent] = prazo
+        ch_lei = chave_leituras_sessao(sessao_id)
+        if ch_lei in self._leituras:
+            self._leituras_ttls[ch_lei] = prazo
+        ch_ret = chave_retornos_sessao(sessao_id)
+        if ch_ret in self._retornos:
+            self._retornos_ttls[ch_ret] = prazo
 
     def _bruto_vinculo_unlocked(self, sessao_id: str) -> dict[str, str] | None:
         ch_v = chave_vinculo_sessao(sessao_id)
@@ -1523,6 +1712,39 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             if entregas:
                 self._entregas[chave] = {_CAMPO_GIRO: entregas[_CAMPO_GIRO]}
 
+    def _somar_leitura(
+        self, sid: str, campo: str, digest: str, delta: int, prazo: int
+    ) -> tuple[int, bool] | None:
+        chave = chave_leituras_sessao(sid)
+        with self._lock:
+            if chave_vinculo_sessao(sid) not in self._vinculos:
+                return None
+            leituras = self._leituras.setdefault(chave, {})
+            digest_anterior, bytes_anteriores = leituras.get(campo, (digest, 0))
+            reiniciado = digest_anterior != digest
+            total = delta if reiniciado else bytes_anteriores + delta
+            leituras[campo] = (digest, total)
+            self._leituras_ttls[chave] = prazo
+            return total, reiniciado
+
+    def guardar_retorno(
+        self, sessao_id: str, registro: Mapping[str, Any], texto: str | None = None
+    ) -> int | None:
+        sid = _exigir_sessao_id(sessao_id)
+        chave = chave_retornos_sessao(sid)
+        with self._lock:
+            if chave_vinculo_sessao(sid) not in self._vinculos:
+                return None
+            guardados = self._retornos.setdefault(chave, [])
+            guardados.append(RetornoGuardado(dict(registro), texto))
+            self._retornos_ttls[chave] = self._vinculos_ttls[chave_vinculo_sessao(sid)]
+            return len(guardados)
+
+    def ler_retorno(self, sessao_id: str, numero: int) -> RetornoGuardado | None:
+        with self._lock:
+            guardados = self._retornos.get(chave_retornos_sessao(sessao_id), [])
+            return guardados[numero - 1] if 1 <= numero <= len(guardados) else None
+
     def ler_lousa(self, sessao_id: str, entidade: str) -> dict[str, Any] | None:
         chave = chave_lousa(sessao_id, entidade)
         with self._lock:
@@ -1551,6 +1773,8 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
                 (self._roteiros, self._roteiros_ttls, ch_r),
                 (self._giros, self._giros_ttls, chave_giros_sessao(sessao_id)),
                 (self._entregas, self._entregas_ttls, chave_entregas_sessao(sessao_id)),
+                (self._leituras, self._leituras_ttls, chave_leituras_sessao(sessao_id)),
+                (self._retornos, self._retornos_ttls, chave_retornos_sessao(sessao_id)),
             ):
                 if mapa.pop(k, None) is not None:
                     removeu = True
