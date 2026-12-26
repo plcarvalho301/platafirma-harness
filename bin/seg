@@ -63,11 +63,19 @@ OQS_DIR="${SEG_OQS_DIR:-/opt/terceiros/oqs/current}"
 OUT="${SEG_OSCAP_DIR:-$PLATAFIRMA_INSTANCIA/var/oscap}"
 REGUA_DIR="$OUT/regua"
 SEG_SECRETS_DIR="${SEG_SECRETS_DIR:-$PLATAFIRMA_INSTANCIA/segredos}"
+OCULTAR_DO_KCADM="$AQUI/../lib/segredo/ocultar_do_kcadm.py"
 
+# O comando do Keycloak traz senha e segredo como argumento: na trilha o valor sai oculto, e se o
+# filtro falha a linha sai sem argumento nenhum.
 registra() {
+  local args="${*:2}"
+  if [ "${1:-}" = "keycloak" ]; then
+    args="$(printf '%s\0' "${@:2}" | python3 "$OCULTAR_DO_KCADM" --argumentos 2>/dev/null)" \
+      || args="<argumentos ocultos>"
+  fi
   mkdir -p "$LOG_DIR" 2>/dev/null || true
   printf '{"em":"%s","quem":"%s","sub":"%s","args":%s}\n' \
-    "$(date -Is)" "$(id -un)" "${1:-}" "$(printf '%s\n' "${*:2}" | jq -Rsc . 2>/dev/null || echo '""')" \
+    "$(date -Is)" "$(id -un)" "${1:-}" "$(printf '%s\n' "$args" | jq -Rsc . 2>/dev/null || echo '""')" \
     >> "$LOG_DIR/seg-$(date +%F).jsonl" 2>/dev/null || true
 }
 
@@ -879,16 +887,27 @@ _kcadm() {
   docker exec -i platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh "$@" 2>&1
 }
 
-# Repasse ao kcadm. A resposta chega a quem chamou com o valor de segredo oculto, em todo formato.
+# Manda o comando com o corpo guardado em `entrada`, da funcao que chama, para a repeticao leva-lo de novo.
+_kcadm_com_corpo() {
+  if [ -n "$entrada" ]; then _kcadm "$@" <<<"$entrada"; else _kcadm "$@"; fi
+}
+
+# Repasse ao kcadm. Com a sessao administrativa vencida ou inexistente, entra uma vez e repete o comando.
+# A resposta chega a quem chamou com o valor de segredo oculto, em todo formato.
 # O csv nao traz o nome das colunas: a mesma leitura em JSON diz que valores ocultar nele.
 cmd_keycloak_nativo() {
   export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1001/docker.sock}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1001}"
-  local ocultar="$AQUI/../lib/segredo/ocultar_do_kcadm.py" saida rc
-  saida="$(_kcadm "$@")" && rc=0 || rc=$?
-  if [ "$rc" -ne 0 ] && grep -qiE "Session has expired|Login again|token.*expired|unauthorized|401" <<<"$saida"; then
+  local entrada="" saida rc
+  # O kcadm le o corpo de `-f -` antes de olhar a sessao: sem guarda-lo, a repeticao iria vazia.
+  case " $* " in
+    *" -f - "*|*" --file - "*|*" --file=- "*) entrada="$(cat)" ;;
+  esac
+  saida="$(_kcadm_com_corpo "$@")" && rc=0 || rc=$?
+  if [ "$rc" -ne 0 ] \
+    && grep -qiE "No server specified|Session has expired|Login again|token.*expired|unauthorized|401" <<<"$saida"; then
     if ( cmd_keycloak_entrar ) >/dev/null 2>&1; then
-      saida="$(_kcadm "$@")" && rc=0 || rc=$?
+      saida="$(_kcadm_com_corpo "$@")" && rc=0 || rc=$?
     fi
   fi
 
@@ -906,9 +925,9 @@ cmd_keycloak_nativo() {
     leitura="$(_kcadm "${em_json[@]}" </dev/null)" \
       || _seg_recusar 3 "dependencia-indisponivel" "seg keycloak" "--format csv" "" "" "" \
         "dependencia=leitura em JSON do Keycloak, que diz os segredos a ocultar no csv" "ato=keycloak"
-    printf '%s\n' "$saida" | python3 "$ocultar" --valores-de <(printf '%s' "$leitura")
+    printf '%s\n' "$saida" | python3 "$OCULTAR_DO_KCADM" --valores-de <(printf '%s' "$leitura")
   else
-    printf '%s\n' "$saida" | python3 "$ocultar"
+    printf '%s\n' "$saida" | python3 "$OCULTAR_DO_KCADM"
   fi
   exit "$rc"
 }
@@ -916,14 +935,22 @@ cmd_keycloak_nativo() {
 # --- segredo exigidos: substitui o antigo `deploy <stack> segredos`. Exigido vem
 # da projeção de stacks (`projecoes/current/stacks.json`, política 0012). Presente é o que
 # já mora em $SEG_SECRETS_DIR/<stack>/<nome>. Só nomes: nenhuma linha lê o conteúdo do segredo.
+# A instancia de cada conta mora ao lado da instancia da casa, e o segredo dela tambem vale aqui.
 _resolve_segredo() {  # $1=declarado $2=base ; imprime caminho ou falha (fora das raizes)
   local d="$1" base="$2"
   case "$d" in
     "~"*|*..*) return 1 ;;
-    "$PLATAFIRMA_INSTANCIA/"*|"$PF_RELEASE_RAIZ/"*|"$PLATAFIRMA_RELEASE/"*) printf '%s\n' "$d" ;;
+    "${PLATAFIRMA_INSTANCIA%/*}/"*|"$PF_RELEASE_RAIZ/"*|"$PLATAFIRMA_RELEASE/"*) printf '%s\n' "$d" ;;
     /*) return 1 ;;
     *) printf '%s\n' "$base/$d" ;;
   esac
+}
+
+# Imprime a pasta do caminho que esta conta ve e nao atravessa; falha quando nenhuma barra a passagem.
+_pasta_fechada() {  # $1=caminho absoluto
+  local p="$1"
+  while [ ! -d "$p" ]; do p="$(dirname "$p")"; done
+  [ ! -x "$p" ] && printf '%s\n' "$p"
 }
 
 cmd_segredo_exigidos() {
@@ -971,7 +998,7 @@ cmd_segredo_exigidos() {
     exit 0
   fi
 
-  local falta_total=0 isolados_total=0 vistas=0 slug item alvo sdir pai modo_pai
+  local falta_total=0 isolados_total=0 vistas=0 slug item alvo sdir fechada modo
   for slug in "${slugs[@]}"; do
     vistas=$((vistas+1))
     sdir="$SEG_SECRETS_DIR/$slug"
@@ -986,14 +1013,13 @@ cmd_segredo_exigidos() {
 
     for item in "${exigidos[@]}"; do
       if alvo="$(_resolve_segredo "$item" "$sdir")"; then
-        [ -e "$alvo" ] && continue
-        pai="$(dirname "$alvo")"
-        if [ -d "$pai" ] && [ ! -x "$pai" ]; then
-          modo_pai="$(stat -c '%U:%G %a' "$pai" 2>/dev/null || echo 'sem-travessia')"
-          echo "  ISOLADO : $slug/$item ($modo_pai — fora da conta $(id -un))"
+        if fechada="$(_pasta_fechada "$alvo")"; then
+          modo="$(stat -c '%U:%G %a' "$fechada" 2>/dev/null || echo 'sem-travessia')"
+          echo "  ISOLADO : $slug/$item ($modo — fora da conta $(id -un))"
           isolados_total=$((isolados_total+1))
           continue
         fi
+        [ -e "$alvo" ] && continue
       fi
       echo "  AUSENTE : $slug/$item"
       falta_total=$((falta_total+1))

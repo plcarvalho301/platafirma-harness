@@ -662,10 +662,13 @@ def _verificar_isolacao(
 
 
 def _resolver_caminho_segredo_exigido(declarado: str, base_stack: Path) -> Path | None:
-    """Resolve caminho de segredo exigido dentro das raízes autorizadas, sem ler conteúdo."""
+    """Resolve caminho de segredo exigido dentro das raízes autorizadas, sem ler conteúdo.
+
+    A instância de cada conta mora ao lado da instância da casa, e o segredo dela também vale.
+    """
     if not declarado or declarado.startswith("~") or ".." in declarado:
         return None
-    inst = str(_instancia_dir()).rstrip("/") + "/"
+    inst = str(_instancia_dir().parent).rstrip("/") + "/"
     rel_raiz = (os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").rstrip("/") + "/"
     rel_cur = (os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current").rstrip("/") + "/"
     if declarado.startswith((inst, rel_raiz, rel_cur)):
@@ -734,17 +737,12 @@ def _checar_presenca_segredo(caminho: Path | None) -> str:
     """Confere presença ou isolamento de segredo por metadado, sem abrir nem ler o arquivo."""
     if caminho is None:
         return "ausente"
-    try:
-        if caminho.exists():
-            return "presente"
-    except PermissionError:
+    pasta = caminho
+    while not os.path.isdir(pasta):
+        pasta = pasta.parent
+    if not os.access(pasta, os.X_OK):
         return "isolado"
-    try:
-        if caminho.parent.is_dir() and not os.access(caminho.parent, os.X_OK):
-            return "isolado"
-    except PermissionError:
-        return "isolado"
-    return "ausente"
+    return "presente" if os.path.exists(caminho) else "ausente"
 
 
 def _avaliar_segredos_stack(

@@ -1,11 +1,14 @@
 # componente: componente:verbo-seg
-"""Oculta o valor de segredo na resposta do kcadm, o cliente administrativo do Keycloak.
+"""Oculta o valor de segredo na resposta e no comando do kcadm, o cliente administrativo do Keycloak.
 
 Lê a resposta na entrada padrão e a devolve na saída padrão com `<oculto>` no lugar do valor de cada
 campo de segredo. O nome do campo fica, para quem lê saber que o segredo existe.
 
 O formato csv do kcadm não traz o nome das colunas. Para ele, `--valores-de <arquivo>` aponta a mesma
 leitura em JSON: os valores dos campos de segredo saem dela e somem do csv onde aparecerem.
+
+Com `--argumentos`, a entrada é o comando, um argumento por vez separado por NUL, e a saída é a linha
+dele para a trilha, com o valor de senha e de segredo oculto.
 """
 from __future__ import annotations
 
@@ -23,6 +26,8 @@ _NOMES_DE_SEGREDO = frozenset(
     {"value", "token", "secretdata", "hashedsaltedvalue", "salt", "clientsecretrotated"}
 )
 _FINS_DE_SEGREDO = ("secret", "password", "privatekey", "accesstoken", "refreshtoken", "credential")
+# No comando o nome vem com o caminho na frente (`credentials[0].value`) ou é opção (`--trustpass`).
+_FINS_NO_COMANDO = (*_FINS_DE_SEGREDO, *_NOMES_DE_SEGREDO, "pass", "authorization")
 
 _TEXTO = r'"(?:[^"\\]|\\.)*"'
 _RE_TEXTO = re.compile(_TEXTO)
@@ -32,11 +37,22 @@ _RE_CAMPO = re.compile(
 )
 # Configuração de adaptador em XML ou na linguagem do WildFly: `name="secret">x<` e `secret=x`.
 _RE_FORA_DO_JSON = re.compile(r"""(?i)((?:secret|password)["']?\s*[>=]\s*["']?)([^\s"'<>,;)]+)""")
+# Argumento do comando: `nome=valor`, e o corpo em JSON sozinho, depois de `nome=` ou colado em `-b`.
+_RE_ATRIBUICAO = re.compile(r"(?P<nome>[^={}]+)=.*", re.DOTALL)
+_RE_CORPO = re.compile(r"(?P<antes>-\w|[^={}]+=|)(?P<corpo>\s*[\[{].*)", re.DOTALL)
+
+
+def _so_letras_e_algarismos(nome: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", nome.lower())
 
 
 def _guarda_segredo(nome: str) -> bool:
-    limpo = re.sub(r"[^a-z0-9]", "", nome.lower())
+    limpo = _so_letras_e_algarismos(nome)
     return limpo in _NOMES_DE_SEGREDO or limpo.endswith(_FINS_DE_SEGREDO)
+
+
+def _leva_segredo_no_comando(nome: str) -> bool:
+    return _so_letras_e_algarismos(nome).endswith(_FINS_NO_COMANDO)
 
 
 def _ocultar_campo(campo: re.Match[str]) -> str:
@@ -76,11 +92,61 @@ def ocultar_valores(texto: str, valores: set[str]) -> str:
     return texto
 
 
+def _ocultar_no_corpo(no: object, *, guarda: bool = False) -> object:
+    if isinstance(no, dict):
+        return {nome: _ocultar_no_corpo(v, guarda=guarda or _guarda_segredo(nome)) for nome, v in no.items()}
+    if isinstance(no, list):
+        return [_ocultar_no_corpo(v, guarda=guarda) for v in no]
+    if guarda and no not in ("", None):
+        return MARCA
+    return ocultar(no) if isinstance(no, str) else no
+
+
+def _ocultar_argumento(argumento: str) -> str:
+    atribuicao = _RE_ATRIBUICAO.fullmatch(argumento)
+    if atribuicao and _leva_segredo_no_comando(atribuicao["nome"]):
+        return f"{atribuicao['nome']}={MARCA}"
+    if argumento.startswith("-p") and argumento != "-p":
+        return f"-p{MARCA}"
+    com_corpo = _RE_CORPO.fullmatch(argumento)
+    if not com_corpo:
+        return ocultar(argumento)
+    try:
+        corpo = json.dumps(_ocultar_no_corpo(json.loads(com_corpo["corpo"])), ensure_ascii=False)
+    except ValueError:
+        # Corpo que não é JSON não diz onde está o segredo: some inteiro.
+        corpo = MARCA
+    return f"{com_corpo['antes']}{corpo}"
+
+
+def ocultar_argumentos(argumentos: Sequence[str]) -> list[str]:
+    """Troca pela marca o valor de senha e de segredo em cada argumento de um comando do kcadm."""
+    limpos: list[str] = []
+    e_valor_de_segredo = False
+    for argumento in argumentos:
+        if e_valor_de_segredo:
+            limpos.append(MARCA)
+            e_valor_de_segredo = False
+            continue
+        limpos.append(_ocultar_argumento(argumento))
+        # `-p` é a senha nova em `set-password`; as demais opções de segredo só têm a forma longa.
+        e_valor_de_segredo = argumento == "-p" or (
+            argumento.startswith("--") and "=" not in argumento and _leva_segredo_no_comando(argumento)
+        )
+    return limpos
+
+
 def main(argv: Sequence[str]) -> int:
-    """Filtra a entrada padrão; `--valores-de <arquivo>` traz a leitura em JSON que acompanha o csv."""
+    """Filtra a entrada padrão: a resposta do kcadm ou, com `--argumentos`, o comando dele.
+
+    `--valores-de <arquivo>` traz a leitura em JSON que acompanha o csv.
+    """
     sys.stdin.reconfigure(encoding="utf-8", errors="surrogateescape")  # type: ignore[union-attr]
     sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")  # type: ignore[union-attr]
     texto = sys.stdin.read()
+    if argv and argv[0] == "--argumentos":
+        sys.stdout.write(" ".join(ocultar_argumentos(texto.removesuffix("\0").split("\0"))))
+        return 0
     if argv and argv[0] == "--valores-de":
         gemea = Path(argv[1]).read_text(encoding="utf-8", errors="surrogateescape")
         texto = ocultar_valores(texto, valores_de_segredo(gemea))
