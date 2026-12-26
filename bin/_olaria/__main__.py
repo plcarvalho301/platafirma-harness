@@ -867,10 +867,16 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     return _adaptar_argv_lote(ato, pos, flags, stdin_bytes, tem_entrada=tem_entrada), stdin_bytes
 
 
+def _documentos_movidos(res: ResultadoEscrita) -> list[dict[str, str]]:
+    return res.detalhe.get("documentos") or [] if isinstance(res.detalhe, dict) else []
+
+
 def _falta_publicar(res: ResultadoEscrita) -> bool:
     """A escrita mudou arquivo da casa que ainda não está commitado nem no ar."""
     if res.forma == "publicar":
         return isinstance(res.detalhe, dict) and bool(res.detalhe.get("golden"))
+    if res.forma == "renomear":
+        return bool(_documentos_movidos(res))
     return (
         res.morada == "git"
         and res.alterou
@@ -900,6 +906,7 @@ def _texto_resultado(res: ResultadoEscrita) -> str:
     # no formato `aviso:` dos outros verbos (2026.0039.iface).
     avisos = res.detalhe.get("avisos") if isinstance(res.detalhe, dict) else None
     linha += "".join(f"aviso: {a}\n" for a in avisos or ())
+    linha += "".join(f"documento: {d['de']} → {d['para']}\n" for d in _documentos_movidos(res))
     return f"{linha}proximo: {_PROXIMO_PUBLICAR_CASA}\n" if _falta_publicar(res) else linha
 
 

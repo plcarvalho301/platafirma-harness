@@ -247,7 +247,7 @@ operacoes:
     porque: troca a chave humana de uma ficha preservando identidade e ligações, sem forma equivalente no catálogo
     escrita: true
     operacao: a troca da chave da ficha
-    resumo: troca a chave humana de uma ficha existente
+    resumo: troca a chave de uma ficha e leva o documento dela para o endereço da chave nova; a classe muda quando a chave nova começa por outra
     uso:
       - "casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]"
     flags:
@@ -318,7 +318,7 @@ operacoes:
     operacao: a publicação da figura
     resumo: publica figura ou diagrama (draw.io ou HTML depreciado; teto 1.048.576 bytes) e devolve desenho:<id>, versão e o que mudou
     uso:
-      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--tipo-de-desenho <slug>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
       - "casa publicar --id <id> [--titulo <texto>] [--formato html|drawio] [--versao <n>] [--tirar <id>]... [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--tipo <figura|diagrama>"
@@ -337,6 +337,8 @@ operacoes:
         resumo: frase de leitura com o juízo do desenho
       - flag: "--ficha <chave>"
         resumo: chave opcional do produto ou capacidade ilustrada (em figura, cria a ficha e o arquivo da figura) ou ficha vinculada
+      - flag: "--tipo-de-desenho <slug>"
+        resumo: valor de dicionario:tipo-de-desenho que entra na chave da figura criada com --ficha
       - flag: "--id <id>"
         resumo: identificador de desenho existente para gravar nova versão
       - flag: "--data <AAAA-MM-DD>"

@@ -158,10 +158,13 @@ operacoes:
     esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
     resumo: Publica figura ou diagrama (draw.io em SVG, <mxfile> ou células soltas, ou HTML depreciado) na Casa e devolve desenho:<id>, versão gravada, formato e o que mudou no desenho.
     forma:
-      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--formato html|drawio] [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--tipo-de-desenho <slug>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
       - "casa publicar --id <id> --titulo <texto> [--formato html|drawio] [--versao <n>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
       - "casa publicar --id <id> --formato drawio --versao <n> [--tirar <identificador>]... [--titulo <texto>] [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
     opcoes:
+      - opcao: "--tipo-de-desenho <slug>"
+        resumo: Valor de dicionario:tipo-de-desenho que entra na chave da figura que nasce com ficha, como em figura:<tipo>:<data>-<título>. Acompanha --tipo figura e --ficha.
+        se_nao_mandar: Quando a classe figura pede o tipo na chave, o desenho é publicado sem ficha, com aviso.
       - opcao: "--tirar <identificador>"
         resumo: Tira do desenho aberto a caixa ou a seta com esse identificador, com o que está dentro dela e as setas presas a ela. Repetível; exige --id, --versao e --formato drawio, com células soltas ou nada na entrada padrão.
         se_nao_mandar: Nada sai do desenho; as células enviadas só acrescentam ou mudam.
@@ -351,7 +354,7 @@ operacoes:
   - nome: renomear
     ato_catalogo: escrever
     modo: escrita
-    resumo: Troca a chave de uma ficha e preserva a identidade e as ligações.
+    resumo: Troca a chave de uma ficha, preserva a identidade e as ligações e leva o documento dela para o endereço da chave nova. A classe muda quando a chave nova começa por outra.
     forma:
       - 'casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]'
       - 'casa renomear --classe <slug> <chave> <nova-chave> [--pedido <uuid7>] [--json]'
@@ -364,8 +367,8 @@ operacoes:
       antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'Chave nova e a fornada.', pode_faltar: false}
-      muda: 'Troca a chave da ficha.'
+        - {nome: recibo, tipo: object, significado: 'Chave nova, a fornada e, quando a ficha tem documento, de onde ele saiu e para onde foi.', pode_faltar: false}
+      muda: 'Troca a chave da ficha e move o documento dela na área de platafirma-casa. Se o documento não se mover, a chamada sai 3, e repeti-la com o mesmo --pedido retoma só ele.'
       repeticao: repete-com-a-mesma-chave
     recusas: [forma-invalida, alvo-inexistente, conteudo-recusado, acesso-negado]
   - nome: transitar
