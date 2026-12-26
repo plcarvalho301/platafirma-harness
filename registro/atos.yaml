@@ -252,7 +252,7 @@ codigos_comuns:
     proximo: ""
   - codigo: em-andamento
     situacao: feito-com-ressalva
-    regra: "referencia:verbo#o-executor"
+    regra: "referencia:verbo#componentes-da-porta-execucao-eventos-e-criticidade"
     diagnostico: "A execução {execucao} segue em andamento além do prazo de espera."
     cura: "Acompanhe a execução pela chave devolvida até concluir."
     proximo: "{verbo} ler execucao {execucao}"
@@ -264,7 +264,7 @@ codigos_comuns:
     proximo: ""
   - codigo: chave-inexistente
     situacao: nao-existe
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "A chave {chave} não existe neste verbo."
     cura: "Procure o objeto no fichário ou na biblioteca e repita com a chave certa."
     proximo: "busca consultar --help"
@@ -306,13 +306,13 @@ codigos_comuns:
     proximo: "{verbo_dono}"
   - codigo: ato-desconhecido
     situacao: nome-errado
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "O ato {ato} não está declarado no verbo {verbo}."
     cura: "Escolha um ato declarado pelo verbo e consulte a ajuda dele."
     proximo: "{verbo} {ato_sugerido} --help"
   - codigo: ajuda-no-lugar-do-ato
     situacao: nao-cumpre-a-regra
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "O pedido de ajuda veio no campo ato em {verbo}, em vez de ir em args."
     cura: 'Envie --help em args, nunca em ato (sozinho ou no lote). Para a ajuda geral do verbo, omita ato e envie {"args": ["--help"]}; para a ajuda de um ato, envie {"ato": "<ato>", "args": ["--help"]}.'
     proximo: "{verbo} --help"
@@ -342,7 +342,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: flag-desconhecida
     situacao: nome-errado
-    regra: "referencia:verbo#ato-ou-flag"
+    regra: "referencia:verbo#ato-do-catalogo-nome-curto-operacao-propria-e-flag"
     diagnostico: "A opção {flag} não está declarada em {verbo} {ato}."
     cura: "Remova ou substitua a opção conforme a ajuda do ato."
     proximo: "{verbo} {ato} --help"
@@ -383,7 +383,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: argumento-ausente
     situacao: falta-algo
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "Falta um argumento obrigatório em {verbo} {ato}."
     cura: "Repita informando o argumento obrigatório indicado na ajuda do ato."
     proximo: "{verbo} {ato} --help"
@@ -413,7 +413,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: valor-fora-da-lista
     situacao: nome-errado
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "O valor informado está fora da lista aceita em {verbo} {ato}."
     cura: "Escolha um dos valores aceitos na ajuda do ato."
     proximo: "{verbo} {ato} --help"
@@ -449,7 +449,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: argumento-excedente
     situacao: nao-cumpre-a-regra
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "A chamada trouxe argumento além do aceito por {verbo} {ato}."
     cura: "Remova os argumentos excedentes conforme a sinopse do ato."
     proximo: "{verbo} {ato} --help"
@@ -479,7 +479,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: combinacao-invalida
     situacao: nao-cumpre-a-regra
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "A combinação de opções enviada não é permitida em {verbo} {ato}."
     cura: "Use apenas uma das opções incompatíveis por chamada."
     proximo: "{verbo} {ato} --help"
@@ -509,7 +509,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: forma-invalida
     situacao: nao-cumpre-a-regra
-    regra: "referencia:verbo#a-chamada"
+    regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "Os argumentos enviados não cumprem a sinopse de {verbo} {ato}."
     cura: "Ajuste os argumentos conforme a sinopse na ajuda do ato."
     proximo: "{verbo} {ato} --help"
@@ -521,13 +521,13 @@ codigos_comuns:
     proximo: "{verbo} {ato} --help"
   - codigo: variante-em-escrita
     situacao: nome-errado
-    regra: "referencia:verbo#as-variantes"
+    regra: "referencia:verbo#como-o-anuncio-de-depreciacao-chega-a-quem-usa"
     diagnostico: "A variante {variante} não é aceita em ato de escrita."
     cura: "Reenvie a chamada usando o nome canônico {ato_canonico}."
     proximo: "{verbo} {ato_canonico} --help"
   - codigo: variante-desativada
     situacao: lugar-errado
-    regra: "referencia:verbo#as-variantes"
+    regra: "referencia:verbo#como-o-anuncio-de-depreciacao-chega-a-quem-usa"
     diagnostico: "A variante {variante} teve o ato {ato} desativado em favor do verbo canônico."
     cura: "Reenvie a chamada usando o comando correspondente no verbo canônico."
     proximo: ""
@@ -552,7 +552,7 @@ codigos_comuns:
     proximo: "ops listar instancia"
   - codigo: acesso-negado
     situacao: politica-negou
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "A política de acesso negou {verbo} {ato} ao sujeito da chamada."
     cura: "A política negou esta ação para a conta atual; devolva a decisão ao dono."
     proximo: ""
@@ -585,7 +585,7 @@ codigos_comuns:
           args: ["--help"]
   - codigo: tempo-esgotado
     situacao: resultado-incerto
-    regra: "referencia:verbo#o-executor"
+    regra: "referencia:verbo#componentes-da-porta-execucao-eventos-e-criticidade"
     diagnostico: "O prazo da chamada venceu antes de {verbo} {ato} terminar."
     cura: "Repita a chamada com timeout maior; em escrita, use o mesmo --pedido para não duplicar."
     proximo: ""
@@ -607,14 +607,14 @@ codigos_comuns:
           mesmo_pedido: true
   - codigo: indeterminavel
     situacao: resultado-incerto
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "A execução de {verbo} {ato} parou antes de devolver resultado conclusivo."
     cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
     proximo: ""
   - codigo: pipeline-parou-por-inexistente
     situacao: nao-existe
     frase: "O pipeline parou porque algo que ele pediu não existe."
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "O pipeline parou com a saída 1."
     cura: "{orientacao}"
     proximo: "{proxima_chamada}"
@@ -628,7 +628,7 @@ codigos_comuns:
   - codigo: pipeline-parou-por-regra
     situacao: nao-cumpre-a-regra
     frase: "O pipeline parou porque uma regra recusou o que ele recebeu."
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "O pipeline parou com a saída 2."
     cura: "{orientacao}"
     proximo: "{proxima_chamada}"
@@ -643,7 +643,7 @@ codigos_comuns:
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
     frase: "O pipeline parou porque uma parte da casa falhou."
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "O pipeline parou com a saída 3."
     cura: "{orientacao}"
     proximo: "{proxima_chamada}"
@@ -657,7 +657,7 @@ codigos_comuns:
   - codigo: pipeline-parou-por-politica
     situacao: politica-negou
     frase: "O pipeline parou porque uma política da casa negou um passo à conta atual."
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "O pipeline parou com a saída 4."
     cura: "{orientacao}"
     proximo: ""
@@ -668,7 +668,7 @@ codigos_comuns:
   - codigo: pipeline-parou-sem-certeza
     situacao: resultado-incerto
     frase: "O pipeline parou sem saber se o último passo terminou."
-    regra: "referencia:verbo#o-erro"
+    regra: "referencia:verbo#classes-de-recusa-desfechante-e-forma-do-erro"
     diagnostico: "O pipeline parou com a saída 5."
     cura: "{orientacao}"
     proximo: "{proxima_chamada}"

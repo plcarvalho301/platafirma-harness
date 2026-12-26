@@ -48,6 +48,7 @@ _FD_STDERR = 2
 _RE_CHAVE_CANONICA = re.compile(
     r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._/-]*(?::[a-z0-9][a-z0-9._/-]*)*$"
 )
+_RE_SECAO = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _RE_CHAVE_RASCUNHO = re.compile(
     r"^rascunho:[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)+$"
 )
@@ -760,8 +761,20 @@ def validar_chave(
         )
 
     base, membro = chave, None
-    if "!" in chave:
-        base, membro = chave.split("!", 1)
+    if "#" in chave:
+        base, ancora = chave.split("#", 1)
+        if not ancora or not _RE_SECAO.fullmatch(ancora) or "!" in base:
+            return None, None, Recusa(
+                saida=2,
+                codigo="chave-mal-formada",
+                onde=f"{verbo} ler",
+                recebido=sanitizar_recebido(chave),
+                regra="interface-de-verbo:busca#leitura-pela-chave",
+                cura="Informe a âncora de seção no formato <classe>:<slug>#<secao>, sem '!' nem espaços.",
+                proximo=f"{verbo} ler --help",
+            )
+    if "!" in base:
+        base, membro = base.split("!", 1)
         if not membro or membro.startswith("/") or "\x00" in membro or ".." in membro.split("/"):
             return None, None, Recusa(
                 saida=2,
@@ -895,7 +908,7 @@ def _aplicar_flag_ler(est: _EstadoLer, flag: str, valor: str | None) -> None:
                 codigo="combinacao-invalida",
                 onde="--fichas",
                 recebido="--fichas",
-                regra="interface-de-verbo:busca §ler --fichas",
+                regra="interface-de-verbo:busca#leitura-pela-chave",
                 cura="--fichas só vale em busca ler shape:<classe> --fichas [--json], sem recorte",
                 proximo="busca ler shape:<classe> --fichas",
             )
@@ -1084,6 +1097,14 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
                 "--verboso vale só na leitura do laudo gravado da ontologia (laudo:ontologia:<uuid>)",
             )
         )
+    if est.modo != "texto" and any("#" in c for c in chaves):
+        est.erros.append(
+            _recusa_combinacao(
+                "--modo",
+                f"--modo {est.modo} com #secao",
+                "use âncora #secao apenas no modo texto",
+            )
+        )
     if est.erros:
         raise ErroBorda(est.erros)
 
@@ -1249,7 +1270,7 @@ def _parsear_listar(
                 codigo="argumento-ausente",
                 onde=f"{ctx.verbo} listar",
                 recebido="",
-                regra="interface-de-verbo:busca#listagem-do-fichario",
+                regra="interface-de-verbo:busca#listagem-de-chaves",
                 cura="Informe a classe a listar.",
                 proximo=f"{ctx.verbo} listar --help",
                 fatos={"argumento": "<classe>"},

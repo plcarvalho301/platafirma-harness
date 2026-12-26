@@ -382,6 +382,47 @@ codigos:
     diagnostico: "A chave informada em busca ler não segue a forma lógica <classe>:<slug>."
     cura: "Informe a chave lógica completa no formato <classe>:<slug>."
     proximo: "busca ler --help"
+  - codigo: secao-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A seção #{secao} não existe no documento {chave}."
+    cura: "Leia o documento inteiro ou escolha uma seção existente dele."
+    proximo: "busca ler {chave}"
+    fatos:
+      chave:
+        obrigatorio: true
+        significado: "Chave lógica do documento lido sem a âncora."
+      secao:
+        obrigatorio: true
+        significado: "Slug da âncora pedida depois de #."
+      secoes:
+        obrigatorio: false
+        significado: "Lista de âncoras de seção disponíveis no documento."
+    moldes:
+      - id: secao-com-disponiveis
+        exige_fatos: [chave, secao, secoes]
+        cura: "A seção #{secao} não existe em {chave}. Seções disponíveis: {secoes}."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["{chave}"]
+      - id: secao-sem-titulos
+        exige_fatos: [chave, secao]
+        cura: "A seção #{secao} não existe porque {chave} não tem títulos de seção Markdown; leia o objeto sem #."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "ler"
+          args: ["{chave}"]
+  - codigo: classe-inexistente
+    situacao: nao-existe
+    atos: [ler, listar]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A classe {classe} não existe no catálogo da casa."
+    cura: "Liste as classes gravadas e informe um slug de classe válido."
+    proximo: "busca listar shape"
   - codigo: projecao-inexistente
     situacao: nao-existe
     atos: [ler]
@@ -390,11 +431,10 @@ codigos:
     cura: "Consulte as vistas declaradas para conferir o slug da projeção."
     proximo: "busca consultar --classe vista"
   - codigo: projecao-nao-autorizada
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
+    situacao: politica-negou
     atos: [ler]
     regra: "verbo:busca#leitura-de-projecoes-compiladas"
-    diagnostico: "A vista da projeção pedida não existe ou não lista verbo:busca entre os leitores."
+    diagnostico: "A vista da projeção pedida não lista verbo:busca entre os leitores."
     cura: "Leia uma projeção cuja vista liste verbo:busca entre os leitores."
     proximo: "busca consultar --classe vista"
   - codigo: projecao-indisponivel

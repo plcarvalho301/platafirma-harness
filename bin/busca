@@ -89,6 +89,7 @@ from busca.retorno import (
     montar_retorno_nome,
     renderizar,
 )
+from busca.secao import recortar_secao, separar_secao
 from busca.titulo_do_documento import chaves_do_conjunto, fichas_com_titulo, titulos_dos_documentos
 from busca.universo import (
     avaliar_universo,
@@ -1296,6 +1297,96 @@ def _montar_payload_local(forma: str, ctx: Any, pedido: Any, cursor_bruto: str |
     return base
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ChaveNormalizada:
+    original: str
+    enviada: str
+    secao: str | None = None
+    aviso_classe: str | None = None
+
+
+def _aviso_classe_para_shape(slug: str) -> str:
+    return f"classe:{slug} foi aberta pela chave canônica shape:{slug}; a explicação da classe fica em referencia:{slug}"
+
+
+def _normalizar_chaves_ler(
+    chaves: tuple[str, ...], classe_pos: str | None
+) -> tuple[str | None, list[_ChaveNormalizada]]:
+    itens: list[_ChaveNormalizada] = []
+    if classe_pos == "classe":
+        for ch in chaves:
+            base, secao = separar_secao(ch)
+            itens.append(_ChaveNormalizada(ch, base, secao, _aviso_classe_para_shape(base)))
+        return "shape", itens
+    for ch in chaves:
+        base, secao = separar_secao(ch)
+        aviso: str | None = None
+        if base.startswith("classe:"):
+            slug = base.split(":", 1)[1]
+            base = f"shape:{slug}"
+            aviso = _aviso_classe_para_shape(slug)
+        itens.append(_ChaveNormalizada(ch, base, secao, aviso))
+    return classe_pos, itens
+
+
+def _anexar_aviso(res: Mapping[str, Any], aviso: str | None) -> dict[str, Any]:
+    out = dict(res)
+    if aviso:
+        avisos = list(out.get("avisos") or ())
+        if aviso not in avisos:
+            avisos.append(aviso)
+        out["avisos"] = avisos
+    return out
+
+
+def _processar_item_ler(
+    res: Mapping[str, Any], norm: _ChaveNormalizada, seletor: Any
+) -> tuple[dict[str, Any] | None, Recusa | None]:
+    if norm.secao is not None:
+        recortado, recusa = recortar_secao(res, norm.secao, chave_original=norm.original, seletor=seletor)
+        if recusa is not None or recortado is None:
+            return None, recusa
+        return _anexar_aviso(recortado, norm.aviso_classe), None
+    return _anexar_aviso(res, norm.aviso_classe), None
+
+
+def _aplicar_pos_leitura_ler(
+    resp: Mapping[str, Any], norm_chaves: list[_ChaveNormalizada], seletor: Any
+) -> tuple[Mapping[str, Any], Recusa | None]:
+    if not norm_chaves or not any(n.secao is not None or n.aviso_classe for n in norm_chaves):
+        return resp, None
+    chave_lote = _chave_lote_ler(resp)
+    if chave_lote is None:
+        if not resp.get("ok") or not isinstance(resp.get("resultado"), Mapping):
+            return resp, None
+        novo, rec = _processar_item_ler(resp["resultado"], norm_chaves[0], seletor)
+        if rec is not None or novo is None:
+            return resp, rec
+        return {**resp, "resultado": novo}, None
+    itens_orig = list(resp.get(chave_lote) or ())
+    if len(itens_orig) != len(norm_chaves):
+        return resp, None
+    novos: list[Any] = []
+    houve_falha = False
+    for it, norm in zip(itens_orig, norm_chaves, strict=True):
+        corpo = _item_lote_ok(it) if isinstance(it, Mapping) else None
+        if corpo is None:
+            novos.append(it)
+            continue
+        novo_corpo, rec = _processar_item_ler(corpo, norm, seletor)
+        if rec is not None or novo_corpo is None:
+            houve_falha = True
+            novos.append({"ok": False, "exit_code": rec.saida if rec else 1, "recusa": rec.campos() if rec else {}})
+        elif isinstance(it.get("resultado"), Mapping):
+            novos.append({**it, "resultado": novo_corpo})
+        else:
+            novos.append(novo_corpo)
+    saida_lote = int(resp.get("exit_code", 0))
+    if houve_falha and saida_lote == 0:
+        saida_lote = 1
+    return {**resp, chave_lote: novos, "exit_code": saida_lote}, None
+
+
 def _executar_via_leitor_ou_local(
     forma: str,
     resto: list[str],
@@ -1328,28 +1419,34 @@ def _executar_via_leitor_ou_local(
     if cliente is None and leitor_local is None and cfg["leitor_unico"]:
         cliente = ClienteLeitor(socket_path=cfg["socket"])
 
-    eh_laudo_ont = (
-        forma == "ler"
-        and not pedido.como_json
-        and any(_eh_laudo_ontologia(c) for c in pedido.chaves)
-    )
-    seletor_envio = (
-        dataclasses.replace(
-            pedido.seletor,
-            linhas=None,
-            cauda_linhas=None,
-            offset=None,
-            max_bytes=max(pedido.seletor.max_bytes, 16 * 1024 * 1024),
-            inteiro=True,
+    norm_chaves: list[_ChaveNormalizada] = []
+    classe_enviada = pedido.classe
+    chaves_enviadas: tuple[str, ...] = ()
+    eh_laudo_ont = False
+    seletor_envio = getattr(pedido, "seletor", None)
+    pedido_envio = pedido
+    if forma == "ler":
+        classe_enviada, norm_chaves = _normalizar_chaves_ler(tuple(pedido.chaves), pedido.classe)
+        chaves_enviadas = tuple(n.enviada for n in norm_chaves)
+        tem_secao = any(n.secao is not None for n in norm_chaves)
+        eh_laudo_ont = not pedido.como_json and any(_eh_laudo_ontologia(c) for c in chaves_enviadas)
+        if eh_laudo_ont or tem_secao:
+            seletor_envio = dataclasses.replace(
+                pedido.seletor,
+                linhas=None,
+                cauda_linhas=None,
+                offset=None,
+                termo=None,
+                max_bytes=max(pedido.seletor.max_bytes, 16 * 1024 * 1024),
+                inteiro=True,
+            )
+        pedido_envio = dataclasses.replace(
+            pedido, chaves=chaves_enviadas, classe=classe_enviada, seletor=seletor_envio
         )
-        if eh_laudo_ont
-        else getattr(pedido, "seletor", None)
-    )
-    pedido_envio = dataclasses.replace(pedido, seletor=seletor_envio) if eh_laudo_ont else pedido
     if cliente is not None:
         try:
             if forma == "ler":
-                resp = cliente.ler(ctx, pedido.chaves, classe=pedido.classe, seletor=seletor_envio)
+                resp = cliente.ler(ctx, chaves_enviadas, classe=classe_enviada, seletor=seletor_envio)
             else:
                 resp = cliente.listar(
                     ctx,
@@ -1378,8 +1475,11 @@ def _executar_via_leitor_ou_local(
 
     if forma == "ler":
         resp_f, bloqueados = filtrar_resposta_leitor_ler(
-            resp, env=amb, chaves_pedidas=tuple(pedido.chaves),
+            resp, env=amb, chaves_pedidas=chaves_enviadas,
         )
+        resp_f, recusa_pos = _aplicar_pos_leitura_ler(resp_f, norm_chaves, pedido.seletor)
+        if recusa_pos is not None:
+            return escrever_lista([recusa_pos], fluxo=erro, verbo="busca", ato="ler")
         chave_lote = _chave_lote_ler(resp_f)
         if bloqueados and chave_lote is not None and all(
             not isinstance(it, Mapping) or _item_lote_ok(it) is None
@@ -1617,7 +1717,9 @@ def _classe_de_fichas(resto: list[str]) -> tuple[str, bool] | Recusa:
             "chave", " ".join(posicionais), "--fichas pede uma chave só: shape:<classe> ou o slug da classe"
         )
     chave = posicionais[0]
-    if chave.startswith("shape:"):
+    if "#" in chave:
+        return _recusa_fichas("chave", chave, "--fichas não se combina com âncora #secao")
+    if chave.startswith(("shape:", "classe:")):
         classe = chave.split(":", 1)[1]
     elif ":" in chave:
         return _recusa_fichas("chave", chave, "--fichas só vale em chave de classe (shape:<classe>), não em ficha de instância")

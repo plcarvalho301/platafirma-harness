@@ -75,7 +75,7 @@ def _lugar_declarado(arvore: Path, chave: str) -> tuple[str, bool]:
     vista = _abrir_vista(arvore, slug)
     if _LEITOR not in (vista.get("leitor") or ()):
         raise Recusa(
-            3,
+            4,
             "projecao-nao-autorizada",
             onde="busca ler",
             recebido=chave,

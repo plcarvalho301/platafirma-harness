@@ -127,6 +127,8 @@ operacoes:
       - card-terminal
       - insumo-pelo-card
       - chave-inexistente
+      - secao-inexistente
+      - classe-inexistente
       - caminho-protegido
       - projecao-nao-autorizada
       - projecao-indisponivel
@@ -165,6 +167,7 @@ operacoes:
       repeticao: so-le
     recusas:
       - classe-desconhecida
+      - classe-inexistente
       - insumo-pelo-card
       - combinacao-invalida
       - continuacao-ilegivel
@@ -279,14 +282,35 @@ codigos:
     diagnostico: "O insumo só se lê pelo card dele, e a busca não o abre nem o lista."
     cura: "Liste e leia os insumos pelo card, em tarefas insumo."
     proximo: "tarefas insumo --help"
-  - codigo: projecao-nao-autorizada
-    classe_saida: quebra
-    saida: 3
+  - codigo: secao-inexistente
+    classe_saida: engano
+    saida: 1
     atos:
       - ler
-    regra: "verbo:busca"
-    diagnostico: "A vista da projeção pedida não existe ou não lista verbo:busca entre os leitores."
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A seção #{secao} não existe no documento {chave}."
+    cura: "Leia o documento inteiro ou escolha uma seção existente dele."
+    proximo: "busca ler {chave}"
+  - codigo: classe-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+      - listar
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A classe {classe} não existe no catálogo da casa."
+    cura: "Liste as classes gravadas e informe um slug de classe válido."
+    proximo: "busca listar shape"
+  - codigo: projecao-nao-autorizada
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    atos:
+      - ler
+    regra: "verbo:busca#leitura-de-projecoes-compiladas"
+    diagnostico: "A vista da projeção pedida não lista verbo:busca entre os leitores."
     cura: "Leia uma projeção cuja vista liste verbo:busca entre os leitores."
+    proximo: "busca consultar --classe vista"
   - codigo: projecao-indisponivel
     classe_saida: quebra
     saida: 3
