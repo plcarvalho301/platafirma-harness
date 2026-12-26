@@ -101,55 +101,64 @@ def _fim_sem_linhas_vazias(linhas: Sequence[str], inicio: int, fim: int) -> int:
     return atual
 
 
-def listar_secoes(texto: str) -> list[SecaoMarkdown]:
-    """Varre títulos ATX fora de blocos cercados de código e calcula o alcance de cada seção."""
-    linhas = texto.splitlines()
+def _extrair_titulos_atx(linhas: Sequence[str]) -> list[tuple[int, int, str, list[str]]]:
     brutos: list[tuple[int, int, str, list[str]]] = []
     cerca: tuple[str, int] | None = None
     for idx, linha in enumerate(linhas, start=1):
-        nova_cerca, alternou = _atualizar_cerca(linha, cerca)
-        cerca = nova_cerca
+        cerca, alternou = _atualizar_cerca(linha, cerca)
         if alternou or cerca is not None:
             continue
         extraido = _extrair_titulo_linha(linha)
         if extraido is not None:
             nivel, visivel, ancoras_html = extraido
             brutos.append((idx, nivel, visivel, ancoras_html))
+    return brutos
 
+
+def _fim_secao(
+    linhas: Sequence[str],
+    inicio: int,
+    nivel: int,
+    seguintes: Sequence[tuple[int, int, str, list[str]]],
+) -> int:
+    fim = len(linhas)
+    for prox_inicio, prox_nivel, _, _ in seguintes:
+        if prox_nivel <= nivel:
+            fim = prox_inicio - 1
+            break
+    return _fim_sem_linhas_vazias(linhas, inicio, fim)
+
+
+def _aliases_titulo(visivel: str, slug: str, ancoras_html: Sequence[str]) -> tuple[str, ...]:
+    aliases = list(ancoras_html)
+    if _RE_PAR_FINAL.search(visivel):
+        sem_par = slug_secao(_RE_PAR_FINAL.sub("", visivel))
+        if sem_par:
+            aliases.append(sem_par)
+    return tuple(dict.fromkeys(a for a in aliases if a and a != slug))
+
+
+def listar_secoes(texto: str) -> list[SecaoMarkdown]:
+    """Varre títulos ATX fora de blocos cercados de código e calcula o alcance de cada seção."""
+    linhas = texto.splitlines()
+    brutos = _extrair_titulos_atx(linhas)
     vistos: dict[str, int] = {}
     secoes: list[SecaoMarkdown] = []
-    total = len(linhas)
     for pos, (inicio, nivel, visivel, ancoras_html) in enumerate(brutos):
-        fim = total
-        for prox_inicio, prox_nivel, _, _ in brutos[pos + 1 :]:
-            if prox_nivel <= nivel:
-                fim = prox_inicio - 1
-                break
-        fim = _fim_sem_linhas_vazias(linhas, inicio, fim)
-
-        slug_base = slug_secao(visivel)
-        if not slug_base and ancoras_html:
-            slug_base = ancoras_html[0]
+        slug_base = slug_secao(visivel) or (ancoras_html[0] if ancoras_html else "")
         if not slug_base:
             continue
         cont = vistos.get(slug_base, 0)
         vistos[slug_base] = cont + 1
         slug = slug_base if cont == 0 else f"{slug_base}-{cont}"
-
-        aliases: list[str] = list(ancoras_html)
-        if _RE_PAR_FINAL.search(visivel):
-            sem_par = slug_secao(_RE_PAR_FINAL.sub("", visivel))
-            if sem_par and sem_par != slug:
-                aliases.append(sem_par)
-        aliases_unicos = tuple(dict.fromkeys(a for a in aliases if a and a != slug))
         secoes.append(
             SecaoMarkdown(
                 nivel=nivel,
                 titulo=visivel,
                 slug=slug,
                 linha_inicio=inicio,
-                linha_fim=fim,
-                aliases=aliases_unicos,
+                linha_fim=_fim_secao(linhas, inicio, nivel, brutos[pos + 1 :]),
+                aliases=_aliases_titulo(visivel, slug, ancoras_html),
             )
         )
     return secoes

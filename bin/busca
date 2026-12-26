@@ -1350,6 +1350,21 @@ def _processar_item_ler(
     return _anexar_aviso(res, norm.aviso_classe), None
 
 
+def _aplicar_pos_leitura_item_lote(
+    it: Any, norm: _ChaveNormalizada, seletor: Any
+) -> tuple[Any, bool]:
+    corpo = _item_lote_ok(it) if isinstance(it, Mapping) else None
+    if corpo is None:
+        return it, False
+    novo_corpo, rec = _processar_item_ler(corpo, norm, seletor)
+    if rec is not None or novo_corpo is None:
+        falha = {"ok": False, "exit_code": rec.saida if rec else 1, "recusa": rec.campos() if rec else {}}
+        return falha, True
+    if isinstance(it.get("resultado"), Mapping):
+        return {**it, "resultado": novo_corpo}, False
+    return novo_corpo, False
+
+
 def _aplicar_pos_leitura_ler(
     resp: Mapping[str, Any], norm_chaves: list[_ChaveNormalizada], seletor: Any
 ) -> tuple[Mapping[str, Any], Recusa | None]:
@@ -1360,31 +1375,112 @@ def _aplicar_pos_leitura_ler(
         if not resp.get("ok") or not isinstance(resp.get("resultado"), Mapping):
             return resp, None
         novo, rec = _processar_item_ler(resp["resultado"], norm_chaves[0], seletor)
-        if rec is not None or novo is None:
-            return resp, rec
-        return {**resp, "resultado": novo}, None
+        return ({**resp, "resultado": novo}, None) if rec is None and novo is not None else (resp, rec)
     itens_orig = list(resp.get(chave_lote) or ())
     if len(itens_orig) != len(norm_chaves):
         return resp, None
-    novos: list[Any] = []
-    houve_falha = False
-    for it, norm in zip(itens_orig, norm_chaves, strict=True):
-        corpo = _item_lote_ok(it) if isinstance(it, Mapping) else None
-        if corpo is None:
-            novos.append(it)
-            continue
-        novo_corpo, rec = _processar_item_ler(corpo, norm, seletor)
-        if rec is not None or novo_corpo is None:
-            houve_falha = True
-            novos.append({"ok": False, "exit_code": rec.saida if rec else 1, "recusa": rec.campos() if rec else {}})
-        elif isinstance(it.get("resultado"), Mapping):
-            novos.append({**it, "resultado": novo_corpo})
-        else:
-            novos.append(novo_corpo)
+    pares = [_aplicar_pos_leitura_item_lote(it, n, seletor) for it, n in zip(itens_orig, norm_chaves, strict=True)]
+    novos = [p[0] for p in pares]
     saida_lote = int(resp.get("exit_code", 0))
-    if houve_falha and saida_lote == 0:
+    if any(p[1] for p in pares) and saida_lote == 0:
         saida_lote = 1
     return {**resp, chave_lote: novos, "exit_code": saida_lote}, None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _EnvioLer:
+    pedido_original: Any
+    pedido: Any
+    classe: str | None
+    chaves: tuple[str, ...]
+    norm_chaves: list[_ChaveNormalizada]
+    seletor: Any
+    eh_laudo_ont: bool
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _EnvioListar:
+    pedido: Any
+    cursor_bruto: str | None
+
+
+def _preparar_envio_ler(pedido: Any) -> _EnvioLer:
+    classe_enviada, norm_chaves = _normalizar_chaves_ler(tuple(pedido.chaves), pedido.classe)
+    chaves_enviadas = tuple(n.enviada for n in norm_chaves)
+    tem_secao = any(n.secao is not None for n in norm_chaves)
+    eh_laudo_ont = not pedido.como_json and any(_eh_laudo_ontologia(c) for c in chaves_enviadas)
+    seletor_envio = pedido.seletor
+    if eh_laudo_ont or tem_secao:
+        seletor_envio = dataclasses.replace(
+            pedido.seletor,
+            linhas=None,
+            cauda_linhas=None,
+            offset=None,
+            termo=None,
+            max_bytes=max(pedido.seletor.max_bytes, 16 * 1024 * 1024),
+            inteiro=True,
+        )
+    pedido_envio = dataclasses.replace(
+        pedido, chaves=chaves_enviadas, classe=classe_enviada, seletor=seletor_envio
+    )
+    return _EnvioLer(pedido, pedido_envio, classe_enviada, chaves_enviadas, norm_chaves, seletor_envio, eh_laudo_ont)
+
+
+def _despachar_transporte_leitor(
+    forma: str,
+    ctx: Any,
+    envio: _EnvioLer | _EnvioListar,
+    cliente: Any,
+    leitor_local: Any,
+) -> dict[str, Any]:
+    from cliente_io.leitor import CredencialChamador
+
+    if cliente is not None:
+        if isinstance(envio, _EnvioLer):
+            return cliente.ler(ctx, envio.chaves, classe=envio.classe, seletor=envio.seletor)
+        ped = envio.pedido
+        return cliente.listar(
+            ctx,
+            ped.classe or "",
+            filtros=ped.filtros,
+            termo=ped.termo,
+            limite=ped.limite,
+            cursor=envio.cursor_bruto,
+        )
+    cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
+    cursor = envio.cursor_bruto if isinstance(envio, _EnvioListar) else None
+    return leitor_local.processar_pedido(_montar_payload_local(forma, ctx, envio.pedido, cursor), cred)
+
+
+def _finalizar_resposta_ler(
+    resp: Mapping[str, Any],
+    envio: _EnvioLer,
+    amb: Mapping[str, str],
+    saida: TextIO,
+    erro: TextIO,
+) -> int:
+    ped = envio.pedido_original
+    resp_f, bloqueados = filtrar_resposta_leitor_ler(resp, env=amb, chaves_pedidas=envio.chaves)
+    resp_f, recusa_pos = _aplicar_pos_leitura_ler(resp_f, envio.norm_chaves, ped.seletor)
+    if recusa_pos is not None:
+        return escrever_lista([recusa_pos], fluxo=erro, verbo="busca", ato="ler")
+    chave_lote = _chave_lote_ler(resp_f)
+    if bloqueados and chave_lote is not None and all(
+        not isinstance(it, Mapping) or _item_lote_ok(it) is None
+        for it in (resp_f.get(chave_lote) or ())
+    ):
+        for rec_b in bloqueados:
+            _escrever_recusa_json(rec_b, erro, saida=2, ato="ler")
+        return 2
+    rc_ler = _renderizar_resultado_leitor_ler(
+        resp_f,
+        como_json=ped.como_json,
+        saida=saida,
+        erro=erro,
+        seletor_laudo=ped.seletor if envio.eh_laudo_ont else None,
+        verboso=bool(getattr(ped, "verboso", False)) and envio.eh_laudo_ont,
+    )
+    return 2 if bloqueados and rc_ler == 0 else rc_ler
 
 
 def _executar_via_leitor_ou_local(
@@ -1395,73 +1491,20 @@ def _executar_via_leitor_ou_local(
     erro: TextIO,
     **kw: Any,
 ) -> int:
-    from cliente_io.leitor import (
-        ClienteLeitor,
-        CredencialChamador,
-        ErroBorda,
-        ErroClienteLeitor,
-        parsear_chamada_ler,
-    )
+    from cliente_io.leitor import ClienteLeitor, ErroBorda, ErroClienteLeitor, parsear_chamada_ler
 
-    env = kw.get("env")
-    amb = os.environ if env is None else env
+    amb = os.environ if kw.get("env") is None else kw["env"]
     cfg = ler_config_leitura(env=amb)
     try:
-        ctx, pedido = parsear_chamada_ler(
-            [forma, *resto], amb, verbo="busca", validar_hmac_cursor=False
-        )
+        ctx, pedido = parsear_chamada_ler([forma, *resto], amb, verbo="busca", validar_hmac_cursor=False)
     except ErroBorda as exc:
         return escrever_lista(exc.recusas, fluxo=erro, verbo="busca", ato=forma)
 
-    cursor_bruto = _extrair_cursor_bruto(resto) if forma == "listar" else None
     leitor_local = kw.get("leitor_local")
     cliente = kw.get("cliente_leitor")
     if cliente is None and leitor_local is None and cfg["leitor_unico"]:
         cliente = ClienteLeitor(socket_path=cfg["socket"])
-
-    norm_chaves: list[_ChaveNormalizada] = []
-    classe_enviada = pedido.classe
-    chaves_enviadas: tuple[str, ...] = ()
-    eh_laudo_ont = False
-    seletor_envio = getattr(pedido, "seletor", None)
-    pedido_envio = pedido
-    if forma == "ler":
-        classe_enviada, norm_chaves = _normalizar_chaves_ler(tuple(pedido.chaves), pedido.classe)
-        chaves_enviadas = tuple(n.enviada for n in norm_chaves)
-        tem_secao = any(n.secao is not None for n in norm_chaves)
-        eh_laudo_ont = not pedido.como_json and any(_eh_laudo_ontologia(c) for c in chaves_enviadas)
-        if eh_laudo_ont or tem_secao:
-            seletor_envio = dataclasses.replace(
-                pedido.seletor,
-                linhas=None,
-                cauda_linhas=None,
-                offset=None,
-                termo=None,
-                max_bytes=max(pedido.seletor.max_bytes, 16 * 1024 * 1024),
-                inteiro=True,
-            )
-        pedido_envio = dataclasses.replace(
-            pedido, chaves=chaves_enviadas, classe=classe_enviada, seletor=seletor_envio
-        )
-    if cliente is not None:
-        try:
-            if forma == "ler":
-                resp = cliente.ler(ctx, chaves_enviadas, classe=classe_enviada, seletor=seletor_envio)
-            else:
-                resp = cliente.listar(
-                    ctx,
-                    pedido.classe or "",
-                    filtros=pedido.filtros,
-                    termo=pedido.termo,
-                    limite=pedido.limite,
-                    cursor=cursor_bruto,
-                )
-        except ErroClienteLeitor as exc:
-            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida, ato=forma)
-    elif leitor_local is not None:
-        cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
-        resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido_envio, cursor_bruto), cred)
-    else:
+    if cliente is None and leitor_local is None:
         rec = Recusa(
             3,
             "leitor-indisponivel",
@@ -1473,30 +1516,16 @@ def _executar_via_leitor_ou_local(
         )
         return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida, ato=forma)
 
-    if forma == "ler":
-        resp_f, bloqueados = filtrar_resposta_leitor_ler(
-            resp, env=amb, chaves_pedidas=chaves_enviadas,
-        )
-        resp_f, recusa_pos = _aplicar_pos_leitura_ler(resp_f, norm_chaves, pedido.seletor)
-        if recusa_pos is not None:
-            return escrever_lista([recusa_pos], fluxo=erro, verbo="busca", ato="ler")
-        chave_lote = _chave_lote_ler(resp_f)
-        if bloqueados and chave_lote is not None and all(
-            not isinstance(it, Mapping) or _item_lote_ok(it) is None
-            for it in (resp_f.get(chave_lote) or ())
-        ):
-            for rec_b in bloqueados:
-                _escrever_recusa_json(rec_b, erro, saida=2, ato="ler")
-            return 2
-        rc_ler = _renderizar_resultado_leitor_ler(
-            resp_f,
-            como_json=pedido.como_json,
-            saida=saida,
-            erro=erro,
-            seletor_laudo=pedido.seletor if eh_laudo_ont else None,
-            verboso=bool(getattr(pedido, "verboso", False)) and eh_laudo_ont,
-        )
-        return 2 if bloqueados and rc_ler == 0 else rc_ler
+    envio: _EnvioLer | _EnvioListar = (
+        _preparar_envio_ler(pedido) if forma == "ler" else _EnvioListar(pedido, _extrair_cursor_bruto(resto))
+    )
+    try:
+        resp = _despachar_transporte_leitor(forma, ctx, envio, cliente, leitor_local)
+    except ErroClienteLeitor as exc:
+        return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida, ato=forma)
+
+    if isinstance(envio, _EnvioLer):
+        return _finalizar_resposta_ler(resp, envio, amb, saida, erro)
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
 
 
