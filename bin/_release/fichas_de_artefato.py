@@ -147,6 +147,45 @@ def _corpo_da_ficha(chave: str, dados: Mapping[str, Any], ligacoes: Mapping[str,
     return corpo
 
 
+def _trocar_ficha(
+    cli: ClienteDeFichas,
+    ficha: Mapping[str, Any],
+    dados: Mapping[str, Any],
+    ligacoes: Mapping[str, Any],
+) -> None:
+    chave = str(ficha["chave"])
+    corpo = _corpo_da_ficha(chave, dados, ligacoes)
+    versao = str(ficha.get("versao") or "")
+    _enviar(
+        cli,
+        "/trocar",
+        {"yaml": _yaml_de([corpo]), "versao": versao, "classe": CLASSE_ARTEFATO, "chave": chave},
+    )
+
+
+def _hex_curto(digest: str) -> str:
+    return digest.removeprefix("sha256:")[:_HEX_NA_CHAVE]
+
+
+def _dados_finais(ficha: Mapping[str, Any]) -> dict[str, Any]:
+    """Os dados da ficha, com o rótulo sem o sufixo que ele leva enquanto o nome é provisório."""
+    dados = dict(ficha.get("dados") or {})
+    if isinstance(dados.get("rotulo"), str):
+        dados["rotulo"] = dados["rotulo"].removesuffix(f" ({_hex_curto(_digest_da_ficha(ficha))})")
+    return dados
+
+
+def _em_dia(fichas: list[dict[str, Any]], chave: str, digest: str) -> bool:
+    """Uma ficha só, com a chave, o digest do host e o rótulo final."""
+    ficha = fichas[0]
+    return (
+        len(fichas) == 1
+        and ficha["chave"] == chave
+        and _digest_da_ficha(ficha) == digest
+        and _dados_finais(ficha) == ficha.get("dados")
+    )
+
+
 def _reapontar(ligacoes: Mapping[str, Any], antigas: set[str], nova: str) -> dict[str, Any]:
     """As mesmas ligações, com `nova` no lugar de cada destino que está em `antigas`."""
 
@@ -170,14 +209,17 @@ def _substituir_artefato(
     """Cria a ficha do digest novo, passa a ela quem apontava a antiga, retira a antiga e lhe dá a chave.
 
     A ficha nova nasce com nome provisório e só então a antiga sai. Assim, uma parada em qualquer ponto deixa
-    ao menos uma ficha com os dados, e a promoção seguinte retoma dela.
+    ao menos uma ficha com os dados, e a promoção seguinte retoma dela. O rótulo é único na classe, e por
+    isso o da provisória leva o começo do digest até a antiga sair.
     """
     fichas = _fichas_da_chave(existentes, chave)
     atual = next((ficha for ficha in fichas if _digest_da_ficha(ficha) == digest), None)
     if atual is None:
         modelo = fichas[0]
-        nome = f"{chave}-{digest.removeprefix('sha256:')[:_HEX_NA_CHAVE]}"
-        dados = {**(modelo.get("dados") or {}), "digest": digest}
+        nome = f"{chave}-{_hex_curto(digest)}"
+        dados = {**_dados_finais(modelo), "digest": digest}
+        if isinstance(dados.get("rotulo"), str):
+            dados["rotulo"] += f" ({_hex_curto(digest)})"
         _enviar(cli, "/criar", {"yaml": _yaml_de([_corpo_da_ficha(nome, dados, modelo.get("ligacoes") or {})])})
     else:
         nome = str(atual["chave"])
@@ -188,13 +230,7 @@ def _substituir_artefato(
         reapontadas = _reapontar(ligacoes, set(antigas), nome)
         if vizinha in antigas or reapontadas == ligacoes:
             continue
-        corpo = _corpo_da_ficha(vizinha, ficha.get("dados") or {}, reapontadas)
-        versao = str(ficha.get("versao") or "")
-        _enviar(
-            cli,
-            "/trocar",
-            {"yaml": _yaml_de([corpo]), "versao": versao, "classe": CLASSE_ARTEFATO, "chave": vizinha},
-        )
+        _trocar_ficha(cli, ficha, ficha.get("dados") or {}, reapontadas)
     if antigas:
         demais = [{"classe": CLASSE_ARTEFATO, "chave": antiga} for antiga in antigas[1:]]
         _enviar(
@@ -204,6 +240,10 @@ def _substituir_artefato(
         )
     if nome != chave:
         _enviar(cli, "/renomear", {"classe": CLASSE_ARTEFATO, "chave": nome, "nova_chave": chave})
+    # A versão muda a cada gravação, e a troca do rótulo pede a de agora.
+    ficha = _ler_fichas(cli)[chave]
+    if _dados_finais(ficha) != ficha.get("dados"):
+        _trocar_ficha(cli, ficha, _dados_finais(ficha), ficha.get("ligacoes") or {})
 
 
 def _avisar(avisos: list[str], mensagem: str) -> None:
@@ -244,7 +284,7 @@ def acertar_fichas_de_artefato(
         except OSError as exc:
             _avisar(avisos, f"fichas de artefato: falha ao ler {arquivo} ({origem.chave}): {exc}")
             continue
-        if [(ficha["chave"], _digest_da_ficha(ficha)) for ficha in fichas] == [(origem.chave, digest)]:
+        if _em_dia(fichas, origem.chave, digest):
             inalteradas.append(origem.chave)
             continue
         try:
