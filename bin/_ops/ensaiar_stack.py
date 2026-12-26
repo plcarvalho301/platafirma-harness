@@ -19,9 +19,14 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from _ops.ensaiar_banco_v2 import AmbienteEnsaioV2, executar_ensaio_banco_v2, imprimir_texto_banco_v2
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
+
+from .ensaiar_banco_v2 import (
+    AmbienteEnsaioV2,
+    executar_ensaio_banco_v2,
+    imprimir_texto_banco_v2,
+)
 
 _RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
 _IMAGEM_PG_RASTREADOR = "postgres:18.7-trixie"
