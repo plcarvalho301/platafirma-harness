@@ -86,11 +86,11 @@ operacoes:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
           - flag: "--termo <padrao>"
-            resumo: só as linhas do log publicado com o termo
+            resumo: só linhas do log com o termo
           - flag: "--offset <bytes>"
-            resumo: desloca a leitura do log publicado
+            resumo: desloca a leitura do log
           - flag: "--max-bytes <n>"
-            resumo: limita os bytes do log publicado
+            resumo: limita os bytes do log
           - flag: "--desde <data>"
             resumo: início da janela (AAAA-MM-DD)
           - flag: "--ate <data>"
