@@ -712,6 +712,43 @@ def _montar_retorno_achadas(
     }
 
 
+def _montar_nao_casou(
+    sessao: casa_db.SessaoLeitura,
+    ped: Pedido,
+    termo: str,
+    digest: str | None,
+    *,
+    registrar_log: bool,
+    diretorio_log: Path | str | None,
+    env: Mapping[str, str] | None,
+) -> dict[str, Any]:
+    candidatos = _buscar_candidatos_aproximados(sessao, termo)
+    classes_todas: list[str] = []
+    disponiveis: dict[str, Any] | None = None
+    if not candidatos:
+        classes_todas = sessao.classes_disponiveis()
+        disponiveis = {
+            "classes": rankear_classes_proximas(termo, classes_todas),
+            "filtros": list(FILTROS_DISPONIVEIS),
+        }
+    if registrar_log:
+        registrar_termo_nao_casou(
+            termo,
+            ped,
+            candidatos_n=len(candidatos),
+            diretorio_log=diretorio_log,
+            env=env,
+        )
+    return {
+        "tipo_resultado": "termo-nao-casou",
+        "termo": termo,
+        "digest": digest,
+        "candidatos": candidatos if candidatos else None,
+        "disponiveis": disponiveis,
+        "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),
+    }
+
+
 def consultar_por_nome(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
@@ -783,28 +820,12 @@ def consultar_por_nome(
     if res_desenho is not None:
         return res_desenho
 
-    candidatos = _buscar_candidatos_aproximados(sessao, termo)
-    classes_todas: list[str] = []
-    disponiveis: dict[str, Any] | None = None
-    if not candidatos:
-        classes_todas = sessao.classes_disponiveis()
-        disponiveis = {
-            "classes": rankear_classes_proximas(termo, classes_todas),
-            "filtros": list(FILTROS_DISPONIVEIS),
-        }
-    if registrar_log:
-        registrar_termo_nao_casou(
-            termo,
-            ped,
-            candidatos_n=len(candidatos),
-            diretorio_log=diretorio_log,
-            env=env,
-        )
-    return {
-        "tipo_resultado": "termo-nao-casou",
-        "termo": termo,
-        "digest": res.digest,
-        "candidatos": candidatos if candidatos else None,
-        "disponiveis": disponiveis,
-        "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),
-    }
+    return _montar_nao_casou(
+        sessao,
+        ped,
+        termo,
+        res.digest,
+        registrar_log=registrar_log,
+        diretorio_log=diretorio_log,
+        env=env,
+    )
