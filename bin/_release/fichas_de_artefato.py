@@ -1,7 +1,12 @@
-"""Atualiza o `digest` das fichas de `artefato` que moram na release a partir dos bytes no host."""
+"""Põe em cada chave de `artefato` que mora na release a ficha dos bytes que estão no host.
+
+O digest é a identidade da classe: bytes novos são outro artefato, e a Olaria recusa trocar o digest de
+uma ficha. A chave é apelido e passa da ficha antiga para a nova.
+"""
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +24,8 @@ _HTTP_OK = 200
 _BLOCO_LEITURA = 65536
 _PREFIXO_ARTEFATO = "artefato:"
 _SEPARADOR_ORIGEM = "@"
+_HEX_NA_CHAVE = 12
+_MOTIVO_RETIRADA = "a release no ar traz outro digest neste caminho"
 
 
 class ErroFichasDeArtefato(RuntimeError):
@@ -126,21 +133,77 @@ def _yaml_de(fichas: list[dict[str, Any]]) -> str:
     return yaml.safe_dump({"fichas": fichas}, sort_keys=False, allow_unicode=True)
 
 
-def _trocar_digest(cli: ClienteDeFichas, ficha: Mapping[str, Any], digest: str) -> None:
-    chave = str(ficha["chave"])
-    nova: dict[str, Any] = {
-        "classe": CLASSE_ARTEFATO,
-        "chave": chave,
-        "dados": {**(ficha.get("dados") or {}), "digest": digest},
+def _fichas_da_chave(existentes: Mapping[str, dict[str, Any]], chave: str) -> list[dict[str, Any]]:
+    """A ficha da chave e as de nome provisório que uma promoção interrompida tenha deixado."""
+    provisoria = re.compile(rf"{re.escape(chave)}-[0-9a-f]{{{_HEX_NA_CHAVE}}}")
+    da_chave = [existentes[chave]] if chave in existentes else []
+    return da_chave + [ficha for nome, ficha in sorted(existentes.items()) if provisoria.fullmatch(nome)]
+
+
+def _corpo_da_ficha(chave: str, dados: Mapping[str, Any], ligacoes: Mapping[str, Any]) -> dict[str, Any]:
+    corpo: dict[str, Any] = {"classe": CLASSE_ARTEFATO, "chave": chave, "dados": dict(dados)}
+    if ligacoes:
+        corpo["ligacoes"] = dict(ligacoes)
+    return corpo
+
+
+def _reapontar(ligacoes: Mapping[str, Any], antigas: set[str], nova: str) -> dict[str, Any]:
+    """As mesmas ligações, com `nova` no lugar de cada destino que está em `antigas`."""
+
+    def trocado(item: Any) -> Any:
+        if isinstance(item, Mapping):
+            return {**item, "alvo": nova} if item.get("alvo") in antigas else item
+        return nova if item in antigas else item
+
+    return {
+        nome: [trocado(item) for item in destinos] if isinstance(destinos, list) else trocado(destinos)
+        for nome, destinos in ligacoes.items()
     }
-    ligacoes = ficha.get("ligacoes")
-    if isinstance(ligacoes, Mapping) and ligacoes:
-        nova["ligacoes"] = dict(ligacoes)
-    _enviar(
-        cli,
-        "/trocar",
-        {"yaml": _yaml_de([nova]), "versao": str(ficha.get("versao") or ""), "classe": CLASSE_ARTEFATO, "chave": chave},
-    )
+
+
+def _substituir_artefato(
+    cli: ClienteDeFichas,
+    existentes: Mapping[str, dict[str, Any]],
+    chave: str,
+    digest: str,
+) -> None:
+    """Cria a ficha do digest novo, passa a ela quem apontava a antiga, retira a antiga e lhe dá a chave.
+
+    A ficha nova nasce com nome provisório e só então a antiga sai. Assim, uma parada em qualquer ponto deixa
+    ao menos uma ficha com os dados, e a promoção seguinte retoma dela.
+    """
+    fichas = _fichas_da_chave(existentes, chave)
+    atual = next((ficha for ficha in fichas if _digest_da_ficha(ficha) == digest), None)
+    if atual is None:
+        modelo = fichas[0]
+        nome = f"{chave}-{digest.removeprefix('sha256:')[:_HEX_NA_CHAVE]}"
+        dados = {**(modelo.get("dados") or {}), "digest": digest}
+        _enviar(cli, "/criar", {"yaml": _yaml_de([_corpo_da_ficha(nome, dados, modelo.get("ligacoes") or {})])})
+    else:
+        nome = str(atual["chave"])
+
+    antigas = [str(ficha["chave"]) for ficha in fichas if ficha["chave"] != nome]
+    for vizinha, ficha in existentes.items():
+        ligacoes = ficha.get("ligacoes") or {}
+        reapontadas = _reapontar(ligacoes, set(antigas), nome)
+        if vizinha in antigas or reapontadas == ligacoes:
+            continue
+        corpo = _corpo_da_ficha(vizinha, ficha.get("dados") or {}, reapontadas)
+        versao = str(ficha.get("versao") or "")
+        _enviar(
+            cli,
+            "/trocar",
+            {"yaml": _yaml_de([corpo]), "versao": versao, "classe": CLASSE_ARTEFATO, "chave": vizinha},
+        )
+    if antigas:
+        demais = [{"classe": CLASSE_ARTEFATO, "chave": antiga} for antiga in antigas[1:]]
+        _enviar(
+            cli,
+            "/apagar",
+            {"classe": CLASSE_ARTEFATO, "chave": antigas[0], "motivo": _MOTIVO_RETIRADA, "com": demais},
+        )
+    if nome != chave:
+        _enviar(cli, "/renomear", {"classe": CLASSE_ARTEFATO, "chave": nome, "nova_chave": chave})
 
 
 def _avisar(avisos: list[str], mensagem: str) -> None:
@@ -154,7 +217,7 @@ def acertar_fichas_de_artefato(
     *,
     caminho_registro: Path | None = None,
 ) -> AcertoDeArtefatos:
-    """Mede o SHA-256 dos artefatos declarados na release e grava na ficha quando mudou.
+    """Mede o SHA-256 dos artefatos declarados na release e substitui a ficha quando ele mudou.
 
     Falhas pontuais de leitura no host ou de atualização na Olaria geram aviso em stderr e não
     impedem o processamento das demais fichas nem derrubam a promoção.
@@ -168,11 +231,11 @@ def acertar_fichas_de_artefato(
     avisos: list[str] = []
 
     for origem in origens:
-        ficha = existentes.get(origem.chave)
-        if ficha is None:
+        fichas = _fichas_da_chave(existentes, origem.chave)
+        if not fichas:
             _avisar(avisos, f"fichas de artefato: {origem.chave} ausente no fichário")
             continue
-        if not _mora_na_release(ficha):
+        if not _mora_na_release(fichas[0]):
             _avisar(avisos, f"fichas de artefato: {origem.chave} não declara onde-mora=release")
             continue
         arquivo = prod_raiz / origem.repo / "current" / origem.caminho
@@ -181,15 +244,17 @@ def acertar_fichas_de_artefato(
         except OSError as exc:
             _avisar(avisos, f"fichas de artefato: falha ao ler {arquivo} ({origem.chave}): {exc}")
             continue
-        if _digest_da_ficha(ficha) == digest:
+        if [(ficha["chave"], _digest_da_ficha(ficha)) for ficha in fichas] == [(origem.chave, digest)]:
             inalteradas.append(origem.chave)
             continue
         try:
-            _trocar_digest(cli, ficha, digest)
+            _substituir_artefato(cli, existentes, origem.chave, digest)
         except ErroFichasDeArtefato as exc:
             _avisar(avisos, str(exc))
-            continue
-        trocadas.append(origem.chave)
+        else:
+            trocadas.append(origem.chave)
+        # A substituição muda chaves, ligações e versões que a próxima origem lê.
+        existentes = _ler_fichas(cli)
 
     return AcertoDeArtefatos(
         trocadas=tuple(trocadas),
