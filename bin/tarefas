@@ -1080,7 +1080,7 @@ descarta_projeto() {
 # que vem em cada item (`estado_fase`). Peneirar aqui e não lá é o certo — inventar um
 # filtro `aberto=` no servidor duplicaria a régua de fase em dois lugares.
 monta_query() { # monta_query "$@" -> ecoa a query string
-  local q="" campos_req="" tem_ultimos=0
+  local q="" campos_req="" pede_item_inteiro=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --cadeira)
@@ -1106,7 +1106,7 @@ monta_query() { # monta_query "$@" -> ecoa a query string
       --paradas) shift ;;
       --fluxo)
         [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--fluxo" '{"argumento":"--fluxo","formato":"slug do fluxo"}'; exit 2; }
-        shift 2 ;;
+        pede_item_inteiro=1; shift 2 ;;
       --nivel)
         [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--nivel" '{"argumento":"--nivel","formato":"epico, feature, story, task, ideia ou pequena-entrega"}'; exit 2; }
         local n
@@ -1141,7 +1141,7 @@ monta_query() { # monta_query "$@" -> ecoa a query string
           _tarefas_recusar 2 "valor-fora-da-lista" "tarefas ${cmd:-listar}" "$2" "$(jq -cn --arg v "$2" '{campo: "--ultimos", valor: $v, validos: ["inteiro positivo"]}')"
           exit 2
         fi
-        tem_ultimos=1; shift 2 ;;
+        pede_item_inteiro=1; shift 2 ;;
       --json)    shift ;;
       -*)
         ajuda_recusar_flag tarefas "${cmd:-listar}" "$1" ;;
@@ -1150,23 +1150,27 @@ monta_query() { # monta_query "$@" -> ecoa a query string
         exit 2 ;;
     esac
   done
-  # Envia campos= na query HTTP quando todos os campos pertencem às colunas aceitas pela API
-  # (exceto id/pai, que precisam de chave/numero para normalização à chave pública)
-  # e não há ordenação por data (--ultimos), garantindo `estado` para o portão do funil.
-  if [ -n "$campos_req" ] && [ "$tem_ultimos" -eq 0 ]; then
-    local todos_api=1 tem_est=0 _c
+  # O recorte se pede à API quando ela sabe projetar todos os campos. `titulo` e `estado` vão
+  # sempre, porque é por eles que o portão do funil reconhece o card terminal, e `chave` e
+  # `numero` vão junto do `id`, que sai como número público. `pai` pede o item inteiro, porque o número
+  # público dele está nos ancestrais; --fluxo e --ultimos também, porque filtram e ordenam por campo que
+  # a API não projeta.
+  if [ -n "$campos_req" ] && [ "$pede_item_inteiro" -eq 0 ]; then
+    local campos_http="$campos_req,titulo,estado" _c
     local IFS=','
     for _c in $campos_req; do
       case "$_c" in
-        estado) tem_est=1 ;;
-        titulo|cadeira|nivel|pessoa|frente) ;;
-        *) todos_api=0; break ;;
+        id) campos_http="$campos_http,chave,numero" ;;
+        chave|numero|titulo|estado|cadeira|nivel|pessoa) ;;
+        *) campos_http=""; break ;;
       esac
     done
-    if [ "$todos_api" -eq 1 ]; then
-      local campos_http="$campos_req"
-      [ "$tem_est" -eq 1 ] || campos_http="${campos_http},estado"
+    if [ -n "$campos_http" ]; then
       q="$q&campos=$campos_http"
+      # O portão do funil descarta os terminais de qualquer jeito: pede-se um de cada estado, em vez de
+      # todos. Com --estado não, porque esse limite faz a API filtrar pelo estado gravado, e não pelo
+      # mostrado.
+      case "$q" in *"&estado="*) ;; *) q="$q&limite_terminal=1" ;; esac
     fi
   fi
   printf '%s' "${q:+${q:1}}"
@@ -1272,6 +1276,7 @@ _projetar_campos() {
   _normalizar_ids_listagem | jq --arg campos "$campos" '
     ($campos | split(",")) as $ks
     | if any($ks[]; test("^[a-z_]+$") | not) then error("campo inválido") else . end
+    | del(.totais)
     | .itens |= map(. as $i | reduce $ks[] as $k ({}; .[$k] = $i[$k]))'
 }
 
@@ -1313,6 +1318,7 @@ listar() { # listar [filtros] [--fluxo <slug>] [--paradas] [--ultimos <n>] [--js
   done
   local q_args=("${args[@]}")
   [ -n "$ultimos" ] && q_args+=(--ultimos "$ultimos")
+  [ -n "$filtro_fluxo" ] && q_args+=(--fluxo "$filtro_fluxo")
   local q; q=$(monta_query "${q_args[@]}") || return $?
   # AS PARADAS FICAM DE FORA: `despriorizada` é aberta (fase funil), mas é o que
   # ninguém está fazendo, e na fila de trabalho ela atrapalha. Entra com `--paradas`, ou quando o
@@ -1395,6 +1401,7 @@ listar_tudo() { # listar_tudo [filtros] [--fluxo <slug>] [--json] [--ultimos <n>
   done
   local q_args=("${args[@]}")
   [ -n "$ultimos" ] && q_args+=(--ultimos "$ultimos")
+  [ -n "$filtro_fluxo" ] && q_args+=(--fluxo "$filtro_fluxo")
   local q; q=$(monta_query "${q_args[@]}") || return $?
   local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
   if [ -n "$filtro_fluxo" ]; then
