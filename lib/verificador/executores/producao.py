@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,7 @@ from .producao_operacao import (
     verificar_unit,
     verificar_verbo,
 )
+from .producao_rotina import verificar_rotinas_da_stack
 from .producao_seguranca import executar_verificacao_seguranca
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
@@ -135,6 +136,7 @@ class ContextoProducao:
     fichas_substrato: Mapping[str, FichaProducao]
     topologia: tuple[dict[str, Any], ...]
     limite_mono: float
+    retrato: Any | None = None
 
 
 def _lista_str(valor: object) -> tuple[str, ...]:
@@ -371,6 +373,16 @@ def _carregar_fichas_producao(
         _carregar_classe_retrato(retrato, "release"),
         _carregar_classe_retrato(retrato, "substrato"),
     )
+
+
+def _fichas_de_rotina(ctx: ContextoProducao) -> dict[str, FichaProducao]:
+    """Lê as fichas de rotina só quando a stack não tem outra coisa para olhar."""
+    if ctx.ambiente.fichario_producao is not None:
+        return {
+            k: _converter_ficha_crua(k, "rotina", v) if isinstance(v, Mapping) else v
+            for k, v in ctx.ambiente.fichario_producao.get("rotina", {}).items()
+        }
+    return _carregar_classe_retrato(ctx.retrato, "rotina") if ctx.retrato is not None else {}
 
 
 def _carregar_topologia_segura(ambiente: AmbienteVerificacao) -> tuple[dict[str, Any], ...]:
@@ -1452,6 +1464,43 @@ def _verificar_servico_coleta(
     )
 
 
+def _verificar_servico_em_conteineres(  # noqa: PLR0913 -- mesma fronteira de _verificar_servico_ficha
+    alvo_chave: str,
+    ficha_svc: FichaProducao,
+    ficha_stack: FichaProducao | None,
+    conteineres_stack: Sequence[Mapping[str, Any]],
+    digests_release: Sequence[str],
+    ctx: ContextoProducao,
+) -> tuple[VereditoItem, tuple[str, ...]]:
+    """Confere o serviço que nomeia mais de um contêiner: réplica igual ou peça que só ele usa.
+
+    Cada nome da ficha tem de estar no host como estaria sozinho, e um só que falhe reprova o serviço.
+    """
+    no_host = {str(c.get("nome") or ""): c for c in conteineres_stack if isinstance(c, Mapping)}
+    nomes = tuple(dict.fromkeys(_lista_str(ficha_svc.dados.get("conteiner"))))
+    apontamentos: list[Apontamento] = []
+    servidos: list[dict[str, Any]] = []
+    for nome in nomes:
+        item = _verificar_servico_conteiner(
+            alvo_chave, ficha_svc, no_host.get(nome), digests_release, ctx, ficha_stack=ficha_stack
+        )
+        apontamentos.extend(replace(a, lugar=f"conteiner:{nome}") for a in item.apontamentos)
+        servidos.append({"nome": nome, **dict(item.servido or {})})
+    reprovado = any(a.severidade == "bloqueante" for a in apontamentos)
+    return (
+        VereditoItem(
+            alvo=alvo_chave,
+            resultado="nao" if reprovado else "sim",
+            constatacao="divergente" if reprovado else "conforme",
+            apontamentos=tuple(apontamentos),
+            motor=ctx.regua.servico,
+            versao_servico=resolver_versao_servico_real(),
+            servido={"conteineres": servidos},
+        ),
+        tuple(n for n in nomes if n in no_host),
+    )
+
+
 def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verificação de ficha
     alvo_chave: str,
     ficha_svc: FichaProducao,
@@ -1459,7 +1508,12 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
     conteineres_stack: Sequence[Mapping[str, Any]],
     digests_release: Sequence[str],
     ctx: ContextoProducao,
-) -> tuple[VereditoItem, str | None]:
+) -> tuple[VereditoItem, tuple[str, ...]]:
+    """Confere o serviço pela ficha e devolve, com o veredito, os contêineres que ele explica."""
+    if len(_lista_str(ficha_svc.dados.get("conteiner"))) > 1:
+        return _verificar_servico_em_conteineres(
+            alvo_chave, ficha_svc, ficha_stack, conteineres_stack, digests_release, ctx
+        )
     if _servico_declarado(ficha_svc):
         _, nome = normalizar_chave_servico(ficha_svc.chave)
         cont_decl = _casar_conteiner_do_servico(ficha_svc, conteineres_stack)
@@ -1467,7 +1521,7 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
             item = _verificar_servico_conteiner(
                 alvo_chave, ficha_svc, cont_decl, digests_release, ctx, ficha_stack=ficha_stack
             )
-            return item, str(cont_decl.get("nome") or "")
+            return item, _lista_str(cont_decl.get("nome"))
         return (
             item_veredito(
                 alvo_chave,
@@ -1479,10 +1533,10 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
                     "estado_ficha": _ESTADO_SERVICO_DECLARADO,
                 },
             ),
-            None,
+            (),
         )
     if _servico_em_conta_coleta(ficha_svc):
-        return _verificar_servico_coleta(alvo_chave, ficha_svc, ctx), None
+        return _verificar_servico_coleta(alvo_chave, ficha_svc, ctx), ()
     quem_poe = _primeiro_str(ficha_svc.dados, "quem-poe-de-pe").strip().lower()
     quando_vive = _primeiro_str(ficha_svc.dados, "quando-vive").strip().lower()
     if quem_poe in _MODOS_SUBIDA_SEM_DAEMON:
@@ -1493,10 +1547,10 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
                 ctx.regua.servico,
                 servido={"modo": quem_poe, "quem_poe_de_pe": quem_poe},
             ),
-            None,
+            (),
         )
     if quem_poe == "systemd":
-        return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), None
+        return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), ()
     if quem_poe != "docker":
         if quando_vive in _QUANDO_VIVE_TRANSITORIO:
             return (
@@ -1506,7 +1560,7 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
                     ctx.regua.servico,
                     servido={"modo": quando_vive, "quando_vive": quando_vive},
                 ),
-                None,
+                (),
             )
         forma_stack = _primeiro_str(ficha_stack.dados, "forma") if ficha_stack else ""
         sem_compose = ficha_stack is not None and not _lista_str(ficha_stack.dados.get("compose"))
@@ -1518,12 +1572,12 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
             or (sem_compose and forma_stack != "conteiner" and sem_conteiner_decl)
         )
         if eh_host:
-            return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), None
+            return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), ()
     cont = _casar_conteiner_do_servico(ficha_svc, conteineres_stack)
     item = _verificar_servico_conteiner(
         alvo_chave, ficha_svc, cont, digests_release, ctx, ficha_stack=ficha_stack
     )
-    return item, (str(cont.get("nome") or "") if cont is not None else None)
+    return item, (_lista_str(cont.get("nome")) if cont is not None else ())
 
 
 def _checar_prazo_e_ciclo(
@@ -1940,12 +1994,11 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
     casados: set[str] = set()
     for ficha_svc in servicos:
         _checar_prazo_e_ciclo(ficha_svc.chave, profundidade + 1, vistos, [*prontos, *itens], ctx)
-        item, nome_cont = _verificar_servico_ficha(
+        item, nomes_cont = _verificar_servico_ficha(
             ficha_svc.chave, ficha_svc, ficha_stack, conts_stack, digests_release, ctx
         )
         itens.append(item)
-        if nome_cont:
-            casados.add(nome_cont)
+        casados.update(nomes_cont)
 
     itens.extend(
         _itens_de_substrato(slug_stack, ficha_stack, conts_stack, casados, digests_release, ctx)
@@ -1956,6 +2009,18 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
             itens.append(_item_achado_sem_ficha(c, slug_stack, ctx))
 
     itens.extend(_verificar_extras_stack(slug_stack, [*prontos, *itens], ctx))
+
+    if not itens:
+        itens.extend(
+            verificar_rotinas_da_stack(chave_stack, _fichas_de_rotina(ctx), ctx.regua.servico)
+        )
+        if any(i.resultado == "nao-sei" for i in itens):
+            raise parcial_nao_olhado(
+                "rotina",
+                chave_stack,
+                f"uma ou mais rotinas da stack '{slug_stack}' não puderam ser conferidas",
+                [*prontos, *itens],
+            )
 
     if not itens:
         forma_stack = _primeiro_str(ficha_stack.dados, "forma")
@@ -1989,12 +2054,11 @@ def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
         ficha_svc = ctx.fichas_servico[chave_svc]
         st, ficha_stack = _stack_do_servico(ficha_svc, ctx.fichas_stack)
         conts_st = _conteineres_da_stack(st, ficha_stack, ctx)
-        item, nome_cont = _verificar_servico_ficha(
+        item, nomes_cont = _verificar_servico_ficha(
             chave_svc, ficha_svc, ficha_stack, conts_st, (), ctx
         )
         itens.append(item)
-        if nome_cont:
-            casados.add(nome_cont)
+        casados.update(nomes_cont)
 
     for chave_st, ficha_st in sorted(ctx.fichas_stack.items()):
         slug = chave_st.removeprefix("stack:")
@@ -2474,6 +2538,7 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
         fichas_substrato=fichas_sub,
         topologia=_carregar_topologia_segura(ambiente),
         limite_mono=limite_mono,
+        retrato=retrato,
     )
 
     itens: list[VereditoItem] = []

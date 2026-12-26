@@ -5,6 +5,7 @@ Contrato (bin/_ops/rotina_cli.py e `release conferir jobs` leem este arquivo; a 
   eh_unit_gerada(texto)     True só se a 1ª linha do texto é CABECALHO_GERADO, inteira
   duracao_para_iso(texto)   '1d' '6h' '30m' '90s' '1d12h' ou ISO 8601 pronto -> ISO 8601
                             ('P1D', 'PT6H', 'P1DT12H'); zero, negativo ou lixo -> ValueError
+  duracao_segundos(texto)   a mesma entrada, em segundos inteiros; mesma recusa
   nomes_da_unit(slug)       ('<slug>.service', '<slug>.timer'); ValueError se o slug não casa SLUG
   gera_unit(declaracao)     (texto_service, texto_timer) de uma declaração com trigger timer
                             (dict com slug e trigger_arg, como o serviço devolve); puro e
@@ -77,6 +78,11 @@ def duracao_para_iso(texto):
     d, h, mi, s = (int(g) if g else 0 for g in m.groups())
     tempo = "".join(f"{v}{u}" for v, u in ((h, "H"), (mi, "M"), (s, "S")) if v)
     return "P" + (f"{d}D" if d else "") + (f"T{tempo}" if tempo else "")
+
+
+def duracao_segundos(texto):
+    d, h, mi, s = (int(g or 0) for g in _ISO.match(duracao_para_iso(texto)).groups())
+    return d * 86400 + h * 3600 + mi * 60 + s
 
 
 def nomes_da_unit(slug):

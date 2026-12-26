@@ -8,7 +8,7 @@ stacks:
     fontes:
       # tabela de harnesses e manifesto do posto gerado, lidos na autenticação e na abertura
       - platafirma-posto
-  rag:
+  conversor:
     terceiros:
       "dependencia-externa:libreoffice-dictionaries:de_DE-aff": platafirma-conhecimento@conversor/conversor/lexico/de_DE.aff
       "dependencia-externa:libreoffice-dictionaries:de_DE-dic": platafirma-conhecimento@conversor/conversor/lexico/de_DE.dic
