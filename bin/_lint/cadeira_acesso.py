@@ -39,6 +39,7 @@ _ISENTOS_CAMINHO = (
     "registro/diarios-de-bordo-compilados.md",
 )
 _ISENTOS_PREFIXO = (
+    "referencias/instancias/doc/",
     "referencias/instancias/levantamento/",
     "referencias/instancias/parecer/",
     "testes/",
