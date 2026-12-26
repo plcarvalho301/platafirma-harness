@@ -66,7 +66,7 @@ esquema_entrada:
       itens: object
       opcional_em:
         - descansar
-      descricao: "lista de sinais estruturados da fita para a coleta assíncrona no descanso; cada desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack ou serviço pedem evidencia, raio <repo>@<caminho> e stack; segredo, perímetro ou política de segurança pedem esses três e também gravidade (critica, alta, media ou baixa) e controle (controle-de-seguranca:<slug>); a classificação é opcional em qualquer balde, com a chave das fichas em capacidade e produto e com conserto em codigo, ficha-ou-documento ou codigo-e-ficha-ou-documento; interfaces, processo, ontologia e delegações aceitam ainda localidade, com a chave das fichas que o conserto muda; campo com vários valores vai em lista; sem classe_afetada, o sinal segue como evento"
+      descricao: "lista de sinais estruturados da fita para a coleta assíncrona no descanso; cada desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack ou serviço pedem evidencia, raio <repo>@<caminho> e stack; segredo, perímetro ou política de segurança pedem esses três e também gravidade (critica, alta, media ou baixa) e controle (controle-de-seguranca:<slug>); todo balde pede também a classificação, e a observação sem ela é recusada: capacidade e produto com a chave das fichas e conserto em codigo, ficha-ou-documento ou codigo-e-ficha-ou-documento; interfaces, processo, ontologia e delegações aceitam ainda localidade, com a chave das fichas que o conserto muda; campo com vários valores vai em lista; sem classe_afetada, o sinal segue como evento"
     args:
       tipo: array
       itens: string
@@ -202,8 +202,9 @@ operacoes:
     resumo: >-
       encerra a sessão ativa na despedida do dono e preserva a lousa. O que a fita mostrou de errado
       vai no campo observacoes, uma lista de objetos (no terminal, JSON na entrada padrão). Com
-      classe_afetada, o item vai ao balde dela e pede texto, medido_em, esperado e os campos do balde
-      (veja-os em fila enviar balde <slug> --help); sem ela, segue como evento
+      classe_afetada, o item vai ao balde dela e pede texto, medido_em, esperado, os campos do balde
+      e a classificação em capacidade, produto e conserto (veja-os em fila enviar balde <slug> --help);
+      sem ela, segue como evento
     uso:
       - "expediente descansar [--sessao-id <uuid>] [--json]"
     flags:
@@ -213,7 +214,7 @@ operacoes:
         resumo: emite o recibo estruturado do encerramento em JSON
     exemplo: |-
       expediente descansar --sessao-id <uuid>
-      observacoes: [{"classe_afetada": "verbo", "texto": "<o que falhou>", "medido_em": "<AAAA-MM-DD>", "esperado": "<o que devia acontecer>", "onde": "<chamada ou retorno>", "interface": "verbo:<slug>", "contrato_ferido": "<regra>"}]
+      observacoes: [{"classe_afetada": "verbo", "texto": "<o que falhou>", "medido_em": "<AAAA-MM-DD>", "esperado": "<o que devia acontecer>", "onde": "<chamada ou retorno>", "interface": "verbo:<slug>", "contrato_ferido": "<regra>", "capacidade": "capacidade:<slug>", "produto": "produto:<slug>", "conserto": "codigo"}]
 
 exemplos:
   - "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"Executar 4622\" --json"

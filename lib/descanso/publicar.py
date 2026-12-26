@@ -439,26 +439,26 @@ _TABELA_CLASSE_BALDE: dict[str, str] = {
     "politica-seguranca": "achado",
 }
 
+# A forma destes campos quem confere é o contrato do balde, pelo verbo fila; aqui só se diz quais ler.
+# Sem a classificação a linha não se junta a nenhum lote, e o contrato do balde a recusa.
+_CLASSIFICACAO: tuple[str, ...] = ("capacidade", "produto", "conserto")
+
 _CAMPOS_DADOS_OBRIGATORIOS: dict[str, tuple[str, ...]] = {
-    "interfaces": ("interface", "contrato_ferido"),
-    "processo": ("processo", "regra_ferida"),
-    "ontologia": ("alvo", "regra_ferida"),
-    "delegacoes": ("delegacao", "falha_observada"),
-    "debito-tecnico": ("raio", "stack"),
-    "achado": ("raio", "stack", "gravidade", "controle"),
+    "interfaces": ("interface", "contrato_ferido", *_CLASSIFICACAO),
+    "processo": ("processo", "regra_ferida", *_CLASSIFICACAO),
+    "ontologia": ("alvo", "regra_ferida", *_CLASSIFICACAO),
+    "delegacoes": ("delegacao", "falha_observada", *_CLASSIFICACAO),
+    "debito-tecnico": ("raio", "stack", *_CLASSIFICACAO),
+    "achado": ("raio", "stack", "gravidade", "controle", *_CLASSIFICACAO),
 }
 
-# A forma destes campos quem confere é o contrato do balde, pelo verbo fila; aqui só se diz quais ler.
-_CLASSIFICACAO: tuple[str, ...] = ("capacidade", "produto", "conserto")
-_CLASSIFICACAO_DE_FICHA: tuple[str, ...] = (*_CLASSIFICACAO, "localidade")
-
 _CAMPOS_DADOS_OPCIONAIS: dict[str, tuple[str, ...]] = {
-    "interfaces": _CLASSIFICACAO_DE_FICHA,
-    "processo": _CLASSIFICACAO_DE_FICHA,
-    "ontologia": ("classe_tocada", "gravidade", *_CLASSIFICACAO_DE_FICHA),
-    "delegacoes": _CLASSIFICACAO_DE_FICHA,
-    "debito-tecnico": _CLASSIFICACAO,
-    "achado": _CLASSIFICACAO,
+    "interfaces": ("localidade",),
+    "processo": ("localidade",),
+    "ontologia": ("classe_tocada", "gravidade", "localidade"),
+    "delegacoes": ("localidade",),
+    "debito-tecnico": (),
+    "achado": (),
 }
 
 # Quem registra já vai no autor do item; o campo que ainda chega se descarta, sem recusar a observação.
