@@ -950,7 +950,8 @@ _resolve_segredo() {  # $1=declarado $2=base ; imprime caminho ou falha (fora da
 _pasta_fechada() {  # $1=caminho absoluto
   local p="$1"
   while [ ! -d "$p" ]; do p="$(dirname "$p")"; done
-  [ ! -x "$p" ] && printf '%s\n' "$p"
+  [ ! -x "$p" ] || return 1
+  printf '%s\n' "$p"
 }
 
 cmd_segredo_exigidos() {
