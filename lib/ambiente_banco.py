@@ -54,14 +54,14 @@ def _env_do_container(container: str) -> dict[str, str]:
         return {}
 
 def _carregar_registro(stack: str) -> dict:
-    '''A instância do motor da ficha `motor:<stack>` (ou `motor:rag`), lida pelo leitor único.
+    '''A instância do motor que declara o nome `<stack>` (ou, sem ele, `rag`), lida pelo leitor único.
 
     Leitor fora do ar: `LeitorIndisponivel` (saída 3), nomeando o leitor; não há arquivo de cópia.
     '''
     fichas_operacionais = _fichas()
 
-    for slug in dict.fromkeys((stack, 'rag')):
-        ficha = fichas_operacionais.ler_ficha(f'motor:{slug}')
+    for nome in dict.fromkeys((stack, 'rag')):
+        ficha = fichas_operacionais.ficha_do_motor(nome)
         if ficha is not None:
             return fichas_operacionais.instancia_do_motor(ficha)
     return {}

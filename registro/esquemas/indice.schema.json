@@ -339,9 +339,9 @@
           ]
         },
         "motor": {
-          "description": "Chave da ficha do motor que monta e lê o índice (aceita forma curta motor:<slug> e qualificada motor:<stack>:<slug>).",
+          "description": "Chave da ficha do motor que monta e lê o índice na forma motor:<stack>:<slug>.",
           "type": "string",
-          "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$"
+          "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "particao": {
           "description": "Partição lógica do motor coberta pelo índice.",

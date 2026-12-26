@@ -29,15 +29,15 @@ class EnderecoNaoDeclarado(RuntimeError):
 
 def _endereco(chave: str, instancia: str) -> str:
     try:
-        ficha = fichas_operacionais.ler_ficha(f"motor:{instancia}")
+        ficha = fichas_operacionais.ficha_do_motor(instancia)
     except fichas_operacionais.LeitorIndisponivel as e:
         raise EnderecoNaoDeclarado(str(e)) from e
     if ficha is None:
-        raise EnderecoNaoDeclarado(f"não há ficha motor:{instancia} no fichário")
+        raise EnderecoNaoDeclarado(f"nenhuma ficha de motor declara a instância {instancia} no fichário")
     inst = fichas_operacionais.instancia_do_motor(ficha)
     valor = (inst.get("enderecos") or {}).get(chave)
     if not isinstance(valor, str) or not valor.strip():
-        raise EnderecoNaoDeclarado(f"a ficha motor:{instancia} não declara `enderecos.{chave}`")
+        raise EnderecoNaoDeclarado(f"a ficha {ficha.get('chave')} não declara `enderecos.{chave}`")
     return valor.strip().rstrip("/")
 
 

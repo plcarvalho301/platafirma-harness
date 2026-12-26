@@ -454,7 +454,7 @@ def _casar_degraus_1_2(
 
 def _conteiner_motor() -> str:
     try:
-        ficha = fichas_operacionais.ler_ficha("motor:rag")
+        ficha = fichas_operacionais.ficha_do_motor("rag")
         if ficha:
             inst = fichas_operacionais.instancia_do_motor(ficha)
             c = str(inst.get("container") or "").strip()

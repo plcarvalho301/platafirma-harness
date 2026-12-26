@@ -350,15 +350,20 @@ def _chegada(ficha: Mapping[str, Any], ligacao: str) -> list[str]:
 
 
 def _secoes_do_documento_ajuste(
-    motor_chave: str, slug: str, *, release: Path | None = None
+    ajuste_chave: str, *, release: Path | None = None
 ) -> tuple[str, str]:
-    """Extrai `## Para mais` (`sobe`) e `## Custo` (`custa`) do golden da ficha `ajuste` na release."""
+    """Extrai `## Para mais` (`sobe`) e `## Custo` (`custa`) do golden da ficha `ajuste` na release.
+
+    O caminho sai da chave do ajuste (`ajuste:<dono>:<slug>`), como a `shape:ajuste` declara, e não da chave do motor.
+    """
     if release is not None:
         raiz = Path(release)
     else:
         env_rel = (os.environ.get("PLATAFIRMA_RELEASE") or "").strip()
         raiz = Path(env_rel) if env_rel else Path("/opt/platafirma/current")
-    dono = motor_chave.replace(":", "-")
+    _, dono, slug = (ajuste_chave.split(":", 2) + ["", ""])[:3]
+    if not dono or not slug:
+        return "", ""
     arq = raiz / "casa" / "instancias" / "ajuste" / dono / f"{slug}.md"
     if not arq.is_file():
         return "", ""
@@ -392,7 +397,6 @@ def _normalizar_valor_codigo(valor_bruto: Any) -> str:
 
 def _ajuste_de_ficha(
     ficha_aj: Mapping[str, Any],
-    motor_chave: str,
     *,
     release: Path | None = None,
 ) -> dict[str, Any]:
@@ -400,7 +404,7 @@ def _ajuste_de_ficha(
     slug = chave_aj.rsplit(":", 1)[-1]
     d = _dados(ficha_aj)
     onde, var_nome = _separar_onde_e_var(str(_um(d, "onde") or ""))
-    sobe, custa = _secoes_do_documento_ajuste(motor_chave, slug, release=release)
+    sobe, custa = _secoes_do_documento_ajuste(chave_aj, release=release)
     if not sobe:
         sobe = str(_um(d, "para-mais") or _um(d, "sobe") or "").strip()
     if not custa:
@@ -457,7 +461,7 @@ def ajustes_do_motor(
 ) -> list[dict[str, Any]]:
     """Monta a lista operacional de ajustes do motor a partir das fichas da classe `ajuste` (DT 1589)."""
     itens = [
-        _ajuste_de_ficha(f_aj, motor_chave, release=release)
+        _ajuste_de_ficha(f_aj, release=release)
         for f_aj in fichas_ajuste
         if motor_chave in _saida(f_aj, "ajusta")
     ]
@@ -498,13 +502,19 @@ def instancia_do_motor(
     return inst
 
 
-def _ler_ficha_por_chave_lote_primeiro(chave: str, classe: str, cli: Any) -> dict[str, Any] | None:
-    """Lê uma ficha de classe git em uma única ida de lote quando suportado, evitando `ler` + lote (DT 1869)."""
-    if _suporta_lote(cli):
-        lote = fichas_do_lote(classe, cli)
-        if lote:
-            return next((it for it in lote if it.get("chave") == chave), None)
-    return ler_ficha(chave, cli)
+def nome_da_instancia(ficha: Mapping[str, Any]) -> str:
+    """O nome por que os verbos chamam o motor: `enderecos.instancia` da ficha ou, sem ele, a chave sem a classe."""
+    base = _um(_dados(ficha), "enderecos")
+    nome = str(base.get("instancia") or "").strip() if isinstance(base, Mapping) else ""
+    return nome or _slug(str(ficha.get("chave") or ""))
+
+
+def ficha_do_motor(nome: str, leitor: Any = None) -> dict[str, Any] | None:
+    """A ficha do motor que os verbos chamam por `nome` (como `rag`), ou None se nenhuma o declara.
+
+    Uma ida só, pelo lote da classe (DT 1869). Quem chama não monta a chave: ela pode mudar sem o nome mudar.
+    """
+    return next((f for f in fichas_da_classe(CLASSE_MOTOR, leitor) if nome_da_instancia(f) == nome), None)
 
 
 def ler_instancia(
@@ -514,10 +524,9 @@ def ler_instancia(
     leitor: Any = None,
     release: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Lê apenas a instância pedida (`motor:<nome>`) sem varrer classes alheias (DT 1869)."""
+    """Lê apenas a instância pedida, pelo nome que a ficha declara, sem varrer classes alheias (DT 1869)."""
     cli = leitor if leitor is not None else abrir_leitor()
-    chave = f"{CLASSE_MOTOR}:{nome}"
-    ficha = _ler_ficha_por_chave_lote_primeiro(chave, CLASSE_MOTOR, cli)
+    ficha = ficha_do_motor(nome, cli)
     if ficha is None:
         return None
     if com_ajustes:
@@ -540,7 +549,7 @@ def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> d
     for ficha in fichas_da_classe(CLASSE_MOTOR, cli):
         inst = instancia_do_motor(ficha, ajustes=fichas_ajuste, leitor=cli, release=release)
         servicos_do_motor.add(str(inst.get("container") or ""))
-        reg[_slug(str(ficha.get("chave") or ""))] = inst
+        reg[nome_da_instancia(ficha)] = inst
     return dict(sorted(reg.items()))
 
 

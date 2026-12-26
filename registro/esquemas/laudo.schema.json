@@ -23,7 +23,6 @@
       "description": "O resultado do conjunto e como o motor chegou a ele.",
       "type": "object",
       "required": [
-        "chave",
         "motor",
         "artefato",
         "alvo",
@@ -33,7 +32,7 @@
       ],
       "properties": {
         "chave": {
-          "description": "Chave do laudo gravado pelo escritor. Por ela o laudo se lê de novo.",
+          "description": "Chave do laudo gravado pelo escritor. Por ela o laudo se lê de novo. Ausente no laudo que só se emite, que vive no retorno da chamada.",
           "type": "string",
           "minLength": 1
         },
@@ -65,11 +64,12 @@
           "description": "O que o motor escolheu, na forma que o esquema do material declara. Só existe quando o resultado é sim e a declaração elege um valor."
         },
         "fechou_por": {
-          "description": "resolveu: as combinações fecharam sem não sei. cansou: a paciência acabou sem resolver, e mais paciência pode resolver. esgotou: o motor percorreu todo o alcance recebido, e ali não tem. empatou: a regra de eleição deixou dois candidatos ou mais, e só dado novo no alvo os separa; mais paciência não muda nada.",
+          "description": "resolveu: as combinações fecharam sem não sei. cansou: a paciência acabou sem resolver, e mais paciência pode resolver. estagnou: a volta parou de trazer ganho novo antes de a paciência acabar. esgotou: o motor percorreu todo o alcance recebido, com resultado nao em substrato finito e determinístico e nao-sei em substrato aberto. empatou: a regra de eleição deixou dois candidatos ou mais, e só dado novo no alvo os separa; mais paciência não muda nada.",
           "type": "string",
           "enum": [
             "resolveu",
             "cansou",
+            "estagnou",
             "esgotou",
             "empatou"
           ]
@@ -273,6 +273,8 @@
               "fechou_por": {
                 "enum": [
                   "cansou",
+                  "estagnou",
+                  "esgotou",
                   "empatou"
                 ]
               }
