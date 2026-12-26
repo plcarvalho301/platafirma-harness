@@ -14,11 +14,16 @@
 # papel é só [a-z0-9_]; o alvo é <stack>/<nome>, sem barra extra nem `..`.
 #
 # Uso (sourced):  pg_senha_trocar <banco> <papel> <stack>/<nome> [<stack>/<nome>...]
-# Ambiente:       PG_SENHA_VERBO (rótulo das mensagens) · PLATAFIRMA_INSTANCIA · PF_SUJEITO (obrigatório)
-# Saída:          0 ok · 1 o banco recusou · 2 uso · 3 dependência · 4 banco fora da allowlist ·
+# Ambiente:       PG_SENHA_VERBO (rótulo da confirmação) · PLATAFIRMA_INSTANCIA · PF_SUJEITO (obrigatório)
+# Saída:          0 ok · 2 uso, papel, alvo ou banco fora da allowlist · 3 dependência, ou o banco recusou ·
 #                 5 senha trocada no banco e cópia não gravada (rode de novo)
+# Recusa:         por `_recusar_segredo`, de bin/seg, que leva o código declarado até a porta
 
-_pg_senha_morre() { printf '%s: %s\n' "${PG_SENHA_VERBO:-seg segredo rotacionar}" "$1" >&2; exit "${2:-3}"; }
+# Uso: _pg_senha_recusar <saida> <codigo> <recebido> [fato=valor...]
+_pg_senha_recusar() { _recusar_segredo "$1" "$2" rotacionar "${@:3}"; }
+
+# Uso: _pg_senha_sem_dependencia <o que faltou>
+_pg_senha_sem_dependencia() { _pg_senha_recusar 3 "dependencia-indisponivel" "" "dependencia=$1" "ato=segredo"; }
 
 # Allowlist slug -> "contêiner:dono:base". Bash puro: o verbo roda com PATH mínimo, e o
 # registro tem uma chave por linha.
@@ -50,32 +55,35 @@ pg_senha_trocar() {
   shift 2 2>/dev/null || true
   local alvos=("$@")
   [ -n "$banco" ] && [ -n "$role" ] && [ "${#alvos[@]}" -gt 0 ] \
-    || _pg_senha_morre "erro: uso: <banco> <papel> <stack>/<nome> [<stack>/<nome>...]" 2
+    || _pg_senha_recusar 2 "argumento-ausente" "" "argumento=<stack>/<nome> --postgres <banco> <papel>"
 
-  local reg
+  local reg validos
   reg="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
-  _pg_senha_bancos "$reg" || _pg_senha_morre "erro: registro de bancos ausente ou ilegível: $reg" 3
+  _pg_senha_bancos "$reg" || _pg_senha_sem_dependencia "registro de bancos em $reg"
+  validos="${!PG_SENHA_BANCOS[*]}"
   [ -n "${PG_SENHA_BANCOS[$banco]:-}" ] \
-    || _pg_senha_morre "erro: banco '$banco' fora da allowlist — validos: ${!PG_SENHA_BANCOS[*]}" 4
+    || _pg_senha_recusar 2 "valor-fora-da-lista" "$banco" \
+      "campo=<banco> de --postgres" "valor=$banco" "validos=${validos// /,}"
   [[ "$role" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] \
-    || _pg_senha_morre "erro: role '$role' invalida — so [a-z0-9_], comecando por letra ou _" 2
+    || _pg_senha_recusar 2 "alvo-invalido" "$role" "alvo=$role" \
+      "forma=um papel só com letras minúsculas, algarismos e sublinhado, sem começar por algarismo"
 
   local raiz_seg="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/segredos" alvo destinos=()
   for alvo in "${alvos[@]}"; do
-    [[ "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] \
-      || _pg_senha_morre "erro: segredo '$alvo' invalido — forma <stack>/<nome>, sem barra extra nem .." 2
-    case "$alvo" in *..*) _pg_senha_morre "erro: segredo '$alvo' invalido — sem .." 2 ;; esac
+    if [[ ! "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] || [[ "$alvo" == *..* ]]; then
+      _pg_senha_recusar 2 "alvo-invalido" "$alvo" "alvo=$alvo" \
+        "forma=<stack>/<nome>, só com letras, números, ponto, hífen e sublinhado, sem dois pontos seguidos"
+    fi
     destinos+=("$raiz_seg/$alvo")
   done
 
-  [ -n "${PF_SUJEITO:-}" ] \
-    || _pg_senha_morre "erro: variável PF_SUJEITO: ausente — trocar senha de papel exige identidade; rode dentro da sessão" 3
+  [ -n "${PF_SUJEITO:-}" ] || _pg_senha_recusar 3 "sem-sujeito" ""
 
   local ctr usr base
   IFS=: read -r ctr usr base <<<"${PG_SENHA_BANCOS[$banco]}"
-  command -v docker >/dev/null 2>&1 || _pg_senha_morre "erro: dependência docker: ausente — 'docker' nao esta no PATH desta conta" 3
+  command -v docker >/dev/null 2>&1 || _pg_senha_sem_dependencia "programa docker no host"
   docker inspect -f '{{.State.Running}}' "$ctr" 2>/dev/null | grep -qx true \
-    || _pg_senha_morre "erro: dependência $ctr: ausente — contêiner nao esta de pe; \`infra estado\`" 3
+    || _pg_senha_sem_dependencia "contêiner $ctr, que não está de pé"
 
   umask 077
   PG_SENHA_TMPS=()
@@ -83,12 +91,12 @@ pg_senha_trocar() {
   trap 'rm -f "${PG_SENHA_TMPS[@]}" "$PG_SENHA_ERRLOG"' EXIT
   local senha destino dir t i
   senha="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  [ "${#senha}" -eq 48 ] || _pg_senha_morre "erro: nao consegui gerar a senha (/dev/urandom)" 3
+  [ "${#senha}" -eq 48 ] || _pg_senha_sem_dependencia "sorteio da senha em /dev/urandom"
   for destino in "${destinos[@]}"; do
     dir="$(dirname "$destino")"
-    mkdir -p "$dir" || _pg_senha_morre "erro: nao consegui criar $dir" 3
+    mkdir -p "$dir" || _pg_senha_sem_dependencia "pasta do cofre $dir"
     chmod 700 "$dir" 2>/dev/null || true
-    t="$(mktemp "$dir/.$(basename "$destino").XXXXXX")" || _pg_senha_morre "erro: nao consegui escrever em $dir" 3
+    t="$(mktemp "$dir/.$(basename "$destino").XXXXXX")" || _pg_senha_sem_dependencia "escrita na pasta do cofre $dir"
     PG_SENHA_TMPS+=("$t")
     printf '%s' "$senha" >"$t"
   done
@@ -98,13 +106,13 @@ pg_senha_trocar() {
       | docker exec -i "$ctr" psql -U "$usr" -d "$base" -X -q -v ON_ERROR_STOP=1 -1 -f - >/dev/null 2>"$PG_SENHA_ERRLOG"; then
     grep -v '^LINE' "$PG_SENHA_ERRLOG" | sed "s/$senha/***/g" >&2
     unset senha
-    _pg_senha_morre "erro: psql recusou em '$banco' — senha nao trocada, segredo nao gravado" 1
+    _pg_senha_sem_dependencia "banco $banco, que recusou a troca da senha do papel $role"
   fi
   unset senha
   i=0
   for destino in "${destinos[@]}"; do
     chmod 600 "${PG_SENHA_TMPS[$i]}" && mv -f "${PG_SENHA_TMPS[$i]}" "$destino" \
-      || _pg_senha_morre "erro: senha trocada em $banco mas o segredo nao foi gravado em $destino — rode de novo" 5
+      || _pg_senha_recusar 5 "cofre-desatualizado" "$banco" "alvo=${alvos[$i]}" "servico=banco $banco" "efeito=parcial"
     i=$((i + 1))
   done
   trap 'rm -f "$PG_SENHA_ERRLOG"' EXIT

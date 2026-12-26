@@ -287,15 +287,16 @@ operacoes:
             resumo: emite a ficha em JSON
         exemplo: "seg segredo ficha segredo:<stack>:<nome> --json"
       - nome: fichar
-        resumo: cria, troca, ensaia ou transita ficha segredo na Olaria (só metadados; campo de valor sai com 4)
+        resumo: cria, troca, ensaia, transita ou apaga ficha segredo na Olaria (só metadados; campo de valor sai com 4)
         uso:
           - "seg segredo fichar criar [<chave>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
           - "seg segredo fichar trocar [<chave>] <versao> [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
           - "seg segredo fichar ensaiar [criar|trocar] [<chave>] [<versao>] [-|<arquivo.yaml>] [--json]"
           - "seg segredo fichar transitar <chave|stack:nome> <vigente|exposto|destruido> [--pedido <uuid7>] [--json]"
+          - "seg segredo fichar apagar <chave|stack:nome> <motivo> [--pedido <uuid7>] [--json]"
         flags:
           - flag: "--pedido <uuid7>"
-            resumo: chave de repetição segura em criar, trocar e transitar
+            resumo: chave de repetição segura em criar, trocar, transitar e apagar
           - flag: "--json"
             resumo: emite recibo estruturado em JSON
         exemplo: |-
@@ -418,6 +419,22 @@ codigos:
     diagnostico: "O alvo {alvo} foge do formato esperado ou aponta classe fora do alcance."
     cura: "Informe um alvo válido conforme a sinopse do ato."
     proximo: "seg --help"
+    fatos:
+      alvo:
+        obrigatorio: false
+        significado: "Alvo recebido na chamada."
+      forma:
+        obrigatorio: false
+        significado: "Forma que o alvo precisa ter."
+    moldes:
+      - id: alvo-com-a-forma-pedida
+        exige_fatos: [alvo, forma]
+        cura: "No lugar de {alvo}, informe {forma}."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["--help"]
   - codigo: nome-ambiguo
     situacao: nao-cumpre-a-regra
     atos: [segredo]
@@ -439,6 +456,19 @@ codigos:
     diagnostico: "O diretório ou arquivo {caminho} está fora das permissões 0700/0600."
     cura: "Ajuste as permissões do cofre para 0700 no diretório e 0600 no arquivo."
     proximo: "seg segredo listar"
+    fatos:
+      caminho:
+        obrigatorio: false
+        significado: "Caminhos do cofre fora do modo, com o modo achado e o esperado."
+    moldes:
+      - id: caminho-fora-do-modo
+        exige_fatos: [caminho]
+        cura: "Acerte a permissão de {caminho} e repita a listagem."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["listar"]
   - codigo: isolamento-quebrado
     situacao: nao-cumpre-a-regra
     atos: [isolacao]
@@ -468,7 +498,7 @@ codigos:
   - codigo: sem-sujeito
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
-    atos: [conceder, revogar, desligar]
+    atos: [conceder, revogar, desligar, segredo]
     regra: "O autor de escrita em seg é sempre PF_SUJEITO do ambiente."
     cura: "Execute pela porta ou com PF_SUJEITO autenticado no ambiente."
     proximo: "seg --help"
@@ -479,6 +509,46 @@ codigos:
     diagnostico: "A dependência {dependencia} necessária para seg {ato} está indisponível."
     cura: "Confira a disponibilidade da dependência antes de repetir."
     proximo: "ops listar instancia"
+    fatos:
+      dependencia:
+        obrigatorio: false
+        significado: "O que faltou ou falhou fora do verbo."
+      ato:
+        obrigatorio: false
+        significado: "Ato de seg que dependia dela."
+    moldes:
+      - id: dependencia-pelo-nome
+        exige_fatos: [dependencia]
+        cura: "Faltou: {dependencia}. Confira esse ponto e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "listar"
+          args: ["instancia"]
+  - codigo: cofre-desatualizado
+    situacao: resultado-incerto
+    frase: "O segredo mudou no serviço, e a cópia dele no cofre não foi gravada."
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A troca do segredo valeu no serviço, e o cofre ficou com o valor antigo."
+    cura: "Repita a mesma rotação: ela troca o valor outra vez e grava a cópia no cofre."
+    proximo: "seg segredo --help"
+    fatos:
+      servico:
+        obrigatorio: false
+        significado: "Serviço em que o valor novo já vale."
+      alvo:
+        obrigatorio: false
+        significado: "Segredo do cofre que ficou com o valor antigo."
+    moldes:
+      - id: copia-pelo-nome
+        exige_fatos: [servico, alvo]
+        cura: "O valor novo já vale em {servico}, e {alvo} guarda o antigo. Repita a mesma rotação: ela troca o valor outra vez e grava a cópia."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["--help"]
   - codigo: leitura-em-tty-proibida
     situacao: politica-negou
     atos: [segredo]

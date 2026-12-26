@@ -2,7 +2,7 @@
 """Leitura, listagem e fichamento de fichas da classe `segredo` na Olaria (sem valor de segredo).
 
 Serve `seg segredo fichas`, `seg segredo ficha <chave|stack:nome>` (DT 1576) e
-`seg segredo fichar <criar|trocar|ensaiar|transitar>` (DT 1577).
+`seg segredo fichar <criar|trocar|ensaiar|transitar|apagar>` (DT 1577).
 Leitura consulta exclusivamente `casa.ficha` via `Retrato` somente-leitura, nunca o cofre em disco,
 e redige defensivamente qualquer campo sensível. Escrita valida que todas as fichas pertencem à
 classe `segredo`, recusa qualquer campo de valor/credencial na borda (saída 4) e grava apenas
@@ -52,8 +52,9 @@ _RE_UUID7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
 _SECOES_CATALOGO = frozenset(
     {"classes", "shapes", "dicionarios", "tipos_de_ligacao", "axiomas", "tipos_de_evento"}
 )
-_FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar", "transitar"})
+_FORMAS_FICHAR = frozenset({"criar", "trocar", "ensaiar", "transitar", "apagar"})
 _FORMAS_ENSAIO = frozenset({"criar", "trocar"})
+_FORMAS_SEM_ENTRADA = frozenset({"transitar", "apagar"})
 _POS_TRANSITAR = 2
 _SAIDA_QUEBRA = 3
 _SAIDA_BLOQUEIO = 4
@@ -162,7 +163,7 @@ SELECT coalesce(
 
 @dataclass(frozen=True, slots=True)
 class PedidoFicharSegredo:
-    """Pedido validado de `seg segredo fichar <criar|trocar|ensaiar|transitar>`."""
+    """Pedido validado de `seg segredo fichar <criar|trocar|ensaiar|transitar|apagar>`."""
 
     forma: str
     forma_ensaiada: str | None
@@ -172,6 +173,7 @@ class PedidoFicharSegredo:
     pedido: str | None
     como_json: bool
     para: str | None = None
+    motivo: str | None = None
 
 
 def _declarado(codigo: str) -> bool:
@@ -666,6 +668,22 @@ def _extrair_chave_estado(tokens: Sequence[str]) -> tuple[str, str]:
     return normalizar_chave_segredo(tokens[0]), tokens[1]
 
 
+def _extrair_chave_motivo(tokens: Sequence[str]) -> tuple[str, str]:
+    motivo = " ".join(tokens[1:]).strip()
+    if not tokens or not motivo:
+        raise Recusa(
+            2,
+            "argumento-ausente",
+            onde="seg segredo fichar apagar",
+            recebido=" ".join(tokens),
+            regra=_REGRA_FICHAR,
+            cura="informe a chave da ficha e o motivo: seg segredo fichar apagar <chave> <motivo>",
+            proximo="seg segredo fichas",
+            fatos={"argumento": "<motivo>" if tokens else "<chave|stack:nome>"},
+        )
+    return normalizar_chave_segredo(tokens[0]), motivo
+
+
 def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
     """Converte os argumentos após `seg segredo fichar` em `PedidoFicharSegredo`."""
     pos, pedido, como_json = _parsear_flags_fichar(args)
@@ -676,7 +694,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="seg segredo fichar",
             recebido="",
             regra=_REGRA_FICHAR,
-            cura="informe a forma: criar, trocar, ensaiar ou transitar",
+            cura="informe a forma: criar, trocar, ensaiar, transitar ou apagar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     forma = pos[0]
@@ -687,7 +705,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="forma",
             recebido=forma,
             regra=_REGRA_FICHAR,
-            cura="formas aceitas em seg segredo fichar: criar, trocar, ensaiar ou transitar",
+            cura="formas aceitas em seg segredo fichar: criar, trocar, ensaiar, transitar ou apagar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     resto = pos[1:]
@@ -702,6 +720,18 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             pedido=pedido,
             como_json=como_json,
             para=para,
+        )
+    if forma == "apagar":
+        chave_apagada, motivo = _extrair_chave_motivo(resto)
+        return PedidoFicharSegredo(
+            forma=forma,
+            forma_ensaiada=None,
+            chave=chave_apagada,
+            versao=None,
+            entrada=None,
+            pedido=pedido,
+            como_json=como_json,
+            motivo=motivo,
         )
     forma_ensaiada: str | None = None
     if forma == "ensaiar" and resto and resto[0] in _FORMAS_ENSAIO:
@@ -757,6 +787,8 @@ def _argv_escritor_segredo(ped: PedidoFicharSegredo, chave: str, pedido_id: str)
     """Monta o argv do escritor único para a forma pedida sobre a ficha de segredo."""
     if ped.forma == "transitar":
         return ["transitar", "segredo", chave, str(ped.para), "--pedido", pedido_id]
+    if ped.forma == "apagar":
+        return ["apagar", "segredo", chave, str(ped.motivo), "--pedido", pedido_id]
     if ped.forma == "ensaiar":
         alvo = ped.forma_ensaiada or "criar"
         return ["ensaiar", alvo, "segredo", chave, *([ped.versao] if ped.versao else [])]
@@ -779,6 +811,7 @@ def _emitir_sucesso_fichar(
         "trocar": "trocado",
         "ensaiar": "ensaiado",
         "transitar": f"em {pedido_obj.para}",
+        "apagar": "apagado",
     }[pedido_obj.forma]
     if pedido_obj.como_json:
         doc: dict[str, Any] = {
@@ -792,7 +825,11 @@ def _emitir_sucesso_fichar(
         }
         if pedido_obj.para is not None:
             doc["para"] = pedido_obj.para
+        if pedido_obj.motivo is not None:
+            doc["motivo"] = pedido_obj.motivo
         saida.write(json.dumps(doc, ensure_ascii=False) + "\n")
+    elif pedido_obj.forma == "apagar":
+        saida.write(f"{', '.join(gravadas)} · {resumo_forma}\n")
     else:
         cab_chaves = ", ".join(gravadas)
         cab_ver = versao or "ensaio"
@@ -823,7 +860,7 @@ def fichar_segredo(
     erro: TextIO = sys.stderr,
     opcoes_repasse: Any | None = None,
 ) -> int:
-    """Cria, troca, ensaia ou transita fichas da classe `segredo` pelo escritor único, sem aceitar valores."""
+    """Cria, troca, ensaia, transita ou apaga fichas da classe `segredo` pelo escritor único, sem aceitar valores."""
     from cliente_io.escritor import OpcoesRepasse, repassar_escrita
     from cliente_io.escritor_borda import desligar_core_dump, gerar_uuidv7
     from cliente_io.escritor_tipos import RecusaEscrita
@@ -832,7 +869,7 @@ def fichar_segredo(
     try:
         ped = parsear_fichar_segredo(args)
         texto: str | None = None
-        if ped.forma == "transitar":
+        if ped.forma in _FORMAS_SEM_ENTRADA:
             chaves = [str(ped.chave)]
         else:
             texto = _ler_texto_entrada(ped.entrada, stdin_texto, ped.forma)
@@ -874,7 +911,7 @@ def main(
                 onde="seg segredo",
                 recebido="",
                 regra=_REGRA_FICHA,
-                cura="use `seg segredo fichas [--json]`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar>`",
+                cura="use `seg segredo fichas [--json]`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar|apagar>`",
                 proximo="seg segredo fichas",
             ),
             erro,
@@ -951,7 +988,7 @@ def main(
             onde="seg segredo",
             recebido=ato,
             regra=_REGRA_FICHA,
-            cura="use `seg segredo fichas`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar>`",
+            cura="use `seg segredo fichas`, `seg segredo ficha <chave>` ou `seg segredo fichar <criar|trocar|ensaiar|transitar|apagar>`",
             proximo="seg segredo fichas",
         ),
         erro,

@@ -313,6 +313,7 @@ outros_verbos:
     - trocar
     - ensaiar
     - transitar
+    - apagar
     classes:
     - segredo
 verificar:

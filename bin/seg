@@ -36,6 +36,7 @@
 #   openssl --        acesso              passthrough openssl+oqsprovider (era openssl-pqc)
 #   segredo ler       politica            leitura de segredo
 #   segredo listar    politica            metadados de segredo
+#   segredo fichar    politica            ficha do segredo na Olaria, so metadados
 #   segredo gravar    politica            escrita atomica de segredo
 #   segredo gerar     politica            geracao e escrita atomica de segredo
 #   segredo importar  politica            importacao de .env
@@ -101,21 +102,46 @@ from cliente_io.recusa import Recusa, escrever
 saida = int(sys.argv[1]) if sys.argv[1].isdigit() else 3
 codigo, onde, recebido = sys.argv[2:5]
 fatos = {}
+# `efeito` diz o que a chamada já podia ter mudado ao parar; sem ele, nada mudou.
+efeito = "nenhum"
 for par in sys.argv[5:]:
     ch, sep, val = par.partition("=")
     ch = ch.strip()
     if not sep or not ch:
         continue
-    if ch in ("validos", "opcoes", "aceitas"):
+    if ch == "efeito":
+        efeito = val
+    elif ch in ("validos", "opcoes", "aceitas"):
         fatos[ch] = [item for item in val.split(",") if item]
     else:
         fatos[ch] = val
-sys.exit(escrever(Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos), verbo="seg"))
+recusa = Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos, efeito=efeito)
+sys.exit(escrever(recusa, verbo="seg"))
 PY
     exit "$rc"
   fi
-  printf 'seg (%s): %s\n' "$codigo" "${cura:-$regra}" >&2
+  printf 'seg (%s): %s\n' "$codigo" "${cura:-${regra:-$recebido}}" >&2
   exit "$saida"
+}
+
+# Recusa de uma forma de `seg segredo`: frase, regra e cura saem do registro do verbo.
+# Uso: _recusar_segredo <saida> <codigo> <forma> <recebido> [fato=valor...]
+_recusar_segredo() {
+  _seg_recusar "$1" "$2" "seg segredo $3" "$4" "" "" "" "${@:5}"
+}
+
+# Uso: _segredo_exigir_alvo <forma> <alvo>
+_segredo_exigir_alvo() {
+  [ -n "$2" ] || _recusar_segredo 2 "argumento-ausente" "$1" "" "argumento=<stack>/<nome>"
+  [[ "$2" == [!/]*/?* ]] \
+    || _recusar_segredo 2 "alvo-invalido" "$1" "$2" "alvo=$2" "forma=<stack>/<nome>"
+}
+
+# Abre no cofre a pasta da stack, em 0700. Uso: _segredo_abrir_pasta <forma> <pasta>
+_segredo_abrir_pasta() {
+  { mkdir -p "$2" && chmod 700 "$2"; } \
+    || _recusar_segredo 3 "dependencia-indisponivel" "$1" "$2" "dependencia=pasta do cofre $2" "ato=segredo"
+  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
 }
 
 _seg_checar_sem_por() {
@@ -337,16 +363,21 @@ cmd_desligar() {
 }
 
 cmd_segredo_ler() {
-  local alvo="${1:-}"
-  if [ -z "$alvo" ]; then
-    _seg_recusar 2 "argumento-ausente" "seg segredo ler" "(ausente)" "" "" "" \
-      "argumento=<stack>/<nome>"
+  # O verbo que consome o segredo chama esta forma por dentro e herda da porta o arquivo de
+  # desfecho; gravada ali, a recusa daqui tomaria o lugar do resultado dele.
+  if [ -n "${PF_PORTA_PID:-}" ] && [ "$PPID" != "$PF_PORTA_PID" ]; then
+    unset PF_DESFECHO_ARQUIVO
   fi
 
+  local alvo="${1:-}"
+  [ -n "$alvo" ] || _recusar_segredo 2 "argumento-ausente" ler "" "argumento=<stack>/<nome>"
+
   # Recusa: (a) stdout e TTY ou (b) processo pai e a porta (PF_PORTA_PID == PPID)
-  if [ -t 1 ] || { [ -n "${PF_PORTA_PID:-}" ] && [ "$PPID" = "$PF_PORTA_PID" ]; }; then
-    echo "segredo não atravessa a porta: chame de dentro do verbo que o consome" >&2
-    exit 4
+  if [ -t 1 ]; then
+    _recusar_segredo 4 "leitura-em-tty-proibida" ler "$alvo"
+  fi
+  if [ -n "${PF_PORTA_PID:-}" ] && [ "$PPID" = "$PF_PORTA_PID" ]; then
+    _recusar_segredo 4 "leitura-pela-porta-proibida" ler "$alvo"
   fi
 
   local arq=""
@@ -354,10 +385,7 @@ cmd_segredo_ler() {
     local stack="${alvo%%/*}"
     local nome="${alvo#*/}"
     arq="$SEG_SECRETS_DIR/$stack/$nome"
-    if [ ! -f "$arq" ]; then
-      echo "segredo nao encontrado: $alvo" >&2
-      exit 1
-    fi
+    [ -f "$arq" ] || _recusar_segredo 1 "segredo-inexistente" ler "$alvo" "alvo=$alvo"
   else
     shopt -s nullglob
     local matches=()
@@ -369,15 +397,10 @@ cmd_segredo_ler() {
     shopt -u nullglob
 
     if [ "${#matches[@]}" -eq 0 ]; then
-      echo "segredo nao encontrado: $alvo" >&2
-      exit 1
+      _recusar_segredo 1 "segredo-inexistente" ler "$alvo" "alvo=$alvo"
     elif [ "${#matches[@]}" -gt 1 ]; then
-      echo "multiplos candidatos para $alvo:" >&2
-      for c in "${matches[@]}"; do
-        local rel="${c#"$SEG_SECRETS_DIR/"}"
-        echo "$rel" >&2
-      done
-      exit 2
+      printf '%s\n' "${matches[@]#"$SEG_SECRETS_DIR/"}" >&2
+      _recusar_segredo 2 "nome-ambiguo" ler "$alvo" "nome=$alvo"
     fi
     arq="${matches[0]}"
   fi
@@ -385,98 +408,53 @@ cmd_segredo_ler() {
   cat "$arq"
 }
 
+# Junta em `fora`, da função que chama, o caminho do cofre com modo diferente do esperado.
+_segredo_conferir_modo() {  # $1=caminho $2=modo esperado
+  local modo
+  modo="$(stat -c '%a' "$1")"
+  [ "$modo" = "$2" ] || fora+=("$1 ($modo no lugar de $2)")
+}
+
 cmd_segredo_listar() {
   local stack="${1:-}"
-  local erro=0
-  local achados=()
+  local pastas=() achados=() fora=() d f
 
   if [ ! -d "$SEG_SECRETS_DIR" ]; then
     return 0
   fi
+  _segredo_conferir_modo "$SEG_SECRETS_DIR" 700
 
-  local m_raiz
-  m_raiz="$(stat -c '%a' "$SEG_SECRETS_DIR")"
-  if [ "$m_raiz" != "700" ]; then
-    echo "diretorio com permissao incorreta ($m_raiz != 700): $SEG_SECRETS_DIR" >&2
-    erro=1
-  fi
-
+  shopt -s nullglob
   if [ -n "$stack" ]; then
-    local sdir="$SEG_SECRETS_DIR/$stack"
-    if [ ! -d "$sdir" ]; then
-      if [ "$erro" -ne 0 ]; then
-        exit 1
-      fi
-      return 0
+    if [ -d "$SEG_SECRETS_DIR/$stack" ]; then
+      pastas=("$SEG_SECRETS_DIR/$stack")
     fi
-    local m_dir
-    m_dir="$(stat -c '%a' "$sdir")"
-    if [ "$m_dir" != "700" ]; then
-      echo "diretorio com permissao incorreta ($m_dir != 700): $sdir" >&2
-      erro=1
-    fi
-    shopt -s nullglob
-    for f in "$sdir"/*; do
-      if [ -f "$f" ]; then
-        local m_f
-        m_f="$(stat -c '%a' "$f")"
-        if [ "$m_f" != "600" ]; then
-          echo "arquivo com permissao incorreta ($m_f != 600): $f" >&2
-          erro=1
-        fi
-        achados+=("$f")
-      elif [ -d "$f" ]; then
-        local m_sub
-        m_sub="$(stat -c '%a' "$f")"
-        if [ "$m_sub" != "700" ]; then
-          echo "diretorio com permissao incorreta ($m_sub != 700): $f" >&2
-          erro=1
-        fi
-      fi
-    done
-    shopt -u nullglob
   else
-    shopt -s nullglob
     for d in "$SEG_SECRETS_DIR"/*; do
       if [ -d "$d" ]; then
-        local m_dir
-        m_dir="$(stat -c '%a' "$d")"
-        if [ "$m_dir" != "700" ]; then
-          echo "diretorio com permissao incorreta ($m_dir != 700): $d" >&2
-          erro=1
-        fi
-        for f in "$d"/*; do
-          if [ -f "$f" ]; then
-            local m_f
-            m_f="$(stat -c '%a' "$f")"
-            if [ "$m_f" != "600" ]; then
-              echo "arquivo com permissao incorreta ($m_f != 600): $f" >&2
-              erro=1
-            fi
-            achados+=("$f")
-          elif [ -d "$f" ]; then
-            local m_sub
-            m_sub="$(stat -c '%a' "$f")"
-            if [ "$m_sub" != "700" ]; then
-              echo "diretorio com permissao incorreta ($m_sub != 700): $f" >&2
-              erro=1
-            fi
-          fi
-        done
+        pastas+=("$d")
       elif [ -f "$d" ]; then
-        local m_f
-        m_f="$(stat -c '%a' "$d")"
-        if [ "$m_f" != "600" ]; then
-          echo "arquivo com permissao incorreta ($m_f != 600): $d" >&2
-          erro=1
-        fi
+        _segredo_conferir_modo "$d" 600
       fi
     done
-    shopt -u nullglob
   fi
+  for d in "${pastas[@]}"; do
+    _segredo_conferir_modo "$d" 700
+    for f in "$d"/*; do
+      if [ -f "$f" ]; then
+        _segredo_conferir_modo "$f" 600
+        achados+=("$f")
+      elif [ -d "$f" ]; then
+        _segredo_conferir_modo "$f" 700
+      fi
+    done
+  done
+  shopt -u nullglob
 
-  if [ "$erro" -ne 0 ]; then
-    exit 1
+  if [ "${#fora[@]}" -gt 0 ]; then
+    local caminhos
+    caminhos="$(printf ', %s' "${fora[@]}")"
+    _recusar_segredo 2 "permissao-insegura" listar "$stack" "caminho=${caminhos:2}"
   fi
 
   for f in "${achados[@]}"; do
@@ -492,21 +470,12 @@ cmd_segredo_listar() {
 
 cmd_segredo_gravar() {
   local alvo="${1:-}"
-  if [ -z "$alvo" ] || [[ "$alvo" != *"/"* ]]; then
-    echo "seg segredo gravar exige <stack>/<nome>" >&2
-    exit 2
-  fi
+  _segredo_exigir_alvo gravar "$alvo"
   local stack="${alvo%%/*}"
   local nome="${alvo#*/}"
-  if [ -z "$stack" ] || [ -z "$nome" ]; then
-    echo "seg segredo gravar exige <stack>/<nome>" >&2
-    exit 2
-  fi
 
   local dir="$SEG_SECRETS_DIR/$stack"
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
+  _segredo_abrir_pasta gravar "$dir"
 
   local tmp
   tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")"
@@ -518,8 +487,8 @@ cmd_segredo_gravar() {
   bytes="$(stat -c '%s' "$tmp")"
   if [ "$bytes" -eq 0 ]; then
     rm -f "$tmp"
-    echo "seg segredo gravar: stdin vazio" >&2
-    exit 2
+    rmdir "$dir" 2>/dev/null || true
+    _recusar_segredo 2 "entrada-vazia" gravar "$alvo" "alvo=$alvo"
   fi
 
   sync "$tmp" 2>/dev/null || true
@@ -534,7 +503,7 @@ cmd_segredo_gerar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --bytes)
-        [ $# -ge 2 ] || { echo "seg segredo gerar: --bytes exige inteiro >= 1" >&2; exit 2; }
+        [ $# -ge 2 ] || _recusar_segredo 2 "argumento-ausente" gerar "$1" "argumento=--bytes" "formato=inteiro a partir de 1"
         bytes="$2"
         shift 2
         ;;
@@ -547,7 +516,7 @@ cmd_segredo_gerar() {
         shift
         ;;
       --formato)
-        [ $# -ge 2 ] || { echo "seg segredo gerar: --formato exige valor (hex|token-ntfy|bcrypt)" >&2; exit 2; }
+        [ $# -ge 2 ] || _recusar_segredo 2 "argumento-ausente" gerar "$1" "argumento=--formato" "formato=hex, token-ntfy ou bcrypt"
         formato="$2"
         shift 2
         ;;
@@ -556,7 +525,7 @@ cmd_segredo_gerar() {
         shift
         ;;
       --entregar)
-        [ $# -ge 2 ] || { echo "seg segredo gerar: --entregar exige caminho em tmpfs" >&2; exit 2; }
+        [ $# -ge 2 ] || _recusar_segredo 2 "argumento-ausente" gerar "$1" "argumento=--entregar" "formato=caminho de arquivo em tmpfs"
         entregar="$2"
         shift 2
         ;;
@@ -565,24 +534,23 @@ cmd_segredo_gerar() {
         shift
         ;;
       --*)
-        echo "seg segredo gerar: flag desconhecida: $1" >&2
-        exit 2
+        ajuda_recusar_flag seg segredo "$1"
         ;;
       *)
         if [ -z "$alvo" ]; then
           alvo="$1"
         else
-          echo "seg segredo gerar: argumento inesperado: $1" >&2
-          exit 2
+          _recusar_segredo 2 "argumento-excedente" gerar "$1" "excedente=$1" "aceitos=um <stack>/<nome>"
         fi
         shift
         ;;
     esac
   done
 
-  if [ -z "$alvo" ] || [[ ! "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] || [[ "$alvo" == *..* ]]; then
-    echo "uso: seg segredo gerar <stack>/<nome> [--bytes N] [--hex] [--formato hex|token-ntfy|bcrypt] [--entregar <caminho-em-tmpfs>]" >&2
-    exit 2
+  _segredo_exigir_alvo gerar "$alvo"
+  if [[ ! "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] || [[ "$alvo" == *..* ]]; then
+    _recusar_segredo 2 "alvo-invalido" gerar "$alvo" "alvo=$alvo" \
+      "forma=<stack>/<nome>, só com letras, números, ponto, hífen e sublinhado, sem dois pontos seguidos"
   fi
   local stack="${BASH_REMATCH[1]}"
   local nome="${BASH_REMATCH[2]}"
@@ -590,25 +558,25 @@ cmd_segredo_gerar() {
   case "$formato" in
     hex|token-ntfy|bcrypt) ;;
     *)
-      echo "seg segredo gerar: formato desconhecido: $formato (aceitos: hex, token-ntfy, bcrypt)" >&2
-      exit 2
+      _recusar_segredo 2 "valor-fora-da-lista" gerar "$formato" \
+        "campo=--formato" "valor=$formato" "validos=hex,token-ntfy,bcrypt"
       ;;
   esac
 
   if [[ ! "$bytes" =~ ^[0-9]+$ ]] || [ "$bytes" -lt 1 ]; then
-    echo "seg segredo gerar: --bytes deve ser inteiro >= 1 (recebido: $bytes)" >&2
-    exit 2
+    _recusar_segredo 2 "valor-fora-da-lista" gerar "$bytes" \
+      "campo=--bytes" "valor=$bytes" "validos=inteiro a partir de 1"
   fi
 
   if [ -n "$entregar" ]; then
     if [ "$formato" != "bcrypt" ]; then
-      echo "seg segredo gerar: --entregar so se aplica a --formato bcrypt" >&2
-      exit 2
+      _recusar_segredo 2 "combinacao-invalida" gerar "--formato $formato --entregar" \
+        "opcoes=--formato $formato,--entregar" "motivo_conflito=--entregar só vale com --formato bcrypt"
     fi
     local re_dotdot='(^|/)\.\.(/|$)'
     if [[ "$entregar" == */ ]] || [[ "$entregar" =~ $re_dotdot ]] || [ -d "$entregar" ] || [ -L "$entregar" ]; then
-      echo "seg segredo gerar: caminho de --entregar invalido: $entregar" >&2
-      exit 2
+      _recusar_segredo 2 "alvo-invalido" gerar "$entregar" "alvo=$entregar" \
+        "forma=um caminho de arquivo novo em tmpfs, sem .. e sem ser pasta ou link"
     fi
     local ent_anc ent_real ent_fs=""
     ent_anc="$(dirname "$entregar")"
@@ -620,8 +588,8 @@ cmd_segredo_gerar() {
       ent_fs="$(stat -f -c '%T' "$ent_real" 2>/dev/null || true)"
     fi
     if [ "$ent_fs" != "tmpfs" ]; then
-      echo "seg segredo gerar: --entregar exige caminho em tmpfs (fs=${ent_fs:-desconhecido}): $entregar" >&2
-      exit 2
+      _recusar_segredo 2 "alvo-invalido" gerar "$entregar" "alvo=$entregar" \
+        "forma=um arquivo em tmpfs; esse caminho fica em ${ent_fs:-sistema de arquivos desconhecido}"
     fi
   fi
 
@@ -632,8 +600,8 @@ cmd_segredo_gerar() {
       esperado=$((bytes * 2))
       if [ "${#val}" -ne "$esperado" ]; then
         unset val
-        echo "seg segredo gerar: falha ao sortear $bytes bytes aleatorios" >&2
-        exit 3
+        _recusar_segredo 3 "dependencia-indisponivel" gerar "$alvo" \
+          "dependencia=sorteio de $bytes bytes em /dev/urandom" "ato=segredo"
       fi
       ;;
     token-ntfy)
@@ -654,8 +622,8 @@ sys.stdout.write("tk_" + "".join(out))
       local re_token='^tk_[a-z0-9]{29}$'
       if [ "${#val}" -ne 32 ] || [[ ! "$val" =~ $re_token ]]; then
         unset val
-        echo "seg segredo gerar: token fora do formato ^tk_[a-z0-9]{29}$" >&2
-        exit 3
+        _recusar_segredo 3 "dependencia-indisponivel" gerar "$alvo" \
+          "dependencia=sorteio do token em /dev/urandom" "ato=segredo"
       fi
       ;;
     bcrypt)
@@ -669,8 +637,8 @@ sys.stdout.write(base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"))
 ' 2>/dev/null || true)"
       if [ "${#senha}" -ne 43 ]; then
         unset senha
-        echo "seg segredo gerar: falha ao sortear senha de 32 bytes" >&2
-        exit 3
+        _recusar_segredo 3 "dependencia-indisponivel" gerar "$alvo" \
+          "dependencia=sorteio da senha em /dev/urandom" "ato=segredo"
       fi
       local img="${SEG_BCRYPT_IMAGE:-binwiederhier/ntfy@sha256:2b24c0d8d55e22e27b47417041acbd24a3f3e19f15d26085626e1922e5479138}"
       local docker_rc=0
@@ -680,22 +648,20 @@ sys.stdout.write(base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"))
       local re_bcrypt='^\$2[aby]\$([0-9]{2})\$[./A-Za-z0-9]{53}$'
       if [ "$docker_rc" -ne 0 ] || [ "${#val}" -ne 60 ] || [[ ! "$val" =~ $re_bcrypt ]]; then
         unset senha val
-        echo "seg segredo gerar: hash bcrypt invalido ou falha ao executar ntfy user hash" >&2
-        exit 3
+        _recusar_segredo 3 "dependencia-indisponivel" gerar "$alvo" \
+          "dependencia=hash bcrypt pelo contêiner do ntfy" "ato=segredo"
       fi
       local custo="${BASH_REMATCH[1]}"
       if [ "$((10#$custo))" -lt 10 ]; then
         unset senha val
-        echo "seg segredo gerar: custo bcrypt abaixo de 10 ($custo)" >&2
-        exit 3
+        _recusar_segredo 3 "dependencia-indisponivel" gerar "$alvo" \
+          "dependencia=hash bcrypt pelo contêiner do ntfy, que veio com custo $custo, abaixo de 10" "ato=segredo"
       fi
       ;;
   esac
 
   local dir="$SEG_SECRETS_DIR/$stack"
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
+  _segredo_abrir_pasta gerar "$dir"
 
   local tmp
   tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")"
@@ -743,20 +709,13 @@ cmd_segredo_importar() {
     esac
   done
 
-  if [ -z "$stack" ] || [ -z "$caminho" ]; then
-    echo "uso: seg segredo importar <stack> --de <caminho .env>" >&2
-    exit 2
-  fi
-
-  if [ ! -f "$caminho" ]; then
-    echo "arquivo .env nao encontrado: $caminho" >&2
-    exit 1
-  fi
+  [ -n "$stack" ] || _recusar_segredo 2 "argumento-ausente" importar "" "argumento=<stack>"
+  [ -n "$caminho" ] \
+    || _recusar_segredo 2 "argumento-ausente" importar "$stack" "argumento=--de" "formato=caminho do arquivo .env"
+  [ -f "$caminho" ] || _recusar_segredo 1 "arquivo-inexistente" importar "$caminho" "caminho=$caminho"
 
   local dir="$SEG_SECRETS_DIR/$stack"
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
+  _segredo_abrir_pasta importar "$dir"
 
   while IFS= read -r linha || [ -n "$linha" ]; do
     linha="${linha%$'\r'}"
@@ -801,11 +760,11 @@ cmd_segredo_rotacionar() {
       --postgres)
         pg_banco="${2:-}"
         pg_papel="${3:-}"
-        shift 3 || { echo "seg segredo rotacionar: --postgres exige <banco> <papel>" >&2; exit 2; }
+        shift 3 || _recusar_segredo 2 "argumento-ausente" rotacionar "--postgres" \
+          "argumento=--postgres" "formato=<banco> <papel>"
         ;;
       --*)
-        echo "seg segredo rotacionar: flag desconhecida: $1" >&2
-        exit 2
+        ajuda_recusar_flag seg segredo "$1"
         ;;
       *)
         alvos+=("$1")
@@ -818,38 +777,39 @@ cmd_segredo_rotacionar() {
   # mesma senha em cada <stack>/<nome> dado — a mãe e as cópias `deriva-de` do armário de chaves.
   if [ -n "$pg_banco" ] || [ -n "$pg_papel" ]; then
     if [ -n "$client_id" ]; then
-      echo "seg segredo rotacionar: --postgres e --keycloak-client sao alvos distintos — um por chamada" >&2
-      exit 2
+      _recusar_segredo 2 "combinacao-invalida" rotacionar "--postgres --keycloak-client" \
+        "opcoes=--postgres,--keycloak-client" "motivo_conflito=cada chamada rotaciona um segredo só"
     fi
-    if [ -z "$pg_banco" ] || [ -z "$pg_papel" ] || [ "${#alvos[@]}" -eq 0 ]; then
-      echo "uso: seg segredo rotacionar <stack>/<nome> [<stack>/<nome>...] --postgres <banco> <papel>" >&2
-      exit 2
+    if [ -z "$pg_banco" ] || [ -z "$pg_papel" ]; then
+      _recusar_segredo 2 "argumento-ausente" rotacionar "--postgres" \
+        "argumento=--postgres" "formato=<banco> <papel>"
     fi
+    [ "${#alvos[@]}" -gt 0 ] || _recusar_segredo 2 "argumento-ausente" rotacionar "" "argumento=<stack>/<nome>"
     . "$(dirname "$(readlink -f "$0")")/../lib/segredo/postgres.sh"
     PG_SENHA_VERBO="seg segredo rotacionar" pg_senha_trocar "$pg_banco" "$pg_papel" "${alvos[@]}"
     return 0
   fi
 
   local alvo="${alvos[0]:-}"
-  if [ -z "$alvo" ] || [ "${#alvos[@]}" -ne 1 ] || [[ "$alvo" != *"/"* ]] || [ -z "$client_id" ]; then
-    echo "uso: seg segredo rotacionar <stack>/<nome> --keycloak-client <clientId>" >&2
-    echo "     seg segredo rotacionar <stack>/<nome> [<stack>/<nome>...] --postgres <banco> <papel>" >&2
-    exit 2
+  _segredo_exigir_alvo rotacionar "$alvo"
+  if [ "${#alvos[@]}" -ne 1 ]; then
+    _recusar_segredo 2 "argumento-excedente" rotacionar "${alvos[1]}" \
+      "excedente=${alvos[1]}" "aceitos=um <stack>/<nome> com --keycloak-client"
   fi
+  [ -n "$client_id" ] || _recusar_segredo 2 "argumento-ausente" rotacionar "$alvo" \
+    "argumento=--keycloak-client" "formato=<clientId>, ou --postgres <banco> <papel>"
 
   local stack="${alvo%%/*}"
   local nome="${alvo#*/}"
-  if [ -z "$stack" ] || [ -z "$nome" ]; then
-    echo "seg segredo rotacionar exige <stack>/<nome>" >&2
-    exit 2
-  fi
 
   export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1001/docker.sock}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1001}"
 
   # 1. Resolve o ID
   local out_id id
-  out_id="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get clients -r platafirma -q "clientId=$client_id" --fields id)"
+  out_id="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get clients -r platafirma -q "clientId=$client_id" --fields id)" \
+    || _recusar_segredo 3 "dependencia-indisponivel" rotacionar "$client_id" \
+      "dependencia=leitura do cliente no Keycloak (sessão vencida se renova com seg keycloak entrar)" "ato=segredo"
   id="$(echo "$out_id" | jq -r 'if type=="array" then .[0].id elif type=="object" then .id else . end' 2>/dev/null || true)"
   if [ -z "$id" ] || [ "$id" = "null" ]; then
     id="$(echo "$out_id" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
@@ -858,16 +818,20 @@ cmd_segredo_rotacionar() {
     id="$(echo "$out_id" | tr -d '[:space:]"[]{}' || true)"
   fi
   if [ -z "$id" ]; then
-    echo "falha ao resolver client id para '$client_id'" >&2
-    exit 1
+    _recusar_segredo 1 "cliente-keycloak-inexistente" rotacionar "$client_id" "cliente=$client_id"
   fi
 
-  # 2. Regenera secret
-  docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh create "clients/$id/client-secret" -r platafirma >/dev/null
+  # 2. Regenera secret, com a pasta do cofre já aberta para a cópia ter onde cair. Se a chamada
+  # falha, não se sabe se o Keycloak já trocou o valor.
+  local dir="$SEG_SECRETS_DIR/$stack"
+  _segredo_abrir_pasta rotacionar "$dir"
+  docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh create "clients/$id/client-secret" -r platafirma >/dev/null \
+    || _recusar_segredo 3 "dependencia-indisponivel" rotacionar "$client_id" \
+      "dependencia=troca do segredo no Keycloak" "ato=segredo" "efeito=desconhecido"
 
-  # 3. Le secret
+  # 3. Le secret. Daqui em diante o Keycloak já trocou, e toda falha deixa a cópia do cofre velha.
   local out_val val
-  out_val="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get "clients/$id/client-secret" -r platafirma --fields value)"
+  out_val="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get "clients/$id/client-secret" -r platafirma --fields value)" || true
   val="$(echo "$out_val" | jq -r 'if type=="array" then .[0].value elif type=="object" then .value else . end' 2>/dev/null || true)"
   if [ -z "$val" ] || [ "$val" = "null" ]; then
     val="$(echo "$out_val" | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
@@ -876,23 +840,16 @@ cmd_segredo_rotacionar() {
     val="$(echo "$out_val" | tr -d '[:space:]"[]{}' || true)"
   fi
   if [ -z "$val" ]; then
-    echo "falha ao ler novo client-secret para '$client_id' ($id)" >&2
-    exit 1
+    _recusar_segredo 5 "cofre-desatualizado" rotacionar "$client_id" "alvo=$alvo" "servico=Keycloak" "efeito=parcial"
   fi
 
   # 4. Grava direto no arquivo (atomico, dir 700, arq 600)
-  local dir="$SEG_SECRETS_DIR/$stack"
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
-
-  local tmp
-  tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")"
-  chmod 600 "$tmp"
-  printf '%s' "$val" > "$tmp"
-  sync "$tmp" 2>/dev/null || true
-  mv -f "$tmp" "$dir/$nome"
-  chmod 600 "$dir/$nome"
+  local tmp=""
+  if ! { tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")" && chmod 600 "$tmp" && printf '%s' "$val" > "$tmp" \
+      && { sync "$tmp" 2>/dev/null || true; } && mv -f "$tmp" "$dir/$nome"; }; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    _recusar_segredo 5 "cofre-desatualizado" rotacionar "$client_id" "alvo=$alvo" "servico=Keycloak" "efeito=parcial"
+  fi
 
   local ts
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -917,6 +874,45 @@ cmd_keycloak_entrar() {
   echo "sessao kcadm: ok"
 }
 
+# Uso: _kcadm <args-nativos>... ; junta a saida de erro, que traz o motivo da recusa do kcadm.
+_kcadm() {
+  docker exec -i platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh "$@" 2>&1
+}
+
+# Repasse ao kcadm. A resposta chega a quem chamou com o valor de segredo oculto, em todo formato.
+# O csv nao traz o nome das colunas: a mesma leitura em JSON diz que valores ocultar nele.
+cmd_keycloak_nativo() {
+  export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1001/docker.sock}"
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1001}"
+  local ocultar="$AQUI/../lib/segredo/ocultar_do_kcadm.py" saida rc
+  saida="$(_kcadm "$@")" && rc=0 || rc=$?
+  if [ "$rc" -ne 0 ] && grep -qiE "Session has expired|Login again|token.*expired|unauthorized|401" <<<"$saida"; then
+    if ( cmd_keycloak_entrar ) >/dev/null 2>&1; then
+      saida="$(_kcadm "$@")" && rc=0 || rc=$?
+    fi
+  fi
+
+  local formato="" em_json=() leitura
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --format) formato="${2:-}"; shift ;;
+      --format=*) formato="${1#--format=}" ;;
+      --noquotes) ;;
+      *) em_json+=("$1") ;;
+    esac
+    shift || true
+  done
+  if [ "$rc" -eq 0 ] && [ "${formato,,}" = "csv" ]; then
+    leitura="$(_kcadm "${em_json[@]}" </dev/null)" \
+      || _seg_recusar 3 "dependencia-indisponivel" "seg keycloak" "--format csv" "" "" "" \
+        "dependencia=leitura em JSON do Keycloak, que diz os segredos a ocultar no csv" "ato=keycloak"
+    printf '%s\n' "$saida" | python3 "$ocultar" --valores-de <(printf '%s' "$leitura")
+  else
+    printf '%s\n' "$saida" | python3 "$ocultar"
+  fi
+  exit "$rc"
+}
+
 # --- segredo exigidos: substitui o antigo `deploy <stack> segredos`. Exigido vem
 # da projeção de stacks (`projecoes/current/stacks.json`, política 0012). Presente é o que
 # já mora em $SEG_SECRETS_DIR/<stack>/<nome>. Só nomes: nenhuma linha lê o conteúdo do segredo.
@@ -932,7 +928,8 @@ _resolve_segredo() {  # $1=declarado $2=base ; imprime caminho ou falha (fora da
 
 cmd_segredo_exigidos() {
   local stack="${1:-}"
-  command -v jq >/dev/null 2>&1 || { echo "seg segredo exigidos: jq ausente — dependencia obrigatoria." >&2; exit 3; }
+  command -v jq >/dev/null 2>&1 \
+    || _recusar_segredo 3 "dependencia-indisponivel" exigidos "" "dependencia=programa jq no host" "ato=segredo"
 
   local proj_stacks="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/stacks.json"
   local saida="" erro="" rc=0
@@ -954,13 +951,11 @@ cmd_segredo_exigidos() {
   fi
 
   if [ "$rc" -ne 0 ]; then
+    [ -z "$erro" ] || printf '%s\n' "$erro" >&2
     if [ "$rc" -eq 1 ] && [ -n "$stack" ]; then
-      [ -n "$erro" ] && printf '%s\n' "$erro" >&2
-      exit 1
+      _recusar_segredo 1 "stack-inexistente" exigidos "$stack" "stack=$stack"
     fi
-    echo "seg segredo exigidos: projeção de stacks indisponível (rc=$rc)." >&2
-    [ -n "$erro" ] && printf '%s\n' "$erro" >&2
-    exit 3
+    _recusar_segredo 3 "dependencia-indisponivel" exigidos "$stack" "dependencia=projeção de stacks" "ato=segredo"
   fi
 
   local slugs=()
@@ -970,8 +965,7 @@ cmd_segredo_exigidos() {
 
   if [ "${#slugs[@]}" -eq 0 ]; then
     if [ -n "$stack" ]; then
-      echo "seg segredo exigidos: stack \"$stack\" não está na projeção de stacks." >&2
-      exit 1
+      _recusar_segredo 1 "stack-inexistente" exigidos "$stack" "stack=$stack"
     fi
     echo "nenhuma stack na projeção de stacks."
     exit 0
@@ -1019,7 +1013,7 @@ cmd_segredo_exigidos() {
   echo "Nome e presenca, nunca valor: nenhuma linha deste ato le o conteudo."
   if [ "$falta_total" -gt 0 ]; then
     echo "faltam $falta_total segredo(s)." >&2
-    exit 1
+    _recusar_segredo 1 "segredo-exigido-ausente" exigidos "$stack"
   fi
   if [ "$isolados_total" -gt 0 ]; then
     echo "todos os segredos exigidos alcancaveis estao presentes ($vistas stack(s) conferida(s), $isolados_total isolado(s) noutra conta)."
@@ -1042,17 +1036,13 @@ cmd_segredo_apagar() {
       *) [ -z "$alvo" ] && alvo="$a" ;;
     esac
   done
-  if [ -z "$alvo" ] || [[ "$alvo" != *"/"* ]]; then
-    echo "uso: seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]" >&2
-    exit 2
-  fi
+  [ -n "$alvo" ] || _recusar_segredo 2 "argumento-ausente" apagar "" "argumento=<stack>/<nome> ou <stack>/"
   local stack="${alvo%%/*}" nome="${alvo#*/}"
-  if [ -z "$stack" ] || [[ "$stack" == *..* ]] || [[ "$nome" == *..* ]] || [[ "$nome" == */* ]]; then
-    echo "seg segredo apagar: alvo fora da forma <stack>/<nome> ou <stack>/: $alvo" >&2
-    exit 2
+  if [[ "$alvo" != *"/"* ]] || [ -z "$stack" ] || [[ "$alvo" == *..* ]] || [[ "$nome" == */* ]]; then
+    _recusar_segredo 2 "alvo-invalido" apagar "$alvo" "alvo=$alvo" "forma=<stack>/<nome> ou <stack>/"
   fi
   local sdir="$SEG_SECRETS_DIR/$stack"
-  [ -d "$sdir" ] || { echo "stack sem segredo no cofre: $stack" >&2; exit 1; }
+  [ -d "$sdir" ] || _recusar_segredo 1 "segredo-inexistente" apagar "$alvo" "alvo=$stack/"
 
   local alvos=() f
   if [ -z "$nome" ]; then
@@ -1060,7 +1050,7 @@ cmd_segredo_apagar() {
     for f in "$sdir"/*; do [ -f "$f" ] && alvos+=("$f"); done
     shopt -u nullglob
   else
-    [ -f "$sdir/$nome" ] || { echo "segredo nao encontrado: $stack/$nome" >&2; exit 1; }
+    [ -f "$sdir/$nome" ] || _recusar_segredo 1 "segredo-inexistente" apagar "$alvo" "alvo=$stack/$nome"
     alvos=("$sdir/$nome")
   fi
 
@@ -1222,16 +1212,7 @@ case "$SUB" in
         ;;
       *)
         if [ "$TEM_BARREIRA" -eq 1 ] && [ "${#NATIVOS[@]}" -ge 1 ]; then
-          export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1001/docker.sock}"
-          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1001}"
-          saida="$(docker exec -i platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh "${NATIVOS[@]}" 2>&1)" && rc=0 || rc=$?
-          if [ "$rc" -ne 0 ] && echo "$saida" | grep -qiE "Session has expired|Login again|token.*expired|unauthorized|401"; then
-            if cmd_keycloak_entrar >/dev/null 2>&1; then
-              exec docker exec -i platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh "${NATIVOS[@]}"
-            fi
-          fi
-          printf '%s\n' "$saida"
-          exit "$rc"
+          cmd_keycloak_nativo "${NATIVOS[@]}"
         fi
         case "$ATO" in
           -*) ajuda_recusar_flag seg keycloak "$ATO" ;;

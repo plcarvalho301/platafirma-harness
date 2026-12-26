@@ -1,5 +1,5 @@
 verbo: seg
-versao: "1.1.0"
+versao: "1.2.0"
 resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
 atendente: servico:verbos:seguranca
 capacidades:
@@ -526,13 +526,14 @@ operacoes:
       volta:
         - nome: saida
           tipo: string
-          significado: Confirmação da sessão ou a saída do comando nativo.
+          significado: Confirmação da sessão ou a saída do comando nativo, em que o valor de todo campo de segredo volta trocado por <oculto>, com qualquer lista de campos e em qualquer formato.
           pode_faltar: false
       muda: A forma entrar renova a sessão administrativa. O repasse faz no provedor o que o comando nativo mandar, sem desfazer automático, e repetir o repasse repete o efeito dele.
       repeticao: repete-sem-efeito-novo
     recusas:
       - forma-invalida
       - flag-desconhecida
+      - dependencia-indisponivel
       - acesso-negado
 
   - nome: openssl
@@ -575,6 +576,7 @@ operacoes:
       - "seg segredo ficha <chave|stack:nome> [--json]"
       - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
       - "seg segredo fichar transitar <chave|stack:nome> <estado> [--pedido <uuid7>] [--json]"
+      - "seg segredo fichar apagar <chave|stack:nome> <motivo> [--pedido <uuid7>] [--json]"
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
@@ -635,6 +637,11 @@ operacoes:
           valores: [vigente, exposto, destruido]
           pode_faltar: true
           se_faltar: A forma fichar transitar recusa a chamada.
+        - nome: motivo
+          tipo: string
+          significado: Por que a ficha sai do fichário, em fichar apagar.
+          pode_faltar: true
+          se_faltar: A forma fichar apagar recusa a chamada.
         - nome: pedido
           tipo: string
           formato: uuid7
@@ -649,13 +656,28 @@ operacoes:
           tipo: string
           significado: Lista, ficha, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
           pode_faltar: false
-      muda: As formas ler, listar, resumo, fichas, ficha, exigidos e fichar ensaiar não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta. A forma fichar grava só metadados, e só ela aceita a chave de repetição.
+      muda: As formas ler, listar, resumo, fichas, ficha, exigidos e fichar ensaiar não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta. A forma fichar grava só metadados, e só ela aceita a chave de repetição; fichar apagar tira a ficha do fichário e não mexe no cofre.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - argumento-ausente
       - argumento-excedente
+      - valor-fora-da-lista
+      - combinacao-invalida
       - forma-invalida
       - flag-desconhecida
+      - alvo-invalido
+      - segredo-inexistente
+      - nome-ambiguo
+      - entrada-vazia
+      - arquivo-inexistente
+      - permissao-insegura
+      - stack-inexistente
+      - segredo-exigido-ausente
+      - cliente-keycloak-inexistente
+      - cofre-desatualizado
+      - leitura-em-tty-proibida
+      - leitura-pela-porta-proibida
+      - sem-sujeito
       - chave-inexistente
       - alvo-inexistente
       - chave-invalida
@@ -731,6 +753,80 @@ codigos:
     regra: "verbo:seg#forma-canonica-e-oferta"
     diagnostico: "O alvo foge do formato do ato ou aponta classe que ele não atende."
     cura: "Informe um alvo como os das formas do ato."
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A chamada junta opções que não valem na mesma chamada."
+    cura: "Retire uma das opções apontadas na recusa."
+  - codigo: segredo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "O segredo pedido não está no cofre."
+    cura: "Confira stack e nome em seg segredo listar."
+  - codigo: nome-ambiguo
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "O nome sem a stack aparece em mais de uma stack do cofre."
+    cura: "Informe o segredo como <stack>/<nome>."
+  - codigo: entrada-vazia
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#forma-canonica-e-oferta"
+    diagnostico: "A forma gravar não recebeu o valor do segredo."
+    cura: "Envie o valor pela entrada padrão."
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "O arquivo .env de onde importar leria os segredos não existe."
+    cura: "Confira o caminho dado em --de."
+  - codigo: permissao-insegura
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "Uma pasta do cofre está fora de 0700 ou um arquivo dele está fora de 0600."
+    cura: "Acerte a permissão do caminho apontado na recusa."
+  - codigo: stack-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "A stack informada não está entre as declaradas."
+    cura: "Confira o nome da stack em ops listar instancia."
+  - codigo: segredo-exigido-ausente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg#como-se-confere"
+    diagnostico: "Falta no cofre um segredo que uma stack declara."
+    cura: "Gere ou grave cada segredo marcado como ausente na lista devolvida."
+  - codigo: cliente-keycloak-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "O cliente informado não existe no provedor de identidade."
+    cura: "Confira o clientId antes de rotacionar."
+  - codigo: cofre-desatualizado
+    classe_saida: indeterminavel
+    saida: 5
+    regra: "verbo:seg"
+    diagnostico: "A troca do segredo valeu no serviço, e a cópia do cofre ficou com o valor antigo."
+    cura: "Repita a mesma rotação: ela troca o valor outra vez e grava a cópia no cofre."
+  - codigo: leitura-em-tty-proibida
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "A forma ler foi chamada num terminal, onde o valor apareceria na tela."
+    cura: "Chame a leitura de dentro do processo que usa o segredo."
+  - codigo: leitura-pela-porta-proibida
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "A forma ler foi chamada pela porta, e o valor de um segredo não cruza a borda dela."
+    cura: "Consulte seg segredo listar ou seg segredo resumo, que não trazem o valor."
   - codigo: sem-sujeito
     classe_saida: quebra
     saida: 3

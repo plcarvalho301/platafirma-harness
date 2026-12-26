@@ -1387,5 +1387,5 @@ codigos:
     situacao: politica-negou
     regra: "verbo:casa#o-que-trava"
     diagnostico: "A ficha da classe segredo não pode ser gravada pelo verbo casa."
-    cura: "Use seg segredo fichar criar, trocar ou ensaiar para gravar fichas de segredo na Olaria, ou seg segredo gravar para o valor no cofre."
+    cura: "Use seg segredo fichar para criar, trocar, ensaiar, transitar ou apagar ficha de segredo na Olaria, ou seg segredo gravar para o valor no cofre."
     proximo: "seg segredo fichar --help"
