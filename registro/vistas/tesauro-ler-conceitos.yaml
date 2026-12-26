@@ -11,6 +11,7 @@ leitor:
   - "verbo:busca"
   - "verbo:acervo"
   - "platafirma-conhecimento@ontologia/projecao_tesauro/leitor_vistas.py"
+  - "platafirma-motor@rag/motor_acervo/store/tesauro_store.py"
 vigencia_e_retrato:
   filtro_vigencia: Por padrão inclui apenas conceitos ativos; com incluir_rascunho = true inclui também rascunhos.
   isolamento: STABLE SECURITY INVOKER
