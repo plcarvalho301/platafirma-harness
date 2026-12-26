@@ -19,6 +19,7 @@ import tempfile
 import time
 import urllib.parse
 from pathlib import Path
+from typing import NoReturn
 
 import requests
 
@@ -228,14 +229,15 @@ def _recusar_acervo(
     ato: str = "ler",
     recebido: str = "",
     fatos: dict | None = None,
+    efeito: str = "nenhum",
     regra: str = "verbo:acervo#recusa-e-codigos-de-saida",
     proximo: str = "acervo ler --help",
-) -> None:
+) -> NoReturn:
     from cliente_io.recusa import Recusa, escrever
 
     sys.exit(escrever(Recusa(
         saida=saida, codigo=codigo, onde=onde, recebido=recebido,
-        regra=regra, proximo=proximo, fatos=fatos or {},
+        regra=regra, proximo=proximo, fatos=fatos or {}, efeito=efeito,
     ), verbo="acervo", ato=ato))
 
 
@@ -2097,17 +2099,174 @@ def acao_reextrair(args, autor: str, como_json: bool, headers: dict) -> int:
     return 0
 
 
+_TIMEOUT_ESPELHOS = (10, 120)
+_HTTP_OK = 200
+_HTTP_UNAUTHORIZED = 401
+_HTTP_FORBIDDEN = 403
+_HTTP_NOT_FOUND = 404
+_HTTP_SERVER_ERROR = 500
+
+
+def _dependencia_do_erro_acervo(erro_ou_resp: requests.Response | Exception) -> str:
+    detalhe = ""
+    if isinstance(erro_ou_resp, requests.Response):
+        try:
+            corpo = erro_ou_resp.json()
+            if isinstance(corpo, dict):
+                detalhe = f"{corpo.get('title') or ''} {corpo.get('detail') or ''}".lower()
+        except ValueError:
+            detalhe = (erro_ou_resp.text or "").lower()
+    if any(termo in detalhe for termo in ("balde", "minio", "s3")):
+        return "balde do acervo (rag-extractor-minio)"
+    if any(termo in detalhe for termo in ("banco", "postgres", "psycopg")):
+        return "banco do acervo (rag-extractor-pg)"
+    return "serviço do acervo (acervo-guarda)"
+
+
+def _recusar_resposta_espelhos(
+    resp: requests.Response,
+    *,
+    onde: str,
+    ato_visivel: str,
+    recebido: str,
+    efeito_falha: str,
+) -> NoReturn:
+    if resp.status_code >= _HTTP_SERVER_ERROR:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=recebido,
+            fatos={"dependencia": _dependencia_do_erro_acervo(resp)},
+            efeito=efeito_falha, proximo="ops listar instancia",
+        )
+    if resp.status_code in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
+        _recusar_acervo(4, "acesso-negado", onde, ato=ato_visivel, recebido=recebido)
+    if resp.status_code == _HTTP_NOT_FOUND:
+        _recusar_acervo(
+            1, "obra-inexistente", onde,
+            ato=ato_visivel, recebido=recebido,
+            fatos={"obra": recebido} if recebido else {},
+            proximo="acervo listar biblioteca obra",
+        )
+    _recusar_acervo(
+        2, "forma-invalida", onde,
+        ato=ato_visivel, recebido=recebido,
+        proximo=f"acervo {ato_visivel} --help",
+    )
+
+
+def _resolver_obra_espelhos(obra: str, headers: dict, ato_visivel: str, onde: str) -> str:
+    obra_limpa = obra.strip()
+    if _UUID_RE.match(obra_limpa):
+        return obra_limpa
+    if "/" in obra_limpa:
+        _recusar_acervo(
+            2, "forma-invalida", onde,
+            ato=ato_visivel, recebido=obra_limpa,
+            proximo=f"acervo {ato_visivel} --help",
+        )
+    url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra_limpa, safe='')}/situacao"
+    try:
+        resp = requests.get(url, headers=headers, timeout=_TIMEOUT_ESPELHOS)
+    except requests.exceptions.RequestException as exc:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=obra_limpa,
+            fatos={"dependencia": _dependencia_do_erro_acervo(exc)},
+            efeito="nenhum", proximo="ops listar instancia",
+        )
+    if resp.status_code != _HTTP_OK:
+        _recusar_resposta_espelhos(
+            resp, onde=onde, ato_visivel=ato_visivel, recebido=obra_limpa, efeito_falha="nenhum",
+        )
+    try:
+        data = resp.json()
+    except ValueError:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=obra_limpa,
+            fatos={"dependencia": _dependencia_do_erro_acervo(resp)},
+            efeito="nenhum", proximo="ops listar instancia",
+        )
+    oid = data.get("obra_id") if isinstance(data, dict) else None
+    if not oid:
+        _recusar_acervo(
+            1, "obra-inexistente", onde,
+            ato=ato_visivel, recebido=obra_limpa,
+            fatos={"obra": obra_limpa},
+            proximo="acervo listar biblioteca obra",
+        )
+    if data.get("casamento") not in (None, "exato"):
+        _recusar_acervo(
+            2, "forma-invalida", onde,
+            ato=ato_visivel, recebido=obra_limpa,
+            proximo=f"acervo {ato_visivel} --help",
+        )
+    return str(oid)
+
+
+def _chamar_espelhos(
+    rota: str,
+    headers: dict,
+    payload: dict,
+    *,
+    ato_visivel: str,
+    onde: str,
+    aplicar: bool,
+    recebido: str,
+) -> dict:
+    efeito_falha = "desconhecido" if aplicar else "nenhum"
+    try:
+        resp = requests.post(
+            f"{BASE}/acervo/espelhos/{rota}",
+            json=payload,
+            headers=headers,
+            timeout=_TIMEOUT_ESPELHOS,
+        )
+    except requests.exceptions.RequestException as exc:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=recebido,
+            fatos={"dependencia": _dependencia_do_erro_acervo(exc)},
+            efeito=efeito_falha, proximo="ops listar instancia",
+        )
+    if resp.status_code != _HTTP_OK:
+        _recusar_resposta_espelhos(
+            resp, onde=onde, ato_visivel=ato_visivel, recebido=recebido, efeito_falha=efeito_falha,
+        )
+    try:
+        data = resp.json()
+    except ValueError:
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=recebido,
+            fatos={"dependencia": _dependencia_do_erro_acervo(resp)},
+            efeito=efeito_falha, proximo="ops listar instancia",
+        )
+    if not isinstance(data, dict):
+        _recusar_acervo(
+            3, "dependencia-indisponivel", onde,
+            ato=ato_visivel, recebido=recebido,
+            fatos={"dependencia": _dependencia_do_erro_acervo(resp)},
+            efeito=efeito_falha, proximo="ops listar instancia",
+        )
+    return data
+
+
 def acao_espelhos(ato: str, obra: str | None, autor: str, aplicar: bool, como_json: bool, headers: dict) -> int:
-    """`acervo recolher|repor biblioteca espelho` (`--expurgar|--restaurar --espelhos`, §10.2). Plano seco sem --apply."""
+    """Recolhe ou repõe espelhos de impressões aposentadas, em plano seco sem `--apply`."""
+    ato_visivel = "recolher" if ato == "expurgar" else "repor"
+    onde = f"acervo {ato_visivel} biblioteca espelho"
     payload = {"autor": autor, "aplicar": aplicar}
     if obra:
-        payload["obra"] = resolver_obra_id(obra, headers)
+        payload["obra"] = _resolver_obra_espelhos(obra, headers, ato_visivel, onde)
     rota = "expurgo" if ato == "expurgar" else "restauro"
-    data = _chamar("POST", f"{BASE}/acervo/espelhos/{rota}", headers, payload)
+    data = _chamar_espelhos(
+        rota, headers, payload,
+        ato_visivel=ato_visivel, onde=onde, aplicar=aplicar, recebido=obra or "",
+    )
     if como_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
-    ato_visivel = "recolher" if ato == "expurgar" else "repor"
     verbo = "recolhido(s)" if ato == "expurgar" else "reposto(s)"
     cabeca = f"{data.get('n', 0)} espelho(s) {verbo}" if data.get("modo") == "aplicado" else \
         f"Plano: {data.get('n', 0)} espelho(s) a {ato_visivel}"

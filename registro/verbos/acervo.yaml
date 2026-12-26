@@ -975,6 +975,20 @@ codigos:
     diagnostico: "O serviço ou balde do acervo não respondeu."
     cura: "Confira a saúde da stack do acervo antes de repetir."
     proximo: "ops listar instancia"
+    fatos:
+      dependencia:
+        obrigatorio: false
+        significado: "Serviço ou dependência do acervo que não respondeu."
+    moldes:
+      - id: dependencia-pelo-nome
+        atos: [recolher, repor]
+        exige_fatos: [dependencia]
+        cura: "A dependência {dependencia} não respondeu. Confira a saúde dela antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "listar"
+          args: ["instancia"]
   - codigo: origem-inexistente
     situacao: nao-existe
     atos: [ingerir, despachar, pipeline]
