@@ -2054,13 +2054,9 @@ class ServicoBancada:
 
         self._validar_staged_contra_trava(wt, repositorio, card, alvos if caminhos else None)
 
-        listados: list[str] = []
-        if self.eh_direto_em_main(repositorio):
-            levados = self._arquivos_no_indice(wt, alvos if caminhos else [])
-            if set(levados) != set(caminhos or ()):
-                listados = levados
-                msg_final = "\n".join([msg_final, "", "Arquivos deste commit:", *(f"- {p}" for p in levados)])
-            alvos = levados
+        alvos, listados = self._arquivos_levados(repositorio, wt, alvos, caminhos)
+        if listados:
+            msg_final = "\n".join([msg_final, "", "Arquivos deste commit:", *(f"- {p}" for p in listados)])
 
         head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
         sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""
@@ -2081,6 +2077,19 @@ class ServicoBancada:
             linhas=(f"arquivos: {len(alvos)}", *(f"- {p}" for p in listados)),
             dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
         )
+
+    def _arquivos_levados(
+        self, repositorio: str, wt: Path, alvos: list[str], nomeados: Sequence[str] | None
+    ) -> tuple[list[str], list[str]]:
+        """Devolve os arquivos do commit e os que a mensagem precisa listar.
+
+        Só a área da casa, dividida entre sessões, lista: quando o commit leva exatamente os arquivos
+        nomeados, a segunda lista vem vazia.
+        """
+        if not self.eh_direto_em_main(repositorio):
+            return alvos, []
+        levados = self._arquivos_no_indice(wt, alvos if nomeados else [])
+        return levados, [] if set(levados) == set(nomeados or ()) else levados
 
     def _arquivos_no_indice(self, wt: Path, caminhos: Sequence[str]) -> list[str]:
         """Lista os arquivos do índice que diferem do HEAD, abrindo a pasta nomeada nos arquivos dela."""
