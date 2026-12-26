@@ -205,7 +205,12 @@ def reescrever_recusa_card_terminal(
 
 
 def _base_rastreador(env: Mapping[str, str]) -> str:
-    bruta = (env.get("TAREFAS_BASE") or env.get("RASTREADOR_URL") or RASTREADOR_PADRAO).strip()
+    bruta = (
+        env.get("RASTREADOR_URL")
+        or env.get("TAREFAS_BASE")
+        or env.get("PF_RASTREADOR_BASE")
+        or RASTREADOR_PADRAO
+    ).strip()
     base = bruta.rstrip("/")
     if not base.endswith("/api"):
         base = f"{base}/api"
@@ -286,18 +291,8 @@ def _buscar_item_portao(
     headers: Mapping[str, str],
     ref: str,
 ) -> Mapping[str, Any] | None:
-    st_ref, resolved = _http_get_json(
-        f"{base}/chaves/{urllib.parse.quote(ref, safe='')}",
-        headers,
-        prazo=PRAZO_PORTAO_HTTP_S,
-    )
-    if st_ref != HTTP_OK or not isinstance(resolved, Mapping):
-        return None
-    item_ref = resolved.get("chave") or resolved.get("id")
-    if not item_ref:
-        return None
     st_item, item = _http_get_json(
-        f"{base}/itens/{urllib.parse.quote(str(item_ref), safe='')}",
+        f"{base}/itens/{urllib.parse.quote(str(ref), safe='')}",
         headers,
         prazo=PRAZO_PORTAO_HTTP_S,
     )

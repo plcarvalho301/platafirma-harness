@@ -12,6 +12,7 @@ deriva_de:
   - "distribuicao:casa-fichario"
 leitor:
   - "stack:rastreador"
+  - "stack:taipa"
 procedencia:
   campos:
     - fornada

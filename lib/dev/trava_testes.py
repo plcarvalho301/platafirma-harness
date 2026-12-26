@@ -17,6 +17,7 @@ Regras impostas:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import urllib.error
@@ -342,7 +343,17 @@ def verificar_card_de_teste(
 ) -> None:
     """Confere selo do dono no host, card dedicado de teste em execução e story pronta entregue."""
     selo = ler_selo_aprovacao_dono(card, dir_aprovacoes=dir_aprovacoes, exigir_root=exigir_root)
-    base = tarefas_base if tarefas_base is not None else _TAREFAS_BASE_PADRAO
+    bruta = (
+        tarefas_base
+        if tarefas_base is not None
+        else (
+            os.environ.get("RASTREADOR_URL")
+            or os.environ.get("TAREFAS_BASE")
+            or os.environ.get("PF_RASTREADOR_BASE")
+            or _TAREFAS_BASE_PADRAO
+        )
+    ).strip().rstrip("/")
+    base = bruta if bruta.endswith("/api") else f"{bruta}/api"
 
     dados_teste = _buscar_item_rastreador(selo["card"], base)
     nivel_teste = dados_teste.get("nivel")

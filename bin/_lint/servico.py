@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -63,6 +63,7 @@ from .card_commit import verificar_card_contra_commit
 from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
+from .commit import normalizar_base_rastreador as _normalizar_base_rastreador
 from .commit import base_rastreador as _base_rastreador
 from .commit import declaracao_de_commit, verificar_commit
 from .diagrama import EXTENSOES as _EXTENSOES_DIAGRAMA
@@ -682,44 +683,96 @@ class _LeitorGitReal:
 _HTTP_NAO_ENCONTRADO = frozenset({404, 410})
 
 
-class _LeitorRastreadorReal:
-    """Leitor HTTP local do rastreador via `PF_RASTREADOR_BASE`."""
+_EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
+_RE_CHAVE_BALDE_COMPLETA = re.compile(r"^(\d{4})\.(\d+)\.([a-z][a-z0-9-]*)$", re.IGNORECASE)
+_RE_CHAVE_BALDE_ANO_CURTO = re.compile(r"^(?:dt|pe)-(\d{2})\.(\d+)$", re.IGNORECASE)
+_RE_CHAVE_BALDE_NUM = re.compile(r"^(?:(?:dt|pe)-)?(\d+)$", re.IGNORECASE)
 
-    def __init__(self, base: str | None = None, *, fim: float | None = None) -> None:
-        self._base = (base or _base_rastreador()).rstrip("/")
+
+def _resolver_ref_balde(ref: str) -> tuple[str, str]:
+    limpo = ref.strip().lstrip("#")
+    casou = _RE_CHAVE_BALDE_COMPLETA.fullmatch(limpo)
+    if casou:
+        ano, num, suf = int(casou.group(1)), int(casou.group(2)), casou.group(3).lower()
+        return f"{ano}.{num:04d}.{suf}", suf
+    casou_curto = _RE_CHAVE_BALDE_ANO_CURTO.fullmatch(limpo)
+    if casou_curto:
+        ano, num = 2000 + int(casou_curto.group(1)), int(casou_curto.group(2))
+        return f"{ano}.{num:04d}.dt", "dt"
+    casou_num = _RE_CHAVE_BALDE_NUM.fullmatch(limpo)
+    if casou_num:
+        ano = datetime.now(timezone.utc).year
+        num = int(casou_num.group(1))
+        return f"{ano}.{num:04d}.dt", "dt"
+    return limpo, "dt"
+
+
+def _normalizar_linha_balde_eventos(item: Mapping[str, Any]) -> dict[str, Any]:
+    dados_extra = item.get("dados") if isinstance(item.get("dados"), Mapping) else {}
+    estado = str(item.get("estado") or "").strip()
+    saiu = bool(estado and estado != "aberta")
+    return {
+        "balde": item.get("balde"),
+        "chave": item.get("chave"),
+        "texto": item.get("texto"),
+        "esperado": item.get("esperado"),
+        "onde": item.get("onde"),
+        "raio": dados_extra.get("raio"),
+        "saida_jeito": estado if saiu else None,
+        "saida_ancora": item.get("ancora") if saiu else None,
+        "saida_em": item.get("encerrado_em") if saiu else None,
+    }
+
+
+class _LeitorRastreadorReal:
+    """Leitor HTTP local do rastreador (`RASTREADOR_URL`) e de baldes (`EVENTOS_API_URL`)."""
+
+    def __init__(
+        self,
+        base: str | None = None,
+        *,
+        fim: float | None = None,
+        eventos_base: str | None = None,
+    ) -> None:
+        self._base = _normalizar_base_rastreador(base or _base_rastreador())
+        self._eventos_base = (
+            eventos_base or os.environ.get("EVENTOS_API_URL") or _EVENTOS_API_PADRAO
+        ).strip().rstrip("/")
         self._fim = fim
         self._cache: dict[str, Mapping[str, Any]] = {}
+        self._schemas_baldes: list[Mapping[str, Any]] | None = None
 
-    def _rotas(self, sufixo: str) -> tuple[str, ...]:
-        if self._base.endswith("/api"):
-            return (f"{self._base}{sufixo}",)
-        return (f"{self._base}/api{sufixo}", f"{self._base}{sufixo}")
+    def _get_json_url(self, url: str, *, rotulo: str) -> Mapping[str, Any] | None:
+        timeout = float(_TIMEOUT_RASTREADOR)
+        if self._fim is not None:
+            restante = self._fim - time.monotonic()
+            if restante <= 0:
+                raise FonteIndisponivel(f"prazo esgotado antes de consultar {rotulo}")
+            timeout = min(timeout, restante)
+        req = urllib.request.Request(url, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                dados = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in _HTTP_NAO_ENCONTRADO:
+                return None
+            raise FonteIndisponivel(f"{rotulo} indisponível em {url}: {exc}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise FonteIndisponivel(f"{rotulo} indisponível em {url}: {exc}") from exc
+        if not isinstance(dados, Mapping):
+            raise FonteIndisponivel(f"resposta inesperada de {rotulo}")
+        return dados
 
     def _get_json(self, sufixo: str) -> Mapping[str, Any] | None:
-        rotas = self._rotas(sufixo)
-        for idx, url in enumerate(rotas):
-            timeout = float(_TIMEOUT_RASTREADOR)
-            if self._fim is not None:
-                restante = self._fim - time.monotonic()
-                if restante <= 0:
-                    raise FonteIndisponivel(f"prazo esgotado antes de consultar rastreador em {self._base}")
-                timeout = min(timeout, restante)
-            req = urllib.request.Request(url, method="GET")
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    dados = json.loads(resp.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                if exc.code in _HTTP_NAO_ENCONTRADO:
-                    if idx + 1 < len(rotas):
-                        continue
-                    return None
-                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
-            if not isinstance(dados, Mapping):
-                raise FonteIndisponivel("resposta inesperada do rastreador")
-            return dados
-        return None
+        return self._get_json_url(f"{self._base}{sufixo}", rotulo="rastreador")
+
+    def _ler_schemas_baldes(self) -> list[Mapping[str, Any]]:
+        if self._schemas_baldes is not None:
+            return self._schemas_baldes
+        dado = self._get_json_url(f"{self._eventos_base}/schemas/baldes", rotulo="API de eventos")
+        baldes = dado.get("baldes") if isinstance(dado, Mapping) else None
+        self._schemas_baldes = [b for b in baldes if isinstance(b, Mapping)] if isinstance(baldes, list) else []
+        return self._schemas_baldes
 
     def _ler_item(self, card: str) -> Mapping[str, Any]:
         num = card.strip().lstrip("#")
@@ -729,19 +782,8 @@ class _LeitorRastreadorReal:
         if chave_cache in self._cache:
             return self._cache[chave_cache]
         ref_enc = urllib.parse.quote(num, safe="")
-        resolvido = self._get_json(f"/chaves/{ref_enc}")
-        if resolvido is None and num.isdigit():
-            dados_item = self._get_json(f"/itens/{num}")
-            dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}
-            self._cache[chave_cache] = dados
-            return dados
-        if resolvido is None or resolvido.get("origem") == "balde" or resolvido.get("id") is None:
-            dados = {"_inexistente": True}
-            self._cache[chave_cache] = dados
-            return dados
-        item_ref = urllib.parse.quote(str(resolvido.get("chave") or resolvido["id"]), safe="")
-        dados_item = self._get_json(f"/itens/{item_ref}")
-        dados = dados_item if dados_item is not None else {"_inexistente": True}
+        dados_item = self._get_json(f"/itens/{ref_enc}")
+        dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}
         self._cache[chave_cache] = dados
         return dados
 
@@ -750,9 +792,32 @@ class _LeitorRastreadorReal:
         chave_cache = f"dt:{ref}"
         if chave_cache in self._cache:
             return self._cache[chave_cache]
-        ref_enc = urllib.parse.quote(ref, safe="")
-        dados_linha = self._get_json(f"/balde/{ref_enc}")
-        dados: Mapping[str, Any] = dados_linha if dados_linha is not None else {"_inexistente": True}
+        chave_balde, sufixo = _resolver_ref_balde(ref)
+        schemas = self._ler_schemas_baldes()
+        preferidos: list[str] = []
+        outros: list[str] = []
+        for sc in schemas:
+            slug = str(sc.get("balde") or "").strip()
+            if not slug:
+                continue
+            ident = sc.get("identidade_item") if isinstance(sc.get("identidade_item"), Mapping) else {}
+            suf_sc = str(ident.get("sufixo") or "").strip().lower()
+            if suf_sc == sufixo:
+                preferidos.append(slug)
+            else:
+                outros.append(slug)
+        candidatos = preferidos + outros or ["debito-tecnico"]
+        chave_enc = urllib.parse.quote(chave_balde, safe="")
+        dados: Mapping[str, Any] = {"_inexistente": True}
+        for slug in candidatos:
+            slug_enc = urllib.parse.quote(slug, safe="")
+            item_ev = self._get_json_url(
+                f"{self._eventos_base}/eventos/baldes/{slug_enc}/{chave_enc}",
+                rotulo="API de eventos",
+            )
+            if item_ev is not None:
+                dados = _normalizar_linha_balde_eventos(item_ev)
+                break
         self._cache[chave_cache] = dados
         return dados
 

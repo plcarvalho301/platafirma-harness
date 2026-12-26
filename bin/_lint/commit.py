@@ -12,13 +12,28 @@ from typing import Any, Dict, List, Optional, Tuple
 from .resultado import Apontamento
 
 DECLARACAO_DE_COMMIT = ".conferir-commit"
-BASE_RASTREADOR = os.environ.get("PF_RASTREADOR_BASE", "http://127.0.0.1:8120")
+BASE_RASTREADOR_PADRAO = "http://127.0.0.1:8120/api"
+BASE_RASTREADOR = os.environ.get("RASTREADOR_URL") or os.environ.get("TAREFAS_BASE") or os.environ.get("PF_RASTREADOR_BASE", BASE_RASTREADOR_PADRAO)
 TIMEOUT_RASTREADOR = 3.0
 
 
+def normalizar_base_rastreador(bruta: str) -> str:
+    """Normaliza a URL base do rastreador para terminar em `/api`."""
+    base = (bruta or BASE_RASTREADOR_PADRAO).strip().rstrip("/")
+    if not base:
+        return BASE_RASTREADOR_PADRAO
+    return base if base.endswith("/api") else f"{base}/api"
+
+
 def base_rastreador() -> str:
-    """Lê `PF_RASTREADOR_BASE` no momento da chamada (evitando captura fixa no import)."""
-    return (os.environ.get("PF_RASTREADOR_BASE") or BASE_RASTREADOR).rstrip("/")
+    """Lê `RASTREADOR_URL` (com recuo para `TAREFAS_BASE` e `PF_RASTREADOR_BASE`) normalizado com `/api`."""
+    bruta = (
+        os.environ.get("RASTREADOR_URL")
+        or os.environ.get("TAREFAS_BASE")
+        or os.environ.get("PF_RASTREADOR_BASE")
+        or BASE_RASTREADOR_PADRAO
+    )
+    return normalizar_base_rastreador(bruta)
 
 
 def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
@@ -37,7 +52,7 @@ def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
                 continue
             k, v = [x.strip() for x in linha.split(":", 1)]
             if k == "base" and v:
-                config["base"] = v.rstrip("/")
+                config["base"] = normalizar_base_rastreador(v)
             elif k == "timeout" and v:
                 try:
                     config["timeout"] = float(v)
@@ -50,9 +65,10 @@ def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
 
 def pergunta_ao_rastreador(base: str, mensagem: str, timeout: float = TIMEOUT_RASTREADOR) -> tuple[Optional[dict], Optional[str]]:
     """Manda a mensagem e devolve (veredito, erro). Um dos dois e None, nunca os dois."""
+    raiz = normalizar_base_rastreador(base)
     corpo = json.dumps({"mensagem": mensagem}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base}/revisoes/conferir", data=corpo, method="POST",
+        f"{raiz}/revisoes/conferir", data=corpo, method="POST",
         headers={"content-type": "application/json"},
     )
     try:

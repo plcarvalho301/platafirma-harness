@@ -121,6 +121,7 @@ def isolar(config=None) -> Path:
         "MOTOR_ACERVO_URL": SERVICO_MORTO,
         "MW_API_URL": SERVICO_MORTO + "/api.php",
         "KROKI_URL": SERVICO_MORTO,
+        "RASTREADOR_URL": SERVICO_MORTO + "/api",
         "TAREFAS_BASE": SERVICO_MORTO + "/api",
         "PF_RASTREADOR_BASE": SERVICO_MORTO,
         "MEM_REDIS_PORT": "9",

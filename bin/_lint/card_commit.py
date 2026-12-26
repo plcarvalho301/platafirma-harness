@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Any
 
-from .commit import TIMEOUT_RASTREADOR, base_rastreador
+from .commit import TIMEOUT_RASTREADOR, base_rastreador, normalizar_base_rastreador
 from .resultado import Apontamento
 
 CHAVE = "estado-de-card-contra-commit"
@@ -49,44 +49,33 @@ def _normalizar_estado(texto: str) -> str:
     return _RE_SEPARADOR.sub("-", sem_acento.strip().lower()).strip("-")
 
 
-def _rotas_registro(base: str) -> tuple[str, ...]:
-    raiz = base.rstrip("/")
-    if raiz.endswith("/api"):
-        return (f"{raiz}/registro",)
-    return (f"{raiz}/api/registro", f"{raiz}/registro")
-
-
 def carregar_vocabulario_estados(
     base: str | None = None,
     *,
     timeout: float | None = None,
 ) -> tuple[Mapping[str, Any], ...]:
     """Lê a lista viva de estados do vocabulário do rastreador (`GET /api/registro`)."""
-    raiz = (base or base_rastreador()).rstrip("/")
+    raiz = normalizar_base_rastreador(base or base_rastreador())
     prazo = float(TIMEOUT_RASTREADOR if timeout is None else timeout)
-    rotas = _rotas_registro(raiz)
-    for idx, url in enumerate(rotas):
-        req = urllib.request.Request(url, method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=prazo) as resp:
-                dados = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            if exc.code == _HTTP_NAO_ENCONTRADO and idx + 1 < len(rotas):
-                continue
-            raise FonteSemResposta(
-                f"rastreador não serviu vocabulário de estados em {url}: HTTP {exc.code}"
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise FonteSemResposta(
-                f"rastreador indisponível ao ler vocabulário de estados em {url}: {exc}"
-            ) from exc
-        estados = dados.get("estados") if isinstance(dados, Mapping) else None
-        if not isinstance(estados, list) or not estados:
-            raise FonteSemResposta(
-                f"vocabulário de estados vazio ou mal formado em {url}"
-            )
-        return tuple(item for item in estados if isinstance(item, Mapping))
-    raise FonteSemResposta(f"rota de registro de estados não encontrada em {raiz}")
+    url = f"{raiz}/registro"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=prazo) as resp:
+            dados = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise FonteSemResposta(
+            f"rastreador não serviu vocabulário de estados em {url}: HTTP {exc.code}"
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise FonteSemResposta(
+            f"rastreador indisponível ao ler vocabulário de estados em {url}: {exc}"
+        ) from exc
+    estados = dados.get("estados") if isinstance(dados, Mapping) else None
+    if not isinstance(estados, list) or not estados:
+        raise FonteSemResposta(
+            f"vocabulário de estados vazio ou mal formado em {url}"
+        )
+    return tuple(item for item in estados if isinstance(item, Mapping))
 
 
 def estados_avancados_do_vocabulario(

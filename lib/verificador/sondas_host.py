@@ -921,7 +921,10 @@ class SondasHost:
     @staticmethod
     def _base_rastreador(env: Mapping[str, str]) -> str:
         bruta = (
-            env.get("RASTREADOR_URL") or env.get("TAREFAS_BASE") or _RASTREADOR_BASE_PADRAO
+            env.get("RASTREADOR_URL")
+            or env.get("TAREFAS_BASE")
+            or env.get("PF_RASTREADOR_BASE")
+            or _RASTREADOR_BASE_PADRAO
         ).strip()
         base = bruta.rstrip("/")
         return base.removesuffix("/api") if base.endswith("/api") else base

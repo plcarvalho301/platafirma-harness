@@ -47,7 +47,17 @@ from ..envelope import Causa, Item, Procedencia, Versao, VersaoTipo
 from ..fontes import Fonte
 from .base import Adaptador, FonteIndisponivel
 
-BASE = os.environ.get("TAREFAS_BASE", "http://127.0.0.1:8120/api")
+def _base_rastreador_padrao() -> str:
+    bruta = (
+        os.environ.get("RASTREADOR_URL")
+        or os.environ.get("TAREFAS_BASE")
+        or os.environ.get("PF_RASTREADOR_BASE")
+        or "http://127.0.0.1:8120/api"
+    ).strip().rstrip("/")
+    return bruta if bruta.endswith("/api") else f"{bruta}/api"
+
+
+BASE = _base_rastreador_padrao()
 TIMEOUT_S = float(os.environ.get("PF_BOARD_TIMEOUT_S", "5"))
 UA = "platafirma-recuperador/1.0 (claudinho-IA)"
 
@@ -59,7 +69,7 @@ CAMPOS = ("id", "titulo", "estado", "cadeira", "nivel", "pai")
 # o campo — o adaptador não adivinha, repassa o que é dela e recorta o resto aqui.
 EIXOS = ("cadeira", "estado", "nivel", "origem")
 
-CHAVE_RE = re.compile(r"^(?:item:|#)?(\d{1,7})$")
+CHAVE_RE = re.compile(r"^(?:item:|#)?((?:\d{4}\.\d+(?:\.[A-Za-z0-9-]+)?)|\d{1,7})$")
 
 
 class AdaptadorBoard(Adaptador):
@@ -130,10 +140,10 @@ class AdaptadorBoard(Adaptador):
 
     # ---- versão por item ----------------------------------------------------------
 
-    def _versao(self, item_id: int, carimbo_global: str) -> Versao:
+    def _versao(self, item_ref: str | int, carimbo_global: str) -> Versao:
         """`max(evento.id)` do item (§4). Sem linha no ledger, `0@<carimbo>` declarado."""
         try:
-            d = self._get(f"itens/{item_id}/eventos")
+            d = self._get(f"itens/{item_ref}/eventos")
         except FonteIndisponivel:
             return Versao(tipo=VersaoTipo.SEQ, valor=f"0@{carimbo_global}")
         ids = [e.get("id") for e in (d.get("eventos") or []) if isinstance(e.get("id"), int)]
@@ -150,7 +160,8 @@ class AdaptadorBoard(Adaptador):
 
         m = CHAVE_RE.match(alvo)
         if m:
-            return self._por_id(int(m.group(1)), carimbo_global)
+            ref_bruta = m.group(1)
+            return self._por_id(int(ref_bruta) if ref_bruta.isdigit() else ref_bruta, carimbo_global)
 
         params = {"campos": ",".join(CAMPOS)}
         for eixo in EIXOS:
@@ -171,24 +182,24 @@ class AdaptadorBoard(Adaptador):
                 break
         return achados
 
-    def _por_id(self, item_id: int, carimbo_global: str) -> list[Item]:
+    def _por_id(self, item_ref: str | int, carimbo_global: str) -> list[Item]:
         """Chave exata. Item inexistente é VAZIA, não falha — o §3 separa as duas."""
         try:
-            d = self._get(f"itens/{item_id}")
+            d = self._get(f"itens/{item_ref}")
         except FonteIndisponivel as e:
             if e.causa is Causa.SEM_ROTA:
                 return []
             raise
-        if not d.get("id"):
+        if not (d.get("chave") or d.get("id")):
             return []
         return [self._item(d, carimbo_global)]
 
     def _item(self, linha: dict, carimbo_global: str) -> Item:
-        item_id = linha["id"]
-        item_ref = linha.get("chave") or item_id
+        item_ref = linha.get("chave") or linha.get("id")
+        chave_proc = f"item:{linha['id']}" if linha.get("id") is not None else f"item:{item_ref}"
         proc = Procedencia(
             fonte=Fonte.BOARD,
-            chave=f"item:{item_id}",
+            chave=chave_proc,
             versao=self._versao(item_ref, carimbo_global),
         )
         return Item(procedencia=proc, ref=self._ref(linha))
@@ -201,7 +212,8 @@ class AdaptadorBoard(Adaptador):
         nivel = linha.get("nivel_nome") or (
             f"nivel {linha['nivel']}" if linha.get("nivel") is not None else None
         )
-        partes = [f"#{linha['id']}", str(linha.get("titulo") or "").strip()]
+        id_rot = f"#{linha['id']}" if linha.get("id") is not None else str(linha.get("chave") or "")
+        partes = [id_rot, str(linha.get("titulo") or "").strip()]
         cauda = [str(x) for x in (linha.get("estado"), linha.get("cadeira"), nivel) if x not in (None, "")]
         pai = linha.get("pai")
         if pai:

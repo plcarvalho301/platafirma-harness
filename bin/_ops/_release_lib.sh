@@ -2803,128 +2803,6 @@ estagio_card() {  # $1=repo $2=sha_de(ou vazio) $3=sha_para
   return 0
 }
 
-# ---- estágio 5: registrar deploy no rastreador ------------------------------------
-# Espera a API do rastreador responder 200 em /health com backoff exponencial limitado
-# (DT 4691: promover platafirma-rastreador reinicia a própria API antes do registro do deploy).
-esperar_saude_rastreador() {
-  local espera_max="${PF_RASTREADOR_SAUDE_ESPERA:-30}"
-  [[ "$espera_max" =~ ^[0-9]+$ ]] || espera_max=30
-  [ "$espera_max" -gt 0 ] || return 0
-  local base_r="${TAREFAS_BASE:-http://127.0.0.1:8120/api}"
-  base_r="${base_r%/}"
-  base_r="${base_r%/api}"
-  local saude_url="${PF_RASTREADOR_SAUDE_URL:-$base_r/health}"
-  local agora fim passo=1 restante=0 ok=0
-  agora="$(date +%s)"
-  fim=$(( agora + espera_max ))
-  while true; do
-    if command -v curl >/dev/null 2>&1; then
-      if curl -sf --max-time 2 "$saude_url" >/dev/null 2>&1; then
-        ok=1
-        break
-      fi
-    elif command -v python3 >/dev/null 2>&1; then
-      if python3 -c 'import sys, urllib.request; sys.exit(0 if urllib.request.urlopen(sys.argv[1], timeout=2).status == 200 else 1)' "$saude_url" >/dev/null 2>&1; then
-        ok=1
-        break
-      fi
-    else
-      return 0
-    fi
-    agora="$(date +%s)"
-    restante=$(( fim - agora ))
-    if [ "$restante" -le 0 ]; then
-      break
-    fi
-    if [ "$passo" -gt "$restante" ]; then
-      passo="$restante"
-    fi
-    sleep "$passo"
-    passo=$(( passo * 2 ))
-    if [ "$passo" -gt 4 ]; then
-      passo=4
-    fi
-  done
-  if [ "$ok" -eq 1 ]; then
-    return 0
-  fi
-  printf 'deploy:    AVISO — rastreador não respondeu saúde em %s após %ss\n' "$saude_url" "$espera_max" >&2
-  return 1
-}
-
-# Nunca bloqueia a promoção: tarefas ou python3 ausente, ou falha de API, só avisa.
-registrar_deploy_no_rastreador() {  # $1=repo $2=sha_de(ou vazio) $3=sha_para
-  local repo="$1" de="$2" para="$3" tarefas_bin git_dir ambiente ts commits_raw payload rc_dep=0
-  tarefas_bin="$(achar_verbo tarefas)"
-  if [ -z "$tarefas_bin" ]; then
-    printf 'deploy:    AVISO — tarefas não encontrado; deploy não registrado\n' >&2
-    return 0
-  fi
-  command -v python3 >/dev/null 2>&1 || {
-    printf 'deploy:    AVISO — python3 não encontrado; deploy não registrado\n' >&2
-    return 0
-  }
-  git_dir="$PROD_RAIZ/$repo/.repo.git"
-  ambiente="${PLATAFIRMA_AMBIENTE:-prod}"
-  ts="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  if [ -d "$git_dir" ]; then
-    if [ -n "$de" ] && "$GIT" --git-dir="$git_dir" cat-file -e "$de^{commit}" 2>/dev/null; then
-      commits_raw="$("$GIT" --git-dir="$git_dir" log -n 1000 --format="%H%x1f%B%x1e" "$de..$para" 2>/dev/null || true)"
-    else
-      commits_raw="$("$GIT" --git-dir="$git_dir" log -n 1 --format="%H%x1f%B%x1e" "$para" 2>/dev/null || true)"
-    fi
-  else
-    commits_raw=""
-  fi
-  payload="$(printf '%s' "$commits_raw" | python3 -c '
-import json, sys
-commits = []
-for reg in sys.stdin.read().split("\x1e"):
-    reg = reg.strip("\n")
-    if not reg or "\x1f" not in reg:
-        continue
-    csha, msg = reg.split("\x1f", 1)
-    csha = csha.strip()
-    if csha:
-        commits.append({"sha": csha, "mensagem": msg.strip()})
-print(json.dumps({
-    "sha": sys.argv[1],
-    "ambiente": sys.argv[2],
-    "timestamp": sys.argv[3],
-    "resultado": "sucesso",
-    "commits": commits,
-}, ensure_ascii=False))
-' "$para" "$ambiente" "$ts")" || {
-    printf 'deploy:    AVISO — falha ao montar payload de deploy\n' >&2
-    return 0
-  }
-  local tentativas=1 tent=1 atraso=1 err_dep detalhe_dep=""
-  err_dep="$(mktemp)"
-  if [ "$repo" = "platafirma-rastreador" ]; then
-    esperar_saude_rastreador || true
-    tentativas=4
-  fi
-  while [ "$tent" -le "$tentativas" ]; do
-    rc_dep=0
-    "$tarefas_bin" api-corpo POST /implantacoes <<<"$payload" >/dev/null 2>"$err_dep" || rc_dep=$?
-    [ "$rc_dep" -eq 0 ] && break
-    if [ "$tent" -lt "$tentativas" ]; then
-      sleep "$atraso"
-      atraso=$(( atraso * 2 ))
-    fi
-    tent=$(( tent + 1 ))
-  done
-  detalhe_dep="$(head -n 1 "$err_dep" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
-  rm -f "$err_dep"
-  if [ "$rc_dep" -eq 0 ]; then
-    printf 'deploy:    registrado no rastreador (%s, %s)\n' "$ambiente" "${para:0:7}"
-  elif [ -n "$detalhe_dep" ]; then
-    printf 'deploy:    AVISO — registro no rastreador falhou (tarefas saiu %s: %s)\n' "$rc_dep" "$detalhe_dep" >&2
-  else
-    printf 'deploy:    AVISO — registro no rastreador falhou (tarefas saiu %s)\n' "$rc_dep" >&2
-  fi
-  return 0
-}
 
 # NOTA: nao ha mais reversao automatica de current na recusa de
 # stack. current e stack sao planos separados; stack que recusa vira incidente e o
@@ -3436,7 +3314,6 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     fi
     printf 'no ar:     %s %s\n' "$repo" "${sha:0:7}"
     estagio_card "$repo" "$atual_ret" "$sha" || true
-    registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
     if [ "${PROMOVER_SEM_EXPURGO:-0}" -ne 1 ]; then
       expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
     fi
@@ -3485,7 +3362,6 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
   printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"
   estagio_card "$repo" "$atual" "$sha" || true
-  registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
   if [ "${PROMOVER_SEM_EXPURGO:-0}" -ne 1 ]; then
     expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
   fi
@@ -3795,7 +3671,6 @@ cmd_promover() {
     printf 'no ar:     %s %s\n' "$repo" "${sha:0:7}"
     local rc_card_ret=0
     estagio_card "$repo" "$atual_ret" "$sha" || rc_card_ret=$?
-    registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
     if [ "$PROMOVER_SEM_EXPURGO" -ne 1 ]; then
       expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
     fi
@@ -3930,7 +3805,6 @@ cmd_promover() {
   local rc_card=0
   estagio_card "$repo" "$atual" "$sha" || rc_card=$?
   [ "$rc_card" -eq 0 ] || printf 'card:      AVISO — estágio 4 saiu %s; código no ar em %s, mova o card à mão\n' "$rc_card" "${sha:0:7}" >&2
-  registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
   if [ "$PROMOVER_SEM_EXPURGO" -ne 1 ]; then
     expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
   fi

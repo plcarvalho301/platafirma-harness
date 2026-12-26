@@ -83,7 +83,14 @@ set -euo pipefail
 # este verbo quebraria para toda cadeira no mesmo minuto.
 # O loopback continua sendo a porta do agente: a borda gateia a superficie
 # HUMANA, e um Bearer de agente nao atravessa oauth2-proxy.
-BASE="${TAREFAS_BASE:-http://127.0.0.1:8120/api}"
+_BASE_BRUTA="${RASTREADOR_URL:-${TAREFAS_BASE:-${PF_RASTREADOR_BASE:-http://127.0.0.1:8120/api}}}"
+_BASE_BRUTA="${_BASE_BRUTA%/}"
+case "$_BASE_BRUTA" in
+  */api) BASE="$_BASE_BRUTA" ;;
+  *)     BASE="${_BASE_BRUTA}/api" ;;
+esac
+EVENTOS_API_URL="${EVENTOS_API_URL:-http://127.0.0.1:8111}"
+EVENTOS_API_URL="${EVENTOS_API_URL%/}"
 
 # ESCOTILHA: BASE ja termina em /api. O caminho natural (rota real, ex. /api/itens/2930)
 # duplicava o prefixo -> /api/api/... -> 404 mudo ("falha ao falar"). Card do 8120.
@@ -1726,7 +1733,7 @@ ler() {
   troca_linha=$(_aviso_troca_antigo "$res")
   if [ "$origem" = "balde" ]; then
     local jb
-    jb=$(busca GET "/balde/$(_url_enc "$ref_bruta")") || return $?
+    jb=$(_eventos_ler_item_balde "$ref_bruta" "$(printf '%s' "$res" | jq -r '.chave // empty')") || return $?
     if [ "$_SO_FUNIL" = 1 ]; then _funil_confere "$jb" || return $?; fi
     if [ "$como_json" -eq 1 ]; then
       printf '%s\n' "$jb"
@@ -4419,6 +4426,122 @@ _recusar_balde_retirado() {
   exit 2
 }
 
+_eventos_ler_item_balde() { # _eventos_ler_item_balde <ref_bruta> [chave_resolvida]
+  local ref_in="$1" chave_res="${2:-}"
+  python3 - "$EVENTOS_API_URL" "$ref_in" "$chave_res" <<'PY'
+import datetime, json, re, sys, urllib.error, urllib.parse, urllib.request
+base, ref_in, chave_res = sys.argv[1].rstrip("/"), sys.argv[2].strip().lstrip("#"), sys.argv[3].strip()
+def get_json(url):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=10) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 410):
+            return None
+        sys.stderr.write(f"falha ao ler balde na API de eventos ({url}): HTTP {e.code}\n")
+        sys.exit(3)
+    except Exception as e:
+        sys.stderr.write(f"falha ao ler balde na API de eventos ({url}): {e}\n")
+        sys.exit(3)
+schemas_resp = get_json(f"{base}/schemas/baldes") or {}
+schemas = [b for b in (schemas_resp.get("baldes") or []) if isinstance(b, dict)]
+chave_alvo = chave_res or ref_in
+m = re.fullmatch(r"(\d{4})\.(\d+)\.([a-z][a-z0-9-]*)", chave_alvo, re.I)
+suf = m.group(3).lower() if m else "dt"
+if not m:
+    m2 = re.fullmatch(r"(?:(?:dt|pe)-)?(?:(\d{2})\.)?(\d+)", chave_alvo, re.I)
+    if m2:
+        ano = 2000 + int(m2.group(1)) if m2.group(1) else datetime.datetime.now(datetime.timezone.utc).year
+        chave_alvo = f"{ano}.{int(m2.group(2)):04d}.dt"
+preferidos, outros = [], []
+for sc in schemas:
+    sl = str(sc.get("balde") or "").strip()
+    if not sl:
+        continue
+    ident = sc.get("identidade_item") if isinstance(sc.get("identidade_item"), dict) else {}
+    (preferidos if str(ident.get("sufixo") or "").strip().lower() == suf else outros).append(sl)
+candidatos = preferidos + outros or ["debito-tecnico"]
+item = None
+for sl in candidatos:
+    item = get_json(f"{base}/eventos/baldes/{urllib.parse.quote(sl, safe='')}/{urllib.parse.quote(chave_alvo, safe='')}")
+    if isinstance(item, dict):
+        break
+if not isinstance(item, dict):
+    sys.stderr.write(f"item de balde não encontrado: {ref_in}\n")
+    sys.exit(1)
+dados = item.get("dados") if isinstance(item.get("dados"), dict) else {}
+estado = str(item.get("estado") or "").strip()
+saiu = bool(estado and estado != "aberta")
+chave = str(item.get("chave") or chave_alvo)
+mc = re.fullmatch(r"(\d{4})\.(\d+)\.([a-z][a-z0-9-]*)", chave, re.I)
+ano = int(mc.group(1)) if mc else None
+num = int(mc.group(2)) if mc else None
+hoje = datetime.datetime.now(datetime.timezone.utc).date()
+med = str(item.get("medido_em") or "")[:10]
+idade = 0
+if re.fullmatch(r"\d{4}-\d{2}-\d{2}", med):
+    try:
+        idade = max(0, (hoje - datetime.date.fromisoformat(med)).days)
+    except ValueError:
+        idade = 0
+slug = str(item.get("balde") or "debito-tecnico")
+rot = f"dt-{num:04d}" if slug in {"debito-tecnico", "achado", "desvio"} and num is not None else chave
+print(json.dumps({
+    "balde": slug,
+    "tipo": slug,
+    "ano": ano,
+    "numero": num,
+    "chave": chave,
+    "rotulo": rot,
+    "texto": item.get("texto"),
+    "esperado": item.get("esperado"),
+    "onde": item.get("onde"),
+    "raio": dados.get("raio"),
+    "stack": dados.get("stack") or "-",
+    "cadeira": dados.get("cadeira"),
+    "medido_em": med or None,
+    "idade_dias": idade,
+    "saida_jeito": estado if saiu else None,
+    "saida_ancora": item.get("ancora") if saiu else None,
+    "saida_em": item.get("encerrado_em") if saiu else None,
+    "dados": dados,
+}, ensure_ascii=False))
+PY
+}
+
+_eventos_listar_saidas_baldes() {
+  python3 - "$EVENTOS_API_URL" <<'PY'
+import json, sys, urllib.parse, urllib.request
+base = sys.argv[1].rstrip("/")
+def get_json(url):
+    with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))
+schemas_resp = get_json(f"{base}/schemas/baldes")
+schemas = [b for b in (schemas_resp.get("baldes") or []) if isinstance(b, dict)]
+linhas = []
+for sc in schemas:
+    sl = str(sc.get("balde") or "").strip()
+    if not sl:
+        continue
+    dado = get_json(f"{base}/eventos/baldes/{urllib.parse.quote(sl, safe='')}?situacao=saidas")
+    itens = dado.get("itens") if isinstance(dado, dict) else None
+    if not isinstance(itens, list):
+        itens = dado.get("linhas") if isinstance(dado, dict) and isinstance(dado.get("linhas"), list) else []
+    for it in itens:
+        if not isinstance(it, dict):
+            continue
+        estado = str(it.get("estado") or "").strip()
+        linhas.append({
+            "balde": it.get("balde") or sl,
+            "chave": it.get("chave"),
+            "saida_jeito": estado if estado and estado != "aberta" else None,
+            "saida_em": it.get("encerrado_em"),
+            "saida_ancora": it.get("ancora"),
+        })
+print(json.dumps({"linhas": linhas}, ensure_ascii=False))
+PY
+}
+
 _dt_formatar_leitura() { # _dt_formatar_leitura <json_balde>
   local j="$1" aviso row
   aviso=$(_aviso_troca_antigo "$j")
@@ -4561,7 +4684,7 @@ carteira() { # carteira [--desde AAAA-MM-DD] [--capacidade <slug>]... [--json]
   registro=$(busca GET /registro) || return $?
   if [ "$tem_filtro_cap" -eq 1 ]; then
     balde_raw='{"linhas":[]}'
-  elif balde_raw=$(_exec_curl_cru GET "/balde?situacao=saidas" 2>/dev/null) \
+  elif balde_raw=$(_eventos_listar_saidas_baldes 2>/dev/null) \
      && printf '%s' "$balde_raw" | jq -e 'type == "object" and ((.linhas // null) | type) == "array"' >/dev/null 2>&1; then
     balde_ok=1
   else

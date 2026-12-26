@@ -114,7 +114,6 @@ _ROTAS_GET_POR_SUBVISTA: Mapping[str, tuple[str, ...]] = {
         "/api/itens",
         "/api/itens/{ref}/transicoes",
         "/api/quadro/{tipo}",
-        "/api/balde/indicadores",
     ),
     "card": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
@@ -138,9 +137,9 @@ _ROTAS_GET_POR_SUBVISTA: Mapping[str, tuple[str, ...]] = {
     ),
     "balde": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/balde",
-        "/api/balde/indicadores",
-        "/api/balde/{ref}",
+        "/api/eventos/schemas/baldes",
+        "/api/eventos/baldes/{slug}",
+        "/api/eventos/baldes/{slug}/{chave}",
     ),
     "capacidades": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
@@ -1223,47 +1222,53 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
         "/api/itens/{ref}/abrange": [],
         "/api/itens/{ref}/inventario": {"pecas": [], "regras": [], "produtos": []},
         "/api/itens/{ref}/metricas": {"lead_time_s": None, "cycle_time_s": None},
-        "/api/balde": {
+        "/api/eventos/schemas/baldes": {
             "baldes": []
             if vazio
             else [
                 {
                     "balde": "debito-tecnico",
                     "nome": "Débitos técnicos",
-                    "eixos": [
-                        {"campo": "stack", "rotulo": "Stack", "tipo": "texto"},
-                        {"campo": "capacidade", "rotulo": "Capacidade", "tipo": "lista_chave_ficha"},
-                        {"campo": "produto", "rotulo": "Produto", "tipo": "lista_chave_ficha"},
-                        {
-                            "campo": "conserto",
-                            "rotulo": "Conserto",
-                            "tipo": "enum",
-                            "valores": ["codigo", "ficha-ou-documento", "codigo-e-ficha-ou-documento"],
-                        },
-                    ],
-                }
-            ],
-            "linhas": []
-            if vazio
-            else [
-                {
-                    "id": 1,
-                    "chave": "dt-1",
-                    "balde": "debito-tecnico",
-                    "titulo": "Item contratual para conferência visual",
-                    "situacao": "aberta",
-                    "cadeira": "engenharia",
-                    "criado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
+                    "identidade_item": {"sufixo": "dt"},
+                    "ciclo": {"jeitos_de_saida": ["resolvida", "despachada", "cancelada", "englobada"]},
+                    "dados": {
+                        "obrigatorios": {
+                            "stack": {"eixo": True, "rotulo": "Stack", "tipo": "texto"},
+                            "capacidade": {"eixo": True, "rotulo": "Capacidade", "tipo": "lista_chave_ficha"},
+                            "produto": {"eixo": True, "rotulo": "Produto", "tipo": "lista_chave_ficha"},
+                            "conserto": {
+                                "eixo": True,
+                                "rotulo": "Conserto",
+                                "tipo": "enum",
+                                "valores": ["codigo", "ficha-ou-documento", "codigo-e-ficha-ou-documento"],
+                            },
+                        }
+                    },
                 }
             ],
         },
-        "/api/balde/indicadores": {"abertos": 0 if vazio else 1, "por_stack": [], "semana": {"entradas": 0, "saidas": 0}},
-        "/api/balde/{ref}": {
-            "id": 1,
-            "chave": "dt-1",
+        "/api/eventos/baldes/{slug}": {
+            "itens": []
+            if vazio
+            else [
+                {
+                    "balde": "debito-tecnico",
+                    "chave": "2026.0001.dt",
+                    "texto": "Item contratual para conferência visual",
+                    "estado": "aberta",
+                    "medido_em": "2026-12-20",
+                    "admitido_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
+                    "dados": {"stack": "stack:harness", "cadeira": "engenharia"},
+                }
+            ],
+        },
+        "/api/eventos/baldes/{slug}/{chave}": {
             "balde": "debito-tecnico",
-            "titulo": "Item contratual",
-            "situacao": "aberta",
+            "chave": "2026.0001.dt",
+            "texto": "Item contratual",
+            "estado": "aberta",
+            "medido_em": "2026-12-20",
+            "dados": {"stack": "stack:harness", "cadeira": "engenharia"},
         },
         "/api/mapa-capacidades": {
             "procedencia": {
