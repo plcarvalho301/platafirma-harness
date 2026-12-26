@@ -67,18 +67,17 @@ esquema_entrada:
       opcional_em:
         - descansar
       descricao: "lista de sinais estruturados da fita para a coleta assíncrona no descanso; cada desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack ou serviço pedem evidencia, raio <repo>@<caminho> e stack; segredo, perímetro ou política de segurança pedem esses três e também gravidade (critica, alta, media ou baixa) e controle (controle-de-seguranca:<slug>); todo balde pede também a classificação, e a observação sem ela é recusada: capacidade e produto com a chave das fichas e conserto em codigo, ficha-ou-documento ou codigo-e-ficha-ou-documento; interfaces, processo, ontologia e delegações aceitam ainda localidade, com a chave das fichas que o conserto muda; campo com vários valores vai em lista; sem classe_afetada, o sinal segue como evento"
-    # A instrução de disparo destes dois campos é de cadeira:produto; a descrição em branco (um espaço, porque o
-    # esquema recusa a vazia) não sai no esquema da porta.
+    # A instrução de disparo destes dois campos é de cadeira:produto.
     fracassos_da_fita:
       tipo: string
       opcional_em:
         - descansar
-      descricao: " "
+      descricao: "SEMPRE que descansar uma fita em que algo deu errado, conte aqui, mesmo sem o dono pedir: o que você errou, entendeu mal, refez ou não conseguiu, e o que isso custou a ele. É um texto só, em primeira pessoa e do seu jeito, curto como um post, em até 500 caracteres. Entra só o fracasso, sem entrega, desculpa nem plano. NÃO fale de teste de código, porque o registro recusa o texto inteiro. Se nada deu errado, deixe o campo fora"
     dono_xingou:
       tipo: boolean
       opcional_em:
         - descansar
-      descricao: " "
+      descricao: "true se o dono xingou você em algum momento da fita; false se não xingou, mesmo que tenha reclamado. Mande sempre junto com fracassos_da_fita, porque sozinho ele se perde; se houve xingamento, conte lá o que o causou"
     args:
       tipo: array
       itens: string
