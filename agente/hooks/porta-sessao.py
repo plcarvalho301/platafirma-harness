@@ -32,8 +32,10 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 CADEIRA = re.compile(r'\\?"cadeira\\?"\s*:\s*\\?"([a-z0-9][a-z0-9-]{0,40})\\?"')
 REVISAO_RE = re.compile(r'\\?"(?:revisao_roteiro|revisao)\\?"\s*:\s*(\d+)')
 RE_TUPLA_INICIO = re.compile(r"^\s*\(([^()]+)\)")
+# A pequena entrega vale pela própria chave (pe-<n>); o número solto só vale depois do nível ou de #.
 RE_CARD_FALA = re.compile(
-    r"(?:\b(?:card|story|feature|epico|épico|incidente|debito|débito|dt)\s+#?|(?<![\w/])#)(\d+)\b",
+    r"(?:\b(?:card|story|feature|epico|épico|incidente|debito|débito|dt)\s+#?|(?<![\w/])#|(?<![\w/.-])(?=pe-))"
+    r"((?:pe-(?:\d{2}\.)?)?\d+)\b",
     re.IGNORECASE,
 )
 
