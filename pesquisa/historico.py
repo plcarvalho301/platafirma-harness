@@ -63,6 +63,16 @@ def _pede(
     trabalho: str | None = None,
 ) -> tuple[int, bytes]:
     if fetch is not None:
+        try:
+            verifica_url(
+                url,
+                resolvedor=resolvedor,
+                cabecalhos=headers,
+                registrar_conexao=registrar_conexao,
+                trabalho=trabalho,
+            )
+        except UrlRecusada as rec:
+            raise FalhaFonte(f"guarda-de-rede:{rec.causa}", url=url, alvo=url) from rec
         return com_prazo(lambda: fetch(url, headers), onde="wayback")
     return com_prazo(
         lambda: _fetch_guardado(
@@ -85,15 +95,6 @@ def capturas(
     trabalho: str | None = None,
 ) -> dict[str, Any]:
     """Lista capturas conhecidas (CDX). Vazio não é erro — é não-achado."""
-    try:
-        verifica_url(
-            url,
-            resolvedor=resolvedor,
-            registrar_conexao=registrar_conexao,
-            trabalho=trabalho,
-        )
-    except UrlRecusada as rec:
-        raise FalhaFonte(f"guarda-de-rede:{rec.causa}", url=url, alvo=url) from rec
 
     q = (
         f"{CDX}?url={url}&output=json&fl=timestamp,original,statuscode,digest"
