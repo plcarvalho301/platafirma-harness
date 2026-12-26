@@ -384,6 +384,20 @@ codigos:
     diagnostico: "A dependência {dependencia} do expediente não respondeu."
     cura: "Confira a saúde da dependência de sessão antes de repetir."
     proximo: "ops listar instancia"
+    fatos:
+      dependencia:
+        obrigatorio: false
+        significado: "Dependência do expediente que não respondeu."
+      erro_do_programa:
+        obrigatorio: false
+        significado: "Última linha do erro do programa que monta a abertura, quando ele não carrega."
+    moldes:
+      - id: abertura-nao-carregou
+        exige_fatos: [erro_do_programa]
+        cura: "O programa que monta a abertura não carregou ou caiu antes de responder. Último erro dele: {erro_do_programa}"
+        proximo:
+          tipo: ao_dono
+          texto: "O programa que monta a abertura não carrega, e a release no ar precisa de conserto. Erro: {erro_do_programa}"
   - codigo: tipo-incompativel-na-memoria
     situacao: resultado-incerto
     regra: "interface-de-verbo:expediente#preservacao-do-trabalho-no-descanso"
