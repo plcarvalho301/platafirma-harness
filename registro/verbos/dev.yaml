@@ -174,7 +174,11 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: o registro das mudanças da bancada
-    resumo: fecha commit com os arquivos da sessão ou listados, lendo a mensagem da entrada padrão
+    resumo: >-
+      fecha commit com os arquivos listados ou, sem lista, com tudo o que está pendente na bancada,
+      lendo a mensagem da entrada padrão. Em platafirma-casa a área é de todas as sessões: nomeie os
+      arquivos que gravou, porque sem lista vão também os pendentes de outras, e a mensagem do commit
+      passa a listar todos
     uso:
       - "dev commitar bancada <repositorio> [<item>] [<caminho>...] [--pedido <id>] [--json]"
     flags:
@@ -508,6 +512,41 @@ codigos:
     diagnostico: "A mensagem de commit enviada em stdin está vazia."
     cura: "Envie uma mensagem de commit não vazia pela entrada padrão."
     proximo: "dev commitar --help"
+  - codigo: nada-a-commitar
+    situacao: estado-nao-permite
+    frase: "Não há nada a commitar; nenhum commit foi feito."
+    atos: [commitar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "Os arquivos pedidos não diferem do último commit da bancada."
+    cura: "Grave a mudança na bancada antes de commitar."
+    proximo: "dev estado bancada"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Onde o conteúdo dos arquivos já está, ou que a bancada não tem alteração pendente."
+      repositorio:
+        obrigatorio: false
+        significado: "Repositório da bancada."
+      card:
+        obrigatorio: false
+        significado: "Item de trabalho da bancada, que a área da casa não tem."
+    moldes:
+      - id: bancada-de-codigo
+        exige_fatos: [motivo, repositorio, card]
+        cura: "Nada a commitar: {motivo}. Se a mudança ainda não foi feita, grave com dev gravar e repita; se já foi, siga do commit que existe."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "historico"
+          args: ["bancada", "{repositorio}", "{card}"]
+      - id: area-da-casa
+        exige_fatos: [motivo, repositorio]
+        cura: "Nada a commitar: {motivo}. Se a mudança ainda não foi feita, grave com casa gravar e repita; se já foi, siga do commit que existe."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "historico"
+          args: ["bancada", "{repositorio}"]
   - codigo: avanco-nao-linear
     situacao: nao-cumpre-a-regra
     atos: [empurrar, atualizar]

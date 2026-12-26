@@ -69,7 +69,8 @@ _SAIDA_USO = 2
 # depois de commitar, empurrar e promover (dt-2061).
 _PROXIMO_PUBLICAR_CASA = (
     "gravado só na área da casa; para chegar à main e à busca, rode "
-    "dev commitar bancada platafirma-casa (mensagem pela entrada padrão), "
+    "dev commitar bancada platafirma-casa <caminho> (mensagem pela entrada padrão; "
+    "sem <caminho>, o commit leva também o que outras sessões deixaram pendente), "
     "dev empurrar bancada platafirma-casa e ops promover platafirma-casa"
 )
 _FORMAS_SEM_PUBLICAR = frozenset({"ensaiar", "gerar"})

@@ -1999,7 +1999,11 @@ class ServicoBancada:
         mensagem: str,
         caminhos: Sequence[str] | None = None,
     ) -> ResultadoOperacao:
-        """Fecha commit apenas com os arquivos nomeados ou gravados pela sessão, nunca a árvore inteira."""
+        """Fecha commit com os arquivos nomeados ou, sem nomes, com tudo o que está pendente na bancada.
+
+        A área da casa é uma só para todas as sessões: quando o commit leva arquivo que a chamada não
+        nomeou, a mensagem e o recibo listam todos os que foram.
+        """
         msg = mensagem.strip()
         if not msg:
             raise ErroDev(
@@ -2024,16 +2028,7 @@ class ServicoBancada:
                     DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
                 )
             if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
-                raise ErroDev(
-                    1,
-                    "nada-a-commitar",
-                    DetalheErro(
-                        onde="dev commitar",
-                        recebido=", ".join(alvos),
-                        regra="nada a commitar nesta bancada",
-                        cura="grave uma alteração antes de commitar",
-                    ),
-                )
+                raise self._erro_nada_a_commitar(wt, repositorio, card, alvos)
             cmd_commit = ["commit", "-m", "", "--only", "--", *alvos]
         else:
             add_p = self._git_cmd(wt, ["add", "-A"])
@@ -2046,16 +2041,7 @@ class ServicoBancada:
             diff_names = self._git_cmd(wt, ["diff", "--cached", "--name-only"])
             alvos = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
             if not alvos:
-                raise ErroDev(
-                    1,
-                    "nada-a-commitar",
-                    DetalheErro(
-                        onde="dev commitar",
-                        recebido=f"{repositorio} {card or ''}".strip(),
-                        regra="nada a commitar nesta bancada",
-                        cura="grave uma alteração antes de commitar",
-                    ),
-                )
+                raise self._erro_nada_a_commitar(wt, repositorio, card, [])
             cmd_commit = ["commit", "-m", ""]
 
         msg_final = msg
@@ -2067,6 +2053,14 @@ class ServicoBancada:
                 msg_final = "\n".join(linhas_msg)
 
         self._validar_staged_contra_trava(wt, repositorio, card, alvos if caminhos else None)
+
+        listados: list[str] = []
+        if self.eh_direto_em_main(repositorio):
+            levados = self._arquivos_no_indice(wt, alvos if caminhos else [])
+            if set(levados) != set(caminhos or ()):
+                listados = levados
+                msg_final = "\n".join([msg_final, "", "Arquivos deste commit:", *(f"- {p}" for p in levados)])
+            alvos = levados
 
         head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
         sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""
@@ -2084,8 +2078,46 @@ class ServicoBancada:
             self._ligar_componentes_ou_desfazer(wt, card, alvos, sha_antes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
-            linhas=(f"arquivos: {len(alvos)}",),
+            linhas=(f"arquivos: {len(alvos)}", *(f"- {p}" for p in listados)),
             dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
+        )
+
+    def _arquivos_no_indice(self, wt: Path, caminhos: Sequence[str]) -> list[str]:
+        """Lista os arquivos do índice que diferem do HEAD, abrindo a pasta nomeada nos arquivos dela."""
+        args = ["-c", "core.quotePath=false", "diff", "--cached", "--no-renames", "--name-only"]
+        proc = self._git_cmd(wt, [*args, "--", *caminhos] if caminhos else args)
+        if proc.returncode != 0:
+            raise ErroDev(
+                3,
+                "dependencia-indisponivel",
+                DetalheErro(onde="dev commitar", recebido=proc.stderr.strip(), regra="git diff falhou."),
+            )
+        return [ln for ln in proc.stdout.splitlines() if ln]
+
+    def _erro_nada_a_commitar(
+        self, wt: Path, repositorio: str, card: str | None, alvos: Sequence[str]
+    ) -> ErroDev:
+        """Diz por que não há o que commitar: onde o conteúdo já está ou que a bancada está limpa."""
+        if alvos:
+            na_main = self._git_cmd(wt, ["diff", "--quiet", "origin/main", "HEAD", "--", *alvos]).returncode == 0
+            lugar = "na main" if na_main else "no último commit da bancada"
+            sujeito = "o arquivo já está" if len(alvos) == 1 else "os arquivos já estão"
+            motivo = f"{sujeito} {lugar}, sem diferença ({', '.join(alvos)})"
+        else:
+            motivo = "a bancada não tem alteração pendente"
+        fatos = {"motivo": motivo, "repositorio": repositorio}
+        if card:
+            fatos["card"] = card
+        return ErroDev(
+            1,
+            "nada-a-commitar",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=", ".join(alvos) or f"{repositorio} {card or ''}".strip(),
+                regra="O commit precisa de ao menos uma diferença em relação ao último commit da bancada.",
+                cura=f"Nada a commitar: {motivo}.",
+                fatos=fatos,
+            ),
         )
 
     def _validar_staged_contra_trava(

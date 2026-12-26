@@ -1402,12 +1402,14 @@ restart() {
     else
       # destacar a execucao nao adia o restart. A porta precisa devolver o
       # resultado de release antes que o systemd encerre seu cgroup.
-      local atraso=() nota=""
+      local atraso=() nota="" comando=(systemctl --user restart "$alvo")
       if [ "${alvo%.service}" = "${INFRA_UNIT_AUTO%.service}" ]; then
         atraso=(--on-active=5s --timer-property=AccuracySec=100ms)
         nota="; agendado para daqui a 5 s"
+        # Quem está no meio de uma chamada pela porta recebe o desfecho antes de ela sair do ar.
+        comando=(/bin/bash "$(readlink -f "$AQUI/_ops/_reiniciar_drenando.sh")" "$alvo")
       fi
-      systemd-run --user --collect --quiet --unit="infra-restart-$$" "${atraso[@]}" systemctl --user restart "$alvo" \
+      systemd-run --user --collect --quiet --unit="infra-restart-$$" "${atraso[@]}" "${comando[@]}" \
         || { echo "erro: não consegui despachar o restart de $alvo." >&2; exit 1; }
       echo "restart da unit $alvo despachado destacado$nota; conferir com: infra estado $alvo"
     fi

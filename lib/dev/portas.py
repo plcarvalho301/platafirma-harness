@@ -6,7 +6,8 @@ permitindo injetar dublês em teste e adaptadores reais na borda.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Literal, Protocol
 
@@ -113,6 +114,7 @@ class DetalheErro:
     regra: str = ""
     cura: str = ""
     proximo: str = ""
+    fatos: Mapping[str, str] = field(default_factory=dict)
 
 
 class ErroDev(Exception):
@@ -133,6 +135,7 @@ class ErroDev(Exception):
         self.regra = det.regra
         self.cura = det.cura
         self.proximo = det.proximo
+        self.fatos = det.fatos
 
     def para_recusa(self) -> Recusa:
         """Converte a exceção para `Recusa` canônica de seis campos."""
@@ -144,4 +147,5 @@ class ErroDev(Exception):
             regra=self.regra,
             cura=self.cura,
             proximo=self.proximo,
+            fatos=self.fatos,
         )

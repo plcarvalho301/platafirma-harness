@@ -1,5 +1,5 @@
 verbo: dev
-versao: "1.0.0"
+versao: "2.0.0"
 resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
 atendente: servico:verbos:dev
 capacidades:
@@ -7,76 +7,445 @@ capacidades:
 forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
+atos_catalogo:
+  - ato: ler
+    formas:
+      - ler
+      - listar
+      - estado
+      - historico
+      - diff
+    exemplo: "dev ler bancada platafirma-harness 4499"
+  - ato: escrever
+    formas:
+      - abrir
+      - gravar
+      - retirar
+      - restaurar
+      - commitar
+      - sincronizar
+      - base
+      - mesclar
+      - empurrar
+      - atualizar
+      - descartar
+      - trazer
+      - travar
+      - clonar
+      - sanear
+    exemplo: "dev abrir bancada platafirma-harness 4499"
+  - ato: apagar
+    formas:
+      - apagar
+    exemplo: "dev apagar repositorio:platafirma-harness webhook:12345"
 exemplos:
-  - "dev estado bancada platafirma-harness turno:20261209-esquema-verbo-e-ofertas"
+  - "dev ler bancada platafirma-harness 4499 --json"
+  - "dev abrir bancada platafirma-harness 4499"
+variantes:
+  ramo: abrir
+  pr-merge: mesclar
+  pr-fechar: descartar
+  pr-diff: diff
+  mover: trazer
+  lock: travar
+  copiar: gravar
+  procurar: ler
+  hooks-listar: listar
+  hooks-apagar: apagar
 operacoes:
   - nome: abrir
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria a bancada e o ramo de trabalho a partir de origin/main.
+    resumo: Cria a bancada e o ramo do item de trabalho a partir de origin/main, ou abre a área da casa.
     forma:
-      - "dev abrir bancada <repositorio> [<item>] [--pedido <id>] [--json]"
-    exemplo: "dev abrir bancada platafirma-harness 4876"
+      - "dev abrir bancada <repositorio> [<item>] [--teste] [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--teste"
+        resumo: Abre ramo dedicado à criação de testes, com liberação do dono e card de teste aprovado.
+        se_nao_mandar: Abre o ramo de código do item.
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite a resposta estruturada em JSON.
+    exemplo: "dev abrir bancada platafirma-harness 4499"
     obrigacao:
       manda:
         - nome: repositorio
           tipo: string
           significado: Repositório da casa onde a bancada será aberta.
           pode_faltar: false
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa; só a área da casa dispensa.
+          pode_faltar: true
       credencial: "Concessão de escrita em dev."
       antes: []
     contrapartida:
       volta:
         - nome: sha
           tipo: string
-          significado: SHA base e caminho da bancada aberta.
+          significado: Commit de origin/main de onde a bancada saiu ou a ponta da bancada que já estava aberta.
           pode_faltar: false
-      muda: "Cria worktree isolada e ramo fabrica/<item>."
+        - nome: ja_aberta
+          tipo: boolean
+          significado: Diz se a bancada já estava aberta antes da chamada.
+          pode_faltar: false
+      muda: "Cria a árvore de trabalho isolada e o ramo do item; bancada já aberta volta como aberta."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
       - acesso-negado
+      - card-ausente
+      - repositorio-inexistente
+      - repositorio-sem-ficha
+      - testes-suspensos
+      - aprovacao-dono-ausente
+      - modo-bancada-divergente
+      - forge-indisponivel
+
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê a ponta do ramo, um arquivo ou as ocorrências de um termo na bancada ou numa revisão do repositório.
+    forma:
+      - "dev ler bancada <repositorio> [<item>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler bancada <repositorio> [<item>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
+      - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler repositorio:<repositorio> [<caminho>] --termo <padrao> [--versao <rev>] [--literal] [--ignore-case] [--json]"
+    opcoes:
+      - opcao: "--termo <padrao>"
+        resumo: Busca ocorrências do padrão regex ou do texto literal nos arquivos (repetível).
+      - opcao: "--literal"
+        resumo: Trata --termo como texto fixo, sem metacaracteres de regex.
+      - opcao: "--ignore-case"
+        resumo: Ignora a diferença entre maiúsculas e minúsculas em --termo.
+      - opcao: "--linhas <faixa>"
+        resumo: Devolve só a faixa de linhas pedida, contada a partir de 1.
+      - opcao: "--versao <rev>"
+        resumo: Revisão git a ler ou buscar em repositorio:<repositorio>.
+      - opcao: "--offset <bytes>"
+        resumo: Avança até o deslocamento em bytes UTF-8 antes de ler.
+      - opcao: "--max-bytes <n>"
+        resumo: Limita o tamanho em bytes do trecho devolvido.
+      - opcao: "--inteiro"
+        resumo: Lê o conteúdo completo até o teto absoluto da leitura.
+      - opcao: "--numerar"
+        resumo: Prefixa cada linha devolvida com o número dela.
+      - opcao: "--json"
+        resumo: Emite a resposta estruturada em JSON.
+    exemplo: "dev ler bancada platafirma-harness 4499 --json"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Bancada do item ou repositório a ler.
+          pode_faltar: false
+      credencial: "Concessão de leitura em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit da ponta da bancada ou identificador do conteúdo do arquivo lido.
+          pode_faltar: true
+        - nome: conteudo
+          tipo: string
+          significado: Texto do arquivo ou da faixa pedida.
+          pode_faltar: true
+      muda: nada
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - repositorio-inexistente
+      - arquivo-inexistente
+      - revisao-inexistente
+      - caminho-fora-da-raiz
+
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios.
+    forma:
+      - "dev listar [bancada [<repositorio> [<item> [<caminho>]]]] [--json]"
+      - "dev listar webhook [--termo <padrao>] [--json]"
+      - "dev listar repositorio:<repositorio> webhook [--termo <padrao>] [--json]"
+    opcoes:
+      - opcao: "--termo <padrao>"
+        resumo: Filtra webhooks por trecho da URL (só vale para webhook).
+      - opcao: "--json"
+        resumo: Emite a listagem estruturada em JSON.
+    exemplo: "dev listar bancada platafirma-harness 4499"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: total
+          tipo: integer
+          significado: Quantidade de bancadas, arquivos ou webhooks listados.
+          pode_faltar: false
+      muda: nada
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - repositorio-inexistente
+      - forge-indisponivel
+
+  - nome: estado
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Resume as bancadas abertas da cadeira, as de um repositório ou a pedida, com a distância até origin/main e o estado da mudança.
+    forma:
+      - "dev estado bancada [<repositorio> [<item>]] [--json]"
+    opcoes:
+      - opcao: "--json"
+        resumo: Emite o estado da bancada em JSON.
+    exemplo: "dev estado bancada platafirma-harness 4499"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit da ponta da bancada pedida.
+          pode_faltar: true
+        - nome: status
+          tipo: array
+          significado: Arquivos com alteração pendente na bancada pedida.
+          pode_faltar: true
+        - nome: bancadas
+          tipo: array
+          significado: Resumo de cada bancada, quando a chamada não nomeia uma só.
+          pode_faltar: true
+      muda: nada
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - bancada-ambigua
+
+  - nome: historico
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista os commits recentes de uma bancada aberta ou de um caminho dela.
+    forma:
+      - "dev historico bancada <repositorio> <item> [<caminho>] [--n <N>] [--json]"
+      - "dev historico bancada platafirma-casa [<caminho>] [--n <N>] [--json]"
+    opcoes:
+      - opcao: "--n <N>"
+        resumo: Quantidade máxima de commits.
+        se_nao_mandar: Devolve até 20 commits.
+      - opcao: "--json"
+        resumo: Emite o histórico estruturado em JSON.
+    exemplo: "dev historico bancada platafirma-harness 4499 --n 10"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório da bancada.
+          pode_faltar: false
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa; só a área da casa dispensa.
+          pode_faltar: true
+      credencial: "Concessão de leitura em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: commits
+          tipo: array
+          significado: Commits do mais novo ao mais antigo, com o título de cada um.
+          pode_faltar: false
+      muda: nada
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - card-ausente
+      - bancada-inexistente
+
+  - nome: diff
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Mostra a diferença acumulada desde o ponto em que o ramo saiu da main, ou só o índice.
+    forma:
+      - "dev diff bancada <repositorio> [<item>] [<caminho>] [--staged] [--json]"
+    opcoes:
+      - opcao: "--staged"
+        resumo: Mostra só as alterações no índice.
+      - opcao: "--json"
+        resumo: Emite o diff em JSON.
+    exemplo: "dev diff bancada platafirma-harness 4499"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório da bancada.
+          pode_faltar: false
+      credencial: "Concessão de leitura em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: diff
+          tipo: string
+          significado: Diferença em formato unificado.
+          pode_faltar: false
+      muda: nada
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - card-ausente
+      - bancada-inexistente
+
   - nome: gravar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Grava arquivo inteiro ou patch unificado na bancada a partir da entrada padrão.
+    resumo: Grava arquivo inteiro, trecho ou patch na bancada de código, lendo o conteúdo da entrada padrão.
     forma:
-      - "dev gravar bancada <repositorio> [<item>] <caminho> [--formato inteiro|trecho|patch] [--json]"
-    exemplo: "dev gravar bancada platafirma-harness 4876 registro/esquemas/verbo.schema.json"
+      - "dev gravar bancada <repositorio> <item> <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--formato <f>"
+        resumo: Diz como ler a entrada padrão (inteiro, trecho em JSON com antes e depois, ou patch unificado de um arquivo).
+        se_nao_mandar: Lê o arquivo inteiro.
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o recibo estruturado em JSON.
+    exemplo: "dev gravar bancada platafirma-harness 4499 lib/dev/borda.py --formato trecho"
     obrigacao:
       manda:
         - nome: caminho
           tipo: string
           significado: Caminho relativo dentro da bancada aberta.
           pode_faltar: false
+        - nome: conteudo
+          tipo: string
+          significado: Conteúdo, trecho ou patch pela entrada padrão.
+          pode_faltar: false
+        - nome: versao
+          tipo: string
+          significado: Identificador do conteúdo lido, para recusar a escrita se o arquivo mudou desde a leitura.
+          pode_faltar: true
       credencial: "Concessão de escrita em dev."
       antes:
         - "A bancada está aberta."
     contrapartida:
       volta:
-        - nome: hash
+        - nome: sha
           tipo: string
-          significado: Hash do arquivo gravado na bancada.
+          significado: Identificador do conteúdo gravado.
           pode_faltar: false
-      muda: "Escreve ou aplica patch no arquivo indicado na bancada."
+      muda: "Escreve o arquivo indicado na bancada."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
       - bancada-inexistente
+      - arquivo-inexistente
       - caminho-na-pasta-git
+      - caminho-fora-da-raiz
+      - patch-invalido
+      - trecho-nao-encontrado
+      - trecho-ambiguo
+
+  - nome: retirar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove um arquivo da árvore de trabalho da bancada.
+    forma:
+      - "dev retirar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o recibo em JSON.
+    exemplo: "dev retirar bancada platafirma-harness 4499 lib/obsoleto.py"
+    obrigacao:
+      manda:
+        - nome: caminho
+          tipo: string
+          significado: Caminho relativo do arquivo a remover.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: caminho
+          tipo: string
+          significado: Arquivo retirado.
+          pode_faltar: false
+      muda: "Remove o arquivo da bancada, sem commit."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - arquivo-inexistente
+      - caminho-fora-da-raiz
+
+  - nome: restaurar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Restaura um arquivo da bancada a partir do último commit.
+    forma:
+      - "dev restaurar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o recibo em JSON.
+    exemplo: "dev restaurar bancada platafirma-harness 4499 lib/dev/borda.py"
+    obrigacao:
+      manda:
+        - nome: caminho
+          tipo: string
+          significado: Caminho relativo do arquivo a restaurar.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: caminho
+          tipo: string
+          significado: Arquivo restaurado.
+          pode_faltar: false
+      muda: "Troca o arquivo da bancada pela versão do último commit e descarta a alteração pendente dele."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - arquivo-inexistente
+      - caminho-fora-da-raiz
+
   - nome: commitar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Registra um commit com os arquivos selecionados na bancada.
+    resumo: Fecha commit com os arquivos listados ou, sem lista, com tudo o que está pendente na bancada.
     forma:
-      - "dev commitar bancada <repositorio> [<item>] -m \"<mensagem>\" [<caminho>...]"
-    exemplo: "dev commitar bancada platafirma-harness 4876 -m \"registro: esquema de verbo\""
+      - "dev commitar bancada <repositorio> [<item>] [<caminho>...] [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o recibo do commit em JSON.
+    exemplo: "dev commitar bancada platafirma-harness 4499 lib/dev/borda.py"
     obrigacao:
       manda:
         - nome: mensagem
           tipo: string
-          significado: Mensagem de commit.
+          significado: Mensagem do commit, lida da entrada padrão.
           pode_faltar: false
+        - nome: caminhos
+          tipo: array
+          significado: Arquivos que entram no commit.
+          pode_faltar: true
+          se_faltar: Entra tudo o que está pendente; na área da casa, também o que outras sessões deixaram.
       credencial: "Concessão de escrita em dev."
       antes:
         - "Há mudanças na bancada."
@@ -84,34 +453,700 @@ operacoes:
       volta:
         - nome: sha
           tipo: string
-          significado: SHA do commit criado no ramo da bancada.
+          significado: Commit criado no ramo da bancada.
           pode_faltar: false
-      muda: "Cria commit no ramo da bancada."
+        - nome: arquivos
+          tipo: array
+          significado: Arquivos que entraram no commit.
+          pode_faltar: false
+      muda: "Cria commit no ramo da bancada. Na área da casa, a mensagem lista os arquivos quando entra algum que a chamada não nomeou."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
       - bancada-inexistente
+      - mensagem-vazia
+      - nada-a-commitar
+
+  - nome: sincronizar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Refaz os commits da bancada sobre origin/main e retoma depois de conflito resolvido.
+    forma:
+      - "dev sincronizar bancada <repositorio> <item> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o commit candidato em JSON.
+    exemplo: "dev sincronizar bancada platafirma-harness 4499 --json"
+    obrigacao:
+      manda:
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada não tem alteração sem commit."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit candidato, já sobre a main.
+          pode_faltar: false
+        - nome: base_main
+          tipo: string
+          significado: Commit da main que serviu de base.
+          pode_faltar: false
+      muda: "Reescreve os commits do ramo da bancada sobre a main atual."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - arvore-suja
+      - conflito
+      - guarda-recusou
+      - veredito-ausente
+      - operacao-fora-do-regime
+      - forge-indisponivel
+
+  - nome: base
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Confirma que a main no forge coincide com a base do candidato e grava a mudança como julgada.
+    forma:
+      - "dev base bancada <repositorio> <item> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite a confirmação e o commit em JSON.
+    exemplo: "dev base bancada platafirma-harness 4499 --json"
+    obrigacao:
+      manda:
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada foi sincronizada sobre a main."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit candidato confirmado.
+          pode_faltar: false
+      muda: "Grava a mudança do item como julgada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - main-andou
+      - guarda-recusou
+      - veredito-ausente
+      - operacao-fora-do-regime
+      - forge-indisponivel
+
+  - nome: mesclar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Avança a main em avanço direto e limpa a bancada.
+    forma:
+      - "dev mesclar bancada <repositorio> <item> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o commit da main em JSON.
+    exemplo: "dev mesclar bancada platafirma-harness 4499 --json"
+    obrigacao:
+      manda:
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A mudança do item foi julgada."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit que virou a ponta da main.
+          pode_faltar: false
+      muda: "Avança a main no forge e remove a bancada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - main-andou
+      - guarda-recusou
+      - veredito-ausente
+      - juncao-incompleta
+      - operacao-fora-do-regime
+      - forge-indisponivel
+
+  - nome: empurrar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Publica o ramo da bancada em avanço direto no forge ou publica a área da casa na main.
+    forma:
+      - "dev empurrar bancada <repositorio> [<item>] [<ramo>] [--json]"
+      - "dev empurrar repositorio:<repositorio> [<ramo>] [--json]"
+    opcoes:
+      - opcao: "--json"
+        resumo: Emite o commit publicado em JSON.
+    exemplo: "dev empurrar bancada platafirma-harness 4499"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório a publicar.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "Há commit na bancada."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit publicado no forge.
+          pode_faltar: false
+        - nome: ramo
+          tipo: string
+          significado: Ramo que recebeu o commit.
+          pode_faltar: false
+      muda: "Avança o ramo no forge."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - avanco-nao-linear
+      - ramo-destino-divergente
+      - destino-proibido
+      - forge-indisponivel
+
+  - nome: atualizar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Traz em avanço direto os commits publicados no ramo remoto da bancada.
+    forma:
+      - "dev atualizar bancada <repositorio> [<item>] [--json]"
+    opcoes:
+      - opcao: "--json"
+        resumo: Emite o commit atualizado em JSON.
+    exemplo: "dev atualizar bancada platafirma-harness 4499"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório da bancada.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit em que a bancada ficou.
+          pode_faltar: false
+      muda: "Avança a bancada até a ponta do ramo remoto."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - ramo-inexistente
+      - avanco-nao-linear
+      - forge-indisponivel
+
+  - nome: descartar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Guarda as sobras em ramo de resgate no forge e remove a bancada.
+    forma:
+      - "dev descartar bancada <repositorio> <item> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite o commit preservado em JSON.
+    exemplo: "dev descartar bancada platafirma-harness 4499"
+    obrigacao:
+      manda:
+        - nome: item
+          tipo: string
+          significado: Número do card ou chave do item da lousa.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: ramo_resgate
+          tipo: string
+          significado: Ramo do forge que guarda o que não estava na main.
+          pode_faltar: true
+      muda: "Remove a bancada e grava a mudança do item como descartada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - forge-indisponivel
+
+  - nome: trazer
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Copia para a bancada um arquivo de outro repositório numa revisão.
+    forma:
+      - "dev trazer bancada <repositorio> [<item>] <origem> <revisao> <caminho> [<destino>] [--json]"
+    opcoes:
+      - opcao: "--json"
+        resumo: Emite o identificador do conteúdo gravado em JSON.
+    exemplo: "dev trazer bancada platafirma-harness 4499 platafirma-casa origin/main README.md"
+    obrigacao:
+      manda:
+        - nome: origem
+          tipo: string
+          significado: Repositório de onde o arquivo vem.
+          pode_faltar: false
+        - nome: revisao
+          tipo: string
+          significado: Revisão git da origem.
+          pode_faltar: false
+        - nome: caminho
+          tipo: string
+          significado: Caminho do arquivo na origem.
+          pode_faltar: false
+        - nome: destino
+          tipo: string
+          significado: Caminho do arquivo na bancada.
+          pode_faltar: true
+          se_faltar: Grava no mesmo caminho da origem.
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Identificador do conteúdo gravado.
+          pode_faltar: false
+        - nome: destino
+          tipo: string
+          significado: Caminho gravado na bancada.
+          pode_faltar: false
+      muda: "Escreve o arquivo copiado na bancada, sem commit."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - origem-inexistente
+      - caminho-na-pasta-git
+      - caminho-fora-da-raiz
+
+  - nome: travar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Confere ou regrava a trava de dependências de um projeto ou de uma receita analítica na bancada.
+    forma:
+      - "dev travar bancada <repositorio> <item> <projeto> [--conferir | --atualizar <pacote> | --atualizar-tudo] [--json]"
+      - "dev travar bancada platafirma-conhecimento <item> analise/<receita> [--conferir] [--json]"
+    opcoes:
+      - opcao: "--conferir"
+        resumo: Confere se a trava bate com o manifesto, sem alterar arquivos.
+      - opcao: "--atualizar <pacote>"
+        resumo: Atualiza um pacote (nome ou nome@versão).
+      - opcao: "--atualizar-tudo"
+        resumo: Atualiza todas as dependências que o manifesto permite.
+      - opcao: "--json"
+        resumo: Emite o resultado em JSON.
+    exemplo: "dev travar bancada platafirma-harness 4499 venvs/harness --conferir"
+    obrigacao:
+      manda:
+        - nome: projeto
+          tipo: string
+          significado: Pasta do projeto ou receita analítica cuja trava será conferida ou regravada.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: arquivo
+          tipo: string
+          significado: Arquivo de trava conferido ou regravado.
+          pode_faltar: false
+        - nome: em_dia
+          tipo: boolean
+          significado: Diz se a trava bate com o manifesto.
+          pode_faltar: false
+      muda: "Regrava a trava na bancada; com --conferir, nada."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+      - trava-desatualizada
+      - resolvedor-indisponivel
+
+  - nome: clonar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cria ou atualiza a cópia base do repositório no host.
+    forma:
+      - "dev clonar repositorio:<repositorio> [--json]"
+    opcoes:
+      - opcao: "--json"
+        resumo: Emite a revisão clonada em JSON.
+    exemplo: "dev clonar repositorio:platafirma-harness"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório a clonar.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: Commit da main na cópia base.
+          pode_faltar: false
+      muda: "Cria ou avança a cópia base de onde as bancadas saem."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - repositorio-inexistente
+      - forge-indisponivel
+
+  - nome: sanear
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Recolhe bancadas entregues, legadas ou órfãs e limpa os ramos remotos vencidos.
+    forma:
+      - "dev sanear [<repositorio>] [--relatar] [--tudo] [--json]"
+    opcoes:
+      - opcao: "--relatar"
+        resumo: Só relata as pendências, sem alterar arquivos nem ramos.
+      - opcao: "--tudo"
+        resumo: Recolhe também as bancadas vivas e volta a área da casa para origin/main, depois de salvar as sobras em ramo.
+        se_nao_mandar: Preserva as bancadas vivas e a área da casa.
+      - opcao: "--json"
+        resumo: Emite o resumo do saneamento em JSON.
+    exemplo: "dev sanear --relatar"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório a sanear.
+          pode_faltar: true
+          se_faltar: Saneia todos os repositórios.
+      credencial: "Concessão de escrita em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: acoes
+          tipo: array
+          significado: O que foi recolhido ou, com --relatar, o que seria.
+          pode_faltar: false
+        - nome: vivas
+          tipo: array
+          significado: Bancadas que ficaram abertas.
+          pode_faltar: false
+      muda: "Remove bancadas vencidas e ramos remotos vencidos; com --relatar, nada."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - repositorio-inexistente
+
+  - nome: apagar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Apaga um webhook cadastrado no forge para o repositório.
+    forma:
+      - "dev apagar repositorio:<repositorio> webhook:<id> [--pedido <id>] [--json]"
+    opcoes:
+      - opcao: "--pedido <id>"
+        resumo: Chave de idempotência para repetição segura.
+      - opcao: "--json"
+        resumo: Emite a confirmação em JSON.
+    exemplo: "dev apagar repositorio:platafirma-harness webhook:12345"
+    obrigacao:
+      manda:
+        - nome: webhook
+          tipo: string
+          significado: Identificador do webhook, como dev listar o devolve.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: apagado
+          tipo: boolean
+          significado: Confirma que o webhook saiu do forge.
+          pode_faltar: false
+      muda: "Remove o webhook do repositório no forge."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - repositorio-inexistente
+      - webhook-inexistente
+      - confirmacao-ausente
+      - forge-indisponivel
 codigos:
+  - codigo: bancada-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Não há bancada aberta para o repositório e o item informados."
+    cura: "Abra a bancada com dev abrir bancada antes de repetir."
+  - codigo: repositorio-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O repositório não existe no registro ou no forge."
+    cura: "Confira o nome do repositório na lista de repositórios da casa."
+    proximo: "busca listar repositorio"
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O arquivo não existe na bancada ou na revisão pedida."
+    cura: "Liste os arquivos da bancada para conferir o caminho exato."
+  - codigo: revisao-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A revisão pedida não existe no repositório."
+    cura: "Informe um commit ou uma referência que exista no repositório."
+  - codigo: ramo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O ramo não existe no repositório."
+    cura: "Confira o ramo da bancada com dev estado antes de repetir."
+  - codigo: webhook-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O webhook não existe no repositório."
+    cura: "Liste os webhooks do repositório para obter o identificador."
+  - codigo: origem-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O caminho de origem não existe no repositório e na revisão informados."
+    cura: "Confira o repositório, a revisão e o caminho de origem."
+  - codigo: trava-desatualizada
+    classe_saida: engano
+    saida: 1
+    atos:
+      - travar
+    regra: "interface-de-verbo:dev#apoio-a-bancada-e-ao-repositorio"
+    diagnostico: "A trava de dependências do projeto falta ou não bate com o manifesto."
+    cura: "Regrave a trava com dev travar, sem --conferir."
+  - codigo: nada-a-commitar
+    classe_saida: engano
+    saida: 1
+    atos:
+      - commitar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "Os arquivos pedidos não diferem do último commit da bancada."
+    cura: "Leia na recusa onde o conteúdo já está; se a mudança não foi feita, grave e repita."
+  - codigo: bancada-ambigua
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Há mais de uma bancada aberta para o item."
+    cura: "Repita com a chave completa da bancada desejada."
+    proximo: "dev listar"
+  - codigo: card-ausente
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O repositório de código pede a chave do item de trabalho."
+    cura: "Informe o número do card ou a chave do item da lousa ao lado do repositório."
+  - codigo: repositorio-sem-ficha
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O repositório não tem ficha no fichário da casa."
+    cura: "Confira o nome do repositório ou registre a ficha antes de abrir a bancada."
+    proximo: "busca listar repositorio"
+  - codigo: operacao-fora-do-regime
+    classe_saida: erro
+    saida: 2
+    atos:
+      - abrir
+      - sincronizar
+      - base
+      - mesclar
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "A operação não se aplica à área da casa, que publica direto na main."
+    cura: "Use dev commitar e dev empurrar, sem item."
+  - codigo: arvore-suja
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "A bancada tem alterações sem commit."
+    cura: "Commite ou descarte as alterações antes de repetir."
   - codigo: main-andou
     classe_saida: erro
     saida: 2
     atos:
       - base
       - mesclar
-    regra: "verbo:dev"
+    regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A ponta da main no forge avançou desde a sincronização."
     cura: "Sincronize a bancada novamente sobre a main atual."
+  - codigo: conflito
+    classe_saida: erro
+    saida: 2
+    atos:
+      - sincronizar
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Refazer os commits sobre a main encontrou conflito."
+    cura: "Resolva os marcadores com dev gravar ou dev retirar e repita dev sincronizar."
+  - codigo: guarda-recusou
+    classe_saida: erro
+    saida: 2
+    atos:
+      - sincronizar
+      - base
+      - mesclar
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "Uma guarda da esteira recusou o commit."
+    cura: "Corrija os apontamentos da guarda na bancada, commite e reenvie pela esteira."
+  - codigo: caminho-fora-da-raiz
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O caminho escapa da raiz da bancada."
+    cura: "Informe um caminho relativo dentro da raiz da bancada."
   - codigo: caminho-na-pasta-git
     classe_saida: erro
     saida: 2
     atos:
       - gravar
-    regra: "verbo:dev"
+      - trazer
+    regra: "verbo:dev#o-que-trava"
     diagnostico: "O caminho fica na pasta .git da bancada, que muda só pelos atos do dev."
     cura: "Use dev commitar, dev sincronizar ou dev restaurar para mudar o estado do git."
-  - codigo: bancada-inexistente
-    classe_saida: engano
-    saida: 1
-    regra: "verbo:dev"
-    diagnostico: "Não há bancada aberta para o repositório e item informados."
-    cura: "Abra a bancada com dev abrir bancada antes de repetir."
+  - codigo: patch-invalido
+    classe_saida: erro
+    saida: 2
+    atos:
+      - gravar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O patch enviado não casa com o conteúdo atual do arquivo."
+    cura: "Releia o arquivo na bancada e envie um patch ou trecho compatível."
+  - codigo: trecho-nao-encontrado
+    classe_saida: erro
+    saida: 2
+    atos:
+      - gravar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O trecho informado em antes não existe no arquivo."
+    cura: "Releia o arquivo e informe um trecho que exista nele, igual."
+  - codigo: trecho-ambiguo
+    classe_saida: erro
+    saida: 2
+    atos:
+      - gravar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O trecho informado em antes ocorre mais de uma vez no arquivo."
+    cura: "Inclua mais contexto para tornar o trecho único ou marque todos como true."
+  - codigo: mensagem-vazia
+    classe_saida: erro
+    saida: 2
+    atos:
+      - commitar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "A mensagem de commit na entrada padrão está vazia."
+    cura: "Envie a mensagem de commit pela entrada padrão."
+  - codigo: avanco-nao-linear
+    classe_saida: erro
+    saida: 2
+    atos:
+      - empurrar
+      - atualizar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O ramo não avança em linha reta sobre o destino."
+    cura: "Atualize ou sincronize a bancada antes de empurrar novamente."
+  - codigo: confirmacao-ausente
+    classe_saida: erro
+    saida: 2
+    atos:
+      - apagar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "A remoção de webhook exige confirmação explícita."
+    cura: "Repita a chamada com a confirmação exigida na ajuda do ato."
+    proximo: "dev apagar --help"
+  - codigo: destino-proibido
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    regra: "politica:0009-uma-release-montada-da-main"
+    diagnostico: "O destino é a main de um repositório de código, que só avança pela esteira."
+    cura: "Entregue a mudança pela esteira."
+  - codigo: veredito-ausente
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    atos:
+      - sincronizar
+      - base
+      - mesclar
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "Falta o veredito gravado de uma guarda para o commit."
+    cura: "Acione a guarda pela esteira ou por ops verificar antes de prosseguir."
+  - codigo: forge-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O forge não respondeu."
+    cura: "Confira a conectividade com o forge antes de repetir."
+  - codigo: resolvedor-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:dependencia-externa
+    atos:
+      - travar
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O resolvedor de pacotes não respondeu."
+    cura: "Confira a disponibilidade do resolvedor de pacotes antes de repetir."
+  - codigo: testes-suspensos
+    classe_saida: bloqueio
+    saida: 4
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A criação de testes está suspensa por decisão do dono."
+    cura: "Siga sem criar testes até liberação expressa do dono."
+  - codigo: aprovacao-dono-ausente
+    classe_saida: bloqueio
+    saida: 4
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Falta a aprovação do dono para o ramo de teste."
+    cura: "Aguarde o dono gravar a aprovação no host."
+  - codigo: modo-bancada-divergente
+    classe_saida: bloqueio
+    saida: 4
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A bancada já está aberta em outro modo (código ou teste)."
+    cura: "Feche ou descarte a bancada aberta antes de trocar de modo."
+  - codigo: ramo-destino-divergente
+    classe_saida: bloqueio
+    saida: 4
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Em repositório de código, dev empurrar só publica no ramo da bancada."
+    cura: "Empurre para o próprio ramo da bancada."
+  - codigo: juncao-incompleta
+    classe_saida: indeterminavel
+    saida: 5
+    atos:
+      - mesclar
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A main avançou, mas o fechamento da mudança foi interrompido."
+    cura: "Repita o mesmo dev mesclar com --pedido para convergir sem novo envio."
