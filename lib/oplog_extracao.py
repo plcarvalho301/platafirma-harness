@@ -20,8 +20,9 @@ abertura de sessão, o fecho, o escopo, o turno, a consulta do motor, o contorno
 tipos próprios; o acesso (http_req, auth_negada, pep_negou) é da extensão `acesso`. Linha que não cabe em
 nenhum dos tipos de `TIPOS` NÃO é adivinhada: levanta `SemTraducao` e a passada não começa, com o nome do valor.
 
-QUEM EMITIU. O giro de agente delegado traz no bruto a chave da execução no lugar da sessão: ela atravessa em
-`execucao_id`, e `sessao_id` fica nulo. A sessão de quem delegou vai em `origem_sessao`.
+QUEM EMITIU. O giro de agente delegado traz no bruto a chave da execução no lugar da sessão, ou só nos campos do
+passe quando a porta recusou a chamada (`execucao_da_linha`): ela atravessa em `execucao_id`. A sessão de quem
+delegou vai em `origem_sessao`.
 
 A SESSÃO DURÁVEL. O dia lido também diz que sessões existiram (`Extracao.sessoes`). Antes da passada, elas vão ao
 registro durável por `sessao registrar`, para a sessão que a porta não conseguiu gravar na hora não virar órfã.
@@ -355,13 +356,23 @@ def classe_do_giro(reg: dict) -> str:
     return reg.get("classe") if reg.get("classe") in CLASSES else oplog.classificar(reg)["classe"]
 
 
+def execucao_da_linha(reg: dict) -> str | None:
+    """A chave da execução delegada que emitiu a linha, ou nulo. A porta a grava em `sessao_id` na chamada atendida; na
+    recusada antes de executar, a linha sai sem sessão e a chave fica só nos campos do passe."""
+    for campo in ("sessao_id", "subsessao_id", "jti"):
+        valor = reg.get(campo)
+        if isinstance(valor, str) and _P_EXECUCAO.fullmatch(valor):
+            return valor
+    return None
+
+
 def _topo(reg: dict, tipo: str, dia: str, n: int, inv: Invalidos) -> dict:
     evento_id = _uuid_ou_nulo(reg.get("evento_id"), "evento_id", inv) or oplog.evento_id_da_linha(dia, n)
     origem = origem_do_evento(reg)
     schema_v = _inteiro(reg.get("schema_v"), "schema_v", inv)
-    sessao, execucao = reg.get("sessao_id"), None
-    if isinstance(sessao, str) and _P_EXECUCAO.fullmatch(sessao):
-        sessao, execucao = None, sessao
+    sessao, execucao = reg.get("sessao_id"), execucao_da_linha(reg)
+    if execucao and sessao == execucao:
+        sessao = None
     return {
         "evento_id": evento_id, "tipo": tipo, "ts": _ts(reg, dia, inv).isoformat(timespec="milliseconds"),
         "fonte": "bruto", "linha_n": n, "schema_v": schema_v if schema_v is not None else 0,
