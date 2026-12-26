@@ -324,7 +324,7 @@ operacoes:
             resumo: emite a resposta em JSON
         exemplo: "tarefas insumo listar --abertos --alvo cadeira:design"
       - nome: ler
-        resumo: lê o corpo e o histórico de edições de um insumo
+        resumo: lê o corpo de um insumo
         uso:
           - "tarefas insumo ler <card> <iid> [--json]"
         flags:
@@ -350,7 +350,7 @@ operacoes:
             resumo: justificativa do descarte (obrigatório)
         exemplo: "tarefas insumo descartar 4485 12 --motivo \"substituído por #13\""
       - nome: apagar
-        resumo: apaga um insumo já descartado e o seu histórico de edições
+        resumo: apaga o insumo em qualquer estado (em escrita, integrado ou descartado), sem descarte antes
         uso:
           - "tarefas insumo apagar <card> <iid>"
         exemplo: "tarefas insumo apagar 4392 67"

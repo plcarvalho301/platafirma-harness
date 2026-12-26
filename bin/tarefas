@@ -3147,7 +3147,7 @@ uso:
   tarefas insumo descartar <card> <iid> --motivo "<txt>"
                                           marca o insumo como descartado com o motivo
   tarefas insumo apagar <card> <iid>
-                                          apaga um insumo já descartado
+                                          apaga o insumo em qualquer estado, sem descarte antes
 FIM
   exit "$codigo"
 }
