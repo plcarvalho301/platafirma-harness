@@ -292,11 +292,11 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a ligação no tesauro
-    resumo: liga conceitos ou obras no tesauro do acervo
+    resumo: cria ligação nova entre conceitos no tesauro (para trocar a frase de ligação que já existe, remova com desrelacionar e grave de novo com relacionar)
     uso:
-      - "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]"
       - "acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]"
-    exemplo: "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo \"liga os dois\""
+      - "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]"
+    exemplo: "acervo relacionar tesauro c00001 c00002 --tipo travessia --frase \"<frase que une os dois>\""
 
   - nome: desrelacionar
     ato_catalogo: escrever
@@ -1028,3 +1028,51 @@ codigos:
     diagnostico: "O desligamento de stack:conversor na cláusula fecho falhou após o prazo."
     cura: "Derrube stack:conversor manualmente preservando a rede e confira a GPU."
     proximo: "ops derrubar instancia stack:conversor --preservar-rede --se-ocioso"
+  - codigo: ligacao-ja-existe
+    situacao: nao-cumpre-a-regra
+    frase: "A ligação já existe no tesauro; relacionar só cria ligação nova e nada foi alterado."
+    atos: [relacionar, ensaiar]
+    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
+    diagnostico: "Já existe ligação {tipo} entre {origem} e {destino} (unicidade por tipo, origem e destino)."
+    cura: "Para trocar a frase de uma ligação que já existe, remova com acervo desrelacionar tesauro e grave novamente com acervo relacionar tesauro."
+    proximo: "acervo desrelacionar --help"
+    fatos:
+      origem:
+        obrigatorio: false
+        significado: "Código do conceito de origem."
+      destino:
+        obrigatorio: false
+        significado: "Código do conceito de destino."
+      tipo:
+        obrigatorio: false
+        significado: "Tipo da ligação no tesauro."
+    moldes:
+      - id: ligacao-ja-existe-com-par
+        atos: [relacionar, ensaiar]
+        exige_fatos: [origem, destino, tipo]
+        cura: "A ligação {tipo} entre {origem} e {destino} já existe; relacionar só cria ligação nova. Para trocar a frase, remova com acervo desrelacionar tesauro {origem} {destino} --tipo {tipo} e grave novamente com acervo relacionar tesauro."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "desrelacionar"
+          args: ["tesauro", "{origem}", "{destino}", "--tipo", "{tipo}"]
+  - codigo: regra-violada
+    situacao: nao-cumpre-a-regra
+    frase: "A chamada feriu uma regra do tesauro; nada foi alterado."
+    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
+    diagnostico: "A escrita no tesauro violou uma regra de integridade."
+    cura: "Confira as listas organizadoras e regras do tesauro antes de repetir."
+    proximo: "acervo listar tesauro lista"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Regra do tesauro ferida pela chamada."
+    moldes:
+      - id: regra-violada-com-motivo
+        exige_fatos: [motivo]
+        cura: "{motivo}"
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "listar"
+          args: ["tesauro", "lista"]

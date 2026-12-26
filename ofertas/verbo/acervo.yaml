@@ -238,11 +238,11 @@ operacoes:
   - nome: relacionar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Liga conceitos ou obras no tesauro.
+    resumo: Cria ligação nova entre conceitos no tesauro (para trocar a frase de ligação que já existe, remova com desrelacionar e grave de novo com relacionar).
     forma:
-      - 'acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]'
       - 'acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]'
-    exemplo: 'acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo "liga os dois"'
+      - 'acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]'
+    exemplo: 'acervo relacionar tesauro c00001 c00002 --tipo travessia --frase "<frase que une os dois>"'
     obrigacao:
       manda:
         - {nome: origem, tipo: string, significado: 'De onde a ligação sai.', pode_faltar: false}
@@ -252,9 +252,9 @@ operacoes:
     contrapartida:
       volta:
         - {nome: recibo, tipo: object, significado: 'Ligação gravada.', pode_faltar: false}
-      muda: 'Cria a ligação.'
+      muda: 'Cria a ligação nova.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ligacao-ja-existe, regra-violada, acesso-negado]
   - nome: desrelacionar
     ato_catalogo: escrever
     modo: escrita
@@ -823,3 +823,18 @@ codigos:
     diagnostico: "O objeto pedido não existe no acervo."
     cura: "Consulte os identificadores existentes antes de repetir."
     proximo: "acervo listar --help"
+  - codigo: ligacao-ja-existe
+    classe_saida: erro
+    saida: 2
+    atos: [relacionar, ensaiar]
+    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
+    diagnostico: "A ligação informada já existe no tesauro (chave única por tipo, origem e destino)."
+    cura: "Para trocar a frase de uma ligação que já existe, remova com acervo desrelacionar tesauro e grave novamente com acervo relacionar tesauro."
+    proximo: "acervo desrelacionar --help"
+  - codigo: regra-violada
+    classe_saida: erro
+    saida: 2
+    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
+    diagnostico: "A escrita no tesauro violou uma regra de integridade."
+    cura: "Confira as listas organizadoras e regras do tesauro antes de repetir."
+    proximo: "acervo listar tesauro lista"

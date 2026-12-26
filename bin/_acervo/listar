@@ -45,6 +45,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
+import uuid
 
 PG = "rag-extractor-pg"
 DB = "rag_extractor"
@@ -787,6 +789,125 @@ def _normaliza_formato_obra(valor):
         2,
     )
 
+_SQL_CONCEITOS_TESAURO_NOVO = """
+SELECT coalesce(json_agg(row_to_json(t)), '[]')
+FROM (
+  SELECT ce.codigo, ce.nome_preferido,
+         coalesce((SELECT json_agg(r.forma) FROM tesauro.rotulo r WHERE r.conceito = ce.codigo), '[]'::json) AS formas
+  FROM tesauro.conceito_estado ce
+  WHERE ce.estado = 'ativo'
+) t;
+"""
+
+_SQL_LASTRO_POR_CONCEITOS = """
+WITH params AS (SELECT convert_from(decode(:'pf_payload', 'base64'), 'UTF8')::jsonb AS p)
+SELECT coalesce(json_agg(row_to_json(t)), '[]')
+FROM (
+  SELECT l.obra, ce.nome_preferido AS conceito, ce.codigo
+  FROM params,
+       jsonb_array_elements_text(params.p->'codigos') AS req(codigo)
+  JOIN tesauro.conceito_estado ce ON ce.codigo = req.codigo AND ce.estado = 'ativo'
+  JOIN tesauro.lastro l ON l.conceito = ce.codigo
+  ORDER BY ce.codigo, l.obra
+) t;
+"""
+
+_SQL_CONCEITO_POR_OBRAS = """
+WITH params AS (SELECT convert_from(decode(:'pf_payload', 'base64'), 'UTF8')::jsonb AS p)
+SELECT coalesce(json_agg(row_to_json(t)), '[]')
+FROM (
+  SELECT DISTINCT ON (l.obra) l.obra, ce.nome_preferido AS conceito
+  FROM params,
+       jsonb_array_elements_text(params.p->'obras') AS req(obra_id)
+  JOIN tesauro.lastro l ON l.obra = req.obra_id
+  JOIN tesauro.conceito_estado ce ON ce.codigo = l.conceito AND ce.estado = 'ativo'
+  ORDER BY l.obra, l.eh_origem DESC, ce.nome_preferido
+) t;
+"""
+
+
+def _normalizar_termo_conceito(texto):
+    decom = unicodedata.normalize("NFKD", (texto or "").strip().lower())
+    sem_acento = "".join(ch for ch in decom if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", sem_acento).strip()
+
+
+def _eh_uuid_valido(valor):
+    try:
+        uuid.UUID(str(valor))
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _executar_tesauro_novo(sql, params=None):
+    acervo_dir = os.path.dirname(os.path.realpath(__file__))
+    lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+    for d in (acervo_dir, lib_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    from cliente_io.recusa import Recusa
+    from tesauro_novo_db import OpcoesExecucao, executar_json
+
+    try:
+        return executar_json(
+            "acervo",
+            sql,
+            params,
+            opcoes=OpcoesExecucao(escrita=False, onde="acervo listar biblioteca obra"),
+        )
+    except Recusa as rec:
+        _emitir_recusa_listar(rec)
+
+
+def _buscar_obras_tesauro_novo(termo):
+    alvo = _normalizar_termo_conceito(termo)
+    if not alvo:
+        return False, {}
+    conceitos = _executar_tesauro_novo(_SQL_CONCEITOS_TESAURO_NOVO) or []
+    codigos = []
+    for c in conceitos:
+        codigo = str(c.get("codigo") or "")
+        formas = [c.get("nome_preferido") or "", *(c.get("formas") or [])]
+        if _normalizar_termo_conceito(codigo) == alvo or any(
+            _normalizar_termo_conceito(f) == alvo for f in formas
+        ):
+            codigos.append(codigo)
+    if not codigos:
+        return False, {}
+    linhas = _executar_tesauro_novo(_SQL_LASTRO_POR_CONCEITOS, {"codigos": codigos}) or []
+    obras = {}
+    for row in linhas:
+        oid = str(row.get("obra") or "")
+        if _eh_uuid_valido(oid) and oid not in obras:
+            obras[oid] = str(row.get("conceito") or "")
+    return True, obras
+
+
+def _conceitos_por_obra_tesauro_novo(obra_ids):
+    unicos = sorted({str(oid) for oid in obra_ids if _eh_uuid_valido(oid)})
+    if not unicos:
+        return {}
+    linhas = _executar_tesauro_novo(_SQL_CONCEITO_POR_OBRAS, {"obras": unicos}) or []
+    return {str(r["obra"]): str(r["conceito"]) for r in linhas if r.get("obra") and r.get("conceito")}
+
+
+def _sql_obras_tesauro_novo(obras_conceito, com_forca=None):
+    pares = [{"id": oid, "conceito": nome} for oid, nome in sorted(obras_conceito.items())]
+    if not pares:
+        return ""
+    col_forca = f", {com_forca} as forca" if com_forca is not None else ""
+    return (
+        f"select o.id, o.titulo, o.objeto, 'conceito' as eixo{col_forca}, "
+        "sd.slug as subdominio, tn.conceito, "
+        "imp.id as impressao_id, imp.estado as impressao_estado "
+        f"from jsonb_to_recordset({_lit(json.dumps(pares, ensure_ascii=False))}::jsonb) as tn(id uuid, conceito text) "
+        "join acervo.obra o on o.id = tn.id "
+        "left join acervo.subdominio sd on sd.id = o.subdominio_id "
+        "left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'"
+    )
+
+
 def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, formato=None):
     formato_mime = _normaliza_formato_obra(formato) if formato else None
     cat_info = _psql_json(
@@ -800,6 +921,11 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
 
     if eixo and eixo not in ("titulo", "conceito", "subdominio"):
         morre("acervo listar biblioteca obra: --eixo invalido '%s' (titulo, conceito, subdominio)." % eixo, 2)
+
+    casou_tesauro_novo = False
+    obras_tesauro_novo = {}
+    if termo and eixo in (None, "conceito"):
+        casou_tesauro_novo, obras_tesauro_novo = _buscar_obras_tesauro_novo(termo)
 
     if termo:
         cond_t = "o.titulo ilike %s" % _lit("%" + termo + "%")
@@ -831,28 +957,40 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
             order by o.titulo;
             """.format(cond_s=cond_s)
         elif eixo == "conceito":
+            bloco_novo = _sql_obras_tesauro_novo(obras_tesauro_novo, com_forca=1)
+            uniao_novo = f"{bloco_novo} union all " if bloco_novo else ""
             sql = """
-            select distinct on (o.id) o.id, o.titulo, o.objeto, 'conceito' as eixo,
-                   sd.slug as subdominio,
-                   coalesce(cr.rotulo, c.rotulo) as conceito,
-                   imp.id as impressao_id, imp.estado as impressao_estado
-            from acervo.obra o
-            join acervo.obra_trata_de ot on ot.obra_id = o.id
-            join acervo.conceito c on c.id = ot.conceito_id
-            left join acervo.conceito_rotulo cr on cr.conceito_id = ot.conceito_id
-            left join acervo.subdominio sd on sd.id = o.subdominio_id
-            left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'
-            where {cond_c}
-            order by o.id, o.titulo;
-            """.format(cond_c=cond_c)
+            select x.id, x.titulo, x.objeto, x.eixo, x.subdominio, x.conceito,
+                   x.impressao_id, x.impressao_estado
+              from (
+                select distinct on (sub.id) sub.id, sub.titulo, sub.objeto, sub.eixo, sub.forca,
+                       sub.subdominio, sub.conceito, sub.impressao_id, sub.impressao_estado
+                  from (
+                    {uniao_novo}select o.id, o.titulo, o.objeto, 'conceito' as eixo, 2 as forca,
+                           sd.slug as subdominio,
+                           coalesce(cr.rotulo, c.rotulo) as conceito,
+                           imp.id as impressao_id, imp.estado as impressao_estado
+                      from acervo.obra o
+                      join acervo.obra_trata_de ot on ot.obra_id = o.id
+                      join acervo.conceito c on c.id = ot.conceito_id
+                      left join acervo.conceito_rotulo cr on cr.conceito_id = ot.conceito_id
+                      left join acervo.subdominio sd on sd.id = o.subdominio_id
+                      left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'
+                     where {cond_c}
+                  ) sub
+                 order by sub.id, sub.forca, sub.titulo
+              ) x
+             order by x.titulo;
+            """.format(uniao_novo=uniao_novo, cond_c=cond_c)
         else:
-            # uma linha por obra, no eixo MAIS FORTE (não mais uma linha
-            # por (obra, eixo) nem ordenado pelo id) — titulo igual ao termo (1) -> titulo que
-            # contem o termo (2) -> conceito, rotulo preferido ou alternativo (3) -> subdominio
-            # (4); empate por titulo. O DISTINCT ON interno escolhe a linha de menor `forca`
+            # uma linha por obra, no eixo MAIS FORTE — titulo igual ao termo (1) -> titulo que
+            # contem o termo (2) -> conceito no tesauro novo (3) -> conceito legado (4) -> subdominio
+            # (5); empate por titulo. O DISTINCT ON interno escolhe a linha de menor `forca`
             # por obra; o ORDER BY externo reordena o resultado por forca e titulo.
             cond_t_exato = "lower(o.titulo) = lower(%s)" % _lit(termo)
             cond_t_contem_so = "%s and lower(o.titulo) <> lower(%s)" % (cond_t, _lit(termo))
+            bloco_novo = _sql_obras_tesauro_novo(obras_tesauro_novo, com_forca=3)
+            uniao_novo = f"union all {bloco_novo}" if bloco_novo else ""
             sql = """
             select x.id, x.titulo, x.objeto, x.eixo, x.subdominio, x.conceito,
                    x.impressao_id, x.impressao_estado
@@ -877,8 +1015,9 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
                       left join acervo.subdominio sd on sd.id = o.subdominio_id
                       left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'
                      where {cond_t_contem_so}
+                    {uniao_novo}
                     union all
-                    select o.id, o.titulo, o.objeto, 'conceito' as eixo, 3 as forca,
+                    select o.id, o.titulo, o.objeto, 'conceito' as eixo, 4 as forca,
                            sd.slug as subdominio,
                            coalesce(cr.rotulo, c.rotulo) as conceito,
                            imp.id as impressao_id, imp.estado as impressao_estado
@@ -890,7 +1029,7 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
                       left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'
                      where {cond_c}
                     union all
-                    select o.id, o.titulo, o.objeto, 'subdominio' as eixo, 4 as forca,
+                    select o.id, o.titulo, o.objeto, 'subdominio' as eixo, 5 as forca,
                            sd.slug as subdominio,
                            (select c.rotulo from acervo.obra_trata_de ot join acervo.conceito c on c.id = ot.conceito_id where ot.obra_id = o.id limit 1) as conceito,
                            imp.id as impressao_id, imp.estado as impressao_estado
@@ -903,7 +1042,7 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
               ) x
              order by x.forca, x.titulo;
             """.format(cond_t_exato=cond_t_exato, cond_t_contem_so=cond_t_contem_so,
-                       cond_s=cond_s, cond_c=cond_c)
+                       uniao_novo=uniao_novo, cond_s=cond_s, cond_c=cond_c)
     else:
         sql = """
         select o.id, o.titulo, o.objeto, 'obra' as eixo,
@@ -953,6 +1092,11 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
         ") w;" % (sql.strip().rstrip(";"), where_ext, ordem_ext),
         "listar obra"
     )
+    if raw_itens:
+        conceitos_novos = _conceitos_por_obra_tesauro_novo([str(r["id"]) for r in raw_itens])
+        for row in raw_itens:
+            if row.get("eixo") != "conceito" and str(row["id"]) in conceitos_novos:
+                row["conceito"] = conceitos_novos[str(row["id"])]
 
     # Marcação de uso da obra: só no
     # --situacao, numa consulta à parte pelos ids, para não repetir a coluna nos seis SELECTs.
@@ -1027,8 +1171,8 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
             print("[]")
         else:
             if termo:
-                casou_conceito = False
-                if eixo in (None, "conceito"):
+                casou_conceito = casou_tesauro_novo
+                if not casou_conceito and eixo in (None, "conceito"):
                     achou_c = _psql_json(
                         "select coalesce(json_agg(row_to_json(t)), '[]') from ("
                         "  select 1 from acervo.conceito c"
@@ -1040,9 +1184,9 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
                     )
                     casou_conceito = bool(achou_c)
                 if eixo == "conceito" and not casou_conceito:
-                    print(f"motivo: nenhuma obra encontrada para --sobre '{termo}' (o termo não casou com rótulo nem com slug de conceito)")
+                    print(f"motivo: nenhuma obra encontrada para --sobre '{termo}' (o termo não casou com código, rótulo nem slug de conceito)")
                 elif eixo is None and not casou_conceito:
-                    print(f"motivo: nenhuma obra encontrada para --sobre '{termo}' (o termo não casou com título, subdomínio, rótulo nem slug de conceito)")
+                    print(f"motivo: nenhuma obra encontrada para --sobre '{termo}' (o termo não casou com título, subdomínio, código, rótulo nem slug de conceito)")
                 else:
                     print(f"motivo: nenhuma obra encontrada para --sobre '{termo}'")
             elif autor or titulo or formato:

@@ -729,6 +729,13 @@ BEGIN
     SELECT documento INTO v_antes FROM tesauro.ler_conceitos(true) WHERE codigo = v_orig_ref;
 
     IF v_op = 'ligar' THEN
+        IF EXISTS (
+            SELECT 1 FROM tesauro.ligacao
+             WHERE tipo = v_tipo AND origem = v_orig AND destino = v_dest
+        ) THEN
+            RAISE EXCEPTION 'PF_LIGACAO_EXISTE:%|%|%', v_tipo, v_orig, v_dest
+                USING ERRCODE = 'P0001';
+        END IF;
         INSERT INTO tesauro.ligacao (tipo, origem, destino, frase)
         VALUES (v_tipo, v_orig, v_dest, v_p->>'frase');
         v_ato := 'ligar';

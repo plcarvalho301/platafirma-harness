@@ -42,22 +42,19 @@ DETECTORES = {
     "B3": "`dominio_id` nulo",
     "B4": "`dominio_id` preenchido e `subdominio_id` nulo",
     "B6": "obra da espécie `lista-de-verificacao` sem linha de derivação",
-    "G6": "obra com `retirada_em` preenchido e `retirada_motivo` nulo",
-    "S12": "obra com `retirada_em` preenchido que `acervo listar biblioteca obra --sobre <título da obra>` devolve",
-    "C1": "obra com 0 ou 1 linha em `obra_trata_de`",
-    "D3": "`outros_rotulos` vazio",
-    "D4": "conceito com 0 ou 1 obra viva em `obra_trata_de`",
-    "D5": "sem `mais_amplo_id`, sem filho e sem aresta em `conceito_relacao`",
-    "D6": "`mais_amplo_id` nulo",
-    "D7": "slug com mais de três partes fora das palavras funcionais (Contrapontos)",
-    "D8": "slug contém `-vs-`, `-versus-`, `-antes-de-` ou `-depois-de-`",
+    "G6": "obra com `reparo_em` preenchido e `reparo_motivo` nulo",
+    "S12": "obra com `reparo_em` preenchido que `acervo listar biblioteca obra --sobre <título da obra>` devolve",
+    "C1": "obra da coleção firma com apenas 1 conceito distinto em `tesauro.lastro` (banco `acervo`)",
+    "D3": "conceito ativo sem linha de tipo `'variante'` em `tesauro.rotulo` (banco `acervo`)",
+    "D4": "conceito ativo com apenas 1 obra distinta em `tesauro.lastro` (banco `acervo`)",
+    "D7": "forma do rótulo preferido em `tesauro.rotulo` (banco `acervo`) com mais de três palavras fora das palavras funcionais (Contrapontos)",
+    "D8": "forma do rótulo preferido em `tesauro.rotulo` (banco `acervo`) contém ` vs `, ` versus `, ` antes de ` ou ` depois de `",
     "D11": "o HermiT sobre a projeção formal acusa a classe `ref:<slug>` equivalente a `owl:Nothing`; o plano de `acervo definir` e `acervo relacionar` mostra a contagem e os nomes que saem",
 }
 
 # detector mecanico na lista que este lint ainda nao roda, e por que
 SEM_PREDICADO = {
-    "C2": "exige os trechos da obra (banco rag), fora da consulta do lint",
-    "D2": "exige a pagina do conceito na wiki, fora da consulta do lint",
+    "C2": "exige os trechos da obra (banco rag) e os rótulos em tesauro.rotulo (banco acervo), fora da consulta do lint",
 }
 
 CAMPOS_INCIDENCIA = ("emitido_por", "publicacao", "id_canonico")
@@ -94,7 +91,7 @@ select coalesce(json_agg(row_to_json(t) order by t.id), '[]') from (
          to_jsonb(e) ->> 'incide_id_canonico' as incide_id_canonico,
          o.dominio_id is not null as tem_dominio,
          o.subdominio_id is not null as tem_subdominio,
-         (select count(*) from acervo.obra_trata_de tr where tr.obra_id = o.id) as n_conceitos,
+         0 as n_conceitos,
          {derivacao} as deriva
   from acervo.obra o
   join acervo.colecao c on c.id = o.colecao_id and c.slug = 'firma'
@@ -103,17 +100,29 @@ select coalesce(json_agg(row_to_json(t) order by t.id), '[]') from (
 ) t;
 """
 
-SQL_CONCEITO = """
-select coalesce(json_agg(row_to_json(t) order by t.slug), '[]') from (
-  select c.slug, c.outros_rotulos,
-         c.mais_amplo_id is not null as tem_mais_amplo,
-         exists (select 1 from acervo.conceito f where f.mais_amplo_id = c.id) as tem_filho,
-         exists (select 1 from acervo.conceito_relacao r
-                 where r.de_id = c.id or r.para_id = c.id) as tem_aresta,
-         (select count(*) from acervo.obra_trata_de tr
-          join acervo.obra o on o.id = tr.obra_id
-          where tr.conceito_id = c.id) as n_obras_vivas
-  from acervo.conceito c
+SQL_CONCEITO_TESAURO = """
+SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.codigo), '[]') FROM (
+  SELECT ce.codigo,
+         ce.nome_preferido,
+         EXISTS (
+           SELECT 1 FROM tesauro.rotulo r
+            WHERE r.conceito = ce.codigo AND r.tipo = 'variante'
+         ) AS tem_variante,
+         coalesce(
+           (SELECT json_agg(DISTINCT l.obra) FROM tesauro.lastro l WHERE l.conceito = ce.codigo),
+           '[]'::json
+         ) AS obras_lastro
+  FROM tesauro.conceito_estado ce
+  WHERE ce.estado = 'ativo'
+) t;
+"""
+
+SQL_LASTRO_POR_OBRA = """
+SELECT coalesce(json_agg(row_to_json(t)), '[]') FROM (
+  SELECT l.obra, count(DISTINCT l.conceito) AS n_conceitos
+  FROM tesauro.lastro l
+  JOIN tesauro.conceito_estado ce ON ce.codigo = l.conceito AND ce.estado = 'ativo'
+  GROUP BY l.obra
 ) t;
 """
 
@@ -210,13 +219,42 @@ def ler_achadas(retiradas: List[dict]) -> Tuple[Optional[Dict[str, bool]], str]:
         achadas[r["id"]] = any(str(x.get("id")) == str(r["id"]) for x in linhas if isinstance(x, dict))
     return achadas, ""
 
+def _psql_tesauro_json(sql: str) -> Any:
+    acervo_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "_acervo")
+    lib_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib")
+    for d in (acervo_dir, lib_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    from cliente_io.recusa import Recusa
+    from tesauro_novo_db import OpcoesExecucao, executar_json
+
+    try:
+        return executar_json("acervo", sql, opcoes=OpcoesExecucao(escrita=False, onde="acervo verificar"))
+    except Recusa as exc:
+        raise ErroAcervo(exc.saida, exc.cura or exc.codigo) from exc
+
+
 def ler_acervo() -> Tuple[Dict[str, bool], List[dict], List[dict], List[dict]]:
     esquema = _psql_json(SQL_ESQUEMA)
     derivacao = ("exists (select 1 from acervo.obra_deriva_de d where d.obra_id = o.id)"
                  if esquema.get("derivacao") else "null::boolean")
     obras = _psql_json(SQL_OBRA.replace("{derivacao}", derivacao))
-    conceitos = _psql_json(SQL_CONCEITO)
     retiradas = _psql_json(SQL_RETIRADA) if esquema.get("motivo_retirada") else []
+    obras_vivas_ids = {str(o["id"]) for o in obras} - {str(r["id"]) for r in retiradas}
+    lastros_obra = _psql_tesauro_json(SQL_LASTRO_POR_OBRA) or []
+    contagem_obra = {str(r["obra"]): int(r.get("n_conceitos") or 0) for r in lastros_obra}
+    for o in obras:
+        o["n_conceitos"] = contagem_obra.get(str(o["id"]), 0)
+    conceitos_raw = _psql_tesauro_json(SQL_CONCEITO_TESAURO) or []
+    conceitos = []
+    for c in conceitos_raw:
+        obras_c = [str(oid) for oid in (c.get("obras_lastro") or []) if str(oid) in obras_vivas_ids]
+        conceitos.append({
+            "codigo": c.get("codigo") or "",
+            "nome_preferido": c.get("nome_preferido") or "",
+            "tem_variante": bool(c.get("tem_variante")),
+            "n_obras_vivas": len(obras_c),
+        })
     return esquema, obras, conceitos, retiradas
 
 
@@ -312,12 +350,14 @@ def g6(o):
 
 def d7(c, funcionais):
     fora = {x.lower() for x in funcionais}
-    return len([p for p in (c.get("slug") or "").split("-") if p and p not in fora]) > 3
+    nome = (c.get("nome_preferido") or c.get("slug") or "").lower()
+    partes = [p for p in re.split(r"[^a-z0-9à-ÿ]+", nome) if p and p not in fora]
+    return len(partes) > 3
 
 
 def d8(c):
-    s = c.get("slug") or ""
-    return any(x in s for x in ("-vs-", "-versus-", "-antes-de-", "-depois-de-"))
+    nome = f" {(c.get('nome_preferido') or c.get('slug') or '').lower()} "
+    return any(x in nome for x in (" vs ", " versus ", " antes de ", " depois de "))
 
 
 def d11_sem_medida(projecao: Optional[dict], conceitos: List[dict]) -> Optional[str]:
@@ -344,8 +384,11 @@ def d11(projecao: dict, conceitos: List[dict]) -> List[Tuple[str, str]]:
     if projecao["consistente"] is False:
         return [("ontologia", "ontologia inconsistente: o HermiT derruba todo referente "
                               f"({projecao.get('levantou') or 'sem causa no retorno'})")]
-    slug_de = {c["slug"].replace(".", "_"): c["slug"] for c in conceitos}  # o IRI troca `.` por `_`
-    return [(slug_de.get(n, n), f"conceito {slug_de.get(n, n)}: referente insatisfazivel")
+    chave_de = {
+        (c.get("slug") or c.get("codigo") or "").replace(".", "_"): (c.get("slug") or c.get("codigo") or "")
+        for c in conceitos
+    }
+    return [(chave_de.get(n, n), f"conceito {chave_de.get(n, n)}: referente insatisfazivel")
             for n in projecao.get("insatisfaziveis") or []]
 
 
@@ -361,7 +404,7 @@ def medir(lista: dict, esquema: Dict[str, bool], obras: List[dict], conceitos: L
           retiradas: Optional[List[dict]] = None, projecao: Optional[dict] = None,
           achadas: Optional[Dict[str, bool]] = None, sem_achadas: str = "") -> dict:
     """Roda os detectores mecanicos da lista. Devolve {criterios, nao_rodou, apontamentos}.
-    `retiradas` e o universo de G6 e S12: toda obra retirada, de qualquer colecao. `projecao` e o
+    `retiradas` e o universo de G6 e S12: toda obra em reparo, de qualquer colecao. `projecao` e o
     JSON do gerador da projecao formal (D11); sem ele, o D11 sai em `nao_rodou`. `achadas` e o
     retorno de `ler_achadas` (S12); None sai em `nao_rodou` com `sem_achadas` de motivo."""
     corpo = lista.get("corpo", "")
@@ -374,17 +417,15 @@ def medir(lista: dict, esquema: Dict[str, bool], obras: List[dict], conceitos: L
         "T1": lambda o: not o.get("tem_especie"),
         "B3": lambda o: not o.get("tem_dominio"),
         "B4": lambda o: o.get("tem_dominio") and not o.get("tem_subdominio"),
-        "C1": lambda o: (o.get("n_conceitos") or 0) <= 1,
+        "C1": lambda o: (o.get("n_conceitos") or 0) == 1,
     }
     por_retirada: Dict[str, Callable[[dict], Any]] = {
         "G6": g6,
-        "S12": lambda o: bool((achadas or {}).get(o["id"])),  # o catalogo ainda acha a retirada
+        "S12": lambda o: bool((achadas or {}).get(o["id"])),  # o catalogo ainda acha obra em reparo
     }
     por_conceito: Dict[str, Callable[[dict], Any]] = {
-        "D3": lambda c: _vazio(c.get("outros_rotulos")),
-        "D4": lambda c: (c.get("n_obras_vivas") or 0) <= 1,
-        "D5": lambda c: not c.get("tem_mais_amplo") and not c.get("tem_filho") and not c.get("tem_aresta"),
-        "D6": lambda c: not c.get("tem_mais_amplo"),
+        "D3": lambda c: not c.get("tem_variante"),
+        "D4": lambda c: (c.get("n_obras_vivas") or 0) == 1,
         "D8": d8,
     }
     nao_rodou: List[dict] = []
@@ -466,7 +507,10 @@ def medir(lista: dict, esquema: Dict[str, bool], obras: List[dict], conceitos: L
                 alvo = _rotulo_obra(x, ", ".join(r) if isinstance(r, list) else "")
                 ident = x["id"]
             else:
-                alvo, ident = f"conceito {x['slug']}", x["slug"]
+                codigo = x.get("codigo") or x.get("slug") or ""
+                nome = x.get("nome_preferido") or ""
+                alvo = f"conceito {codigo} «{nome}»" if nome else f"conceito {codigo}"
+                ident = codigo
             apontamentos.append({"id": cid, "severidade": base["severidade"], "tipo": rot,
                                  "alvo": ident, "descricao": alvo, "cura": base["cura"]})
     return {"criterios": criterios, "nao_rodou": nao_rodou, "apontamentos": apontamentos}

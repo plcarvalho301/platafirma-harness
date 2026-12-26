@@ -256,6 +256,11 @@ def _cura_para_regra(sqlstate: str, detalhe: str) -> tuple[str, str]:
             "o conceito já possui outra obra marcada como origem (--origem)",
             "acervo ler tesauro conceito <codigo> --incluir-rascunho",
         )
+    if "ligacao_tipo_origem_destino_key" in baixo:
+        return (
+            "a ligação já existe; relacionar só cria ligação nova — para trocar a frase, remova com acervo desrelacionar tesauro e grave novamente com acervo relacionar tesauro",
+            "acervo desrelacionar --help",
+        )
     if "não pode ser reusado" in baixo or "nao pode ser reusado" in baixo:
         return (
             "o código informado já foi usado em evento anterior e não pode ser reaproveitado; omita --codigo",
@@ -289,16 +294,35 @@ def _traduzir_erro_psql(
             proximo="acervo listar tesauro conceito --incluir-rascunho",
         )
 
+    if sqlstate == "P0001" and detalhe.startswith("PF_LIGACAO_EXISTE:"):
+        partes = detalhe.removeprefix("PF_LIGACAO_EXISTE:").strip().split("|")
+        tipo_l, orig_l, dest_l = (partes + ["", "", ""])[:3]
+        return Recusa(
+            saida=SAIDA_REGRA,
+            codigo="ligacao-ja-existe",
+            onde=opcoes.onde,
+            recebido=opcoes.recebido,
+            regra="conjunto-de-dados:tesauro#de-que-e-feito",
+            cura=(
+                f"A ligação {tipo_l} entre {orig_l} e {dest_l} já existe; relacionar só cria ligação nova. "
+                f"Para trocar a frase, remova com acervo desrelacionar tesauro {orig_l} {dest_l} --tipo {tipo_l} "
+                "e grave novamente com acervo relacionar tesauro."
+            ),
+            proximo=f"acervo desrelacionar tesauro {orig_l} {dest_l} --tipo {tipo_l}",
+            fatos={"origem": orig_l, "destino": dest_l, "tipo": tipo_l},
+        )
+
     if sqlstate == "P0001" and detalhe.startswith("PF_REGRA:"):
-        msg = detalhe.removeprefix("PF_REGRA:").strip()
+        msg = _sanitizar_mensagem(detalhe.removeprefix("PF_REGRA:").strip())
         return Recusa(
             saida=SAIDA_REGRA,
             codigo="regra-violada",
             onde=opcoes.onde,
             recebido=opcoes.recebido,
             regra=REGRA_BANCO,
-            cura=_sanitizar_mensagem(msg),
+            cura=msg,
             proximo="acervo listar tesauro lista",
+            fatos={"motivo": msg},
         )
 
     if sqlstate in _SQLSTATES_CONEXAO or any(t in baixo_full for t in _TRECHOS_DEPENDENCIA):
@@ -322,6 +346,7 @@ def _traduzir_erro_psql(
             regra=REGRA_BANCO,
             cura=cura,
             proximo=proximo,
+            fatos={"motivo": cura},
         )
 
     return Recusa(
