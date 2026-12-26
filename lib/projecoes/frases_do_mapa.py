@@ -56,7 +56,7 @@ _NOMES: Mapping[str, str] = {
 # Ligação lida na direção gravada: classe de origem -> (ligação, como se lê).
 _IDA: Mapping[str, tuple[tuple[str, str], ...]] = {
     "persona": (("percebe", "percebe"), ("dispara", "dispara")),
-    "gatilho": (("anuncia", "anuncia"), ("engata", "engata")),
+    "gatilho": (("engata", "engata"),),
     "habilidade": (("usa", "usa"),),
     "motor": (("executa", "executa"),),
     "pipeline": (("executa", "executa"),),
@@ -80,6 +80,8 @@ _LIGACOES_DO_CAMINHO: tuple[tuple[str, str], ...] = (
     ("implementa", "implementa"),
 )
 _CUSTO_PASSO = 1
+# Com o mesmo número de passos, a instrução vence a habilidade.
+_CUSTO_HABILIDADE = 2
 # Alcançar uma classe diz menos do que concretizar a capacidade: só vence na falta do outro.
 _CUSTO_ALCANCE = 3
 # A capacidade que só cuida da classe de quem participa é o último recurso.
@@ -97,6 +99,7 @@ class _Passo:
 class _Grafo:
     passos: dict[str, list[_Passo]] = field(default_factory=dict)
     capacidade_da_classe: dict[str, str] = field(default_factory=dict)
+    gatilho_do_verbo: dict[str, str] = field(default_factory=dict)
 
     def liga(self, origem: str, passo: _Passo) -> None:
         self.passos.setdefault(origem, []).append(passo)
@@ -148,6 +151,17 @@ def _ligar_shapes(grafo: _Grafo, shapes: Iterable[Mapping[str, Any]]) -> None:
                     grafo.liga(chave, _Passo("carrega", f"shape:{destino}"))
 
 
+def _ligar_gatilhos(grafo: _Grafo, gatilhos: Iterable[Mapping[str, Any]]) -> None:
+    """Liga o gatilho à habilidade; o do verbo só se anota, porque quem chama o verbo é a instrução."""
+    for ficha in gatilhos:
+        chave = _chave("gatilho", ficha)
+        for alvo in _alvos(ficha, "anuncia"):
+            if _classe(alvo) == "verbo":
+                grafo.gatilho_do_verbo[alvo] = chave
+            else:
+                grafo.liga(chave, _Passo("anuncia", alvo, _CUSTO_HABILIDADE))
+
+
 def _ligar_alcance(grafo: _Grafo, fichas: Fichas) -> None:
     """Liga o verbo à classe que ele alcança; a rotina entra ficha a ficha, porque ela age."""
     rotinas = [_chave("rotina", ficha) for ficha in fichas.get("rotina", ())]
@@ -181,6 +195,7 @@ def _montar_grafo(fichas: Fichas) -> _Grafo:
                 for alvo in _alvos(ficha, ligacao):
                     if alvo.startswith("capacidade:"):
                         grafo.liga(origem, _Passo(leitura, alvo))
+    _ligar_gatilhos(grafo, fichas.get("gatilho", ()))
     _ligar_alcance(grafo, fichas)
     return grafo
 
@@ -191,8 +206,12 @@ def _contrair(texto: str) -> str:
     return texto
 
 
-def _escrever(inicio: str, trilha: tuple[_Passo, ...]) -> str:
+def _escrever(grafo: _Grafo, inicio: str, trilha: tuple[_Passo, ...]) -> str:
     partes: list[str] = []
+    if len(trilha) > 1 and trilha[0].leitura == "dispara":
+        gatilho = grafo.gatilho_do_verbo.get(trilha[1].alvo)
+        if gatilho:
+            inicio = f"{inicio} percebe {_nome(gatilho)} e"
     for passo in trilha:
         alvo = (
             f"a capacidade {passo.alvo.removeprefix('capacidade:')}"
@@ -226,7 +245,7 @@ def _percorrer(
             continue
         vistos.add(chave)
         if chave.startswith("capacidade:"):
-            frases[chave.removeprefix("capacidade:")] = _escrever(inicio, trilha)
+            frases[chave.removeprefix("capacidade:")] = _escrever(grafo, inicio, trilha)
             continue
         passos = list(grafo.passos.get(chave, ()))
         if not por_classe and _classe(chave) == "verbo":
