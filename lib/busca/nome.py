@@ -712,15 +712,19 @@ def _montar_retorno_achadas(
     }
 
 
+@dataclass(frozen=True)
+class _LogNaoCasou:
+    registrar: bool
+    diretorio: Path | str | None
+    env: Mapping[str, str] | None
+
+
 def _montar_nao_casou(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
     termo: str,
     digest: str | None,
-    *,
-    registrar_log: bool,
-    diretorio_log: Path | str | None,
-    env: Mapping[str, str] | None,
+    log_cfg: _LogNaoCasou,
 ) -> dict[str, Any]:
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
     classes_todas: list[str] = []
@@ -731,13 +735,13 @@ def _montar_nao_casou(
             "classes": rankear_classes_proximas(termo, classes_todas),
             "filtros": list(FILTROS_DISPONIVEIS),
         }
-    if registrar_log:
+    if log_cfg.registrar:
         registrar_termo_nao_casou(
             termo,
             ped,
             candidatos_n=len(candidatos),
-            diretorio_log=diretorio_log,
-            env=env,
+            diretorio_log=log_cfg.diretorio,
+            env=log_cfg.env,
         )
     return {
         "tipo_resultado": "termo-nao-casou",
@@ -825,7 +829,5 @@ def consultar_por_nome(
         ped,
         termo,
         res.digest,
-        registrar_log=registrar_log,
-        diretorio_log=diretorio_log,
-        env=env,
+        _LogNaoCasou(registrar_log, diretorio_log, env),
     )
