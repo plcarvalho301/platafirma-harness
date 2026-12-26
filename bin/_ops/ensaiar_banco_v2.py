@@ -1,4 +1,4 @@
-"""Orquestração do ensaio em bancada do banco v2 do rastreador (`--banco-v2`, #5373).
+"""Orquestração do ensaio em bancada do banco v2 do rastreador (`--banco-v2`).
 
 Extrai despejo lógico somente leitura de `rastreador-db` pela conta `leitura`, sobe um
 contêiner `postgres:18.7-trixie` descartável em tmpfs e rede isolada, restaura a origem,
@@ -14,7 +14,8 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +23,30 @@ _IMAGEM_PG_RASTREADOR = "postgres:18.7-trixie"
 _CONTEINER_ORIGEM = "rastreador-db"
 _TMPFS_BANCO_V2 = "/var/lib/postgresql:size=512m"
 _TIMEOUT_DOCKER_CMD_S = 30
-_TIMEOUT_INIT_DB_S = 90
 _TIMEOUT_DUMP_RESTORE_S = 180
 _TIMEOUT_ENSAIO_S = 180
 _MAX_SAIDA_ERRO = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class AmbienteEnsaioV2:
+    """Dependências injetadas pela camada de CLI do ensaio de stack."""
+
+    env: Mapping[str, str]
+    env_docker: Mapping[str, str]
+    python_bin: str
+    erro_cls: type[Exception]
+    aguardar_db: Callable[[str, str, Mapping[str, str], str, str], tuple[bool, str]]
+    limpar_docker: Callable[[str, str, str, Mapping[str, str]], None]
+
+
+@dataclass(frozen=True, slots=True)
+class _ExecucaoDocker:
+    """Identifica um contêiner PostgreSQL descartável em execução."""
+
+    docker_bin: str
+    db_ctr: str
+    env_docker: Mapping[str, str]
 
 
 def _resumir_erro(stdout: str, stderr: str) -> str:
@@ -34,57 +55,14 @@ def _resumir_erro(stdout: str, stderr: str) -> str:
     return texto[-_MAX_SAIDA_ERRO:] if len(texto) > _MAX_SAIDA_ERRO else texto
 
 
-def _aguardar_pg_pronto(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]) -> tuple[bool, str]:
-    prazo = time.monotonic() + _TIMEOUT_INIT_DB_S
-    while time.monotonic() < prazo:
-        insp = subprocess.run(
-            [docker_bin, "inspect", "-f", "{{.State.Running}}", db_ctr],
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if insp.returncode != 0 or insp.stdout.strip() != "true":
-            logs = subprocess.run(
-                [docker_bin, "logs", "--tail", "80", db_ctr],
-                env=env_dk,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_TIMEOUT_DOCKER_CMD_S,
-                check=False,
-            )
-            return False, _resumir_erro(logs.stdout, logs.stderr) or "banco descartável parou"
-        probe = subprocess.run(
-            [docker_bin, "exec", db_ctr, "psql", "-X", "-U", "postgres", "-d", "postgres", "-tAc", "SELECT 1"],
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-        if probe.returncode == 0 and probe.stdout.strip() == "1":
-            return True, ""
-        time.sleep(0.5)
-    return False, "tempo esgotado aguardando banco descartável"
-
-
 def _executar_arquivo_sql(
-    docker_bin: str,
-    db_ctr: str,
+    ctx: _ExecucaoDocker,
     base: str,
     arquivo: Path,
-    env_dk: Mapping[str, str],
     *,
     transacao_unica: bool = False,
 ) -> tuple[bool, str]:
-    cmd = [docker_bin, "exec", "-i", db_ctr, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
+    cmd = [ctx.docker_bin, "exec", "-i", ctx.db_ctr, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"]
     if transacao_unica:
         cmd.append("-1")
     cmd.extend(["-U", "postgres", "-d", base])
@@ -92,7 +70,7 @@ def _executar_arquivo_sql(
         proc = subprocess.run(
             cmd,
             stdin=entrada,
-            env=env_dk,
+            env=ctx.env_docker,
             capture_output=True,
             timeout=_TIMEOUT_DUMP_RESTORE_S,
             check=False,
@@ -104,19 +82,13 @@ def _executar_arquivo_sql(
     return True, ""
 
 
-def executar_ensaio_banco_v2(
+def _localizar_insumos_v2(
     arvore: Path,
-    origem: str,
-    env: Mapping[str, str],
-    *,
-    env_docker: Mapping[str, str],
-    python_bin: str,
-    erro_cls: type[Exception],
-) -> dict[str, Any]:
-    """Orquestra a cópia somente leitura de `rastreador-db` e executa o ensaio v2."""
+    amb: AmbienteEnsaioV2,
+) -> tuple[str, Path, Path, Path, Path]:
     docker_bin = shutil.which("docker")
     if not docker_bin:
-        raise erro_cls(
+        raise amb.erro_cls(
             3,
             "dependencia-sem-resposta",
             "docker",
@@ -128,7 +100,7 @@ def executar_ensaio_banco_v2(
     esquema_sql = ensaio_dir / "esquema.sql"
     script_py = ensaio_dir / "ensaiar_banco_v2.py"
     if not esquema_sql.is_file() or not script_py.is_file():
-        raise erro_cls(
+        raise amb.erro_cls(
             1,
             "alvo-inexistente",
             str(ensaio_dir),
@@ -136,20 +108,224 @@ def executar_ensaio_banco_v2(
             "verifique a árvore ou bancada de platafirma-rastreador antes de repetir --banco-v2",
         )
 
-    release_raiz = Path(env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+    release_raiz = Path(amb.env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
     trilha_dir = release_raiz / "current" / "conhecimento" / "analise" / "trilha-do-card"
     aposta_dir = release_raiz / "current" / "conhecimento" / "analise" / "aposta-e-stories"
     if not (trilha_dir / "preparar.py").is_file() or not (aposta_dir / "montar.py").is_file():
-        raise erro_cls(
+        raise amb.erro_cls(
             3,
             "dependencia-sem-resposta",
             str(release_raiz / "current" / "conhecimento" / "analise"),
             "receitas trilha-do-card ou aposta-e-stories ausentes na release servida",
             "confira a release de platafirma-conhecimento antes de repetir --banco-v2",
         )
+    return docker_bin, esquema_sql, script_py, trilha_dir, aposta_dir
 
-    rid = secrets.token_hex(6)
+
+def _extrair_dump_origem(docker_bin: str, dump_path: Path, amb: AmbienteEnsaioV2) -> float:
+    t0 = time.monotonic()
+    with dump_path.open("wb") as out:
+        dump = subprocess.run(
+            [
+                docker_bin,
+                "exec",
+                _CONTEINER_ORIGEM,
+                "pg_dump",
+                "-U",
+                "leitura",
+                "--no-owner",
+                "--no-privileges",
+                "rastreador",
+            ],
+            env=amb.env_docker,
+            stdout=out,
+            stderr=subprocess.PIPE,
+            timeout=_TIMEOUT_DUMP_RESTORE_S,
+            check=False,
+        )
+    if dump.returncode != 0:
+        err_txt = dump.stderr.decode("utf-8", errors="replace")
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            _CONTEINER_ORIGEM,
+            f"falha no pg_dump somente leitura de {_CONTEINER_ORIGEM}: {_resumir_erro('', err_txt)}",
+            "confira se rastreador-db está saudável e com o papel leitura ativo",
+        )
+    return round(time.monotonic() - t0, 3)
+
+
+def _subir_banco_descartavel(
+    docker_bin: str,
+    rede: str,
+    db_ctr: str,
+    amb: AmbienteEnsaioV2,
+) -> tuple[bool, bool]:
+    criou_rede = False
+    criou_db = False
+    net = subprocess.run(
+        [docker_bin, "network", "create", "--internal", rede],
+        env=amb.env_docker,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_TIMEOUT_DOCKER_CMD_S,
+        check=False,
+    )
+    if net.returncode != 0:
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            rede,
+            f"falha ao criar rede isolada: {_resumir_erro(net.stdout, net.stderr)}",
+            "verifique o daemon Docker rootless",
+        )
+    criou_rede = True
+
     senha = secrets.token_urlsafe(24)
+    subiu = subprocess.run(
+        [
+            docker_bin,
+            "run",
+            "-d",
+            "--name",
+            db_ctr,
+            "--network",
+            rede,
+            "--tmpfs",
+            _TMPFS_BANCO_V2,
+            "-e",
+            "POSTGRES_USER=postgres",
+            "-e",
+            "POSTGRES_DB=postgres",
+            "-e",
+            f"POSTGRES_PASSWORD={senha}",
+            _IMAGEM_PG_RASTREADOR,
+        ],
+        env=amb.env_docker,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_TIMEOUT_DOCKER_CMD_S,
+        check=False,
+    )
+    if subiu.returncode != 0:
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            _IMAGEM_PG_RASTREADOR,
+            f"falha ao subir banco descartável: {_resumir_erro(subiu.stdout, subiu.stderr)}",
+            f"verifique se a imagem {_IMAGEM_PG_RASTREADOR} está disponível no host",
+        )
+    criou_db = True
+    return criou_rede, criou_db
+
+
+def _preparar_origem_e_destino(
+    ctx: _ExecucaoDocker,
+    dump_path: Path,
+    esquema_sql: Path,
+    amb: AmbienteEnsaioV2,
+) -> tuple[float, float | None, str]:
+    pronto, err_pg = amb.aguardar_db(ctx.docker_bin, ctx.db_ctr, ctx.env_docker, "postgres", "postgres")
+    if not pronto:
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            ctx.db_ctr,
+            f"banco descartável não respondeu: {err_pg}",
+            "confira memória disponível para tmpfs de 512 MiB e logs do Docker",
+        )
+
+    cria_dbs = subprocess.run(
+        [ctx.docker_bin, "exec", "-i", ctx.db_ctr, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"],
+        input="CREATE DATABASE origem;\nCREATE DATABASE destino;\n",
+        env=ctx.env_docker,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_TIMEOUT_DOCKER_CMD_S,
+        check=False,
+    )
+    if cria_dbs.returncode != 0:
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            ctx.db_ctr,
+            f"falha ao criar bases origem/destino: {_resumir_erro(cria_dbs.stdout, cria_dbs.stderr)}",
+            "verifique o contêiner descartável",
+        )
+
+    t_rest = time.monotonic()
+    ok_rest, err_rest = _executar_arquivo_sql(ctx, "origem", dump_path)
+    if not ok_rest:
+        raise amb.erro_cls(
+            3,
+            "dependencia-sem-resposta",
+            "origem",
+            f"falha ao restaurar cópia da produção na base origem: {err_rest}",
+            "verifique a integridade do dump de rastreador-db e o tamanho do tmpfs",
+        )
+    rest_s = round(time.monotonic() - t_rest, 3)
+
+    t_esq = time.monotonic()
+    ok_esq, err_esq = _executar_arquivo_sql(ctx, "destino", esquema_sql, transacao_unica=True)
+    if not ok_esq:
+        return rest_s, None, err_esq
+    return rest_s, round(time.monotonic() - t_esq, 3), ""
+
+
+def _rodar_carregador(
+    ctx: _ExecucaoDocker,
+    script_py: Path,
+    receitas: tuple[Path, Path],
+    amb: AmbienteEnsaioV2,
+) -> tuple[int, dict[str, Any], str, float]:
+    trilha_dir, aposta_dir = receitas
+    t0 = time.monotonic()
+    env_script = dict(ctx.env_docker)
+    env_script["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        [
+            amb.python_bin,
+            str(script_py),
+            "--conteiner",
+            ctx.db_ctr,
+            "--base-origem",
+            "origem",
+            "--base-destino",
+            "destino",
+            "--trilha-dir",
+            str(trilha_dir),
+            "--aposta-dir",
+            str(aposta_dir),
+            "--docker-bin",
+            ctx.docker_bin,
+        ],
+        env=env_script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=_TIMEOUT_ENSAIO_S,
+        check=False,
+    )
+    ensaio_s = round(time.monotonic() - t0, 3)
+    saida = proc.stdout.strip()
+    try:
+        laudo = json.loads(saida) if saida else {}
+    except json.JSONDecodeError:
+        laudo = {}
+    return proc.returncode, laudo, _resumir_erro(proc.stdout, proc.stderr), ensaio_s
+
+
+def executar_ensaio_banco_v2(arvore: Path, origem: str, amb: AmbienteEnsaioV2) -> dict[str, Any]:
+    """Orquestra a cópia somente leitura de `rastreador-db` e executa o ensaio v2."""
+    docker_bin, esquema_sql, script_py, trilha_dir, aposta_dir = _localizar_insumos_v2(arvore, amb)
+    rid = secrets.token_hex(6)
     rede = f"pf-ensaio-v2-{rid}"
     db_ctr = f"pf-ensaio-v2-db-{rid}"
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"pf-ensaio-v2-{rid}-"))
@@ -159,159 +335,11 @@ def executar_ensaio_banco_v2(
     criou_rede = False
     criou_db = False
     try:
-        t_dump = time.monotonic()
-        with dump_path.open("wb") as out:
-            dump = subprocess.run(
-                [
-                    docker_bin,
-                    "exec",
-                    _CONTEINER_ORIGEM,
-                    "pg_dump",
-                    "-U",
-                    "leitura",
-                    "--no-owner",
-                    "--no-privileges",
-                    "rastreador",
-                ],
-                env=env_docker,
-                stdout=out,
-                stderr=subprocess.PIPE,
-                timeout=_TIMEOUT_DUMP_RESTORE_S,
-                check=False,
-            )
-        if dump.returncode != 0:
-            err_txt = dump.stderr.decode("utf-8", errors="replace")
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                _CONTEINER_ORIGEM,
-                f"falha no pg_dump somente leitura de {_CONTEINER_ORIGEM}: {_resumir_erro('', err_txt)}",
-                "confira se rastreador-db está saudável e com o papel leitura ativo",
-            )
-        dump_origem_s = round(time.monotonic() - t_dump, 3)
-
-        net = subprocess.run(
-            [docker_bin, "network", "create", "--internal", rede],
-            env=env_docker,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if net.returncode != 0:
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                rede,
-                f"falha ao criar rede isolada: {_resumir_erro(net.stdout, net.stderr)}",
-                "verifique o daemon Docker rootless",
-            )
-        criou_rede = True
-
-        subiu = subprocess.run(
-            [
-                docker_bin,
-                "run",
-                "-d",
-                "--name",
-                db_ctr,
-                "--network",
-                rede,
-                "--tmpfs",
-                _TMPFS_BANCO_V2,
-                "-e",
-                "POSTGRES_USER=postgres",
-                "-e",
-                "POSTGRES_DB=postgres",
-                "-e",
-                f"POSTGRES_PASSWORD={senha}",
-                _IMAGEM_PG_RASTREADOR,
-            ],
-            env=env_docker,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if subiu.returncode != 0:
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                _IMAGEM_PG_RASTREADOR,
-                f"falha ao subir banco descartável: {_resumir_erro(subiu.stdout, subiu.stderr)}",
-                f"verifique se a imagem {_IMAGEM_PG_RASTREADOR} está disponível no host",
-            )
-        criou_db = True
-
-        pronto, err_pg = _aguardar_pg_pronto(docker_bin, db_ctr, env_docker)
-        if not pronto:
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                db_ctr,
-                f"banco descartável não respondeu: {err_pg}",
-                "confira memória disponível para tmpfs de 512 MiB e logs do Docker",
-            )
-
-        cria_dbs = subprocess.run(
-            [
-                docker_bin,
-                "exec",
-                "-i",
-                db_ctr,
-                "psql",
-                "-X",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-U",
-                "postgres",
-                "-d",
-                "postgres",
-            ],
-            input="CREATE DATABASE origem;\nCREATE DATABASE destino;\n",
-            env=env_docker,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if cria_dbs.returncode != 0:
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                db_ctr,
-                f"falha ao criar bases origem/destino: {_resumir_erro(cria_dbs.stdout, cria_dbs.stderr)}",
-                "verifique o contêiner descartável",
-            )
-
-        t_rest = time.monotonic()
-        ok_rest, err_rest = _executar_arquivo_sql(docker_bin, db_ctr, "origem", dump_path, env_docker)
-        if not ok_rest:
-            raise erro_cls(
-                3,
-                "dependencia-sem-resposta",
-                "origem",
-                f"falha ao restaurar cópia da produção na base origem: {err_rest}",
-                "verifique a integridade do dump de rastreador-db e o tamanho do tmpfs",
-            )
-        restaurar_origem_s = round(time.monotonic() - t_rest, 3)
-
-        t_esq = time.monotonic()
-        ok_esq, err_esq = _executar_arquivo_sql(
-            docker_bin,
-            db_ctr,
-            "destino",
-            esquema_sql,
-            env_docker,
-            transacao_unica=True,
-        )
-        if not ok_esq:
+        dump_s = _extrair_dump_origem(docker_bin, dump_path, amb)
+        criou_rede, criou_db = _subir_banco_descartavel(docker_bin, rede, db_ctr, amb)
+        ctx = _ExecucaoDocker(docker_bin, db_ctr, amb.env_docker)
+        rest_s, esq_s, err_esq = _preparar_origem_e_destino(ctx, dump_path, esquema_sql, amb)
+        if esq_s is None:
             return {
                 "ok": False,
                 "modo": "banco-v2",
@@ -321,44 +349,8 @@ def executar_ensaio_banco_v2(
                 "erro_esquema": err_esq,
                 "duracao_s": round(time.monotonic() - t_inicio, 3),
             }
-        aplicar_esquema_s = round(time.monotonic() - t_esq, 3)
 
-        t_ens = time.monotonic()
-        env_script = dict(env_docker)
-        env_script["PYTHONDONTWRITEBYTECODE"] = "1"
-        proc = subprocess.run(
-            [
-                python_bin,
-                str(script_py),
-                "--conteiner",
-                db_ctr,
-                "--base-origem",
-                "origem",
-                "--base-destino",
-                "destino",
-                "--trilha-dir",
-                str(trilha_dir),
-                "--aposta-dir",
-                str(aposta_dir),
-                "--docker-bin",
-                docker_bin,
-            ],
-            env=env_script,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_ENSAIO_S,
-            check=False,
-        )
-        ensaio_s = round(time.monotonic() - t_ens, 3)
-
-        saida_bruta = proc.stdout.strip()
-        try:
-            laudo = json.loads(saida_bruta) if saida_bruta else {}
-        except json.JSONDecodeError:
-            laudo = {}
-
+        rc, laudo, err_ensaio, ensaio_s = _rodar_carregador(ctx, script_py, (trilha_dir, aposta_dir), amb)
         if not laudo:
             return {
                 "ok": False,
@@ -366,44 +358,29 @@ def executar_ensaio_banco_v2(
                 "stack": "rastreador",
                 "origem": origem,
                 "arvore": str(arvore),
-                "exit_code": proc.returncode,
-                "erro_ensaio": _resumir_erro(proc.stdout, proc.stderr),
+                "exit_code": rc,
+                "erro_ensaio": err_ensaio,
                 "duracao_s": round(time.monotonic() - t_inicio, 3),
             }
 
-        ok_final = proc.returncode == 0 and bool(laudo.get("ok"))
         return {
-            "ok": ok_final,
+            "ok": rc == 0 and bool(laudo.get("ok")),
             "modo": "banco-v2",
             "stack": "rastreador",
             "origem": origem,
             "arvore": str(arvore),
             "tempos_s": {
-                "dump_origem": dump_origem_s,
-                "restaurar_origem": restaurar_origem_s,
-                "aplicar_esquema": aplicar_esquema_s,
+                "dump_origem": dump_s,
+                "restaurar_origem": rest_s,
+                "aplicar_esquema": esq_s,
                 "ensaio": ensaio_s,
             },
             **{k: v for k, v in laudo.items() if k != "ok"},
             "duracao_s": round(time.monotonic() - t_inicio, 3),
         }
     finally:
-        if criou_db:
-            subprocess.run(
-                [docker_bin, "rm", "-f", db_ctr],
-                env=env_docker,
-                capture_output=True,
-                timeout=_TIMEOUT_DOCKER_CMD_S,
-                check=False,
-            )
-        if criou_rede:
-            subprocess.run(
-                [docker_bin, "network", "rm", rede],
-                env=env_docker,
-                capture_output=True,
-                timeout=_TIMEOUT_DOCKER_CMD_S,
-                check=False,
-            )
+        if criou_db or criou_rede:
+            amb.limpar_docker(docker_bin, db_ctr, rede, amb.env_docker)
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

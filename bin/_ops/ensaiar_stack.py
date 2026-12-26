@@ -19,7 +19,7 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from _ops.ensaiar_banco_v2 import executar_ensaio_banco_v2, imprimir_texto_banco_v2
+from _ops.ensaiar_banco_v2 import AmbienteEnsaioV2, executar_ensaio_banco_v2, imprimir_texto_banco_v2
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
 
@@ -227,7 +227,13 @@ def _rodar_modulos_puros(
     return resultados
 
 
-def _aguardar_db_bancada(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]) -> tuple[bool, str]:
+def _aguardar_db_bancada(
+    docker_bin: str,
+    db_ctr: str,
+    env_dk: Mapping[str, str],
+    usuario: str = "rastreador",
+    base: str = "rastreador",
+) -> tuple[bool, str]:
     prazo = time.monotonic() + _TIMEOUT_INIT_DB_S
     while time.monotonic() < prazo:
         insp = subprocess.run(
@@ -255,21 +261,8 @@ def _aguardar_db_bancada(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]
             erros = [ln for ln in bruto.splitlines() if "ERROR:" in ln or "FATAL:" in ln or "bancada init:" in ln]
             resumo = "\n".join(erros[-25:]) if erros else _resumir_saida(logs.stdout, logs.stderr)
             return False, resumo or "bancada-db parou durante initdb"
-        probe = subprocess.run(
-            [
-                docker_bin,
-                "exec",
-                db_ctr,
-                "psql",
-                "-h",
-                "127.0.0.1",
-                "-U",
-                "rastreador",
-                "-d",
-                "rastreador",
-                "-tAc",
-                "SELECT 1",
-            ],
+        ready = subprocess.run(
+            [docker_bin, "exec", db_ctr, "pg_isready", "-h", "127.0.0.1", "-U", usuario, "-d", base],
             env=env_dk,
             capture_output=True,
             text=True,
@@ -278,9 +271,20 @@ def _aguardar_db_bancada(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]
             timeout=10,
             check=False,
         )
-        if probe.returncode == 0 and probe.stdout.strip() == "1":
-            return True, ""
-        time.sleep(1.0)
+        if ready.returncode == 0:
+            probe = subprocess.run(
+                [docker_bin, "exec", db_ctr, "psql", "-X", "-U", usuario, "-d", base, "-tAc", "SELECT 1"],
+                env=env_dk,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
+            if probe.returncode == 0 and probe.stdout.strip() == "1":
+                return True, ""
+        time.sleep(0.5)
     logs = subprocess.run(
         [docker_bin, "logs", "--tail", "80", db_ctr],
         env=env_dk,
@@ -587,55 +591,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             cura="execute ops ensaiar instancia stack:rastreador --banco-v2 sem --so-puro/--modulo",
         )
 
-    if ns.banco_v2:
-        try:
-            arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
-            relatorio_v2 = executar_ensaio_banco_v2(
-                arvore,
-                origem,
-                os.environ,
-                env_docker=_env_docker(os.environ),
-                python_bin=_resolver_python_rastreador(os.environ),
-                erro_cls=ErroEnsaioStack,
-            )
-        except ErroEnsaioStack as exc:
-            return _falhar(
-                saida=exc.saida,
-                codigo=exc.codigo,
-                onde="ops ensaiar instancia stack:rastreador",
-                recebido=exc.recebido,
-                regra=exc.regra,
-                cura=exc.cura,
-            )
-        ok_v2 = bool(relatorio_v2.get("ok"))
-        if ns.em_json:
-            if ok_v2:
-                desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
-                envelope_v2 = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio_v2}
-                print(json.dumps(envelope_v2, ensure_ascii=False))
-            else:
-                print(json.dumps(relatorio_v2, ensure_ascii=False))
-        else:
-            imprimir_texto_banco_v2(relatorio_v2)
-        if not ok_v2:
-            return _falhar(
-                saida=1,
-                codigo="regra-violada",
-                onde="ops ensaiar instancia stack:rastreador",
-                recebido="--banco-v2",
-                regra="esquema, carga, sequências, cascata, backup, isolamento e receitas devem concluir sem falha",
-                cura="leia o laudo do ensaio --banco-v2, corrija o ponto falho e repita o comando",
-            )
-        return 0
-
-    t0 = time.monotonic()
     try:
-        arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
-        modulos = _selecionar_modulos_puros(arvore / "api", ns.modulo)
-        puros = _rodar_modulos_puros(arvore, modulos, os.environ)
-        integracao: ResultadoProva | None = None
-        if not ns.so_puro:
-            integracao = _rodar_self_check_integracao(arvore, os.environ)
+        if ns.banco_v2:
+            return _rodar_fluxo_banco_v2(ns)
+        return _rodar_fluxo_padrao(ns, stack)
     except ErroEnsaioStack as exc:
         return _falhar(
             saida=exc.saida,
@@ -646,9 +605,53 @@ def main(argv: Sequence[str] | None = None) -> int:
             cura=exc.cura,
         )
 
-    ok_puros = all(r.ok for r in puros)
-    ok_integ = True if integracao is None else integracao.ok
-    ok_geral = ok_puros and ok_integ
+
+def _emitir_saida(relatorio: Mapping[str, Any], *, ok: bool, em_json: bool, banco_v2: bool) -> None:
+    if em_json:
+        if ok:
+            desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
+            envelope = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio}
+            print(json.dumps(envelope, ensure_ascii=False))
+        else:
+            print(json.dumps(relatorio, ensure_ascii=False))
+    elif banco_v2:
+        imprimir_texto_banco_v2(relatorio)
+    else:
+        _imprimir_texto(relatorio)
+
+
+def _rodar_fluxo_banco_v2(ns: argparse.Namespace) -> int:
+    arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
+    amb = AmbienteEnsaioV2(
+        env=os.environ,
+        env_docker=_env_docker(os.environ),
+        python_bin=_resolver_python_rastreador(os.environ),
+        erro_cls=ErroEnsaioStack,
+        aguardar_db=_aguardar_db_bancada,
+        limpar_docker=_limpar_docker,
+    )
+    relatorio_v2 = executar_ensaio_banco_v2(arvore, origem, amb)
+    ok_v2 = bool(relatorio_v2.get("ok"))
+    _emitir_saida(relatorio_v2, ok=ok_v2, em_json=ns.em_json, banco_v2=True)
+    if not ok_v2:
+        return _falhar(
+            saida=1,
+            codigo="regra-violada",
+            onde="ops ensaiar instancia stack:rastreador",
+            recebido="--banco-v2",
+            regra="esquema, carga, sequências, cascata, backup, isolamento e receitas devem concluir sem falha",
+            cura="leia o laudo do ensaio --banco-v2, corrija o ponto falho e repita o comando",
+        )
+    return 0
+
+
+def _rodar_fluxo_padrao(ns: argparse.Namespace, stack: str) -> int:
+    t0 = time.monotonic()
+    arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
+    modulos = _selecionar_modulos_puros(arvore / "api", ns.modulo)
+    puros = _rodar_modulos_puros(arvore, modulos, os.environ)
+    integracao = None if ns.so_puro else _rodar_self_check_integracao(arvore, os.environ)
+    ok_geral = all(r.ok for r in puros) and (True if integracao is None else integracao.ok)
     relatorio: dict[str, Any] = {
         "ok": ok_geral,
         "stack": stack,
@@ -658,17 +661,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "integracao": integracao.como_dict() if integracao is not None else None,
         "duracao_s": round(time.monotonic() - t0, 3),
     }
-
-    if ns.em_json:
-        if ok_geral:
-            desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
-            envelope = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio}
-            print(json.dumps(envelope, ensure_ascii=False))
-        else:
-            print(json.dumps(relatorio, ensure_ascii=False))
-    else:
-        _imprimir_texto(relatorio)
-
+    _emitir_saida(relatorio, ok=ok_geral, em_json=ns.em_json, banco_v2=False)
     if not ok_geral:
         falhos = [r.nome for r in puros if not r.ok]
         if integracao is not None and not integracao.ok:
