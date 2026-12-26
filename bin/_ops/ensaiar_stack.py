@@ -19,6 +19,7 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+from _ops.ensaiar_banco_v2 import executar_ensaio_banco_v2, imprimir_texto_banco_v2
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
 
@@ -488,6 +489,7 @@ def _construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--bancada", default="")
     p.add_argument("--so-puro", action="store_true")
     p.add_argument("--modulo", action="append", default=[])
+    p.add_argument("--banco-v2", action="store_true")
     p.add_argument("--json", action="store_true", dest="em_json")
     return p
 
@@ -554,7 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 recebido=extras[0],
                 fatos={
                     "flag": extras[0],
-                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--json"],
+                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--banco-v2", "--json"],
                 },
             )
         return _falhar(
@@ -574,6 +576,57 @@ def main(argv: Sequence[str] | None = None) -> int:
             recebido=f"stack:{stack}",
             fatos={"campo": "stack", "valor": f"stack:{stack}", "validos": ["stack:rastreador"]},
         )
+
+    if ns.banco_v2 and (ns.so_puro or ns.modulo):
+        return _falhar(
+            saida=2,
+            codigo="combinacao-invalida",
+            onde="ops ensaiar instancia stack:rastreador",
+            recebido="--banco-v2",
+            regra="--banco-v2 não combina com --so-puro nem --modulo",
+            cura="execute ops ensaiar instancia stack:rastreador --banco-v2 sem --so-puro/--modulo",
+        )
+
+    if ns.banco_v2:
+        try:
+            arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
+            relatorio_v2 = executar_ensaio_banco_v2(
+                arvore,
+                origem,
+                os.environ,
+                env_docker=_env_docker(os.environ),
+                python_bin=_resolver_python_rastreador(os.environ),
+                erro_cls=ErroEnsaioStack,
+            )
+        except ErroEnsaioStack as exc:
+            return _falhar(
+                saida=exc.saida,
+                codigo=exc.codigo,
+                onde="ops ensaiar instancia stack:rastreador",
+                recebido=exc.recebido,
+                regra=exc.regra,
+                cura=exc.cura,
+            )
+        ok_v2 = bool(relatorio_v2.get("ok"))
+        if ns.em_json:
+            if ok_v2:
+                desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
+                envelope_v2 = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio_v2}
+                print(json.dumps(envelope_v2, ensure_ascii=False))
+            else:
+                print(json.dumps(relatorio_v2, ensure_ascii=False))
+        else:
+            imprimir_texto_banco_v2(relatorio_v2)
+        if not ok_v2:
+            return _falhar(
+                saida=1,
+                codigo="regra-violada",
+                onde="ops ensaiar instancia stack:rastreador",
+                recebido="--banco-v2",
+                regra="esquema, carga, sequências, cascata, backup, isolamento e receitas devem concluir sem falha",
+                cura="leia o laudo do ensaio --banco-v2, corrija o ponto falho e repita o comando",
+            )
+        return 0
 
     t0 = time.monotonic()
     try:
@@ -609,7 +662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if ns.em_json:
         if ok_geral:
             desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
-            envelope = {"desfecho": desf_ok.sessao["desfecho"], **relatorio}
+            envelope = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio}
             print(json.dumps(envelope, ensure_ascii=False))
         else:
             print(json.dumps(relatorio, ensure_ascii=False))

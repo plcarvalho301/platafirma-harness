@@ -486,7 +486,7 @@ operacoes:
       - "ops ensaiar fichario <rotina:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
       - "ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
       - "ops ensaiar instancia configuracao:ingress"
-      - "ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--json]"
+      - "ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--banco-v2] [--json]"
     flags:
       - flag: "--bancada <card>"
         resumo: identificador do card cuja bancada fornece código e migrações ao ensaio de stack
@@ -494,6 +494,8 @@ operacoes:
         resumo: executa apenas os self-checks puros sem subir banco descartável
       - flag: "--modulo <nome>"
         resumo: restringe os self-checks puros aos módulos indicados
+      - flag: "--banco-v2"
+        resumo: ensaia o banco novo em catorze tabelas sobre cópia somente leitura da produção
       - flag: "--credencial <spec>"
         resumo: valida vínculo de segredo do cofre sem gravar drop-in
       - flag: "--roda <comando>"

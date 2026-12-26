@@ -307,7 +307,7 @@ operacoes:
       - 'ops ensaiar fichario <rotina:<slug>|job:<slug>> --roda <comando> --trigger <gatilho> --dono <cadeira> [--slo <dur>]'
       - 'ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>...'
       - 'ops ensaiar instancia configuracao:ingress'
-      - 'ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--json]'
+      - 'ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--banco-v2] [--json]'
     exemplo: 'ops ensaiar instancia configuracao:ingress'
     obrigacao:
       manda:
