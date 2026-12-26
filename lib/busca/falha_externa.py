@@ -31,7 +31,18 @@ _CAUSAS_DA_FONTE = frozenset(
         "timeout",
     }
 )
-_PREFIXOS_DA_FONTE = ("status-", "rede:", "wayback-fora:", "cdx-status-", "registro-fora:", "sitemap-")
+# A guarda de rede recusa destino proibido, que é regra da casa, e também relata o domínio que não resolve
+# e o laço de redirecionamento, que são do site.
+_PREFIXOS_DA_FONTE = (
+    "cdx-status-",
+    "guarda-de-rede:nao-resolve:",
+    "guarda-de-rede:redirecionamentos-demais",
+    "rede:",
+    "registro-fora:",
+    "sitemap-",
+    "status-",
+    "wayback-fora:",
+)
 
 
 def _ler_falha(stdout: bytes) -> dict[str, Any] | None:
