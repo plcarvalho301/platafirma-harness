@@ -405,7 +405,7 @@ def _chave_do_caminho(caminho: str) -> str:
 # ==================================================================== retorno (ler)
 def blob_sha(dados: bytes) -> str:
     """O sha do blob do git sobre os bytes do arquivo, como `git hash-object` devolve."""
-    return hashlib.sha1(b"blob %d\0" % len(dados) + dados).hexdigest()
+    return hashlib.sha1(b"blob %d\0" % len(dados) + dados, usedforsecurity=False).hexdigest()
 
 
 def _proximo(chave: str, fim: int, versao: str, max_bytes: int | None) -> str:
@@ -1142,45 +1142,49 @@ def _formatar_sumario_texto(sumario: Any) -> str:
     return str(sumario)
 
 
-def _renderizar_item_ler_texto(
+def _tentar_renderizar_laudo(
     res: Mapping[str, Any],
     saida: TextIO,
     *,
-    seletor_laudo: Any = None,
-    verboso: bool = False,
-) -> None:
+    seletor_laudo: Any,
+    verboso: bool,
+) -> bool:
     chave_res = str(res.get("chave") or "")
     conteudo_bruto = str(res.get("conteudo") or "")
-    if _eh_laudo_ontologia(chave_res) and conteudo_bruto.strip().startswith("{"):
-        try:
-            dados_laudo = json.loads(conteudo_bruto)
-        except ValueError:
-            dados_laudo = None
-        if isinstance(dados_laudo, Mapping):
-            cab_base, corpo_fmt = _formatar_laudo_ontologia_texto(dados_laudo, verboso=verboso)
-            cab_final, trecho, proximo = _fatiar_texto_laudo(chave_res, cab_base, corpo_fmt, seletor_laudo)
-            saida.write(cab_final + "\n")
-            if trecho:
-                saida.write(trecho if trecho.endswith("\n") else trecho + "\n")
-            if proximo:
-                saida.write(f"--\nproximo: {proximo}\n")
-            return
+    if not (_eh_laudo_ontologia(chave_res) and conteudo_bruto.strip().startswith("{")):
+        return False
+    try:
+        dados_laudo = json.loads(conteudo_bruto)
+    except ValueError:
+        return False
+    if not isinstance(dados_laudo, Mapping):
+        return False
+    cab_base, corpo_fmt = _formatar_laudo_ontologia_texto(dados_laudo, verboso=verboso)
+    cab_final, trecho, proximo = _fatiar_texto_laudo(chave_res, cab_base, corpo_fmt, seletor_laudo)
+    saida.write(cab_final + "\n")
+    if trecho:
+        saida.write(trecho if trecho.endswith("\n") else trecho + "\n")
+    if proximo:
+        saida.write(f"--\nproximo: {proximo}\n")
+    return True
+
+
+def _cabecalho_item_ler(res: Mapping[str, Any]) -> str:
     cab = str(res.get("cabecalho") or "")
-    if not cab:
-        chave = str(res.get("chave") or "")
-        versao = str(res.get("versao") or "")
-        parte = str(res.get("parte") or "")
-        ficha_cls = bool(res.get("ficha_da_classe"))
-        sufixo = f" · objeto lido: a ficha da classe {res.get('classe') or chave}" if ficha_cls else ""
-        cab = f"{chave} · versão {versao} · {parte}{sufixo}"
-    saida.write(cab + "\n")
-    conteudo = str(res.get("conteudo") or "")
-    if conteudo:
-        saida.write(conteudo if conteudo.endswith("\n") else conteudo + "\n")
-    elif res.get("sumario") is not None:
-        texto_sum = _formatar_sumario_texto(res["sumario"])
-        if texto_sum:
-            saida.write(texto_sum if texto_sum.endswith("\n") else texto_sum + "\n")
+    if cab:
+        return cab
+    chave = str(res.get("chave") or "")
+    versao = str(res.get("versao") or "")
+    parte = str(res.get("parte") or "")
+    sufixo = (
+        f" · objeto lido: a ficha da classe {res.get('classe') or chave}"
+        if res.get("ficha_da_classe")
+        else ""
+    )
+    return f"{chave} · versão {versao} · {parte}{sufixo}"
+
+
+def _escrever_rodape_ler(res: Mapping[str, Any], saida: TextIO) -> None:
     avisos = list(res.get("avisos") or ())
     if res.get("com_perda") and not any("perda" in a.lower() for a in avisos):
         avisos.append("decodificação com perda de caracteres (com_perda=true)")
@@ -1189,6 +1193,26 @@ def _renderizar_item_ler_texto(
         if res.get("parcial") and res.get("proximo"):
             saida.write(f"proximo: {res['proximo']}\n")
         saida.writelines(f"aviso: {av}\n" for av in avisos)
+
+
+def _renderizar_item_ler_texto(
+    res: Mapping[str, Any],
+    saida: TextIO,
+    *,
+    seletor_laudo: Any = None,
+    verboso: bool = False,
+) -> None:
+    if _tentar_renderizar_laudo(res, saida, seletor_laudo=seletor_laudo, verboso=verboso):
+        return
+    saida.write(_cabecalho_item_ler(res) + "\n")
+    conteudo = str(res.get("conteudo") or "")
+    if conteudo:
+        saida.write(conteudo if conteudo.endswith("\n") else conteudo + "\n")
+    elif res.get("sumario") is not None:
+        texto_sum = _formatar_sumario_texto(res["sumario"])
+        if texto_sum:
+            saida.write(texto_sum if texto_sum.endswith("\n") else texto_sum + "\n")
+    _escrever_rodape_ler(res, saida)
 
 
 def _renderizar_resultado_leitor_listar(
@@ -1742,19 +1766,24 @@ def _despachar_consultar(resto: list[str], *, saida: TextIO, erro: TextIO, **kw:
         return escrever_lista([falha], fluxo=erro, verbo="busca", ato="consultar")
 
 
-def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: TextIO | None = None,
-         motor: Path | None = None, **kw: Any) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    saida = sys.stdout if saida is None else saida
-    erro = sys.stderr if erro is None else erro
+def _normalizar_argv_busca(argv: list[str]) -> tuple[list[str], str]:
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
-    aviso_variante = ""
     if argv and argv[0] in _ALIASES_DE_ATO:
-        argv = [_ALIASES_DE_ATO[argv[0]], *argv[1:]]
-    elif argv and argv[0] in _VARIANTES_DE_ATO:
-        antigo, argv = argv[0], [_VARIANTES_DE_ATO[argv[0]], *argv[1:]]
-        aviso_variante = f"busca {antigo} é o nome antigo de busca {argv[0]}; use busca {argv[0]}"
+        return [_ALIASES_DE_ATO[argv[0]], *argv[1:]], ""
+    if argv and argv[0] in _VARIANTES_DE_ATO:
+        antigo = argv[0]
+        novo = _VARIANTES_DE_ATO[antigo]
+        return [novo, *argv[1:]], f"busca {antigo} é o nome antigo de busca {novo}; use busca {novo}"
+    return argv, ""
+
+
+def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: TextIO | None = None,
+         motor: Path | None = None, **kw: Any) -> int:
+    argv_bruto = list(sys.argv[1:] if argv is None else argv)
+    saida = sys.stdout if saida is None else saida
+    erro = sys.stderr if erro is None else erro
+    argv, aviso_variante = _normalizar_argv_busca(argv_bruto)
     rc_ajuda = _atender_ajuda_busca(argv, saida=saida, erro=erro)
     if rc_ajuda is not None:
         return rc_ajuda

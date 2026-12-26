@@ -681,6 +681,37 @@ def registrar_termo_nao_casou(
         return False
 
 
+def _montar_retorno_achadas(
+    sessao: casa_db.SessaoLeitura,
+    ped: Pedido,
+    termo: str,
+    digest: str | None,
+    achadas: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    ficha_lida: dict[str, Any] | None = None
+    if len(achadas) == 1 and ped.origem != "leitura":
+        ficha_lida = sessao.ler_ficha(str(achadas[0]["chave"]), com_ligacoes=(ped.com_ligacoes == "com"))
+    return {
+        "tipo_resultado": "nome-casou",
+        "termo": termo,
+        "digest": digest,
+        "fichas": [
+            {
+                "chave": str(ln["chave"]),
+                "classe": str(ln["classe"]),
+                "rotulo": ln.get("rotulo"),
+                "estado": None,
+                "caminho": None,
+                "passo": int(ln["passo"]),
+                "definicao": ln.get("definicao"),
+            }
+            for ln in achadas
+        ],
+        "ficha": ficha_lida,
+        "proximo": _proximo_shape_instanciavel(sessao, ficha_lida),
+    }
+
+
 def consultar_por_nome(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
@@ -734,28 +765,7 @@ def consultar_por_nome(
 
     achadas = _fichas_do_grupo(grupo_termo)
     if achadas:
-        ficha_lida: dict[str, Any] | None = None
-        if len(achadas) == 1 and ped.origem != "leitura":
-            ficha_lida = sessao.ler_ficha(str(achadas[0]["chave"]), com_ligacoes=(ped.com_ligacoes == "com"))
-        return {
-            "tipo_resultado": "nome-casou",
-            "termo": termo,
-            "digest": res.digest,
-            "fichas": [
-                {
-                    "chave": str(ln["chave"]),
-                    "classe": str(ln["classe"]),
-                    "rotulo": ln.get("rotulo"),
-                    "estado": None,
-                    "caminho": None,
-                    "passo": int(ln["passo"]),
-                    "definicao": ln.get("definicao"),
-                }
-                for ln in achadas
-            ],
-            "ficha": ficha_lida,
-            "proximo": _proximo_shape_instanciavel(sessao, ficha_lida),
-        }
+        return _montar_retorno_achadas(sessao, ped, termo, res.digest, achadas)
 
     res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos_dos_cortes, tamanho_pagina=tamanho_pagina)
     if res_corte is not None:
