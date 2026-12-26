@@ -61,10 +61,14 @@ NOTAS_TRANSVERSAIS: dict[str, str] = {
     "julgamentos": "Realiza passagens decididas por condição ou resultado em todo fluxo de valor e ciclo.",
 }
 
+# O tipo do caminho é o funil que a ficha do fluxo declara (dicionario:funil) ou `ciclo`.
+TIPO_SEM_FUNIL = "sem-funil"
 _ORDEM_TIPO_CAMINHO: Mapping[str, int] = {
-    "fluxo-nuclear": 0,
-    "fluxo-auxiliar": 1,
-    "ciclo": 2,
+    "o-funil": 0,
+    "discovery": 1,
+    "delivery": 2,
+    TIPO_SEM_FUNIL: 3,
+    "ciclo": 4,
 }
 _DATA_TAMANHO = 10
 
@@ -488,15 +492,7 @@ def _compilar_caminhos_fluxo(
         slug = _slug_ficha(ficha, "fluxo-de-valor")
         if not slug:
             continue
-        tipo_bruto = _escalar(_primeiro(ficha, "tipo-de-fluxo", "tipo_de_fluxo", padrao=None), None)
-        if tipo_bruto == "auxiliar":
-            tipo = "fluxo-auxiliar"
-        elif tipo_bruto in (None, "", "nuclear"):
-            tipo = "fluxo-nuclear"
-        else:
-            raise ErroCompilacaoRastreador(
-                [f"fluxo-de-valor:{slug}: tipo-de-fluxo inválido {tipo_bruto!r}"]
-            )
+        tipo = str(_escalar(_primeiro(ficha, "funil", padrao=None), None) or "").strip() or TIPO_SEM_FUNIL
         rotulo_bruto = _escalar(_primeiro(ficha, "rotulo", padrao=None), None)
         rotulo = (
             str(rotulo_bruto).strip()
@@ -581,7 +577,11 @@ def compilar_mapa_capacidades(
     caminhos_c, matriz_c = _compilar_caminhos_ciclo(fichas_ciclo)
     caminhos = sorted(
         [*caminhos_f, *caminhos_c],
-        key=lambda item: (_ORDEM_TIPO_CAMINHO[item["tipo"]], item["slug"]),
+        key=lambda item: (
+            _ORDEM_TIPO_CAMINHO.get(item["tipo"], _ORDEM_TIPO_CAMINHO[TIPO_SEM_FUNIL]),
+            item["tipo"],
+            item["slug"],
+        ),
     )
     matriz_bruta = {**matriz_f, **matriz_c}
     matriz = {c["slug"]: matriz_bruta[c["slug"]] for c in caminhos}

@@ -1280,7 +1280,7 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
                 {
                     "slug": "construir-entrega",
                     "rotulo": "Construir entrega",
-                    "tipo": "fluxo-nuclear",
+                    "tipo": "delivery",
                     "processa": "story",
                 }
             ],

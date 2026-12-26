@@ -41,7 +41,7 @@ contrapartida:
       pode_faltar: false
     - nome: caminhos
       tipo: array
-      significado: Lista ordenada de fluxos de valor e ciclos com tipo e objeto processado.
+      significado: Lista de fluxos de valor e ciclos com o objeto processado e o tipo, que é o funil declarado na ficha do fluxo (o-funil, discovery, delivery ou sem-funil) ou ciclo; ordenada por tipo e slug.
       pode_faltar: false
     - nome: matriz
       tipo: object
