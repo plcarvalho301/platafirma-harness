@@ -3370,7 +3370,7 @@ _insumo_reconferir_gera() { # _insumo_reconferir_gera <json do insumo>
 _insumo_precisa_aviso_sem_alvo() {
   local v="${1:-}"
   v="${v,,}"
-  [ "$v" != "doc" ] && [ "$v" != "parecer" ] && [ "$v" != "levantamento" ]
+  [ "$v" != "doc" ]
 }
 
 _insumo_imprimir_aviso_sem_alvo() {

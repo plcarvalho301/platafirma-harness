@@ -87,7 +87,6 @@ O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (re
 | `pitch` | `generos/pitch.md` | `vozes/argumentativa.md` | `gabarito:prosa-pitch` |
 | `processo` | `generos/processo.md` | `vozes/descritiva.md` | `gabarito:prosa-processo` |
 | `proposta` | `generos/proposta.md` | `vozes/argumentativa.md` | `gabarito:prosa-proposta` |
-| `relato` | `generos/relato.md` | `vozes/narrativa.md` | `gabarito:prosa-relato` |
 | `runbook` | `generos/runbook.md` | `vozes/impositiva.md` | `gabarito:prosa-runbook` |
 | `travessia` | `generos/travessia.md` | `vozes/descritiva.md` | `gabarito:prosa-travessia` |
 | `verbete` | `generos/verbete.md` | `vozes/expositiva.md` | `gabarito:verbete-conceito` |

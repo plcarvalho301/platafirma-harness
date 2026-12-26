@@ -22,7 +22,7 @@ classes:
   - contrato
   - figura
   - habilidade
-  - observacao
+  - doc
   - vinculo
   - diagrama
   - ato

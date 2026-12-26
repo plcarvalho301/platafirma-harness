@@ -40,8 +40,6 @@ _ISENTOS_CAMINHO = (
 )
 _ISENTOS_PREFIXO = (
     "referencias/instancias/doc/",
-    "referencias/instancias/levantamento/",
-    "referencias/instancias/parecer/",
     "testes/",
     "tests/",
 )
