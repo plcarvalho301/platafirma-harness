@@ -1491,7 +1491,12 @@ def _executar_via_leitor_ou_local(
     erro: TextIO,
     **kw: Any,
 ) -> int:
-    from cliente_io.leitor import ClienteLeitor, ErroBorda, ErroClienteLeitor, parsear_chamada_ler
+    from cliente_io.leitor import (
+        ClienteLeitor,
+        ErroBorda,
+        ErroClienteLeitor,
+        parsear_chamada_ler,
+    )
 
     amb = os.environ if kw.get("env") is None else kw["env"]
     cfg = ler_config_leitura(env=amb)
