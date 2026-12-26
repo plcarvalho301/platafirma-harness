@@ -80,7 +80,8 @@ def duracao_para_iso(texto):
     return "P" + (f"{d}D" if d else "") + (f"T{tempo}" if tempo else "")
 
 
-def duracao_segundos(texto):
+def duracao_segundos(texto: str) -> int:
+    """Segundos de uma duração curta (`15m`) ou ISO 8601 (`PT15M`); ValueError no que não for duração."""
     d, h, mi, s = (int(g or 0) for g in _ISO.match(duracao_para_iso(texto)).groups())
     return d * 86400 + h * 3600 + mi * 60 + s
 

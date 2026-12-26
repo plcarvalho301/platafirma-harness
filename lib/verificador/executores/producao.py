@@ -1951,6 +1951,50 @@ def _verificar_extras_stack(
     return []
 
 
+def _itens_de_rotina(
+    ficha_stack: FichaProducao,
+    prontos: Sequence[VereditoItem],
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    """Confere a stack sem serviço nem contêiner pelas rotinas dela; sem rotina, não há o que olhar."""
+    chave_stack = ficha_stack.chave
+    slug_stack = chave_stack.removeprefix("stack:")
+    itens = list(verificar_rotinas_da_stack(chave_stack, _fichas_de_rotina(ctx), ctx.regua.servico))
+    if any(i.resultado == "nao-sei" for i in itens):
+        raise parcial_nao_olhado(
+            "rotina",
+            chave_stack,
+            f"uma ou mais rotinas da stack '{slug_stack}' não puderam ser conferidas",
+            [*prontos, *itens],
+        )
+    if itens:
+        return itens
+    ap_vazia = (
+        "PR0",
+        chave_stack,
+        f"stack '{slug_stack}' sem serviços, rotinas nem contêineres servidos para verificar",
+        f"declare os serviços ou as rotinas da stack '{slug_stack}' no fichário ou verifique o estado servido",
+    )
+    item_vazio = item_veredito(
+        chave_stack,
+        "nao-sei",
+        ctx.regua.servico,
+        apontamento=ap_vazia,
+        servido={
+            "stack": slug_stack,
+            "forma": _primeiro_str(ficha_stack.dados, "forma"),
+            "conteineres": [],
+        },
+    )
+    raise parcial_nao_olhado(
+        "stack",
+        chave_stack,
+        f"stack '{slug_stack}' sem serviços, rotinas nem contêineres servidos (inconclusivo)",
+        [*prontos, item_vazio],
+        proximo=f"busca ler {chave_stack}",
+    )
+
+
 def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
     slug_stack: str,
     ctx: ContextoProducao,
@@ -2010,41 +2054,7 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
 
     itens.extend(_verificar_extras_stack(slug_stack, [*prontos, *itens], ctx))
 
-    if not itens:
-        itens.extend(
-            verificar_rotinas_da_stack(chave_stack, _fichas_de_rotina(ctx), ctx.regua.servico)
-        )
-        if any(i.resultado == "nao-sei" for i in itens):
-            raise parcial_nao_olhado(
-                "rotina",
-                chave_stack,
-                f"uma ou mais rotinas da stack '{slug_stack}' não puderam ser conferidas",
-                [*prontos, *itens],
-            )
-
-    if not itens:
-        forma_stack = _primeiro_str(ficha_stack.dados, "forma")
-        ap_vazia = (
-            "PR0",
-            chave_stack,
-            f"stack '{slug_stack}' sem serviços declarados nem contêineres servidos para verificar",
-            f"declare os serviços da stack '{slug_stack}' no fichário ou verifique o estado servido",
-        )
-        item_vazio = item_veredito(
-            chave_stack,
-            "nao-sei",
-            ctx.regua.servico,
-            apontamento=ap_vazia,
-            servido={"stack": slug_stack, "forma": forma_stack, "conteineres": []},
-        )
-        raise parcial_nao_olhado(
-            "stack",
-            chave_stack,
-            f"stack '{slug_stack}' sem serviços declarados nem contêineres servidos (inconclusivo)",
-            [*prontos, item_vazio],
-            proximo=f"busca ler {chave_stack}",
-        )
-    return itens
+    return itens or _itens_de_rotina(ficha_stack, prontos, ctx)
 
 
 def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
