@@ -26,7 +26,6 @@
         "motor",
         "artefato",
         "alvo",
-        "resultado",
         "fechou_por",
         "metodo"
       ],
@@ -52,7 +51,7 @@
           "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*$"
         },
         "resultado": {
-          "description": "sim, nao ou nao-sei. O nao-sei nunca conta como sim.",
+          "description": "sim, nao ou nao-sei. O nao-sei nunca conta como sim. Obrigatório quando há veredito; ausente só no laudo da conferência, que devolve no material o par do declarado e do achado, sem veredito.",
           "type": "string",
           "enum": [
             "sim",
@@ -209,6 +208,27 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "vereditos": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "vereditos"
+        ]
+      },
+      "then": {
+        "properties": {
+          "laudo": {
+            "required": [
+              "resultado"
+            ]
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {
