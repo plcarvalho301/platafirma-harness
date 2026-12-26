@@ -21,6 +21,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -28,6 +29,7 @@ from .lista import resolver_lista
 
 CHAVE_LISTA = "antipadroes-do-acervo"
 MARCA_CONFERIDO = "[B-titulo: conferido]"
+_MAX_PALAVRAS_ROTULO = 3
 
 # texto literal da coluna detector na rev 4 — o predicado abaixo implementa este texto
 DETECTORES = {
@@ -352,7 +354,7 @@ def d7(c, funcionais):
     fora = {x.lower() for x in funcionais}
     nome = (c.get("nome_preferido") or c.get("slug") or "").lower()
     partes = [p for p in re.split(r"[^a-z0-9à-ÿ]+", nome) if p and p not in fora]
-    return len(partes) > 3
+    return len(partes) > _MAX_PALAVRAS_ROTULO
 
 
 def d8(c):

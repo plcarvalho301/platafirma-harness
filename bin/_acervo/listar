@@ -826,13 +826,24 @@ FROM (
 """
 
 
-def _normalizar_termo_conceito(texto):
+_SQL_OBRAS_TESAURO_NOVO_TPL = (
+    "select o.id, o.titulo, o.objeto, 'conceito' as eixo, __FORCA__ as forca, "
+    "sd.slug as subdominio, tn.conceito, "
+    "imp.id as impressao_id, imp.estado as impressao_estado "
+    "from jsonb_to_recordset(__PARES__::jsonb) as tn(id uuid, conceito text) "
+    "join acervo.obra o on o.id = tn.id "
+    "left join acervo.subdominio sd on sd.id = o.subdominio_id "
+    "left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'"
+)
+
+
+def _normalizar_termo_conceito(texto: str) -> str:
     decom = unicodedata.normalize("NFKD", (texto or "").strip().lower())
     sem_acento = "".join(ch for ch in decom if not unicodedata.combining(ch))
     return re.sub(r"[^a-z0-9]+", " ", sem_acento).strip()
 
 
-def _eh_uuid_valido(valor):
+def _eh_uuid_valido(valor: object) -> bool:
     try:
         uuid.UUID(str(valor))
         return True
@@ -840,7 +851,7 @@ def _eh_uuid_valido(valor):
         return False
 
 
-def _executar_tesauro_novo(sql, params=None):
+def _executar_tesauro_novo(sql: str, params: dict | None = None) -> list:
     acervo_dir = os.path.dirname(os.path.realpath(__file__))
     lib_dir = os.path.join(RAIZ_HARNESS, "lib")
     for d in (acervo_dir, lib_dir):
@@ -850,7 +861,7 @@ def _executar_tesauro_novo(sql, params=None):
     from tesauro_novo_db import OpcoesExecucao, executar_json
 
     try:
-        return executar_json(
+        res = executar_json(
             "acervo",
             sql,
             params,
@@ -858,13 +869,14 @@ def _executar_tesauro_novo(sql, params=None):
         )
     except Recusa as rec:
         _emitir_recusa_listar(rec)
+    return res if isinstance(res, list) else []
 
 
-def _buscar_obras_tesauro_novo(termo):
+def _buscar_obras_tesauro_novo(termo: str) -> tuple[bool, dict[str, str]]:
     alvo = _normalizar_termo_conceito(termo)
     if not alvo:
         return False, {}
-    conceitos = _executar_tesauro_novo(_SQL_CONCEITOS_TESAURO_NOVO) or []
+    conceitos = _executar_tesauro_novo(_SQL_CONCEITOS_TESAURO_NOVO)
     codigos = []
     for c in conceitos:
         codigo = str(c.get("codigo") or "")
@@ -875,8 +887,8 @@ def _buscar_obras_tesauro_novo(termo):
             codigos.append(codigo)
     if not codigos:
         return False, {}
-    linhas = _executar_tesauro_novo(_SQL_LASTRO_POR_CONCEITOS, {"codigos": codigos}) or []
-    obras = {}
+    linhas = _executar_tesauro_novo(_SQL_LASTRO_POR_CONCEITOS, {"codigos": codigos})
+    obras: dict[str, str] = {}
     for row in linhas:
         oid = str(row.get("obra") or "")
         if _eh_uuid_valido(oid) and oid not in obras:
@@ -884,27 +896,23 @@ def _buscar_obras_tesauro_novo(termo):
     return True, obras
 
 
-def _conceitos_por_obra_tesauro_novo(obra_ids):
+def _conceitos_por_obra_tesauro_novo(obra_ids: list[str]) -> dict[str, str]:
     unicos = sorted({str(oid) for oid in obra_ids if _eh_uuid_valido(oid)})
     if not unicos:
         return {}
-    linhas = _executar_tesauro_novo(_SQL_CONCEITO_POR_OBRAS, {"obras": unicos}) or []
+    linhas = _executar_tesauro_novo(_SQL_CONCEITO_POR_OBRAS, {"obras": unicos})
     return {str(r["obra"]): str(r["conceito"]) for r in linhas if r.get("obra") and r.get("conceito")}
 
 
-def _sql_obras_tesauro_novo(obras_conceito, com_forca=None):
+def _sql_obras_tesauro_novo(obras_conceito: dict[str, str], com_forca: int = 1) -> str:
     pares = [{"id": oid, "conceito": nome} for oid, nome in sorted(obras_conceito.items())]
     if not pares:
         return ""
-    col_forca = f", {com_forca} as forca" if com_forca is not None else ""
+    pares_lit = _lit(json.dumps(pares, ensure_ascii=False))
     return (
-        f"select o.id, o.titulo, o.objeto, 'conceito' as eixo{col_forca}, "
-        "sd.slug as subdominio, tn.conceito, "
-        "imp.id as impressao_id, imp.estado as impressao_estado "
-        f"from jsonb_to_recordset({_lit(json.dumps(pares, ensure_ascii=False))}::jsonb) as tn(id uuid, conceito text) "
-        "join acervo.obra o on o.id = tn.id "
-        "left join acervo.subdominio sd on sd.id = o.subdominio_id "
-        "left join acervo.impressao imp on imp.obra_id = o.id and imp.estado = 'servindo'"
+        _SQL_OBRAS_TESAURO_NOVO_TPL
+        .replace("__FORCA__", str(int(com_forca)))
+        .replace("__PARES__", pares_lit)
     )
 
 
