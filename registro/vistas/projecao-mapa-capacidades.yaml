@@ -7,6 +7,7 @@ resumo: Projeção compilada projecoes/current/mapa-capacidades.json (Política 
 lugar: "projecoes/current/mapa-capacidades.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/rastreador.py"
+  - "platafirma-harness@lib/projecoes/frases_do_mapa.py"
 deriva_de:
   - "distribuicao:casa-fichario"
 leitor:
@@ -46,6 +47,10 @@ contrapartida:
     - nome: matriz
       tipo: object
       significado: Mapa por caminho com as listas ordenadas de capacidades em usa e carece_de.
+      pode_faltar: false
+    - nome: frases
+      tipo: object
+      significado: Frase que liga cada capacidade ao trabalho, montada pelas ligações de ação das fichas; todo_fluxo traz a que vale em qualquer fluxo, a partir da persona, e por_caminho traz a própria de cada fluxo ou ciclo, a partir do processo que o habilita, guia ou implementa.
       pode_faltar: false
     - nome: notas_transversais
       tipo: object

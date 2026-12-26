@@ -1278,13 +1278,21 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
             if vazio
             else [
                 {
-                    "slug": "construir-entrega",
-                    "rotulo": "Construir entrega",
-                    "tipo": "delivery",
-                    "processa": "story",
+                    "slug": "entregar-valor",
+                    "rotulo": "Entregar valor",
+                    "tipo": "o-funil",
+                    "processa": "card",
                 }
             ],
-            "matriz": {} if vazio else {"construir-entrega": {"usa": ["qualidade"], "carece_de": []}},
+            "matriz": {} if vazio else {"entregar-valor": {"usa": ["qualidade"], "carece_de": []}},
+            "frases": {"todo_fluxo": {}, "por_caminho": {}}
+            if vazio
+            else {
+                "todo_fluxo": {},
+                "por_caminho": {
+                    "entregar-valor": {"qualidade": "Entregar valor usa a capacidade qualidade."}
+                },
+            },
             "notas_transversais": {},
         },
     }

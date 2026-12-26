@@ -20,6 +20,7 @@ import referencing
 import yaml
 
 from .desfechos import _CarregadorYamlEstrito, _conferir_esquema
+from .frases_do_mapa import compilar_frases
 
 VERSAO_FORMATO_RASTREADOR: int = 1
 CAMINHO_ESQUEMA_FLUXOS = Path("registro/esquemas/fluxos-rastreador.schema.json")
@@ -541,6 +542,7 @@ def compilar_mapa_capacidades(
     *,
     fornada: str,
     compilado_em: str,
+    fichas_da_frase: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compila o conteúdo de `mapa-capacidades.json` no contrato consumido pelo rastreador."""
     capacidades: list[dict[str, Any]] = []
@@ -595,6 +597,7 @@ def compilar_mapa_capacidades(
         "capacidades": capacidades,
         "caminhos": caminhos,
         "matriz": matriz,
+        "frases": compilar_frases(fichas_da_frase or {}, caminhos, matriz),
         "notas_transversais": dict(NOTAS_TRANSVERSAIS),
     }
     extra_proc: dict[str, Any] = {

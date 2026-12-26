@@ -80,6 +80,13 @@ _CLASSES_COMPOSTAS = (
     "fluxo-de-valor",
     "ciclo",
     "situacao",
+    "habilidade",
+    "procedimento",
+    "missao",
+    "exploracao",
+    "cadeia-de-instrucoes",
+    "rotina",
+    "guarda",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -1631,6 +1638,7 @@ def _compilar_rastreador_composto(
     pasta_fluxos = ctx.arvore_harness / "registro" / "fluxos"
     if not (esquema_fluxos.is_file() or pasta_fluxos.is_dir()):
         return {}
+    from .frases_do_mapa import CLASSES_DA_FRASE
     from .rastreador import (
         ErroCompilacaoRastreador,
         compilar_mapa_capacidades,
@@ -1645,6 +1653,7 @@ def _compilar_rastreador_composto(
             por_classe.get("ciclo", ()),
             fornada=ctx.fornada,
             compilado_em=ctx.compilado_em,
+            fichas_da_frase=por_classe,
         )
     except ErroCompilacaoRastreador as exc:
         raise ErroCompilacaoProjecao(str(exc)) from exc
@@ -1662,7 +1671,12 @@ def _compilar_rastreador_composto(
         {"versao_formato": VERSAO_FORMATO, "procedencia": proc_rast, **conteudo_rast},
     )
 
-    fichas_mapa = ["classe:capacidade", "classe:fluxo-de-valor", "classe:ciclo"]
+    fichas_mapa = [
+        "classe:capacidade",
+        "classe:fluxo-de-valor",
+        "classe:ciclo",
+        *(f"classe:{classe}" for classe in CLASSES_DA_FRASE),
+    ]
     proc_mapa = _construir_procedencia(
         fichas=fichas_mapa,
         fornada=ctx.fornada,
