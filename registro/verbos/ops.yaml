@@ -78,7 +78,8 @@ operacoes:
         resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
         uso:
           - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
-          - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|abertura|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
+          - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
+          - "ops ler telemetria abertura [<cadeira>] [--tudo] [--resumo|--json]"
           - "ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]"
         flags:
           - flag: "--linhas <faixa>"
@@ -115,6 +116,8 @@ operacoes:
             resumo: faixa de hora local em investigar
           - flag: "--limite <n>"
             resumo: teto de linhas em eventos e investigar
+          - flag: "--tudo"
+            resumo: abre cada cadeira por peça em abertura
           - flag: "--json"
             resumo: saída em JSON
         exemplo: "ops ler telemetria tateio 2026-12-11 --json"

@@ -19,12 +19,16 @@ uso:
   metrica abertura [...] --json        idem, em json
   metrica abertura [...] --chapeu <s>  inclui o chapeu <s> na conta (default: sem chapeu)
 
-exit: 0 ok · 1 cadeira desconhecida ou erro de leitura · 2 uso · 3 casa/morada indisponivel
+A medida e do pacote servido agora, sem historico: data, janela e cadeira desconhecida levantam `RecorteRecusado`,
+que `cli.py` devolve como recusa declarada.
+
+exit: 0 ok · 1 erro de leitura · 2 uso · 3 casa/morada indisponivel
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -51,8 +55,49 @@ USO = """uso:
   metrica abertura [...] --json        idem, em json
   metrica abertura [...] --chapeu <s>  inclui o chapeu <s> na conta (default: sem chapeu)
 
-exit: 0 ok · 1 cadeira desconhecida ou erro de leitura · 3 casa/morada indisponivel
+exit: 0 ok · 1 erro de leitura · 2 uso · 3 casa/morada indisponivel
 """
+
+CHAMADA = "ops ler telemetria abertura"
+OPCOES = ("--tudo", "--resumo", "--json", "--chapeu")
+_OPCOES_DE_JANELA = ("--desde", "--ate", "--dia")
+_DATA = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class RecorteRecusado(ValueError):
+    """Argumento que o recorte não aceita, com a correção; `opcao` é a que ele não conhece."""
+
+    def __init__(self, oque: str, correcoes: tuple[str, ...] = (), opcao: str = ""):
+        super().__init__(oque)
+        self.correcoes, self.opcao = correcoes, opcao
+
+
+def _ler_argumentos(argv: list[str]) -> tuple[str, str | None]:
+    """Devolve (cadeira, chapéu) ou levanta `RecorteRecusado`."""
+    cadeira, chapeu = "", None
+    resto = list(argv)
+    while resto:
+        tok = resto.pop(0)
+        nome = tok.split("=", 1)[0]
+        if nome in _OPCOES_DE_JANELA or _DATA.fullmatch(tok):
+            raise RecorteRecusado(
+                "abertura mede o pacote servido agora e não aceita data nem janela",
+                (f"Chame sem data: {CHAMADA} [<cadeira>]",),
+            )
+        if tok == "--chapeu":
+            if not resto or resto[0].startswith("-"):
+                raise RecorteRecusado("--chapeu pede o nome do chapéu", (f"{CHAMADA} <cadeira> --chapeu <slug>",))
+            chapeu = resto.pop(0)
+        elif tok.startswith("-"):
+            if tok not in OPCOES:
+                raise RecorteRecusado(f"opção desconhecida '{tok}'", opcao=tok)
+        elif cadeira:
+            raise RecorteRecusado(f"argumento a mais '{tok}'", (f"{CHAMADA} aceita uma cadeira por chamada",))
+        else:
+            cadeira = tok
+    if "--json" in argv and "--resumo" in argv:
+        raise RecorteRecusado("--json não combina com --resumo", ("Use um dos dois",))
+    return cadeira, chapeu
 
 
 def medidor():
@@ -235,26 +280,21 @@ def main(argv: list[str]) -> int:
         return 0
     quer_json = "--json" in argv
     quer_tudo = "--tudo" in argv
-    chapeu = None
-    if "--chapeu" in argv:
-        i = argv.index("--chapeu")
-        if i + 1 < len(argv):
-            chapeu = argv[i + 1]
-    posicionais = [
-        a for i, a in enumerate(argv)
-        if not a.startswith("--") and not (i > 0 and argv[i - 1] == "--chapeu")
-    ]
+    cadeira, chapeu = _ler_argumentos(argv)
 
     _, metodo = medidor()
     raiz = _base_casa()
 
     # uma cadeira, quebra por peca
-    if posicionais:
-        cadeira = posicionais[0]
+    if cadeira:
         total, linhas = conta_cadeira(cadeira, chapeu, base=raiz)
         if "erro" in total:
+            validas = total.get("cadeiras_validas", [])
+            if not total.get("dependencia_ausente") and cadeira not in validas:
+                raise RecorteRecusado(f"cadeira desconhecida '{cadeira}'",
+                                      (f"As cadeiras são {', '.join(validas)}",))
             exit_code = 3 if total.get("dependencia_ausente") else 1
-            saida = {"erro": total["erro"], "cadeiras_validas": total.get("cadeiras_validas", [])}
+            saida = {"erro": total["erro"], "cadeiras_validas": validas}
             if quer_json:
                 print(json.dumps(saida, ensure_ascii=False, indent=2))
             else:
@@ -341,7 +381,3 @@ def main(argv: list[str]) -> int:
     print(f"  {'-' * 6}")
     print(f"  {total_geral:>6}  TOTAL ({len(resumo)} cadeiras)")
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

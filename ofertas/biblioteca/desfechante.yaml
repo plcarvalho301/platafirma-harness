@@ -84,6 +84,7 @@ carga:
     - porta.service
     - porta-telas.service
     - porta-delegacao.service
+    - porta-cadeirinha-senior.service
 concorrencia: >-
   Pode ser chamada por vários fios ao mesmo tempo. A tabela troca por uma referência só, e a chamada
   em curso termina com a tabela que pegou.

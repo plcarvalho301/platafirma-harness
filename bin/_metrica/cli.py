@@ -73,6 +73,7 @@ from cliente_io.recusa import escrever_lista as _escrever_recusa_lista  # noqa: 
 # explicito no sys.path para o import valer tambem por outro caminho de carga.
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
+from _metrica import abertura as _abertura  # noqa: E402
 from _metrica.abertura import main as _abertura_main  # noqa: E402
 from _metrica import particao  # noqa: E402
 from _metrica import investigar as _investigar  # noqa: E402  (a linha inteira, so com incidente aberto)
@@ -1621,7 +1622,13 @@ def main(argv):
     # abertura: default texto, `--json` pede maquina — o INVERSO do resto de
     # metrica), por isso nao passa por `texto()` nem pelo bloco `r`/`--resumo` abaixo.
     if ato == "abertura":
-        return _abertura_main(argv[2:])
+        try:
+            return _abertura_main(argv[2:])
+        except _abertura.RecorteRecusado as r:
+            if r.opcao:
+                return recusar_flag(VERBO_AJUDA, ATO_AJUDA, r.opcao, subcomando="telemetria",
+                                    flags_validas_override=_abertura.OPCOES, escopo_override=_abertura.CHAMADA)
+            return erro_gracioso(str(r), list(r.correcoes), 2, ato=ato)
     # `investigar` tambem tem args proprios (`<dia> --incidente <n> --classe ...`) e sai com a tabela de exit dele.
     if ato == "investigar":
         return _investigar.investigar(argv[2:])
