@@ -4,10 +4,10 @@
 # dono: ia
 # papel: especialista
 # classe: A
-# forma: objeto (abrir, ver, limpar) / lista (listar) / predicado (encerrar) / fluxo (longjob)
+# forma: objeto (abrir, registrar, ver, limpar) / lista (listar) / predicado (encerrar) / fluxo (longjob)
 # use para: «de quem é esta sessão?», autorizar, cunhar, achar a fita; limpar sessões órfãs
-# atos: abrir (escrita, sessao), ver (leitura, sessao), listar (leitura, sessao), encerrar (escrita, sessao), limpar (escrita, sessao), longjob (herdado do alvo)
-# folhas: abrir|encerrar|limpar -> sessao/cunhagem · ver|listar -> sessao/estado · longjob -> sessao/execucao-longa
+# atos: abrir (escrita, sessao), registrar (escrita, sessao), ver (leitura, sessao), listar (leitura, sessao), encerrar (escrita, sessao), limpar (escrita, sessao), longjob (herdado do alvo)
+# folhas: abrir|registrar|encerrar|limpar -> sessao/cunhagem · ver|listar -> sessao/estado · longjob -> sessao/execucao-longa
 # escreve: sessao:{id} (hash no msg-mem; DEL em encerrar|limpar), ledger:{id}, giro:{id}, sessao.sessao (duravel)
 # consome: msg-mem (hash sessao:{id}) e Postgres da sessao
 # ambiente: PF_SUJEITO, PF_SESSAO_AUTORIZADA_POR, PF_SUPERFICIE[=desconhecida], PF_BIN, MEM_REDIS_HOST[=127.0.0.1], MEM_REDIS_PORT[=6380], SESSAO_PG_PORT[=5437], PF_ORDEM_ID, PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_SESSAO
@@ -35,7 +35,7 @@ MEM_HOST = os.environ.get("MEM_REDIS_HOST", "127.0.0.1")
 MEM_PORTA = int(os.environ.get("MEM_REDIS_PORT", "6380"))
 PG_PORTA = os.environ.get("SESSAO_PG_PORT", "5437")
 TTL_SESSAO_S = 172800          # 48 h — o mesmo da porta, para nao haver duas verdades
-ATOS = ("abrir", "ver", "listar", "encerrar", "limpar", "longjob")
+ATOS = ("abrir", "registrar", "ver", "listar", "encerrar", "limpar", "longjob")
 ATRIBUTOS_AGENTE = ("agente", "em_nome_de", "conta_agente")
 PREFIXOS_CADEIRA = ("claudinho-", "claudinha-")
 SUPERFICIES = (
@@ -283,6 +283,89 @@ def _registra_duravel(sid: str, slug: str, sujeito: str | None = None,
     except Exception as e:  # noqa: BLE001
         return f"Postgres da sessao: {type(e).__name__}"
     return None
+
+
+# ------------------------------------------------------------------ ato: registrar
+_SQL_REGISTRAR = (
+    "INSERT INTO sessao.sessao (sessao_id, cadeira, chapeu, superficie, sujeito, ordem_id, aberta_em) "
+    "VALUES (%(sessao_id)s, %(cadeira)s, %(chapeu)s, %(superficie)s, %(sujeito)s, %(ordem_id)s, "
+    "COALESCE(%(aberta_em)s::timestamptz, now())) "
+    "ON CONFLICT (sessao_id) DO UPDATE SET "
+    "chapeu = COALESCE(sessao.sessao.chapeu, EXCLUDED.chapeu), "
+    "superficie = CASE WHEN COALESCE(sessao.sessao.superficie, 'desconhecida') = 'desconhecida' "
+    "THEN EXCLUDED.superficie ELSE sessao.sessao.superficie END, "
+    "sujeito = COALESCE(sessao.sessao.sujeito, EXCLUDED.sujeito), "
+    "ordem_id = COALESCE(sessao.sessao.ordem_id, EXCLUDED.ordem_id), "
+    "aberta_em = LEAST(sessao.sessao.aberta_em, EXCLUDED.aberta_em) "
+    "RETURNING (xmax = 0)"
+)
+
+
+def _superficie_do_registro(nome: Any, por_cliente: dict[str, str]) -> str:
+    """A superfície como a tabela a escreve: o nome do cliente (`agy-cli`) vira o da superfície dele (`agy`), e a
+    que a tabela não conhece vira `desconhecida`."""
+    texto = str(nome or "").strip()
+    texto = por_cliente.get(texto, texto)
+    return texto if texto in SUPERFICIES else "desconhecida"
+
+
+def _superficies_por_cliente() -> dict[str, str]:
+    try:
+        dados = json.loads((_REPO_REAL / "registro" / "superficies.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    mapa = dados.get("azp_superficie") if isinstance(dados, dict) else None
+    return {str(k): str(v) for k, v in mapa.items()} if isinstance(mapa, dict) else {}
+
+
+def ato_registrar(entrada: str, saida: Saida) -> int:
+    """Grava no registro durável sessões que a porta já abriu. Não cunha, não autoriza e não toca o msg-mem."""
+    try:
+        itens = json.loads(entrada)
+    except ValueError:
+        itens = None
+    if isinstance(itens, dict):
+        itens = [itens]
+    if not isinstance(itens, list) or not itens or not all(isinstance(i, dict) for i in itens):
+        return saida.erro("sessao registrar le de stdin um objeto ou uma lista de objetos JSON com sessao_id e "
+                          "cadeira (e chapeu, superficie, sujeito, ordem_id, aberta_em quando houver)", 2)
+    por_cliente = _superficies_por_cliente()
+    linhas = []
+    for n, item in enumerate(itens):
+        sid, cadeira = _uuid_valido(item.get("sessao_id")), str(item.get("cadeira") or "").strip()
+        if not sid or not cadeira:
+            falta = "sessao_id em formato UUID RFC-4122" if not sid else "cadeira"
+            return saida.erro(f"sessao registrar: o item {n} veio sem {falta}; nada foi gravado", 2)
+        linhas.append({
+            "sessao_id": sid, "cadeira": _sufixo(cadeira),
+            "superficie": _superficie_do_registro(item.get("superficie"), por_cliente),
+            **{c: (str(item.get(c) or "").strip() or None)
+               for c in ("chapeu", "sujeito", "ordem_id", "aberta_em")},
+        })
+    try:
+        import psycopg
+    except ImportError:
+        return saida.erro("psycopg ausente neste venv", 3)
+    senha, motivo = _senha_pg()
+    if not senha:
+        return saida.erro(str(motivo), 3)
+    dsn = f"host=127.0.0.1 port={PG_PORTA} dbname=sessao user=sessao password={senha}"
+    novas = 0
+    try:
+        with psycopg.connect(dsn, connect_timeout=3) as con, con.cursor() as cur:
+            for linha in linhas:
+                novas += bool(cur.execute(_SQL_REGISTRAR, linha).fetchone()[0])
+            con.commit()
+    except psycopg.OperationalError as e:
+        return saida.erro(f"Postgres da sessao: {type(e).__name__}; nada foi gravado", 3)
+    except psycopg.Error as e:
+        return saida.erro(f"Postgres da sessao: {type(e).__name__}; nada foi gravado", 1)
+    resumo = {"registradas": len(linhas), "novas": novas, "existentes": len(linhas) - novas}
+    if saida.json:
+        print(json.dumps(resumo, ensure_ascii=False))
+    else:
+        print("   ".join(f"{k}: {v}" for k, v in resumo.items()))
+    return 0
 
 
 # ------------------------------------------------------------------ ato: abrir
@@ -914,6 +997,8 @@ def main(argv: list[str] | None = None) -> int:
         if sobra[0].startswith("-"):
             return recusar_flag("sessao", ato, sobra[0])
         return recusar_uso("sessao", ato, DetalheRecusaUso(recebido=sobra[0]))
+    if ato == "registrar":
+        return ato_registrar("" if sys.stdin.isatty() else sys.stdin.read(), saida)
     if ato == "abrir":
         agente = None
         if ns.agente or ns.em_nome_de or ns.conta_agente:

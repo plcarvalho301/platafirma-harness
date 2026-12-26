@@ -226,6 +226,18 @@ def _e_giro(reg: dict) -> bool:
     return reg.get("evento") not in _EVENTOS_NAO_GIRO and tool not in (None, "", "-")
 
 
+def e_abertura(reg: dict) -> bool:
+    """A linha com que a porta audita a sessão aberta. No `expediente` ela não tem `evento` nem `ato`; a chamada do
+    ato `abrir` sai noutra linha, com os dois, e é giro. `monta_sessao` é o nome da ferramenta até 03/12/2026."""
+    evento, tool = reg.get("evento"), reg.get("tool")
+    if tool in ("monta_sessao", "monta-sessao"):
+        candidata = evento in (None, "", "-", "abertura")
+    else:
+        candidata = tool == "expediente" and reg.get("ato") in (None, "", "-") and (
+            evento == "abertura" or (evento in (None, "", "-") and "montador_sha" in reg))
+    return candidata and classificar(reg)["classe"] == "ok"
+
+
 # --- origem ---------------------------------------------------------------------------
 
 def origem_da_linha(reg: dict) -> str:
@@ -310,8 +322,10 @@ def tipo_da_linha(reg: dict) -> str:
         return "turno"
     if evento == "leitura_bruto":
         return "leitura"
+    if e_abertura(reg):
+        return "abertura"
     if reg.get("tool") == "monta_sessao" and evento in (None, ""):
-        return "abertura" if not reg.get("erro") else "outro"      # abertura recusada nao tem pacote
+        return "outro"      # abertura recusada nao tem pacote
     return "giro" if _e_giro(reg) and evento in EVENTOS_DE_GIRO else "outro"
 
 

@@ -134,10 +134,7 @@ def _acumular_fita(fitas: dict[str, dict[str, Any]], reg: dict[str, Any], sid: s
         fita["cadeira"] = reg.get("cadeira")
     ts = reg.get("ts")
     ev = reg.get("evento")
-    abertura = (
-        (reg.get("tool") in ("monta_sessao", "monta-sessao") and not ev and not reg.get("erro"))
-        or ev in ("sessao_aberta", "abertura")
-    )
+    abertura = oplog.e_abertura(reg) or ev in ("sessao_aberta", "abertura")
     if abertura and ts:
         fita["abriu"] = min(fita["abriu"], ts) if fita["abriu"] else ts
     if ev == "fecho" and ts:

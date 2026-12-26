@@ -1216,7 +1216,7 @@ def sinais_por_cadeira(giros, cadeias):
             fitas[g["ordem_id"] or "-"].append(g)
         montas = defaultdict(int)
         for g in gs:
-            if g["tool"] in ("monta_sessao", "monta-sessao") and not _nulo(g["sessao_id"]):
+            if oplog.e_abertura(g["bruto"]) and not _nulo(g["sessao_id"]):
                 montas[g["sessao_id"]] += 1
         sem_conf = sem_casa = 0
         for ordem, fg in fitas.items():

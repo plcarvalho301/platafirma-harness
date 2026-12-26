@@ -29,6 +29,17 @@ operacoes:
         resumo: devolve os dados da sessão cunhada em JSON
     exemplo: "sessao abrir engenharia --json"
 
+  - nome: registrar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava no registro durável sessões que a porta já abriu, lidas em JSON de stdin
+    uso:
+      - "sessao registrar [--json] < <sessoes.json>"
+    flags:
+      - flag: "--json"
+        resumo: "devolve {registradas, novas, existentes}"
+    exemplo: "sessao registrar --json < sessoes.json"
+
   - nome: ver
     ato_catalogo: ler
     escrita: false
