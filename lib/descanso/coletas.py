@@ -508,6 +508,10 @@ def coleta_fracassos(ctx: dict[str, Any]) -> dict[str, Any]:
     """Grava no balde `fracassos-da-fita` o texto livre da persona, com a marca `dono_xingou` quando ela veio."""
     gravadas = 0
     falhas: list[dict[str, str]] = []
+    # O autor da linha no banco é a conta autenticada, a mesma para todas as cadeiras.
+    cadeira = str(ctx.get("cadeira") or "").strip()
+    sessao = f"sessao:{ctx['sessao_id']}"
+    onde = f"{chave_da_cadeira(cadeira)} · {sessao}" if cadeira else sessao
     for item in ctx.get("observacoes") or []:
         if not _eh_fracasso(item):
             continue
@@ -519,7 +523,7 @@ def coleta_fracassos(ctx: dict[str, Any]) -> dict[str, Any]:
             slug=BALDE_FRACASSOS,
             texto=texto,
             medido_em=oplog.hoje_local().isoformat(),
-            onde=f"sessao:{ctx['sessao_id']}",
+            onde=onde,
             esperado=ESPERADO_FRACASSOS,
             dados={CAMPO_XINGOU: "sim" if xingou else "nao"} if isinstance(xingou, bool) else {},
         )
