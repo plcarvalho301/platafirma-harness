@@ -13,6 +13,10 @@ sobre o estado da sessão viva (regras 4596.r41 e 4596.r45):
   - `sessao:{<id>}:retornos` (HASH, vence com o vínculo): retornos guardados para paginar, com o
     registro e o texto comprimido de cada número.
 
+Fora da sessão, porque é de uma chamada só, fica mais uma chave, que o descanso não apaga:
+  - `porta:resultado:<id>` (STRING JSON, EX 48 h): resultado da chamada que a porta devolveu em
+    andamento, sob o id da chamada.
+
 Nenhuma chave de sessão nasce sob `lousa:`. Leituras preservam queda aditiva para `sessao:<id>`
 enquanto sessões anteriores à virada expiram naturalmente em 48 horas.
 """
@@ -313,6 +317,11 @@ def chave_leituras_sessao(sessao_id: str) -> str:
 def chave_retornos_sessao(sessao_id: str) -> str:
     """Chave canônica da parte `retornos` (`sessao:{<id>}:retornos`)."""
     return f"sessao:{{{sessao_id}}}:retornos"
+
+
+def chave_resultado_chamada(chamada_id: str) -> str:
+    """Chave do resultado de uma chamada (`porta:resultado:<id>`), fora das chaves da sessão."""
+    return f"porta:resultado:{chamada_id}"
 
 
 def chave_lousa(sessao_id: str, entidade: str) -> str:
@@ -862,6 +871,19 @@ def ler_retorno_em(pool: PoolRESP2, chave_retornos: str, numero: int) -> Retorno
     except (binascii.Error, zlib.error, ValueError) as exc:
         raise ErroValkey(f"retorno guardado ilegível na sessão: {exc}") from exc
     return RetornoGuardado(registro, texto)
+
+
+def guardar_resultado_chamada_em(
+    pool: PoolRESP2, chamada_id: str, resultado: Mapping[str, Any]
+) -> None:
+    """Guarda em JSON o resultado da chamada, pelo mesmo prazo da sessão."""
+    carga = json.dumps(dict(resultado), ensure_ascii=False)
+    pool.executar([("SET", chave_resultado_chamada(chamada_id), carga, "EX", TTL_SESSAO_S)])
+
+
+def ler_resultado_chamada_em(pool: PoolRESP2, chamada_id: str) -> str | None:
+    """Lê o resultado em JSON, sem decodificar, ou `None` quando a chamada não o guardou."""
+    return pool.executar([("GET", chave_resultado_chamada(chamada_id))])[0]
 
 
 @runtime_checkable
