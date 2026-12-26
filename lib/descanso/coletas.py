@@ -1,5 +1,5 @@
 # componente: componente:descanso
-"""As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490, #4958).
+"""As quatro coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490, #4958).
 
   encerramento  o evento `sessao_encerrada`, desfecho `descanso` (substitui o carimbo mem:<cadeira> da casa velha)
   observacoes   cada observação declarada pela cadeira no encerramento passa pela tabela de triagem por classe
@@ -12,6 +12,9 @@
                 bin é outra cadeira vira uma mensagem da porta (`quem=porta`) à cadeira via `fila enviar
                 componente:eventos`, com `sobre=sessao:<id>`, os giros em `apoio` e as pontas com ficha em
                 `etiqueta`; emite `coleta_arestas`
+  fracassos     o texto livre em que a persona conta os fracassos e erros da fita, com a marca `dono_xingou`; chega
+                na lista de observações como `{"fracassos_da_fita": "<texto>", "dono_xingou": <booleano>}` e vai a
+                `fila enviar balde fracassos-da-fita`, que só acumula; emite `coleta_fracassos`
 
 A escrita na família `mensagem` passa por `fila enviar componente:eventos` (produtor `harness:fila`), preservando
 `quem`, `destinatario`, `cita`, `apoio` e `etiqueta` sem tocar na malha Valkey. Cada coleta roda sozinha: a que
@@ -50,7 +53,12 @@ from .publicar import (
     normalizar_observacao_balde,
 )
 
-NOMES = ("encerramento", "observacoes", "arestas")
+NOMES = ("encerramento", "observacoes", "arestas", "fracassos")
+CAMPO_FRACASSOS = "fracassos_da_fita"
+CAMPO_XINGOU = "dono_xingou"
+BALDE_FRACASSOS = "fracassos-da-fita"
+# O molde comum dos baldes exige `esperado`; o registro livre não mede comportamento.
+ESPERADO_FRACASSOS = "registro livre, sem comportamento esperado"
 DESTINO_EVENTOS = "componente:eventos"
 QUEM_DA_PORTA = "porta"
 TIPO_DA_COLETA = "afirmacao"
@@ -398,6 +406,8 @@ def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, Any]:
     com_ficha = _fichario_existentes(list(_candidatos_cadeira(cadeira)), ctx) if cadeira else set()
     propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
     for obs in ctx.get("observacoes") or []:
+        if _eh_fracasso(obs):
+            continue
         estado, destino, gravou, motivo = _despachar_uma_observacao(obs, ctx, cadeira, propria)
         if estado == "descartada":
             descartadas += 1
@@ -490,7 +500,43 @@ def coleta_arestas(ctx: dict[str, Any]) -> dict[str, int]:
     return {"arestas": len(arestas), "gravadas": gravadas, "recusadas": recusadas}
 
 
-COLETAS = {"encerramento": coleta_encerramento, "observacoes": coleta_observacoes, "arestas": coleta_arestas}
+def _eh_fracasso(obs: Any) -> bool:
+    return isinstance(obs, dict) and CAMPO_FRACASSOS in obs
+
+
+def coleta_fracassos(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Grava no balde `fracassos-da-fita` o texto livre da persona, com a marca `dono_xingou` quando ela veio."""
+    gravadas = 0
+    falhas: list[dict[str, str]] = []
+    for item in ctx.get("observacoes") or []:
+        if not _eh_fracasso(item):
+            continue
+        texto = str(item[CAMPO_FRACASSOS] or "").strip()
+        if not texto:
+            continue
+        xingou = item.get(CAMPO_XINGOU)
+        obs = ObservacaoBaldeDeclarado(
+            slug=BALDE_FRACASSOS,
+            texto=texto,
+            medido_em=oplog.hoje_local().isoformat(),
+            onde=f"sessao:{ctx['sessao_id']}",
+            esperado=ESPERADO_FRACASSOS,
+            dados={CAMPO_XINGOU: "sim" if xingou else "nao"} if isinstance(xingou, bool) else {},
+        )
+        try:
+            gravadas += int(enviar_balde_via_fila(obs, ctx))
+        except (Recusada, SemDestino) as erro:
+            falhas.append({"destino": BALDE_FRACASSOS, "motivo": _resumir_motivo(erro)})
+    _emitir(ctx, "coleta_fracassos", gravadas=gravadas, recusadas=len(falhas), falhas=falhas)
+    return {"gravadas": gravadas, "recusadas": len(falhas), "falhas": falhas}
+
+
+COLETAS = {
+    "encerramento": coleta_encerramento,
+    "observacoes": coleta_observacoes,
+    "arestas": coleta_arestas,
+    "fracassos": coleta_fracassos,
+}
 
 
 def rodar(ctx: dict[str, Any], coletas: dict[str, Any] | None = None) -> dict[str, Any]:

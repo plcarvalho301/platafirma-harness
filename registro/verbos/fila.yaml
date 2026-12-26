@@ -223,6 +223,7 @@ operacoes:
             interfaces: quebra de contrato de verbo, api ou recepção
             delegacoes: falha observada em delegação
             processo: desvio de processo ou instrução
+            fracassos-da-fita: registro livre dos fracassos da fita, gravado no descanso
           formas:
             raio: "<repo>@<caminho>"
             stack: "<stack>"
