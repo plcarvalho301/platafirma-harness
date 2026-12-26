@@ -910,7 +910,10 @@ def _padroes_dos_parametros(args: ast.arguments) -> dict[str, ast.AST | None]:
     return padroes
 
 
-def _argumento_passado(chamada: ast.Call, funcao: ast.FunctionDef | ast.AsyncFunctionDef, nome: str) -> ast.AST | None:
+_Funcao = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def _argumento_passado(chamada: ast.Call, funcao: _Funcao, nome: str) -> ast.AST | None:
     """O nó que a chamada entrega ao parâmetro `nome`, ou o padrão dele; None quando não dá para saber."""
     for kw in chamada.keywords:
         if kw.arg == nome:
@@ -937,12 +940,12 @@ class _ModuloDaPorta:
         self._da_porta = constantes_da_porta
         self._importadas = {a.asname or a.name: a.name for no in ast.walk(arvore)
                             if isinstance(no, ast.ImportFrom) for a in no.names}
-        self._nos: list[tuple[ast.AST, ast.FunctionDef | ast.AsyncFunctionDef | None]] = []
-        pilha: list[tuple[ast.AST, ast.FunctionDef | ast.AsyncFunctionDef | None]] = [(arvore, None)]
+        self._nos: list[tuple[ast.AST, _Funcao | None]] = []
+        pilha: list[tuple[ast.AST, _Funcao | None]] = [(arvore, None)]
         while pilha:
             no, funcao = pilha.pop()
             self._nos.append((no, funcao))
-            dentro = no if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef)) else funcao
+            dentro = no if isinstance(no, _Funcao) else funcao
             pilha.extend((filho, dentro) for filho in ast.iter_child_nodes(no))
 
     def emissoes(self) -> list[tuple[int, str | None, bool]]:
@@ -955,7 +958,7 @@ class _ModuloDaPorta:
                 achados.extend((no.lineno, e, tem_tool) for e in self._nomes(campos[0], funcao, frozenset()))
         return sorted(achados, key=lambda a: (a[0], a[1] or ""))
 
-    def _nomes(self, no: ast.AST | None, funcao, visitados: frozenset) -> set[str | None]:
+    def _nomes(self, no: ast.AST | None, funcao: _Funcao | None, visitados: frozenset) -> set[str | None]:
         if isinstance(no, ast.IfExp):
             return self._nomes(no.body, funcao, visitados) | self._nomes(no.orelse, funcao, visitados)
         if isinstance(no, ast.Attribute):
@@ -968,7 +971,7 @@ class _ModuloDaPorta:
             return set(self._da_porta.get(self._importadas.get(no.id, ""), {None}))
         return {_str_constante(no) or None}
 
-    def _nomes_do_parametro(self, funcao, nome: str, visitados: frozenset) -> set[str | None]:
+    def _nomes_do_parametro(self, funcao: _Funcao, nome: str, visitados: frozenset) -> set[str | None]:
         if (funcao, nome) in visitados:
             return set()
         visitados |= {(funcao, nome)}
