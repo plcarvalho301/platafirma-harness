@@ -65,6 +65,9 @@ ESCALA_CELULAR = 1
 # pelo nome; o termo casa com a ficha do envelope contratual em `vistas_leitura`.
 _TERMO_BUSCA_CELULAR = "lousa"
 _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR = frozenset({"vazio", "carregando", "velho"})
+# Só Catálogo e Fichário ocultam a tabela no celular e abrem resultados por `?busca=`;
+# o Início e as outras subvistas da Casa já aparecem inteiros em 390 px.
+_SUBVISTAS_CASA_COM_BUSCA_NO_CELULAR = frozenset({"catalogo", "fichario"})
 _MIN_PRAZO_S = 1.0
 _MIN_TIMEOUT_MS = 100
 _TETO_ESPERA_LEITURAS_S = 8.0
@@ -115,7 +118,7 @@ _JS_APLICAR_TEMA_INIT = """
 
 _JS_PREPARAR_ESTADO = """
 async (params) => {
-  const { alvo, estado, horaPadrao } = params;
+  const { alvo, estado, horaPadrao, subvista } = params;
   // Neutraliza sondas periódicas (timers setInterval e hx-trigger every) após carga inicial.
   const ids = Array.isArray(window.__pfVisualIntervals) ? window.__pfVisualIntervals : [];
   for (const id of ids) {
@@ -143,8 +146,15 @@ async (params) => {
     return aparece(bloco || reg);
   });
 
+  const painelInicio = document.querySelector('[data-painel-da-vista="inicio"]');
+  const emInicioSemRegiao = Boolean(
+    painelInicio
+    && aparece(painelInicio)
+    && !Array.from(painelInicio.querySelectorAll('pf-regiao')).some(aparece)
+  );
   const precisaInduzir = (
     regioes.length > 0
+    && !emInicioSemRegiao
     && !temVisivelNoEstado(estado)
     && (estado === 'carregando' || estado === 'velho' || estado === 'vazio' || (alvo === 'tela:hub' && estado === 'erro'))
   );
@@ -268,7 +278,7 @@ async (params) => {
 
 _JS_MEDIR_TELA = r"""
 (params) => {
-  const { largura, tema, estado, exemplo } = params;
+  const { largura, tema, estado, exemplo, subvista } = params;
   const maxPorCriterio = 12;
   const vb2 = [];
   const vb3 = [];
@@ -629,7 +639,7 @@ _JS_MEDIR_TELA = r"""
   // --- VB5/VP5: Estado declarado ausente ou sobreposição de caixas de texto ---
   if (estado !== 'cheio') {
     const regioes = todosElementos.filter((el) => el.tagName.toLowerCase() === 'pf-regiao');
-    const achou = regioes.some((reg) => {
+    let achou = regioes.some((reg) => {
       const est = reg.dataset?.estado || reg.getAttribute('estado') || '';
       if (est !== estado) return false;
       const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${estado}"]`) ||
@@ -644,11 +654,41 @@ _JS_MEDIR_TELA = r"""
       }
       return true;
     });
+    const inicio = document.querySelector('[data-painel-da-vista="inicio"]');
+    const emInicio = Boolean(
+      inicio
+      && ehVisivel(inicio)
+      && !Array.from(inicio.querySelectorAll('pf-regiao')).some(ehVisivel)
+    );
+    if (!achou && emInicio) {
+      const aviso = inicio.querySelector('[data-vista-aviso="inicio"] pf-mudou');
+      const listaVistas = inicio.querySelector('.fichario-vistas');
+      if (estado === 'erro') {
+        const temRecusa = Boolean(
+          aviso
+          && ehVisivel(aviso)
+          && aviso.dataset?.resultado === 'recusado'
+          && (aviso.textContent || '').trim().length > 0
+        );
+        const linkLogin = inicio.querySelector('a[href*="/login"]');
+        achou = temRecusa || Boolean(linkLogin && ehVisivel(linkLogin));
+      } else if (estado === 'vazio') {
+        const salvas = inicio.querySelectorAll('[data-vista-salva]').length;
+        achou = Boolean(listaVistas && ehVisivel(listaVistas) && salvas === 0);
+      } else if (estado === 'velho') {
+        const itens = Array.from(inicio.querySelectorAll('.fichario-vistas > li'));
+        achou = itens.some((li) => ehVisivel(li));
+      } else if (estado === 'carregando') {
+        achou = Boolean(listaVistas && ehVisivel(listaVistas));
+      }
+    }
     if (!achou) {
       vb5.push({
-        elemento: 'pf-regiao',
-        medida: `estado '${estado}' ausente, oculto ou sem conteúdo anterior preservado na renderização (${regioes.length} pf-regiao encontrada(s))`,
-        detalhe: exemplo || 'tela',
+        elemento: emInicio ? '[data-vista-aviso="inicio"]' : 'pf-regiao',
+        medida: emInicio
+          ? `estado '${estado}' sem aviso ou estado esperado no Início do Fichário`
+          : `estado '${estado}' ausente, oculto ou sem conteúdo anterior preservado na renderização (${regioes.length} pf-regiao encontrada(s))`,
+        detalhe: exemplo || subvista || 'tela',
       });
     }
   } else if (exemplo === 'pf-regiao') {
@@ -1351,6 +1391,7 @@ def _avaliar_combinacao_tela(
     )
     if (
         comb.alvo == "tela:casa"
+        and (comb.subvista or "catalogo") in _SUBVISTAS_CASA_COM_BUSCA_NO_CELULAR
         and comb.largura <= LARGURA_CELULAR
         and comb.estado in _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR
     ):
@@ -1473,6 +1514,7 @@ def _avaliar_combinacao_tela(
                 "alvo": comb.alvo,
                 "estado": comb.estado,
                 "horaPadrao": HORA_CONTRATUAL_VELHO,
+                "subvista": comb.subvista or "",
             },
         )
         medicoes = pag.evaluate(
@@ -1482,6 +1524,7 @@ def _avaliar_combinacao_tela(
                 "tema": comb.tema,
                 "estado": comb.estado,
                 "exemplo": comb.exemplo or "",
+                "subvista": comb.subvista or "",
             },
         )
         apontamentos.extend(

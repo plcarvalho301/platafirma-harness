@@ -221,6 +221,7 @@ def _localizar_conteiner_ativo(
             f"contêiner ativo '{projeto}/{servico}' (fallback '{fallback_nome}') "
             "não encontrado no Docker rootless"
         ),
+        onde=f"coleta-visual:{projeto}/{servico}",
     )
 
 
@@ -431,6 +432,7 @@ def _sondar_rastreador_cheio(sondas: SondasHost, deadline: float, alvo_chave: st
         raise _recusa_coleta(
             alvo_chave,
             f"API do rastreador indisponível para o estado cheio de {alvo_chave}: {detalhe}",
+            onde="coleta-visual:rastreador-api",
         )
     return {"rastreador_health": {"ok": True, "status": saude.get("status")}}
 
@@ -460,6 +462,7 @@ def _sondar_estado_cheio(
         raise _recusa_coleta(
             ",".join(ausentes),
             f"verbo(s) obrigatório(s) para o estado cheio de {alvo_chave} ausente(s): {', '.join(ausentes)}",
+            onde=f"coleta-visual:verbo:{','.join(ausentes)}",
         )
     resumo: dict[str, Any] = {"vista": vista, "verbos": list(verbos)}
     if any(v in _VERBOS_LEITOR for v in verbos):
@@ -471,6 +474,7 @@ def _sondar_estado_cheio(
             raise _recusa_coleta(
                 "leitor.service",
                 f"verbo de leitura fora do ar para o estado cheio de {alvo_chave}: {erro}",
+                onde="coleta-visual:leitor.service",
             )
         resumo["leitor_ok"] = True
     if "tarefas" in verbos:
@@ -647,6 +651,60 @@ def _achar_dir_compilado(raiz: Path, candidatos: Sequence[str]) -> Path | None:
     return None
 
 
+def _compilar_bancada_docker(
+    wt_ui: Path,
+    card: str,
+    *,
+    pilha: ExitStack,
+    env: Mapping[str, str],
+    deadline: float,
+    prefixo_tmp: str,
+    nome_alvo: str,
+    onde: str,
+    dockerfile: Path | None = None,
+) -> Path:
+    """Compila um Dockerfile de `platafirma-ui` na bancada numa pasta temporária via `docker build`."""
+    recebido = f"platafirma-ui/{card}"
+    destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix=prefixo_tmp)))
+    prazo_s = _prazo_restante_ms(deadline, recebido) / 1000.0
+    cmd = ["docker", "build", "--progress=plain"]
+    if dockerfile is not None:
+        cmd.extend(["-f", str(dockerfile)])
+    cmd.extend([f"--output=type=local,dest={destino}", str(wt_ui)])
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=prazo_s,
+            check=False,
+            env={**os.environ, "DOCKER_HOST": f"unix://{derivar_docker_socket(env)}"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise _recusa_coleta(
+            recebido,
+            f"a compilação de {nome_alvo} da bancada '{card}' passou do prazo de {prazo_s:.0f} s; repita a mesma chamada",
+            saida=5,
+            codigo="tempo-esgotado",
+            onde=onde,
+        ) from exc
+    except OSError as exc:
+        raise _recusa_coleta(
+            recebido,
+            f"não foi possível chamar o Docker para compilar {nome_alvo} da bancada '{card}': {exc}",
+            onde=onde,
+        ) from exc
+    if proc.returncode != 0:
+        fim = "\n".join(proc.stderr.strip().splitlines()[-15:])
+        raise _recusa_coleta(
+            recebido,
+            f"{nome_alvo} da bancada '{card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
+            onde=onde,
+        )
+    return destino / "usr" / "share" / "nginx" / "html"
+
+
 def _obter_taipa_bancada(
     wt_ui: Path,
     card: str,
@@ -663,42 +721,63 @@ def _obter_taipa_bancada(
     compilada = wt_ui / "dist"
     if compilada.is_dir():
         return compilada
-    recebido = f"platafirma-ui/{card}"
-    destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-taipa-")))
-    prazo_s = _prazo_restante_ms(deadline, recebido) / 1000.0
-    try:
-        proc = subprocess.run(
-            ["docker", "build", "--progress=plain", f"--output=type=local,dest={destino}", str(wt_ui)],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=prazo_s,
-            check=False,
-            env={**os.environ, "DOCKER_HOST": f"unix://{derivar_docker_socket(env)}"},
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise _recusa_coleta(
-            recebido,
-            f"a compilação da Taipa da bancada '{card}' passou do prazo de {prazo_s:.0f} s; repita a mesma chamada",
-            saida=5,
-            codigo="tempo-esgotado",
-        ) from exc
-    except OSError as exc:
-        raise _recusa_coleta(
-            recebido, f"não foi possível chamar o Docker para compilar a Taipa da bancada '{card}': {exc}"
-        ) from exc
-    if proc.returncode != 0:
-        fim = "\n".join(proc.stderr.strip().splitlines()[-15:])
-        raise _recusa_coleta(
-            recebido,
-            f"a Taipa da bancada '{card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
-        )
-    dir_taipa = destino / "usr" / "share" / "nginx" / "html"
+    dir_taipa = _compilar_bancada_docker(
+        wt_ui,
+        card,
+        pilha=pilha,
+        env=env,
+        deadline=deadline,
+        prefixo_tmp="pf-visual-taipa-",
+        nome_alvo="a Taipa",
+        onde="coleta-visual:taipa",
+    )
     # As páginas de exemplo saem do build citando os ativos pelo nome com hash; a conferência usa as
     # da fonte, que citam `pf-ui.css` e `pf-ui.js` como o serviço no ar.
     for pagina in dir_taipa.glob("*.html"):
         pagina.unlink()
     return dir_taipa
+
+
+def _obter_rastreador_bancada(
+    wt_ui: Path,
+    card: str,
+    *,
+    pilha: ExitStack,
+    env: Mapping[str, str],
+    deadline: float,
+) -> Path:
+    """Devolve o pacote compilado de `tela:rastreador` na bancada ou o compila numa pasta temporária."""
+    compilada = _achar_dir_compilado(wt_ui, _CANDIDATOS_BUNDLE_RASTREADOR)
+    if compilada is not None:
+        return compilada
+    dockerfile = wt_ui / "app" / "rastreador" / "Dockerfile"
+    if not dockerfile.is_file():
+        raise _recusa_coleta(
+            f"platafirma-ui/{card}",
+            (
+                f"bancada do card '{card}' sem pacote compilado nem Dockerfile de tela:rastreador "
+                "(esperado em dist-tela/ ou app/rastreador/Dockerfile)"
+            ),
+            onde="coleta-visual:rastreador-tela",
+        )
+    dir_tela = _compilar_bancada_docker(
+        wt_ui,
+        card,
+        pilha=pilha,
+        env=env,
+        deadline=deadline,
+        prefixo_tmp="pf-visual-rastreador-",
+        nome_alvo="a tela do Rastreador",
+        onde="coleta-visual:rastreador-tela",
+        dockerfile=dockerfile,
+    )
+    if not any(dir_tela.glob("*.html")):
+        raise _recusa_coleta(
+            f"platafirma-ui/{card}",
+            f"nenhum arquivo HTML encontrado na compilação de tela:rastreador da bancada '{card}'",
+            onde="coleta-visual:rastreador-tela",
+        )
+    return dir_tela
 
 
 def _montar_servidor_telas_bancada(wt_ui: Path, dir_taipa: Path, destino: Path) -> Path:
@@ -819,12 +898,9 @@ def _colher_bancada(
             sondas_estado_cheio=sondas_cheio,
         )
 
-    dir_tela = _achar_dir_compilado(wt_ui, _CANDIDATOS_BUNDLE_RASTREADOR)
-    if dir_tela is None:
-        raise _recusa_coleta(
-            f"platafirma-ui/{card}",
-            f"bancada do card '{card}' sem bundle compilado de tela:rastreador (esperado em dist-tela/)",
-        )
+    dir_tela = _obter_rastreador_bancada(
+        wt_ui, card, pilha=pilha, env=env, deadline=deadline
+    )
     arqs_hash.extend(sorted(dir_tela.glob("*.html")))
     return PacoteVisualColhido(
         plano="construcao",
