@@ -338,13 +338,13 @@ operacoes:
       - flag: "--ficha <chave>"
         resumo: chave opcional do produto ou capacidade ilustrada (em figura, cria a ficha e o arquivo da figura) ou ficha vinculada
       - flag: "--tipo-de-desenho <slug>"
-        resumo: valor de dicionario:tipo-de-desenho que entra na chave da figura criada com --ficha
+        resumo: tipo que entra na chave da figura (dicionario:tipo-de-desenho)
       - flag: "--id <id>"
-        resumo: identificador de desenho existente para gravar nova versão
+        resumo: desenho existente que recebe a versão nova
       - flag: "--data <AAAA-MM-DD>"
-        resumo: data do desenho no formato ISO AAAA-MM-DD
+        resumo: data do desenho
       - flag: "--autoria <texto>"
-        resumo: autoria registrada na versão (padrão sujeito autenticado)
+        resumo: autoria da versão (padrão sujeito autenticado)
       - flag: "--versao-gramatica <v>"
         resumo: versão da gramática do design system (padrão v1)
       - flag: "--pedido <uuid7>"
