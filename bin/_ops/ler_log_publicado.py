@@ -221,17 +221,13 @@ def _parse_args(argv: list[str]) -> dict[str, Any]:
     return opcoes
 
 
-def ler_log_publicado(
-    chave: str,
-    *,
-    linhas: str | None = None,
-    termo: str | None = None,
-    offset: int = 0,
-    max_bytes: int | None = None,
-    instancia_raiz: Path | None = None,
-    resultado_dir: Path | None = None,
-) -> dict[str, Any]:
-    """Valida, confina e lê um log publicado; levanta `Recusa` quando não pode servir."""
+def _abrir_log(
+    chave: str, *, instancia_raiz: Path | None, resultado_dir: Path | None
+) -> tuple[str, str]:
+    """Valida a chave, confina o arquivo à pasta do escopo e devolve o escopo e o texto cru.
+
+    Levanta `Recusa` para chave fora do formato, link que sai da pasta, log inexistente ou ilegível.
+    """
     m = _RE_CHAVE_LOG.fullmatch(chave)
     if not m or (m.group(1) == "porta" and not m.group(2).endswith(".json")):
         raise Recusa(2, "chave-mal-formada", onde=_ONDE, recebido=chave)
@@ -255,13 +251,27 @@ def ler_log_publicado(
     if not arq.is_file():
         raise Recusa(1, "log-inexistente", onde=_ONDE, recebido=chave)
     try:
-        bruto_txt = arq.read_text(encoding="utf-8", errors="replace")
+        return escopo, arq.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise Recusa(
             3, "morada-sem-resposta", onde=_ONDE, recebido=chave, fatos={"morada": chave}
         ) from exc
 
-    corpo = bruto_txt
+
+def ler_log_publicado(
+    chave: str,
+    *,
+    linhas: str | None = None,
+    termo: str | None = None,
+    offset: int = 0,
+    max_bytes: int | None = None,
+    instancia_raiz: Path | None = None,
+    resultado_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Valida, confina e lê um log publicado; levanta `Recusa` quando não pode servir."""
+    escopo, corpo = _abrir_log(
+        chave, instancia_raiz=instancia_raiz, resultado_dir=resultado_dir
+    )
     em_claro: list[int] = []
     if escopo == "seg":
         # Antes da fatia e do termo: a procura no texto cru confirmaria a senha a quem a adivinhasse.
