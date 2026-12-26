@@ -281,7 +281,7 @@ operacoes:
     porque: abre ou encerra nomes alternativos no vocabulário controlado da casa, sem forma equivalente no catálogo
     escrita: true
     operacao: a mudança dos nomes alternativos da ficha
-    resumo: abre ou encerra nomes alternativos de fichas no índice (origem ao abrir: sinonimia, curadoria ou renomeacao)
+    resumo: "abre ou encerra nomes alternativos de fichas no índice (origem ao abrir: sinonimia, curadoria ou renomeacao)"
     uso:
       - "casa nomes abrir <termo> <chave> <sinonimia|curadoria|renomeacao> [--pedido <uuid7>] [--json]"
       - "casa nomes encerrar <termo> <chave> [--pedido <uuid7>] [--json]"
