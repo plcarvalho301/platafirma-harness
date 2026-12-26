@@ -301,11 +301,14 @@ _SQL_REGISTRAR = (
 )
 
 
+_SUPERFICIE_NA_PORTA = {"claude-ai": "claude.ai", "claude-code": "code"}
+
+
 def _superficie_do_registro(nome: Any, por_cliente: dict[str, str]) -> str:
-    """A superfície como a tabela a escreve: o nome do cliente (`agy-cli`) vira o da superfície dele (`agy`), e a
-    que a tabela não conhece vira `desconhecida`."""
+    """A superfície como a tabela a escreve: o nome que a porta usa (`claude-ai`) e o do cliente (`agy-cli`) viram o
+    da superfície (`claude.ai`, `agy`), e a que a tabela não conhece vira `desconhecida`."""
     texto = str(nome or "").strip()
-    texto = por_cliente.get(texto, texto)
+    texto = _SUPERFICIE_NA_PORTA.get(texto) or por_cliente.get(texto, texto)
     return texto if texto in SUPERFICIES else "desconhecida"
 
 
