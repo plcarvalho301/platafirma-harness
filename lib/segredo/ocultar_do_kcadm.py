@@ -40,6 +40,9 @@ _RE_FORA_DO_JSON = re.compile(r"""(?i)((?:secret|password)["']?\s*[>=]\s*["']?)(
 # Argumento do comando: `nome=valor`, e o corpo em JSON sozinho, depois de `nome=` ou colado em `-b`.
 _RE_ATRIBUICAO = re.compile(r"(?P<nome>[^={}]+)=.*", re.DOTALL)
 _RE_CORPO = re.compile(r"(?P<antes>-\w|[^={}]+=|)(?P<corpo>\s*[\[{].*)", re.DOTALL)
+# O começo do mesmo corpo num comando juntado por espaço, em que o espaço separa os argumentos.
+_RE_ABERTURA_DE_CORPO = re.compile(r"(?:-\w|[^\s={}]+=|)[^\S ]*(?=[\[{])")
+_LEITOR_DE_CORPO = json.JSONDecoder()
 
 
 def _so_letras_e_algarismos(nome: str) -> str:
@@ -112,11 +115,36 @@ def _ocultar_argumento(argumento: str) -> str:
     if not com_corpo:
         return ocultar(argumento)
     try:
-        corpo = json.dumps(_ocultar_no_corpo(json.loads(com_corpo["corpo"])), ensure_ascii=False)
+        corpo = json.loads(com_corpo["corpo"])
     except ValueError:
         # Corpo que não é JSON não diz onde está o segredo: some inteiro.
-        corpo = MARCA
-    return f"{com_corpo['antes']}{corpo}"
+        return f"{com_corpo['antes']}{MARCA}"
+    limpo = _ocultar_no_corpo(corpo)
+    if limpo == corpo:
+        return argumento
+    return f"{com_corpo['antes']}{json.dumps(limpo, ensure_ascii=False)}"
+
+
+def separar_argumentos(comando: str) -> list[str]:
+    """Refaz os argumentos de um comando que a trilha guardou juntados por espaço.
+
+    O corpo em JSON volta inteiro, com os espaços dele. O que abre como JSON e não se lê vai até o fim
+    do comando, porque não há como saber onde acaba.
+    """
+    argumentos: list[str] = []
+    inicio = 0
+    while True:
+        fim = inicio
+        if abertura := _RE_ABERTURA_DE_CORPO.match(comando, inicio):
+            try:
+                _, fim = _LEITOR_DE_CORPO.raw_decode(comando, abertura.end())
+            except ValueError:
+                fim = len(comando)
+        espaco = comando.find(" ", fim)
+        if espaco < 0:
+            return [*argumentos, comando[inicio:]]
+        argumentos.append(comando[inicio:espaco])
+        inicio = espaco + 1
 
 
 def ocultar_argumentos(argumentos: Sequence[str]) -> list[str]:

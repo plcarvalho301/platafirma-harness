@@ -1,5 +1,5 @@
 verbo: ops
-versao: "1.2.0"
+versao: "1.3.0"
 resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
 atendente: servico:verbos:ops
 capacidades:
@@ -83,6 +83,7 @@ operacoes:
       - 'ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]'
       - 'ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]'
       - 'ops ler telemetria <recorte> [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--fonte <particao|bruto>] [--por <chaves>] [--latencia] [--bytes] [--origem <nome>] [--resumo|--csv|--json]'
+      - 'ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--offset <bytes>] [--max-bytes <n>] [--json]'
       - 'ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]'
       - 'ops ler fichario <pipeline|rotina|job|delegacao> <slug> [--json]'
       - 'ops ler execucao <chave> [--json]'
@@ -391,7 +392,7 @@ codigos:
       - ler
     regra: "verbo:ops"
     diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
-    cura: "Informe log:<porta|teste|release-gate|release-promover>/<arquivo>, sem subdiretório; o log da porta termina em .json."
+    cura: "Informe log:<porta|teste|release-gate|release-promover|seg>/<arquivo>, sem subdiretório; o log da porta termina em .json."
     proximo: "ops ler --help"
   - codigo: chave-invalida
     classe_saida: erro

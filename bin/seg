@@ -64,13 +64,19 @@ OUT="${SEG_OSCAP_DIR:-$PLATAFIRMA_INSTANCIA/var/oscap}"
 REGUA_DIR="$OUT/regua"
 SEG_SECRETS_DIR="${SEG_SECRETS_DIR:-$PLATAFIRMA_INSTANCIA/segredos}"
 OCULTAR_DO_KCADM="$AQUI/../lib/segredo/ocultar_do_kcadm.py"
+OCULTAR_DO_OPENSSL="$AQUI/../lib/segredo/ocultar_do_openssl.py"
 
-# O comando do Keycloak traz senha e segredo como argumento: na trilha o valor sai oculto, e se o
-# filtro falha a linha sai sem argumento nenhum.
+# O comando do Keycloak e o do OpenSSL trazem senha e chave como argumento: na trilha o valor sai
+# oculto, e se o filtro falha a linha sai sem argumento nenhum. Cada ferramenta tem o seu filtro,
+# porque a mesma opção diz coisas diferentes nas duas.
 registra() {
-  local args="${*:2}"
-  if [ "${1:-}" = "keycloak" ]; then
-    args="$(printf '%s\0' "${@:2}" | python3 "$OCULTAR_DO_KCADM" --argumentos 2>/dev/null)" \
+  local args="${*:2}" filtro=""
+  case "${1:-}" in
+    keycloak) filtro="$OCULTAR_DO_KCADM" ;;
+    openssl) filtro="$OCULTAR_DO_OPENSSL" ;;
+  esac
+  if [ -n "$filtro" ]; then
+    args="$(printf '%s\0' "${@:2}" | python3 "$filtro" --argumentos 2>/dev/null)" \
       || args="<argumentos ocultos>"
   fi
   mkdir -p "$LOG_DIR" 2>/dev/null || true

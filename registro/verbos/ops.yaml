@@ -78,12 +78,19 @@ operacoes:
         resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
         uso:
           - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
+          - "ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--offset <bytes>] [--max-bytes <n>] [--json]"
           - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
           - "ops ler telemetria abertura [<cadeira>] [--tudo] [--resumo|--json]"
           - "ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]"
         flags:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
+          - flag: "--termo <padrao>"
+            resumo: só as linhas do log publicado com o termo
+          - flag: "--offset <bytes>"
+            resumo: desloca a leitura do log publicado
+          - flag: "--max-bytes <n>"
+            resumo: limita os bytes do log publicado
           - flag: "--desde <data>"
             resumo: início da janela (AAAA-MM-DD)
           - flag: "--ate <data>"
@@ -723,7 +730,7 @@ codigos:
     atos: [ler]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
-    cura: "Informe log:<porta|teste|release-gate|release-promover>/<arquivo>, sem subdiretório; o log da porta termina em .json."
+    cura: "Informe log:<porta|teste|release-gate|release-promover|seg>/<arquivo>, sem subdiretório; o log da porta termina em .json."
     proximo: "ops ler --help"
   - codigo: chave-invalida
     situacao: nao-cumpre-a-regra

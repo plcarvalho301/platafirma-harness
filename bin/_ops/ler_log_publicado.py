@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Leitura canônica de logs publicados `log:<porta|teste|release-gate|release-promover>/<arquivo>` via `ops ler telemetria` (DT 1604).
+"""Leitura canônica de logs publicados `log:<porta|teste|release-gate|release-promover|seg>/<arquivo>` via `ops ler telemetria` (DT 1604).
 
 Serve fora e dentro da porta sem depender de `ler_arquivo`:
-- valida o formato `log:<porta|teste|release-gate|release-promover>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
+- valida o formato `log:<porta|teste|release-gate|release-promover|seg>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
+- em `seg`, a trilha do verbo de segurança, oculta a senha antes de fatiar e de procurar, e avisa em que linhas o arquivo a guarda em claro;
 - confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 2 (`caminho-fora-da-raiz`) e aviso de depreciação de `fora-de-morada`;
 - fatia por `--linhas`, `--termo`, `--offset` e `--max-bytes` em fronteira UTF-8 segura;
 - emite texto puro (padrão) ou envelope JSON estruturado (`--json`) e recusa pelo emissor comum `cliente_io.recusa`.
@@ -21,14 +22,15 @@ if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
 from cliente_io.recusa import Recusa, escrever
+from segredo.ocultar_da_trilha import ocultar_na_linha
 
 _RE_CHAVE_LOG = re.compile(
-    r"^log:(porta|teste|release-gate|release-promover)/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
+    r"^log:(porta|teste|release-gate|release-promover|seg)/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
 )
 _TETO_PADRAO = 50_000
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)
 _ONDE = "ops ler telemetria"
-_FORMATO_CHAVE = "log:<porta|teste|release-gate|release-promover>/<arquivo>"
+_FORMATO_CHAVE = "log:<porta|teste|release-gate|release-promover|seg>/<arquivo>"
 _FLAGS_COM_VALOR = ("--linhas", "--offset", "--max-bytes", "--termo")
 _AVISO_DEPRECIACAO_ESCAPE = (
     "ops ler telemetria: aviso — código `fora-de-morada` (saída 4) depreciado; "
@@ -52,7 +54,7 @@ def resolver_diretorio_log(
     instancia_raiz: Path | None = None,
     resultado_dir: Path | None = None,
 ) -> Path:
-    """Resolve o diretório físico de um escopo de log publicado (`porta`, `teste`, `release-gate`, `release-promover`)."""
+    """Resolve o diretório físico de um escopo de log publicado (`porta`, `teste`, `release-gate`, `release-promover`, `seg`)."""
     if escopo == "porta":
         if resultado_dir is not None:
             return Path(resultado_dir)
@@ -90,6 +92,18 @@ def _recuar_fronteira_utf8(dados: bytes) -> bytes:
             except UnicodeDecodeError:
                 rec -= 1
         return dados
+
+
+def _ocultar_na_trilha(texto: str) -> tuple[str, list[int]]:
+    """Oculta a senha na trilha do verbo seg e diz os números das linhas em que ela estava em claro."""
+    gravadas = texto.split("\n")
+    servidas = [ocultar_na_linha(linha) for linha in gravadas]
+    em_claro = [
+        numero
+        for numero, (gravada, servida) in enumerate(zip(gravadas, servidas, strict=True), start=1)
+        if gravada != servida
+    ]
+    return "\n".join(servidas), em_claro
 
 
 def _filtrar_termo(texto: str, termo: str, *, linha_inicial: int = 1) -> str:
@@ -248,6 +262,10 @@ def ler_log_publicado(
         ) from exc
 
     corpo = bruto_txt
+    em_claro: list[int] = []
+    if escopo == "seg":
+        # Antes da fatia e do termo: a procura no texto cru confirmaria a senha a quem a adivinhasse.
+        corpo, em_claro = _ocultar_na_trilha(corpo)
     linha_ini = 1
     if linhas:
         try:
@@ -276,6 +294,11 @@ def ler_log_publicado(
         "bytes_total": len(bruto),
         "parcial": parcial,
     }
+    if em_claro:
+        payload["aviso"] = (
+            "o arquivo guarda em claro o que esta leitura ocultou, nas linhas "
+            f"{', '.join(map(str, em_claro))}"
+        )
     if termo is not None and str(termo) != "":
         payload["termo"] = str(termo)
     if parcial:
@@ -297,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     except Recusa as recusa:
         return escrever(recusa, verbo="ops", ato="ler")
+    if "aviso" in res:
+        sys.stderr.write(f"{_ONDE}: aviso — {res['aviso']}\n")
     if opcoes["json"]:
         sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
     else:
