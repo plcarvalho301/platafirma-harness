@@ -1,4 +1,4 @@
-"""Conferência integrada do tesauro novo: onze vistas internas (acervo) e seis cruzadas (acervo x rag)."""
+"""Conferência integrada do tesauro novo: doze vistas internas (acervo) e seis cruzadas (acervo x rag)."""
 from __future__ import annotations
 
 import sys
@@ -27,6 +27,7 @@ VISTAS_INTERNAS: tuple[str, ...] = (
     "conf_nome",
     "conf_ativo",
     "conf_sem_obra",
+    "conf_propria_sem_obra",
     "conf_codigo",
     "conf_candidato",
 )
@@ -41,10 +42,17 @@ CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
 )
 
 TODAS_CONFERENCIAS: frozenset[str] = frozenset((*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS))
-# Conceito sem obra, obra sem conceito ou conceito sem pai em escada aberta (ex.: ligado só por travessia)
-# é aviso, não bloqueio.
+# Conceito sem obra, conceito de garantia própria sem a obra da casa, obra sem conceito ou conceito sem pai
+# em escada aberta (ex.: ligado só por travessia) é aviso, não bloqueio.
 CONFERENCIAS_AVISO: frozenset[str] = frozenset(
-    {"conf_lastro_sem_norma", "conf_candidato", "conf_sem_obra", "conf_obra_sem_conceito", "conf_orfao"}
+    {
+        "conf_lastro_sem_norma",
+        "conf_candidato",
+        "conf_sem_obra",
+        "conf_propria_sem_obra",
+        "conf_obra_sem_conceito",
+        "conf_orfao",
+    }
 )
 
 # A coleção pessoal fica fora da classificação e não deve conceito a ninguém.
@@ -68,6 +76,7 @@ SELECT jsonb_build_object(
         'conf_nome', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_nome t), '[]'::jsonb),
         'conf_ativo', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_ativo t), '[]'::jsonb),
         'conf_sem_obra', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_sem_obra t), '[]'::jsonb),
+        'conf_propria_sem_obra', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_propria_sem_obra t), '[]'::jsonb),
         'conf_codigo', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_codigo t), '[]'::jsonb),
         'conf_candidato', COALESCE((SELECT jsonb_agg(to_jsonb(t)) FROM tesauro.conf_candidato t), '[]'::jsonb)
     ),

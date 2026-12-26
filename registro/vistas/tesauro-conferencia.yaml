@@ -3,11 +3,12 @@ versao: "1.0.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: familia-views-sql
-resumo: Família das onze views SQL de conferência no schema tesauro do banco acervo que acusam violações de integridade sem gravar estado.
+resumo: Família das doze views SQL de conferência no schema tesauro do banco acervo que acusam violações de integridade sem gravar estado.
 lugar: "banco:acervo / tesauro.conf_*"
 forma_canonica:
   - "platafirma-harness@bin/_acervo/tesauro_ddl/005_vistas_conferencia.sql"
   - "platafirma-harness@bin/_acervo/tesauro_ddl/006_garantia_propria_sem_obra.sql"
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/012_garantia_propria_sem_obra_da_casa.sql"
 leitor:
   - "verbo:acervo"
 vigencia_e_retrato:
@@ -34,6 +35,8 @@ opcoes:
     resumo: Acusa conceito cuja subida pela genérica não alcança nenhum conceito que exerce papel.
   - opcao: tesauro.conf_pai_redundante
     resumo: Acusa pai direto já alcançável pela subida de outro pai.
+  - opcao: tesauro.conf_propria_sem_obra
+    resumo: Acusa conceito com evidência de garantia própria em que nenhuma dessas evidências aponta obra.
   - opcao: tesauro.conf_sem_obra
     resumo: Acusa conceito sem nenhuma obra no lastro e sem evidência de garantia própria.
 forma:
@@ -61,7 +64,7 @@ codigos:
     classe: corrigir
     saida: 2
     diagnostico: Nome de view conf_* desconhecido ou SQL inválido.
-    correcao: Usar um dos onze nomes declarados em opcoes.
+    correcao: Usar um dos doze nomes declarados em opcoes.
   - codigo: acesso-negado
     classe: parar
     saida: 4
