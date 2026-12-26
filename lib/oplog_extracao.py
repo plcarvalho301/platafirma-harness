@@ -96,6 +96,12 @@ _MOTIVO_JWT = {"ExpiredSignatureError": "expirado", "InvalidAudienceError": "aud
                "DecodeError": "nao_jwt", "InvalidTokenError": "outro", "MissingRequiredClaimError": "outro",
                "ImmatureSignatureError": "outro", "InvalidAlgorithmError": "assinatura"}
 
+# Motivos que a porta grava no bruto e o CHECK de `motivo` da partição (088) não aceita: atravessam como `outro`.
+_MOTIVOS_SEM_VALOR_NA_PARTICAO = frozenset({
+    "cliente_nao_cadastrado", "tabela_harnesses_ilegivel", "tipo", "sem_sujeito", "claim_ausente",
+    "chave_desconhecida", "chaves_indisponiveis",
+})
+
 _VAZIO = (None, "", "-")
 _P_TOOL = re.compile(r"[A-Za-z0-9_.:-][A-Za-z0-9_.: -]{0,59}")
 _P_ATO = re.compile(r"[A-Za-z0-9_.:+-]{1,60}")
@@ -429,7 +435,7 @@ def _acesso(reg: dict, tipo: str, inv: Invalidos) -> dict:
         bruto = reg.get("motivo")
         if reg.get("evento") == "jwt_recusado":
             motivo = _MOTIVO_JWT.get(bruto, "outro") if isinstance(bruto, str) else None
-        elif bruto in ("cliente_nao_cadastrado", "tabela_harnesses_ilegivel"):
+        elif bruto in _MOTIVOS_SEM_VALOR_NA_PARTICAO:
             motivo = "outro"
         else:
             motivo = _vocab(bruto, MOTIVOS_NEGACAO, "motivo", inv)

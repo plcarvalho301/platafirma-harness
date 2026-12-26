@@ -244,7 +244,9 @@ def origem_da_linha(reg: dict) -> str:
 
 # --- contrato -------------------------------------------------------------------------
 
-MOTIVOS_NEGACAO = ("sem_token", "nao_jwt", "assinatura", "audience", "emissor", "expirado", "outro")
+MOTIVOS_NEGACAO = ("sem_token", "nao_jwt", "assinatura", "audience", "emissor", "expirado", "tipo",
+                   "sem_sujeito", "claim_ausente", "chave_desconhecida", "chaves_indisponiveis",
+                   "cliente_nao_cadastrado", "outro")
 # Os do CHECK de `acervo.log_fecho.motivo_parada`.
 MOTIVOS_PARADA = ("concluiu", "teto_giros", "orcamento_erro", "interrompida")
 FONTES_TURNO = ("declarado", "gap", "runner", "hook", "transcript", "face")
