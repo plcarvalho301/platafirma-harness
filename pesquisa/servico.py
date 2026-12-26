@@ -192,15 +192,25 @@ def _checar_chromium_disponivel() -> bool:
         return False
 
 
+def _searxng_serve_config(base_url: str, trab: M.Trabalho | None) -> bool:
+    try:
+        cfg = _fetch_searxng_guardado(base_url, "/config", None, trab=trab, timeout=5.0)
+    except FalhaFonte:
+        return False
+    return isinstance(cfg, dict) and bool(cfg.get("engines"))
+
+
+def _motores_web_da_sonda(res: dict[str, Any]) -> list[str]:
+    vivos = res.get("engines_web_vivos")
+    if isinstance(vivos, list):
+        return sorted(vivos)
+    return sorted(m for m in (res.get("engines_ok") or []) if not searxng.eh_motor_auxiliar_geral(m))
+
+
 def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> dict[str, Any]:
     base_url = srv.searxng_url
     t0 = time.monotonic()
-    config_ok = False
-    try:
-        cfg_data = _fetch_searxng_guardado(base_url, "/config", None, trab=trab, timeout=5.0)
-        config_ok = isinstance(cfg_data, dict) and bool(cfg_data.get("engines"))
-    except FalhaFonte:
-        config_ok = False
+    config_ok = _searxng_serve_config(base_url, trab)
 
     ok: set[str] = set()
     falha: set[str] = set()
@@ -231,13 +241,7 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
                 motores_fora.update({m["motor"]: m for m in res.get("motores_fora") or []})
                 if cat == "geral":
                     volta_web = res.get("cobertura_web_volta_em")
-                    web_v = res.get("engines_web_vivos")
-                    if isinstance(web_v, list):
-                        engines_web_geral_ok = sorted(web_v)
-                    else:
-                        engines_web_geral_ok = sorted(
-                            m for m in (res.get("engines_ok") or []) if not searxng.eh_motor_auxiliar_geral(m)
-                        )
+                    engines_web_geral_ok = _motores_web_da_sonda(res)
                     cobertura_web_geral = str(res.get("cobertura_web") or "indeterminada")
             except FalhaFonte as exc:
                 motores_fora.update({m["motor"]: m for m in exc.extra.get("motores_fora") or []})
