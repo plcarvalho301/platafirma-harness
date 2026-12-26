@@ -258,6 +258,7 @@ EVENTOS_FORA_DA_PARTICAO = frozenset(
         "orcamento_descanso_recusado",
         "passe_restabelecido",
         "passe_nao_restabelecido",
+        "valkey_indisponivel",
         "lote",
     }
 )
@@ -871,55 +872,117 @@ def _str_constante(no: ast.AST | None) -> str | None:
     return None
 
 
-def _eventos_em_dict(no: ast.Dict) -> tuple[str, bool] | None:
-    evento: str | None = None
-    tool_no: ast.AST | None = None
-    for chave, valor in zip(no.keys, no.values, strict=True):
-        nome_chave = _str_constante(chave)
-        if nome_chave == "evento":
-            evento = _str_constante(valor)
-        elif nome_chave == "tool":
-            tool_no = valor
-    if not evento:
+def _campos_da_emissao(no: ast.AST) -> tuple[ast.AST, ast.AST | None] | None:
+    """Os nós de `evento` e `tool` de um dicionário ou de uma chamada; None quando `evento` não vem."""
+    if isinstance(no, ast.Dict):
+        campos = {_str_constante(c): v for c, v in zip(no.keys, no.values, strict=True)}
+    elif isinstance(no, ast.Call):
+        campos = {kw.arg: kw.value for kw in no.keywords}
+    else:
         return None
-    return evento, _valor_tool_presente(tool_no)
-
-
-def _eventos_em_call(no: ast.Call) -> tuple[str, bool] | None:
-    evento: str | None = None
-    tool_no: ast.AST | None = None
-    for kw in no.keywords:
-        if kw.arg == "evento":
-            evento = _str_constante(kw.value)
-        elif kw.arg == "tool":
-            tool_no = kw.value
-    if not evento:
+    evento = campos.get("evento")
+    if evento is None or (isinstance(evento, ast.Constant) and not _str_constante(evento)):
         return None
-    return evento, _valor_tool_presente(tool_no)
+    return evento, campos.get("tool")
 
 
-def _coletar_eventos_arquivo(arquivo: Path, raiz: Path) -> list[tuple[str, int, str, bool]]:
-    try:
-        arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=str(arquivo))
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return []
-    rel = arquivo.relative_to(raiz).as_posix()
-    achados: list[tuple[str, int, str, bool]] = []
-    for no in ast.walk(arvore):
-        par: tuple[str, bool] | None = None
-        if isinstance(no, ast.Dict):
-            par = _eventos_em_dict(no)
-        elif isinstance(no, ast.Call):
-            par = _eventos_em_call(no)
-        if par is not None:
-            achados.append((rel, getattr(no, "lineno", 1), par[0], par[1]))
-    return achados
+def _constantes_de_texto(arvore: ast.Module) -> dict[str, str]:
+    constantes: dict[str, str] = {}
+    for no in arvore.body:
+        if isinstance(no, ast.Assign):
+            alvos = no.targets
+        elif isinstance(no, ast.AnnAssign):
+            alvos = [no.target]
+        else:
+            continue
+        texto = _str_constante(no.value)
+        if texto:
+            constantes.update({alvo.id: texto for alvo in alvos if isinstance(alvo, ast.Name)})
+    return constantes
 
 
-def coletar_eventos_emitidos_porta(raiz_porta: Path) -> list[tuple[str, int, str, bool]]:
-    """Varre `porta/` e `trilha/` por AST e lista `(arquivo, linha, evento, tem_tool)`."""
-    raiz = Path(raiz_porta)
-    achados: list[tuple[str, int, str, bool]] = []
+def _padroes_dos_parametros(args: ast.arguments) -> dict[str, ast.AST | None]:
+    """Cada parâmetro que se passa pelo nome ou pela posição, com o valor padrão dele, quando há."""
+    posicionais = [*args.posonlyargs, *args.args]
+    sem_padrao = [None] * (len(posicionais) - len(args.defaults))
+    padroes = dict(zip((a.arg for a in posicionais), [*sem_padrao, *args.defaults], strict=True))
+    padroes.update(zip((a.arg for a in args.kwonlyargs), args.kw_defaults, strict=True))
+    return padroes
+
+
+def _argumento_passado(chamada: ast.Call, funcao: ast.FunctionDef | ast.AsyncFunctionDef, nome: str) -> ast.AST | None:
+    """O nó que a chamada entrega ao parâmetro `nome`, ou o padrão dele; None quando não dá para saber."""
+    for kw in chamada.keywords:
+        if kw.arg == nome:
+            return kw.value
+    posicionais = [a.arg for a in (*funcao.args.posonlyargs, *funcao.args.args)]
+    if posicionais[:1] in (["self"], ["cls"]):
+        posicionais = posicionais[1:]
+    if any(isinstance(a, ast.Starred) for a in chamada.args) or any(kw.arg is None for kw in chamada.keywords):
+        return None
+    if nome in posicionais and posicionais.index(nome) < len(chamada.args):
+        return chamada.args[posicionais.index(nome)]
+    return _padroes_dos_parametros(funcao.args)[nome]
+
+
+class _ModuloDaPorta:
+    """Um módulo da porta e os nomes de evento que cada emissão dele pode gravar.
+
+    O nome pode vir escrito na emissão, guardado em constante (do módulo ou importada), escolhido entre dois
+    valores ou recebido por parâmetro. No parâmetro, valem as chamadas à função dentro do próprio módulo.
+    """
+
+    def __init__(self, arvore: ast.Module, constantes_da_porta: dict[str, set[str]]):
+        self._proprias = _constantes_de_texto(arvore)
+        self._da_porta = constantes_da_porta
+        self._importadas = {a.asname or a.name: a.name for no in ast.walk(arvore)
+                            if isinstance(no, ast.ImportFrom) for a in no.names}
+        self._nos: list[tuple[ast.AST, ast.FunctionDef | ast.AsyncFunctionDef | None]] = []
+        pilha: list[tuple[ast.AST, ast.FunctionDef | ast.AsyncFunctionDef | None]] = [(arvore, None)]
+        while pilha:
+            no, funcao = pilha.pop()
+            self._nos.append((no, funcao))
+            dentro = no if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef)) else funcao
+            pilha.extend((filho, dentro) for filho in ast.iter_child_nodes(no))
+
+    def emissoes(self) -> list[tuple[int, str | None, bool]]:
+        """`(linha, evento, tem_tool)` de cada emissão; `evento` None é o nome que não se conseguiu ler."""
+        achados: list[tuple[int, str | None, bool]] = []
+        for no, funcao in self._nos:
+            campos = _campos_da_emissao(no)
+            if campos is not None:
+                tem_tool = _valor_tool_presente(campos[1])
+                achados.extend((no.lineno, e, tem_tool) for e in self._nomes(campos[0], funcao, frozenset()))
+        return sorted(achados, key=lambda a: (a[0], a[1] or ""))
+
+    def _nomes(self, no: ast.AST | None, funcao, visitados: frozenset) -> set[str | None]:
+        if isinstance(no, ast.IfExp):
+            return self._nomes(no.body, funcao, visitados) | self._nomes(no.orelse, funcao, visitados)
+        if isinstance(no, ast.Attribute):
+            return set(self._da_porta.get(no.attr, {None}))
+        if isinstance(no, ast.Name):
+            if funcao is not None and no.id in _padroes_dos_parametros(funcao.args):
+                return self._nomes_do_parametro(funcao, no.id, visitados)
+            if no.id in self._proprias:
+                return {self._proprias[no.id]}
+            return set(self._da_porta.get(self._importadas.get(no.id, ""), {None}))
+        return {_str_constante(no) or None}
+
+    def _nomes_do_parametro(self, funcao, nome: str, visitados: frozenset) -> set[str | None]:
+        if (funcao, nome) in visitados:
+            return set()
+        visitados |= {(funcao, nome)}
+        nomes: set[str | None] = set()
+        chamada_achada = False
+        for no, dentro in self._nos:
+            if isinstance(no, ast.Call) and getattr(no.func, "attr", getattr(no.func, "id", None)) == funcao.name:
+                chamada_achada = True
+                nomes |= self._nomes(_argumento_passado(no, funcao, nome), dentro, visitados)
+        return nomes if chamada_achada else {None}
+
+
+def _arquivos_da_porta(raiz: Path) -> list[Path]:
+    arquivos: list[Path] = []
     for sub in _PASTAS_PORTA_CONTRATO:
         base = raiz / sub
         if not base.is_dir():
@@ -929,7 +992,30 @@ def coletar_eventos_emitidos_porta(raiz_porta: Path) -> list[tuple[str, int, str
                 continue
             if arq.name.startswith("test_") or arq.name.endswith("_test.py"):
                 continue
-            achados.extend(_coletar_eventos_arquivo(arq, raiz))
+            arquivos.append(arq)
+    return arquivos
+
+
+def coletar_eventos_emitidos_porta(raiz_porta: Path) -> list[tuple[str, int, str | None, bool]]:
+    """Varre `porta/` e `trilha/` por AST e lista `(arquivo, linha, evento, tem_tool)`.
+
+    `evento` None marca a emissão, ou o arquivo, que não se conseguiu ler.
+    """
+    raiz = Path(raiz_porta)
+    achados: list[tuple[str, int, str | None, bool]] = []
+    arvores: dict[str, ast.Module] = {}
+    constantes: dict[str, set[str]] = {}
+    for arq in _arquivos_da_porta(raiz):
+        rel = arq.relative_to(raiz).as_posix()
+        try:
+            arvores[rel] = ast.parse(arq.read_text(encoding="utf-8"), filename=str(arq))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            achados.append((rel, 1, None, False))
+            continue
+        for nome, texto in _constantes_de_texto(arvores[rel]).items():
+            constantes.setdefault(nome, set()).add(texto)
+    for rel, arvore in arvores.items():
+        achados.extend((rel, *emissao) for emissao in _ModuloDaPorta(arvore, constantes).emissoes())
     return achados
 
 
@@ -946,27 +1032,24 @@ def _evento_mapeado(evento: str, *, tem_tool: bool) -> bool:
     return True
 
 
-def verificar_contrato_eventos_porta(raiz_porta: Path) -> list[tuple[str, int, str]]:
-    """Devolve `(arquivo, linha, evento)` emitidos pela porta sem tradução em `oplog_extracao`."""
-    faltando: list[tuple[str, int, str]] = []
-    for rel, lineno, evento, tem_tool in coletar_eventos_emitidos_porta(raiz_porta):
-        if not _evento_mapeado(evento, tem_tool=tem_tool):
-            faltando.append((rel, lineno, evento))
-    return faltando
-
-
 def _executar_conferir_porta(caminho: str, saida) -> int:
     raiz = Path(caminho)
     if not raiz.is_dir():
         print(f"oplog_extracao: diretório da porta inexistente: {raiz}", file=sys.stderr)
         return 2
-    faltando = verificar_contrato_eventos_porta(raiz)
-    if faltando:
-        for rel, lineno, evento in faltando:
+    lidas = 0
+    faltando = 0
+    for rel, lineno, evento, tem_tool in coletar_eventos_emitidos_porta(raiz):
+        if evento is None:
+            saida(f"aviso: {rel}:{lineno}: não li o nome do evento desta emissão; confira-o à mão")
+        elif _evento_mapeado(evento, tem_tool=tem_tool):
+            lidas += 1
+        else:
+            faltando += 1
             print(f"{rel}:{lineno}: evento '{evento}' sem tradução em oplog_extracao", file=sys.stderr)
+    if faltando:
         return 1
-    total = len(coletar_eventos_emitidos_porta(raiz))
-    saida(f"ok: {total} emissões da porta mapeadas em oplog_extracao")
+    saida(f"ok: {lidas} emissões da porta mapeadas em oplog_extracao")
     return 0
 
 

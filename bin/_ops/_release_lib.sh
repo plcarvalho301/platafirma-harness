@@ -1051,6 +1051,31 @@ exigir_descende_de_main() {  # $1=repo(familia do espelho) $2=sha $3=ato $4=alvo
   return 4
 }
 
+# Grava o bytecode dos módulos Python antes de a árvore fechar para escrita: depois, nenhum processo
+# consegue gravá-lo, e cada chamada de verbo recompila tudo o que importa. O interpretador é o de
+# sistema a que os venvs se ligam, porque o Python só aproveita bytecode da própria versão, e a
+# validação é pelo conteúdo do fonte (checked-hash), que não depende da data que o git põe no arquivo.
+# Só entram as famílias que rodam direto da árvore: nas outras o Python roda em contêiner, e o
+# bytecode dentro do contexto da imagem a mudaria a cada release.
+# Sem bytecode o verbo roda igual, só mais devagar: a falha avisa e a promoção segue.
+precompilar_python() {  # $1=repo $2=arvore
+  local repo="$1" arvore="$2" pyid py
+  case "$repo" in
+    platafirma-harness|platafirma-porta|platafirma-leitor-escritor) ;;
+    *) return 0 ;;
+  esac
+  pyid="$(resolver_python)" || {
+    printf 'bytecode:  AVISO — sem python de sistema; %s sobe sem pré-compilação\n' "$repo" >&2
+    return 0
+  }
+  py="${pyid%%$'\t'*}"
+  if "$py" -m compileall -q -j 0 --invalidation-mode checked-hash "$arvore" </dev/null >&2; then
+    printf 'bytecode:  módulos Python de %s pré-compilados (%s)\n' "$repo" "$py"
+  else
+    printf 'bytecode:  AVISO — parte dos módulos de %s não compilou; eles seguem compilados a cada chamada\n' "$repo" >&2
+  fi
+}
+
 # materializa <PF_RELEASE_RAIZ>/<repo>/<sha> como worktree destacado e somente-leitura; idempotente
 materializar() {
   local repo="$1" sha="$2" esp dest; esp="$(espelho_de "$repo")"; dest="$PROD_RAIZ/$repo/$sha"
@@ -1064,6 +1089,7 @@ materializar() {
     printf 'release: indeterminável: não consegui materializar %s em %s\n' "${sha:0:7}" "$dest" >&2
     return 5
   }
+  precompilar_python "$repo" "$dest"
   chmod -R a-w "$dest"
   return 0
 }
@@ -2651,6 +2677,7 @@ gate_conferir_eventos_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazi
       "${sha:0:7}" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
     return 4
   fi
+  printf '%s\n' "$saida"
   printf 'gate:      verde (eventos da porta mapeados em oplog_extracao)\n'
   return 0
 }
