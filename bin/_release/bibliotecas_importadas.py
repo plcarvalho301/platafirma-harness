@@ -440,6 +440,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res["ok"] else 3
 
+    if not stacks:
+        print("projeção stacks.json ausente, ilegível ou sem stack", file=sys.stderr)
+        return 3
     espelho = Path(args.espelho) if args.espelho else (prod_raiz / args.repo / ".repo.git")
     res = detectar_consumidoras_afetadas(
         repo=args.repo.strip(),

@@ -1977,8 +1977,22 @@ publicar_pagina_erro_taipa() {  # $1=sha $2=ajudante_bin ; extrai página de err
   return 0
 }
 
-# Reconstrói e recria apenas eventos-api (sem tocar eventos-db) quando a promoção de
-# platafirma-core altera deploy/eventos/servico/ ou contratos embutidos na imagem (2026.2108.dt).
+# Lista os serviços de código próprio da composição, um por linha: são os que têm build. Banco e outras
+# imagens de fora ficam de fora, porque não carregam código da casa.
+_servicos_com_build() {  # $1=ajudante_bin $2=stack
+  local composicao
+  composicao="$("$1" compose "$2" config --format json)" || return 1
+  python3 -c '
+import json, sys
+for nome, servico in sorted((json.load(sys.stdin).get("services") or {}).items()):
+    if servico.get("build"):
+        print(nome)
+' <<<"$composicao"
+}
+
+# Reconstrói os serviços de código próprio da stack eventos e recria os que estão de pé (sem tocar
+# eventos-db) quando a promoção de platafirma-core altera o código deles, os contratos embutidos na
+# imagem (2026.2108.dt) ou a biblioteca de validação de token.
 reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
   local sha="$1" ajudante_bin="$2" ant="${3:-}"
   local eventos_em_fora=0 s_fora
@@ -1996,6 +2010,7 @@ reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
     "deploy/eventos/docker-compose.yml"
     "registros/esquemas/"
     "registros/familias/"
+    "acesso/validacao_de_token/"
   )
   local precisa=0 mudou=""
   if [ "${PF_STACK_RECRIAR:-0}" = "1" ] || [ -z "$ant" ] || [ "$ant" = "$sha" ]; then
@@ -2007,48 +2022,53 @@ reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
     precisa=1
   fi
   if [ "$precisa" -eq 0 ]; then
-    printf 'eventos:   deploy/eventos/servico/ inalterado de %s a %s — eventos-api mantido\n' "${ant:0:7}" "${sha:0:7}"
+    printf 'eventos:   código da stack inalterado de %s a %s — serviços mantidos\n' "${ant:0:7}" "${sha:0:7}"
     return 0
   fi
 
-  local running_id="" rc_e=0 errf outf cmd_retomar trecho_err
+  local servicos serv running_id rc_e errf outf cmd_retomar trecho_err
   local limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
-  errf="$(mktemp)"; outf="$(mktemp)"
-  running_id="$("$ajudante_bin" compose eventos ps -q --status running eventos-api 2>/dev/null || true)"
-  if [ -n "$running_id" ]; then
-    printf 'eventos:   eventos/eventos-api → reconstruindo e recriando (%s)\n' "${sha:0:7}"
-    if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
-      timeout "$limite_s" "$ajudante_bin" compose eventos up -d --build --force-recreate --no-deps --wait eventos-api \
-        >"$outf" 2>"$errf" || rc_e=$?
-    else
-      "$ajudante_bin" compose eventos up -d --build --force-recreate --no-deps --wait eventos-api \
-        >"$outf" 2>"$errf" || rc_e=$?
-    fi
-    cmd_retomar="ops subir instancia stack:eventos -d --build --force-recreate --no-deps eventos-api"
-  else
-    printf 'eventos:   eventos/eventos-api parado → reconstruindo imagem sem iniciar (%s)\n' "${sha:0:7}"
-    if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
-      timeout "$limite_s" "$ajudante_bin" compose eventos build eventos-api \
-        >"$outf" 2>"$errf" || rc_e=$?
-    else
-      "$ajudante_bin" compose eventos build eventos-api \
-        >"$outf" 2>"$errf" || rc_e=$?
-    fi
-    cmd_retomar="$ajudante_bin compose eventos build eventos-api"
+  local -a lista=() prazo=() acao
+  if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+    prazo=(timeout "$limite_s")
   fi
-  cat "$outf"
-  cat "$errf" >&2
-  if [ "$rc_e" -ne 0 ]; then
-    STACK_FALHOU="eventos/eventos-api"
-    if [ "$rc_e" -eq 124 ]; then
-      STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir eventos/eventos-api; retomar: ${cmd_retomar}"
-    else
-      trecho_err="$(tail -n 3 "$errf" 2>/dev/null || true)"
-      STACK_MOTIVO="${trecho_err:+${trecho_err}; }retomar: ${cmd_retomar}"
-    fi
+  errf="$(mktemp)"; outf="$(mktemp)"
+  if ! servicos="$(_servicos_com_build "$ajudante_bin" eventos 2>"$errf")"; then
+    cat "$errf" >&2
+    STACK_FALHOU="eventos"
+    STACK_MOTIVO="composição da stack eventos ilegível: $(tail -n 3 "$errf")"
     rm -f "$errf" "$outf"
     return 5
   fi
+  mapfile -t lista <<<"$servicos"
+  for serv in "${lista[@]}"; do
+    [ -n "$serv" ] || continue
+    rc_e=0
+    running_id="$("$ajudante_bin" compose eventos ps -q --status running "$serv" 2>/dev/null || true)"
+    if [ -n "$running_id" ]; then
+      printf 'eventos:   eventos/%s → reconstruindo e recriando (%s)\n' "$serv" "${sha:0:7}"
+      acao=(up -d --build --force-recreate --no-deps --wait "$serv")
+      cmd_retomar="ops subir instancia stack:eventos -d --build --force-recreate --no-deps $serv"
+    else
+      printf 'eventos:   eventos/%s parado → reconstruindo imagem sem iniciar (%s)\n' "$serv" "${sha:0:7}"
+      acao=(build "$serv")
+      cmd_retomar="$ajudante_bin compose eventos build $serv"
+    fi
+    "${prazo[@]}" "$ajudante_bin" compose eventos "${acao[@]}" >"$outf" 2>"$errf" || rc_e=$?
+    cat "$outf"
+    cat "$errf" >&2
+    if [ "$rc_e" -ne 0 ]; then
+      STACK_FALHOU="eventos/$serv"
+      if [ "$rc_e" -eq 124 ]; then
+        STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir eventos/$serv; retomar: ${cmd_retomar}"
+      else
+        trecho_err="$(tail -n 3 "$errf" 2>/dev/null || true)"
+        STACK_MOTIVO="${trecho_err:+${trecho_err}; }retomar: ${cmd_retomar}"
+      fi
+      rm -f "$errf" "$outf"
+      return 5
+    fi
+  done
   rm -f "$errf" "$outf"
   return 0
 }
@@ -2203,25 +2223,52 @@ _reiniciar_leitor_escritor() {
   return 0
 }
 
+# Recria, um a um, os serviços de código próprio que estão de pé na stack consumidora. O banco dela segue
+# com o mesmo início. Falha vira aviso com o comando de retomada, sem desfazer a promoção.
+_recriar_servicos_da_consumidora() {  # $1=ajudante_bin $2=stack
+  local ajudante_bin="$1" st="$2" servicos serv de_pe errf
+  local retomar="ops subir instancia stack:$st -d --no-build --force-recreate --no-deps"
+  local -a lista=()
+  errf="$(mktemp)"
+  if ! servicos="$(_servicos_com_build "$ajudante_bin" "$st" 2>"$errf")"; then
+    printf 'bibliotecas: AVISO — composição de %s ilegível, serviços no código anterior: %s; retomar: %s <serviço>\n' \
+      "$st" "$(tail -n 3 "$errf" | tr '\n' ' ')" "$retomar" >&2
+    rm -f "$errf"
+    return 0
+  fi
+  mapfile -t lista <<<"$servicos"
+  for serv in "${lista[@]}"; do
+    [ -n "$serv" ] || continue
+    if de_pe="$("$ajudante_bin" compose "$st" ps -q --status running "$serv" 2>"$errf")"; then
+      [ -n "$de_pe" ] || continue
+      if "$ajudante_bin" compose "$st" up -d --no-build --force-recreate --no-deps "$serv" >/dev/null 2>"$errf"; then
+        printf 'bibliotecas: %s/%s recriado\n' "$st" "$serv"
+        continue
+      fi
+    fi
+    printf 'bibliotecas: AVISO — %s/%s segue no código anterior: %s; retomar: %s %s\n' \
+      "$st" "$serv" "$(tail -n 3 "$errf" | tr '\n' ' ')" "$retomar" "$serv" >&2
+  done
+  rm -f "$errf"
+  return 0
+}
+
 # Detecta bibliotecas alteradas no diff entre atual e sha e reinicia serviços de pé consumidores (regra 5231.r6).
 PORTA_REINICIAR_POR_BIBLIOTECA=0
 _reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
-  local repo="$1" sha="${2:-}" atual="${3:-}" py script esp out="" rc=0
+  local repo="$1" sha="${2:-}" atual="${3:-}" py script esp errf out="" rc=0
   PORTA_REINICIAR_POR_BIBLIOTECA=0
   script="$AQUI/_release/bibliotecas_importadas.py"
-  [ -f "$script" ] || return 0
-  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
-  [ -n "$py" ] || return 0
+  py="$(_ops_python 2>/dev/null || true)"
+  py="${py:-python3}"
   esp="$(espelho_de "$repo")"
+  errf="$(mktemp)"
   out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
     PF_PROJECOES_DIR="$PROJECOES_DIR" \
     "$py" "$script" consumidoras-afetadas --repo "$repo" --sha "$sha" \
-    ${atual:+--anterior "$atual"} --espelho "$esp" 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
-    return 0
-  fi
+    ${atual:+--anterior "$atual"} --espelho "$esp" 2>"$errf")" || rc=$?
   local resumo_bib="" bibs_csv stacks_csv diff_ind
-  resumo_bib="$("$py" - "$out" <<'PY' 2>/dev/null || true
+  [ "$rc" -ne 0 ] || resumo_bib="$("$py" - "$out" <<'PY' 2>"$errf" || true
 import json, sys
 d = json.loads(sys.argv[1])
 bibs = ",".join(str(b) for b in (d.get("bibliotecas_alteradas") or []))
@@ -2230,7 +2277,13 @@ ind = "1" if d.get("diff_indisponivel") else "0"
 print(f"{bibs}|{sts}|{ind}")
 PY
 )"
-  [ -n "$resumo_bib" ] || return 0
+  if [ -z "$resumo_bib" ]; then
+    printf 'bibliotecas: AVISO — consumidoras de %s não calculadas, nenhuma reiniciada por biblioteca: %s\n' \
+      "$repo" "$(tail -n 3 "$errf" | tr '\n' ' ')" >&2
+    rm -f "$errf"
+    return 0
+  fi
+  rm -f "$errf"
   IFS='|' read -r bibs_csv stacks_csv diff_ind <<<"$resumo_bib"
   if [ -z "$stacks_csv" ]; then
     if [ "$repo" = "$FAMILIA_BIN" ]; then
@@ -2241,7 +2294,7 @@ PY
   local nota_diff=""
   [ "$diff_ind" = "1" ] && nota_diff=" (diff indisponível)"
   printf 'bibliotecas: alteradas (%s)%s — reiniciando serviço de pé de: %s\n' "$bibs_csv" "$nota_diff" "$stacks_csv"
-  local st_cons ajud_st="$AQUI/_release/stack"
+  local st_cons
   IFS=',' read -ra _st_lista <<<"$stacks_csv"
   for st_cons in "${_st_lista[@]}"; do
     [ -n "$st_cons" ] || continue
@@ -2255,10 +2308,7 @@ PY
         fi
         ;;
       *)
-        if [ -x "$ajud_st" ] && [ -n "$("$ajud_st" compose "$st_cons" ps -q --status running 2>/dev/null || true)" ]; then
-          "$ajud_st" compose "$st_cons" up -d --no-build --force-recreate >/dev/null 2>&1 \
-            || printf 'bibliotecas: AVISO — falha ao reiniciar stack consumidora %s\n' "$st_cons" >&2
-        fi
+        _recriar_servicos_da_consumidora "$AQUI/_release/stack" "$st_cons"
         ;;
     esac
   done
@@ -2308,19 +2358,10 @@ reiniciar_porta() {
     fi
     _reiniciar_consumidoras_bibliotecas "$repo" "$sha" "$atual"
   fi
-  # A porta reinicia com a familia em que mora (platafirma-porta ou platafirma-core)
-  # ou quando uma biblioteca importada por stack:porta mudou nesta promoção (regra 5231.r6).
-  case "$repo" in
-    platafirma-porta) [ -e "$ATALHOS/porta" ] || return 0 ;;
-    platafirma-core) [ -f "$ATALHOS/core/porta/app.py" ] || return 0 ;;
-    *)
-      if [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ]; then
-        [ -e "$ATALHOS/porta" ] || [ -f "$ATALHOS/core/porta/app.py" ] || return 0
-      else
-        return 0
-      fi
-      ;;
-  esac
+  # A porta reinicia com a familia em que mora (platafirma-porta) ou quando uma biblioteca
+  # importada por stack:porta mudou nesta promoção, venha de que repositório vier (regra 5231.r6).
+  [ "$repo" = "platafirma-porta" ] || [ "${PORTA_REINICIAR_POR_BIBLIOTECA:-0}" -eq 1 ] || return 0
+  [ -e "$ATALHOS/porta" ] || return 0
   if [ "${PROMOVER_SEM_REINICIAR_PORTA:-0}" -eq 1 ]; then
     printf 'porta:     restart adiado (--sem-reiniciar-porta)\n'
     return 0
