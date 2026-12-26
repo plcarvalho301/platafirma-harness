@@ -56,7 +56,6 @@ _NOMES: Mapping[str, str] = {
 # Ligação lida na direção gravada: classe de origem -> (ligação, como se lê).
 _IDA: Mapping[str, tuple[tuple[str, str], ...]] = {
     "persona": (("percebe", "percebe"), ("dispara", "dispara")),
-    "gatilho": (("engata", "engata"),),
     "habilidade": (("usa", "usa"),),
     "motor": (("executa", "executa"),),
     "pipeline": (("executa", "executa"),),
@@ -80,8 +79,8 @@ _LIGACOES_DO_CAMINHO: tuple[tuple[str, str], ...] = (
     ("implementa", "implementa"),
 )
 _CUSTO_PASSO = 1
-# Com o mesmo número de passos, a instrução vence a habilidade.
-_CUSTO_HABILIDADE = 2
+# Com o mesmo número de passos, a instrução que a persona dispara vence o que o gatilho traz.
+_CUSTO_GATILHO = 2
 # Alcançar uma classe diz menos do que concretizar a capacidade: só vence na falta do outro.
 _CUSTO_ALCANCE = 3
 # A capacidade que só cuida da classe de quem participa é o último recurso.
@@ -159,7 +158,9 @@ def _ligar_gatilhos(grafo: _Grafo, gatilhos: Iterable[Mapping[str, Any]]) -> Non
             if _classe(alvo) == "verbo":
                 grafo.gatilho_do_verbo[alvo] = chave
             else:
-                grafo.liga(chave, _Passo("anuncia", alvo, _CUSTO_HABILIDADE))
+                grafo.liga(chave, _Passo("anuncia", alvo, _CUSTO_GATILHO))
+        for alvo in _alvos(ficha, "engata"):
+            grafo.liga(chave, _Passo("engata", alvo, _CUSTO_GATILHO))
 
 
 def _ligar_alcance(grafo: _Grafo, fichas: Fichas) -> None:
