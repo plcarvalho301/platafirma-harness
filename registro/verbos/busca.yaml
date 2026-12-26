@@ -594,3 +594,31 @@ codigos:
           verbo: "busca"
           ato: "coletar"
           args: ["saude"]
+  - codigo: destino-recusado-pela-guarda
+    situacao: politica-negou
+    frase: "A guarda de rede da coleta recusou o destino pedido; nada foi alterado."
+    atos: [coletar]
+    regra: "controle-de-seguranca:coleta-rede-sem-rota-para-casa"
+    diagnostico: "A guarda de rede da coleta recusou o destino pedido, com a causa {causa}."
+    cura: "A coleta alcança apenas endereços públicos da internet; não contorne a guarda e use uma fonte pública."
+    proximo: ""
+    fatos:
+      causa:
+        obrigatorio: true
+        significado: "Causa devolvida pela guarda de rede da coleta."
+      endereco:
+        obrigatorio: false
+        significado: "Endereço pedido à coleta."
+    moldes:
+      - id: destino-recusado-pela-guarda-com-endereco
+        exige_fatos: [causa, endereco]
+        cura: "A causa é {causa} para {endereco}. A coleta alcança apenas endereços públicos da internet; não contorne a guarda e use uma fonte pública."
+        proximo:
+          tipo: ao_dono
+          texto: "A guarda de rede da coleta bloqueou {endereco} com a causa {causa}; o endereço fica fora do alcance da coleta."
+      - id: destino-recusado-pela-guarda-sem-endereco
+        exige_fatos: [causa]
+        cura: "A causa é {causa}. A coleta alcança apenas endereços públicos da internet; não contorne a guarda e use uma fonte pública."
+        proximo:
+          tipo: ao_dono
+          texto: "A guarda de rede da coleta bloqueou o destino pedido com a causa {causa}; o endereço fica fora do alcance da coleta."

@@ -215,7 +215,7 @@ Para trazer obras, coleções grandes ou arquivos derivados da bancada para a ca
 
 ## Quando a fonte não vem
 
-A falha sai com `causa` no envelope de dado. Leia a causa antes de repetir. Quando a falha é da fonte de fora, o desfecho é `pagina-externa-inexistente`, `fonte-externa-falhou` ou `metabusca-sem-motor-web`, com saída 1, e não há defeito da casa a registrar.
+A falha sai com `causa` no envelope de dado. Leia a causa antes de repetir. Quando a falha é da fonte de fora, o desfecho é `pagina-externa-inexistente`, `fonte-externa-falhou` ou `metabusca-sem-motor-web`, com saída 1; quando a guarda de rede recusa o destino por regra da casa, o desfecho é `destino-recusado-pela-guarda`, com saída 4 (`4-bloqueio`), e em nenhum dos casos há defeito da casa a registrar.
 
 | causa | conduta |
 |---|---|

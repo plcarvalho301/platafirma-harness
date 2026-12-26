@@ -220,6 +220,7 @@ operacoes:
       - pagina-externa-inexistente
       - fonte-externa-falhou
       - metabusca-sem-motor-web
+      - destino-recusado-pela-guarda
 variantes:
   pesquisar: coletar
 codigos:
@@ -259,6 +260,16 @@ codigos:
     diagnostico: "Os sites de busca recusaram ou não responderam, com a causa {causa}."
     cura: "Leia o endereço direto ou use api e resolver, e confira a saúde da coleta antes de repetir."
     proximo: "busca coletar saude"
+  - codigo: destino-recusado-pela-guarda
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    atos:
+      - coletar
+    regra: "controle-de-seguranca:coleta-rede-sem-rota-para-casa"
+    diagnostico: "A guarda de rede da coleta recusou o destino pedido, com a causa {causa}."
+    cura: "A coleta alcança apenas endereços públicos da internet; não contorne a guarda e use uma fonte pública."
+    proximo: ""
   - codigo: fonte-nao-lida
     classe_saida: fez
     saida: 0

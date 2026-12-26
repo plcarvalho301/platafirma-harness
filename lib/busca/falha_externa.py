@@ -1,7 +1,8 @@
-"""Tradução da falha de fonte externa da coleta em recusa declarada do verbo busca.
+"""Tradução das falhas de coleta externa em recusa declarada do verbo busca.
 
-O serviço de coleta devolve a mesma forma (`ok: false` e `causa`) para o site de fora que não entregou
-e para a parte da casa que quebrou. Só a primeira vira recusa aqui; a segunda segue como quebra.
+O serviço de coleta devolve a mesma forma (`ok: false` e `causa`) para o site de fora que não entregou,
+para o destino recusado pela guarda de rede e para a parte da casa que quebrou. As duas primeiras viram
+recusa declarada aqui; só a terceira segue como quebra.
 """
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from typing import Any
 from cliente_io.recusa import Recusa
 
 REGRA = "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+REGRA_GUARDA = "controle-de-seguranca:coleta-rede-sem-rota-para-casa"
+_PREFIXO_GUARDA = "guarda-de-rede:"
 _SUBATOS_COM_FONTE = frozenset({"consultar", "api", "resolver", "ler", "percorrer", "reter", "historico"})
 _CAUSAS_PAGINA_INEXISTENTE = frozenset({"status-404", "status-410"})
 _CAUSAS_SEM_MOTOR_WEB = frozenset({"cobertura-web-insuficiente", "nenhum-engine-respondeu"})
@@ -83,6 +86,17 @@ def recusa_da_fonte(ato: str, subato: str, stdout: bytes) -> Recusa | None:
         codigo = "fonte-externa-falhou"
         if endereco and subato != "historico":
             fatos["endereco"] = endereco
+    elif causa.startswith(_PREFIXO_GUARDA):
+        if endereco:
+            fatos["endereco"] = endereco
+        return Recusa(
+            4,
+            "destino-recusado-pela-guarda",
+            onde=f"busca {ato} {subato}",
+            recebido=endereco or str(dados.get("alvo") or ""),
+            regra=REGRA_GUARDA,
+            fatos=fatos,
+        )
     else:
         return None
     return Recusa(
