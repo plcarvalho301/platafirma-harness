@@ -418,7 +418,6 @@ _TABELA_CLASSE_BALDE: dict[str, str] = {
     "descricao-ferramenta": "interfaces",
     "instrucao": "processo",
     "procedimento": "processo",
-    "estagio": "processo",
     "missao": "processo",
     "classe": "ontologia",
     "ficha": "ontologia",
