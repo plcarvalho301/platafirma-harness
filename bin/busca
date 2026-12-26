@@ -74,6 +74,7 @@ from busca.conceito import (
     ler_conceito,
     montar_ficha_conceito,
 )
+from busca.falha_externa import recusa_da_fonte
 from busca.nome import (
     TETO_CANDIDATOS,
     TETO_CLASSES_DISPONIVEIS,
@@ -1673,6 +1674,10 @@ def _executar_coleta_isolada(
     anotar = bool(opcoes.aviso) and proc.returncode == 0
     _escrever_fluxo(saida, _anotar_aviso(proc.stdout, opcoes.aviso) if anotar else proc.stdout)
     _escrever_fluxo(erro, proc.stderr)
+    if proc.returncode == 1:
+        da_fonte = recusa_da_fonte(ato_chamado, resto[0].strip(), proc.stdout)
+        if da_fonte is not None:
+            return escrever_lista([da_fonte], fluxo=erro, verbo="busca", ato=ato_chamado)
     return proc.returncode
 
 

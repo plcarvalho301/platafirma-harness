@@ -506,3 +506,91 @@ codigos:
     diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
     cura: "Colete na conta isolada e posicione o lote assinado na saída com busca coletar publicar-lote."
     proximo: "busca coletar publicar-lote --trabalho <slug>"
+  - codigo: pagina-externa-inexistente
+    situacao: nao-existe
+    frase: "O site de fora respondeu que a página pedida não existe; nada foi alterado."
+    atos: [coletar]
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "O site de fora respondeu {causa} para {endereco}."
+    cura: "Confira o endereço ou leia uma captura antiga da página."
+    proximo: "busca coletar historico {endereco}"
+    fatos:
+      causa:
+        obrigatorio: true
+        significado: "Causa devolvida pelo serviço de coleta."
+      endereco:
+        obrigatorio: true
+        significado: "Endereço pedido ao site de fora."
+    moldes:
+      - id: pagina-externa-inexistente-historico
+        exige_fatos: [causa, endereco]
+        cura: "A causa é {causa}. Confira o endereço ou leia uma captura antiga da página."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["historico", "{endereco}"]
+  - codigo: fonte-externa-falhou
+    situacao: estado-nao-permite
+    frase: "A fonte de fora não entregou o conteúdo; nada foi alterado."
+    atos: [coletar]
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "A fonte de fora não entregou o conteúdo, com a causa {causa}."
+    cura: "Use outra fonte ou repita mais tarde."
+    proximo: "busca coletar --help"
+    fatos:
+      causa:
+        obrigatorio: true
+        significado: "Causa devolvida pelo serviço de coleta."
+      endereco:
+        obrigatorio: false
+        significado: "Endereço pedido, quando a fonte é uma página."
+    moldes:
+      - id: fonte-externa-falhou-com-endereco
+        exige_fatos: [causa, endereco]
+        cura: "A causa é {causa}. Use outra fonte, repita mais tarde ou leia uma captura antiga da página."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["historico", "{endereco}"]
+      - id: fonte-externa-falhou-sem-endereco
+        exige_fatos: [causa]
+        cura: "A causa é {causa}. Use outra fonte ou repita mais tarde."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["--help"]
+  - codigo: metabusca-sem-motor-web
+    situacao: estado-nao-permite
+    frase: "Nenhum motor web respondeu à metabusca, e a consulta não prova ausência; nada foi alterado."
+    atos: [coletar]
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "Os sites de busca recusaram ou não responderam, com a causa {causa}."
+    cura: "Leia o endereço direto ou use api e resolver, e confira a saúde da coleta antes de repetir."
+    proximo: "busca coletar saude"
+    fatos:
+      causa:
+        obrigatorio: true
+        significado: "Causa devolvida pelo serviço de coleta."
+      volta_em:
+        obrigatorio: false
+        significado: "Hora em que a metabusca volta a consultar o primeiro motor web suspenso."
+    moldes:
+      - id: metabusca-sem-motor-web-com-hora
+        exige_fatos: [causa, volta_em]
+        cura: "A causa é {causa}, e o primeiro motor web volta a ser consultado até {volta_em}. Enquanto isso, leia o endereço direto ou use api e resolver."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["saude"]
+      - id: metabusca-sem-motor-web-sem-hora
+        exige_fatos: [causa]
+        cura: "A causa é {causa}. Leia o endereço direto ou use api e resolver, e confira a saúde da coleta antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["saude"]

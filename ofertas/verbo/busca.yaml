@@ -217,6 +217,9 @@ operacoes:
       repeticao: so-le
     recusas:
       - ato-reservado-ao-dono
+      - pagina-externa-inexistente
+      - fonte-externa-falhou
+      - metabusca-sem-motor-web
 variantes:
   pesquisar: coletar
 codigos:
@@ -229,6 +232,33 @@ codigos:
     diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
     cura: "Colete na conta isolada e posicione o lote assinado na saída com busca coletar publicar-lote."
     proximo: "busca coletar publicar-lote --trabalho <slug>"
+  - codigo: pagina-externa-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - coletar
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "O site de fora respondeu {causa} para {endereco}."
+    cura: "Confira o endereço ou leia uma captura antiga da página."
+    proximo: "busca coletar historico {endereco}"
+  - codigo: fonte-externa-falhou
+    classe_saida: engano
+    saida: 1
+    atos:
+      - coletar
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "A fonte de fora não entregou o conteúdo, com a causa {causa}."
+    cura: "Use outra fonte ou repita mais tarde."
+    proximo: "busca coletar --help"
+  - codigo: metabusca-sem-motor-web
+    classe_saida: engano
+    saida: 1
+    atos:
+      - coletar
+    regra: "interface-de-verbo:busca#coleta-externa-isolada-coletar"
+    diagnostico: "Os sites de busca recusaram ou não responderam, com a causa {causa}."
+    cura: "Leia o endereço direto ou use api e resolver, e confira a saúde da coleta antes de repetir."
+    proximo: "busca coletar saude"
   - codigo: fonte-nao-lida
     classe_saida: fez
     saida: 0

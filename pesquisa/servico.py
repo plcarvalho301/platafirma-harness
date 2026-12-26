@@ -68,6 +68,7 @@ _HTTP_500 = 500
 _HTTP_503 = 503
 _CAUSAS_HTTP_404 = frozenset({"bruto-inexistente", "trabalho-inexistente", "tarefa-inexistente"})
 _CAUSAS_HTTP_409 = frozenset({"trabalho-em-uso", "fila-tarefas-cheia"})
+_CAUSAS_SEM_MOTOR_WEB = frozenset({"cobertura-web-insuficiente", "nenhum-engine-respondeu"})
 _CAUSAS_HTTP_503 = frozenset({"bancada-indisponivel", "servico-em-encerramento"})
 _CHAVES_ENVELOPE = frozenset({"ok", "ato", "trabalho", "tipo"})
 _RE_TRABALHO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -206,6 +207,8 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
     causas: list[str] = []
     engines_web_geral_ok: list[str] = []
     cobertura_web_geral = "indeterminada"
+    motores_fora: dict[str, dict[str, Any]] = {}
+    volta_web: str | None = None
 
     def _sonda(cat: str) -> tuple[str, dict[str, Any]]:
         res = searxng.consultar(
@@ -225,7 +228,9 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
                 _, res = fut.result()
                 ok.update(res.get("engines_ok") or [])
                 falha.update(res.get("engines_falha") or [])
+                motores_fora.update({m["motor"]: m for m in res.get("motores_fora") or []})
                 if cat == "geral":
+                    volta_web = res.get("cobertura_web_volta_em")
                     web_v = res.get("engines_web_vivos")
                     if isinstance(web_v, list):
                         engines_web_geral_ok = sorted(web_v)
@@ -235,9 +240,11 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
                         )
                     cobertura_web_geral = str(res.get("cobertura_web") or "indeterminada")
             except FalhaFonte as exc:
-                if cat == "geral" and exc.causa == "cobertura-web-insuficiente":
+                motores_fora.update({m["motor"]: m for m in exc.extra.get("motores_fora") or []})
+                if cat == "geral" and exc.causa in _CAUSAS_SEM_MOTOR_WEB:
                     engines_web_geral_ok = sorted(exc.extra.get("engines_web_vivos") or [])
                     cobertura_web_geral = "insuficiente"
+                    volta_web = exc.extra.get("cobertura_web_volta_em")
                     falha.update(exc.extra.get("engines_falha") or [])
                 else:
                     causas.append(f"{cat}:{exc.causa}")
@@ -246,6 +253,9 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
     engines_ok = sorted(ok)
     engines_total = len(ok | falha)
     causa = "; ".join(causas) if (not ok and not config_ok and causas) else None
+    degradado = cobertura_web_geral == "insuficiente"
+    if causa is None and degradado:
+        causa = "cobertura-web-insuficiente"
     ocr_info = formatos.verificar_ocr_disponivel()
     chromium_ok = _checar_chromium_disponivel()
     searxng_ativo = config_ok or bool(engines_ok)
@@ -257,6 +267,7 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
         "saude",
         trab.slug if trab else "-",
         saudavel=saudavel,
+        degradado=degradado,
         versao=versao,
         versao_curta=versao_curta,
         iniciado_em=iniciado_em,
@@ -264,6 +275,8 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
         engines_ok=engines_ok,
         engines_web_geral_ok=engines_web_geral_ok,
         cobertura_web_geral=cobertura_web_geral,
+        cobertura_web_volta_em=volta_web,
+        motores_fora=[motores_fora[m] for m in sorted(motores_fora)],
         engines_total=engines_total,
         latencia_ms=latencia_ms,
         searxng_url=base_url,

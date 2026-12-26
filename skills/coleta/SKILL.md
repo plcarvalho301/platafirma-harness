@@ -192,7 +192,7 @@ Opções servidas: `"<comando>"`, `-- <comando> [args...]`, `--comando-stdin`, `
 - **Histórico somente leitura (`historico`):** `busca coletar historico <url>` lista capturas no Wayback Machine; `--em AAAA-MM-DD` lê a captura mais próxima (aceitando `--foco`, `--max-chars`, `--offset`, `--integral`, `--custodia`). `--salvar` fica desligado (`acao-no-mundo-desligada`).
 - **Manifesto (`manifesto`):** `busca coletar manifesto --md --trabalho <slug>` lista artefatos `[m:<n>]`, conexões, operações de API, `engines_web_vivos`, `engines_auxiliares_vivos`, `cobertura_web`, segundas tentativas, `quase_duplicata_de`, falhas e não-achados.
 - **Citações (`citacoes`):** `busca coletar citacoes - --trabalho <slug>` envia o relatório via stdin para validar marcadores `[m:<n>]` e trechos `[m:<n> «trecho»]` contra o depósito. Reprovando (`sem_marcador`, `sem_ancora`, `ancora_quebrada`, `trecho_ausente`), corrija em no máximo três voltas.
-- **Saúde (`saude`):** `busca coletar saude` informa versão servida, `searxng_ativo`, `engines_ok`, `engines_web_geral_ok`, `cobertura_web_geral`, Chromium e OCR.
+- **Saúde (`saude`):** `busca coletar saude` informa versão servida, `searxng_ativo`, `engines_ok`, `engines_web_geral_ok`, `cobertura_web_geral`, Chromium e OCR. Sem motor web vivo, sai com `saudavel` falso e `degradado` verdadeiro. `motores_fora` traz o motivo de cada motor e, em `volta_em`, a hora até a qual o suspenso volta a ser consultado, e `cobertura_web_volta_em` traz a do primeiro motor web. Sem hora, a falha é de momento e o motor é tentado de novo na consulta seguinte.
 
 ## Entrega de obra ou coleta ao dono (lote assinado v1 e v2)
 
@@ -215,11 +215,11 @@ Para trazer obras, coleções grandes ou arquivos derivados da bancada para a ca
 
 ## Quando a fonte não vem
 
-A falha sai com `causa` no envelope de dado. Leia a causa antes de repetir.
+A falha sai com `causa` no envelope de dado. Leia a causa antes de repetir. Quando a falha é da fonte de fora, o desfecho é `pagina-externa-inexistente`, `fonte-externa-falhou` ou `metabusca-sem-motor-web`, com saída 1, e não há defeito da casa a registrar.
 
 | causa | conduta |
 |---|---|
-| `cobertura-web-insuficiente` | só motores auxiliares responderam em `--cat geral`; não declare não-achado, confira `saude` e use `api`, `resolver` ou `ler` direto |
+| `cobertura-web-insuficiente` | só motores auxiliares responderam em `--cat geral`; não declare não-achado, veja em `cobertura_web_volta_em` quando o primeiro motor web volta e use `api`, `resolver` ou `ler` direto |
 | `nenhum-engine-respondeu` ou `searxng-fora` | ninguém procurou na metabusca; não vale como não-achado, confira `busca coletar saude` |
 | `chave-ausente` | endpoint `gov.br` sem credencial em `/srv/platafirma/coleta/segredos/api/` ou `PF_API_CREDENCIAL_*`; declare a lacuna ou use fonte aberta |
 | `endpoint-fora-do-catalogo`, `url-livre-recusada`, `graphql-recusado`, `sparql-recusado`, `filtro-recusado` | consulta de API fora do catálogo ou do esquema (saída 2); confira `busca coletar api listar` e ajuste |

@@ -19,7 +19,9 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -59,6 +61,7 @@ PAGINA_MIN = 1
 PAGINA_MAX = 5
 MAX_DOMINIOS = 10
 _MAX_DOMINIO_CHARS = 253
+_CAMPOS_MOTOR_FORA = 2  # o SearXNG devolve [motor, motivo]
 _DOMINIOS_NEGADOS = frozenset({"localhost"})
 _SUFIXOS_NEGADOS = (".local", ".internal", ".localdomain", ".localhost")
 _RE_ROTULO = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -72,6 +75,15 @@ Fetch = Callable[[str, dict], dict]
 # paginação web geral, distinguindo "todos caíram" ou "só auxiliares responderam" de não-achado.
 _HABILITADOS: dict[str, frozenset[str] | None] = {}
 _SEM_PAGING: dict[str, frozenset[str]] = {}
+
+# Quanto o SearXNG deixa fora o motor que o site recusou, em segundos, pelo motivo que ele devolve.
+# Espelha `search.suspended_times` de platafirma-core@deploy/coleta/searxng/settings.yml: mude os dois juntos.
+SUSPENSAO_S = {"access denied": 86400, "captcha": 86400, "too many requests": 3600}
+_PREFIXO_SUSPENSO = "suspended: "
+# motor -> (motivo, volta). O SearXNG não publica a hora da volta; ela conta da primeira recusa que este
+# processo viu, e por isso é a hora mais tarde em que o motor volta a ser consultado.
+_SUSPENSOS: dict[str, tuple[str, datetime]] = {}
+_TRAVA_SUSPENSOS = threading.Lock()
 
 
 def validar_dominio_publico(valor: str) -> str:
@@ -272,6 +284,52 @@ def _extrair_engines(dados: dict[str, Any]) -> tuple[list[str], list[str]]:
     return engines_ok, engines_falha
 
 
+def _volta_do_motor(motor: str, motivo: str, *, ja_suspenso: bool, agora: datetime) -> datetime | None:
+    duracao = SUSPENSAO_S.get(motivo)
+    if duracao is None:
+        return None
+    anotado = _SUSPENSOS.get(motor)
+    if ja_suspenso and anotado is not None and anotado[0] == motivo and anotado[1] > agora:
+        return anotado[1]
+    volta = agora + timedelta(seconds=duracao)
+    _SUSPENSOS[motor] = (motivo, volta)
+    return volta
+
+
+def _motores_fora(dados: dict[str, Any], engines_ok: list[str]) -> list[dict[str, Any]]:
+    """Motores que não responderam, com o motivo e a hora em que o suspenso volta a ser consultado.
+
+    `volta_em` é nulo na falha de momento (prazo, rede, leitura), que o SearXNG tenta de novo em segundos.
+    """
+    agora = datetime.now(timezone.utc)
+    fora: dict[str, dict[str, Any]] = {}
+    with _TRAVA_SUSPENSOS:
+        for motor in engines_ok:
+            _SUSPENSOS.pop(motor, None)
+        for item in dados.get("unresponsive_engines") or []:
+            if not isinstance(item, (list, tuple)) or len(item) < _CAMPOS_MOTOR_FORA:
+                continue
+            motor, texto = str(item[0]), str(item[1]).strip().lower()
+            motivo = texto.removeprefix(_PREFIXO_SUSPENSO)
+            volta = _volta_do_motor(motor, motivo, ja_suspenso=motivo != texto, agora=agora)
+            fora[motor] = {
+                "motor": motor,
+                "motivo": motivo,
+                "volta_em": volta.strftime("%Y-%m-%dT%H:%M:%SZ") if volta is not None else None,
+            }
+    return [fora[m] for m in sorted(fora)]
+
+
+def primeira_volta_web(motores_fora: Iterable[dict[str, Any]], *, sem_paging: frozenset[str] | None = None) -> str | None:
+    """Hora em que o primeiro motor web geral suspenso volta a ser consultado."""
+    voltas = [
+        m["volta_em"]
+        for m in motores_fora
+        if m.get("volta_em") and not eh_motor_auxiliar_geral(m["motor"], sem_paging=sem_paging)
+    ]
+    return min(voltas, default=None)
+
+
 def _canoniza(url: str) -> str:
     """Chave de dedup: esquema+host+path sem fragmento nem barra final redundante."""
     p = urlsplit(url)
@@ -394,9 +452,16 @@ def consultar(
     vivos, sem_paging = _vivos(dados, engines_ok, engines_falha, CAT_SEARX[categoria], fetch_config)
     cobertura = classificar_cobertura_web(vivos, categoria=categoria, sem_paging=sem_paging)
     vivos_lista = sorted(vivos) if vivos is not None else None
+    motores_fora = _motores_fora(dados, engines_ok)
+    volta_web = primeira_volta_web(motores_fora, sem_paging=sem_paging) if categoria == "geral" else None
 
     if not dados.get("results") and vivos is not None and not vivos:
-        raise FalhaFonte("nenhum-engine-respondeu", engines_falha=engines_falha)
+        raise FalhaFonte(
+            "nenhum-engine-respondeu",
+            engines_falha=engines_falha,
+            motores_fora=motores_fora,
+            cobertura_web_volta_em=volta_web,
+        )
 
     resultados, urls_canonicas, repetidos = _processar_resultados(
         dados.get("results", []),
@@ -414,7 +479,9 @@ def consultar(
             engines_web_vivos=[],
             engines_auxiliares_vivos=cobertura["engines_auxiliares_vivos"] or [],
             engines_falha=engines_falha,
+            motores_fora=motores_fora,
             cobertura_web="insuficiente",
+            cobertura_web_volta_em=volta_web,
             sustenta_ausencia=False,
         )
 
@@ -427,6 +494,8 @@ def consultar(
         "urls_canonicas": urls_canonicas,
         "engines_ok": engines_ok,
         "engines_falha": engines_falha,
+        "motores_fora": motores_fora,
+        "cobertura_web_volta_em": volta_web if cobertura["cobertura_web"] == "insuficiente" else None,
         "engines_vivos": vivos_lista,
         "engines_web_vivos": cobertura["engines_web_vivos"],
         "engines_auxiliares_vivos": cobertura["engines_auxiliares_vivos"],
