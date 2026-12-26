@@ -13,7 +13,7 @@ from .resultado import Apontamento
 
 DECLARACAO_DE_COMMIT = ".conferir-commit"
 BASE_RASTREADOR_PADRAO = "http://127.0.0.1:8120/api"
-BASE_RASTREADOR = os.environ.get("RASTREADOR_URL") or os.environ.get("TAREFAS_BASE") or os.environ.get("PF_RASTREADOR_BASE", BASE_RASTREADOR_PADRAO)
+BASE_RASTREADOR = BASE_RASTREADOR_PADRAO
 TIMEOUT_RASTREADOR = 3.0
 
 
