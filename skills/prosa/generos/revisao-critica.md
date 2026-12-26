@@ -1,9 +1,9 @@
-# Revisão
+# Revisão crítica
 
 Achar onde uma posição ou uma entrega quebra, e o tamanho de cada quebra.
 
 - **Registro padrão:** voz argumentativa; intento entender; densidade desenvolvida; língua especialista.
-- **Classes:** análise adversarial, revisão de código.
+- **Texto:** o doc que testa uma posição, um código ou uma entrega, na chave `doc:revisao-critica:<data>-<título>`.
 - **Pergunta do leitor:** onde isto quebra de fato, qual o tamanho de cada falha e o que sobra de pé?
 
 Revisar é testar, e não discordar. A posição vale enquanto ninguém acha o caso que a derruba, e o texto tenta achá-lo. Quem lê decide se ela se sustenta, e precisa saber o tamanho de cada falha, e não só que ela existe.

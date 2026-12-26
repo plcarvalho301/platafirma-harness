@@ -79,8 +79,9 @@ O desenho gravado conserva as cores com que foi salvo, mesmo depois que a paleta
    - Trabalhe em grade de 10 px e guarde as medidas do modelo: raia de 200 px por coluna de caixas, caixa de 160 por 60 e banco em pé, de 100 por 130. Deixe 80 px entre raias, ou 120 quando o rótulo da seta passar de dez letras, e alinhe pelo centro as caixas ligadas, para a seta sair reta.
    - Toda seta leva `source` e `target` com os identificadores das caixas. Escreva no rodapé só a legenda que o desenho usa e retire a nota e as caixas de exemplo que não serviram.
 3. **Publicar fora do Git.** Envie o `<mxfile>` inteiro (ou o `<svg>` exportado pelo draw.io) na entrada padrão:
-   - Figura datada: `casa publicar --tipo figura --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha figura:<slug>` quando houver ficha canônica).
-   - Diagrama vivo: `casa publicar --tipo diagrama --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha diagrama:<slug>` quando houver ficha canônica).
+   - Figura datada: `casa publicar --tipo figura --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (para a figura ganhar ficha e entrar na busca, acrescente `--ficha <chave do produto ou da capacidade que ela ilustra>` e `--tipo-de-desenho <tipo>`).
+   - Diagrama vivo: `casa publicar --tipo diagrama --formato drawio --titulo "<título>" --pergunta "<pergunta>" --frase-leitura "<frase>"` (com `--ficha diagrama:<tipo>:<slug>` quando houver ficha canônica).
+   - O tipo sai da pergunta do desenho e fica no meio da chave: `fluxo` para passos e decisões, `solucao` para peças e ligações, `sequencia` para quem chama quem na ordem do tempo, `teia` para conceitos ligados.
    - Nunca grave HTML, XML nem SVG do desenho no repositório Git de `platafirma-casa` nem abra card-depósito. Na ficha ou no documento Markdown da casa ficam apenas o recorte, as ligações e o endereço permanente.
 4. **Conferir a imagem e entregar.** Confira o recibo (sem aviso), rode `busca ler desenho:<id>!imagem` e corrija qualquer seta que cruze caixa salvando nova versão sobre `--id` e `--versao` devolvidos. Entregue ao dono a pergunta, a frase de leitura e o endereço permanente em bloco de código.
 

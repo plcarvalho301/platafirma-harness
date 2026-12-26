@@ -108,6 +108,23 @@ REGISTRO_PADRAO_GENERO: Mapping[str, tuple[str, str, str]] = {
     "explicacao": ("entender", "corrente", "praticante"),
     "deixa": ("fazer", "enxuta", "praticante"),
     "micropublicacao": ("entender", "enxuta", "praticante"),
+    "tutorial": ("fazer", "corrente", "praticante"),
+    "inventario": ("conferir", "desenvolvida", "praticante"),
+    "diagnostico": ("entender", "desenvolvida", "praticante"),
+    "medicao": ("conferir", "desenvolvida", "especialista"),
+    "prova": ("entender", "desenvolvida", "praticante"),
+    "benchmark": ("escolher", "desenvolvida", "praticante"),
+    "panorama": ("entender", "desenvolvida", "praticante"),
+    "estudo": ("entender", "desenvolvida", "praticante"),
+    "revisao-de-literatura": ("entender", "desenvolvida", "especialista"),
+    "fichamento": ("entender", "desenvolvida", "praticante"),
+    "resenha": ("escolher", "desenvolvida", "praticante"),
+    "extrato": ("conferir", "corrente", "praticante"),
+    "ideacao": ("entender", "corrente", "praticante"),
+    "sintese": ("entender", "desenvolvida", "especialista"),
+    "revisao-critica": ("entender", "desenvolvida", "especialista"),
+    "analise-de-risco": ("escolher", "desenvolvida", "praticante"),
+    "pentest": ("conferir", "desenvolvida", "especialista"),
 }
 
 GABARITO_PARA_GENERO: Mapping[str, str] = {
@@ -1320,6 +1337,8 @@ def _enriquecer_alvo_prosa(
     leitor_shape = getattr(fichario, "ler_prosa_shape", None)
     if classe_shape and callable(leitor_shape):
         genero_shape, genero_ref_shape, densidade_shape = leitor_shape(classe_shape)
+    if alvo.classe == "doc":
+        genero_shape = alvo.slug.split(":", 1)[0]
 
     genero_efetivo = genero_da_regua or (
         (genero_ref_shape or genero_shape) if eh_ref_classe else genero_shape

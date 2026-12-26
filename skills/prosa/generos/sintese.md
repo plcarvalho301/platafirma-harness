@@ -1,16 +1,16 @@
-# Conciliação
+# Síntese
 
 Juntar várias fontes numa leitura só.
 
 - **Registro padrão:** voz expositiva; intento entender; densidade desenvolvida; língua especialista.
-- **Classes:** conciliação de literaturas, de-para conceitual.
+- **Texto:** o doc que junta literaturas, relatos ou vocabulários, na chave `doc:sintese:<data>-<título>`.
 - **Pergunta do leitor:** o que casa entre as fontes, o que choca e sob qual condição cada posição vale?
 
-A conciliação erra de dois jeitos: vira fila de resumos, uma fonte por parágrafo, e deixa a conciliação para o leitor; ou apaga o choque entre as fontes para parecer coerente.
+A síntese erra de dois jeitos: vira fila de resumos, uma fonte por parágrafo, e deixa a junção para o leitor; ou apaga o choque entre as fontes para parecer coerente.
 
 ## O que entrega
 
-1. A síntese: a leitura única, com o que fica aberto.
+1. A leitura única, com o que fica aberto.
 2. O vocabulário comum: cada termo com o nome que cada fonte dá a ele.
 3. A análise por ideia, com cada ponto como casa, choca ou sem par.
 

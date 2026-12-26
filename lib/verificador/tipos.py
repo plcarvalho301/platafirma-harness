@@ -231,6 +231,7 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
         "design-system",
         "dicionario",
         "diretriz",
+        "doc",
         "fenomeno",
         "ficha",
         "figura",

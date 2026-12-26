@@ -11,7 +11,7 @@ Levar várias peças ou um texto que não cabe numa leitura só até um quadro c
 
 A síntese entra por pedido explícito do dono («sintetiza esses pareceres», «junta tudo isso», «compara essas propostas», «modo síntese») ou quando a cadeira dona a chama para integrar dois ou mais pareceres.
 
-Resumo de uma peça só, fichamento único e pergunta pontual se respondem direto. Procura ou coleta de fonte nova vai por busca ou pela skill `coleta`; texto que vai virar documento da casa vai pela skill `prosa`.
+Resumo de uma peça só, fichamento único e pergunta pontual se respondem direto. Procura ou coleta de fonte nova vai por busca ou pela skill `coleta`; texto que vai virar documento da casa vai pela skill `prosa`. Quando o dono quer guardar a síntese, ela vira um doc no gênero síntese, pelo guia `generos/sintese.md` daquela skill.
 
 ## O fluxo
 

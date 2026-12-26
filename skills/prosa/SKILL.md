@@ -17,9 +17,10 @@ Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência 
 
 | Texto | Antes de redigir (guias desta pasta e instrução) | Conferência (uma chamada, como lint) |
 |---|---|---|
+| Estudo que o dono pede (`doc`) | a linha do gênero em «Os estudos que o dono pede», o guia próprio quando houver e `vozes/<voz>.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --classe doc --regua gabarito:marcas-pt-br` e, no gênero com guia próprio, `--regua gabarito:prosa-<gênero>` |
 | Texto de instância (golden, referência de instância, rascunho) | `generos/<gênero>.md` e `vozes/<voz>.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Referência de classe (`referencias/classes/<classe>.md`) | `generos/<gênero>.md` e `vozes/<voz>.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
-| Insumo de card | `insumo.md`, `generos/<gênero da classe em vira>.md` e `vozes/<voz>.md` (para `vira: figura`, use a skill `diagrama`) | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Insumo de card | `insumo.md`, `generos/<gênero da classe em vira>.md` (para `vira: doc`, a linha do estudo) e `vozes/<voz>.md` (para `vira: figura`, use a skill `diagrama`) | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Verbete de conceito do tesauro | `generos/verbete.md` e `vozes/expositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
 | Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `redacao-normativa.md` (em política da casa, também `generos/diretriz.md` e `vozes/impositiva.md`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, acrescente `--regua gabarito:prosa-diretriz`) |
 | Épico em criar frente | `card.md` e `card/criar-frente.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-criar-frente` e `tarefas verificar card:<n>` |
@@ -33,15 +34,49 @@ Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência 
 | Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `generos/disposicao.md` e `vozes/expositiva.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
 | Gatilho, descrição de ferramenta ou skill, mensagem de erro, retorno de ato | `ambiente.md` e `vozes/impositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-ambiente` |
 
-### Os vinte e três gêneros, guias, vozes e gabaritos
+### Os estudos que o dono pede
 
-O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (referência de classe) do molde da classe (`shape`), que a instrução de publicar manda ler. Use o guia e a voz desta pasta antes de redigir, e passe o gabarito correspondente na conferência depois do rascunho. O texto que ensina o dono e a cadeira a fazer juntos usa `tutorial`, mesmo quando a classe aponta `processo`:
+O estudo é um `doc`, e o gênero dele fica na chave: `doc:<gênero>:<data>-<título>`. Quando o pedido não diz o gênero, ache na tabela a pergunta mais próxima, escreva nele e diga na resposta qual usou. A voz é o arquivo `vozes/<voz>.md` desta pasta, e o gabarito é `gabarito:prosa-<gênero>`:
+
+| Gênero | Pergunta que responde | O que o texto entrega | Guia próprio e gabarito | Voz |
+|---|---|---|---|---|
+| `inventario` | o que existe e quanto? | o recorte e a data, a lista contada em tabela e o que ficou sem olhar | não tem | descritiva |
+| `diagnostico` | como está funcionando e onde dói? | o estado de hoje, cada dor com o caso que a mostra e a causa provável | não tem | descritiva |
+| `medicao` | quanto rende, por um método que se repete? | o método, a versão medida, o número e o que ele não alcança | não tem | descritiva |
+| `prova` | funciona na prática? | o que se montou e tentou, o que funcionou, o que falhou e a condição em que vale | não tem | narrativa |
+| `benchmark` | como estamos diante dos outros, critério a critério? | o que diz o guia | `generos/benchmark.md` | expositiva |
+| `panorama` | o que se faz lá fora? | as práticas e soluções agrupadas pelo que resolvem, com a fonte de cada uma | não tem | expositiva |
+| `estudo` | o que preciso entender para dominar este tema? | as ideias na ordem em que se aprendem, como se ligam e onde ainda há dúvida | não tem | expositiva |
+| `revisao-de-literatura` | o que as obras sustentam, e onde discordam ou calam? | as obras lidas, em que concordam, onde discordam e o que nenhuma responde | não tem | expositiva |
+| `fichamento` | o que esta obra diz? | a obra e a parte lida, a tese, os argumentos com o lugar deles e o que serve à casa | não tem | descritiva |
+| `resenha` | o que é esta solução e o que ela nos serve? | o que a solução é, como funciona, o que a casa leva e o que deixa | não tem | argumentativa |
+| `relint` | o que está acontecendo, e com que grau de certeza? | o que diz o guia | `generos/relint.md` | expositiva |
+| `extrato` | o que foi dito, palavra por palavra? | a fonte e a data, as falas literais na ordem e o critério do recorte, com o comentário separado da fala | não tem | narrativa |
+| `ideacao` | que caminhos existem, antes de escolher? | a questão, os caminhos bem diferentes entre si e o que cada um abre ou fecha, sem recomendar | não tem | expositiva |
+| `sintese` | o que estas fontes têm em comum e onde se chocam? | o que diz o guia | `generos/sintese.md` | expositiva |
+| `revisao-critica` | onde isto quebra? | o que diz o guia | `generos/revisao-critica.md` | argumentativa |
+| `analise-de-risco` | o que pode dar errado, e com que tamanho? | o que se protege, cada risco com causa, chance e dano, e o que o reduz | não tem | descritiva |
+| `pentest` | dá para entrar, por onde e até onde? | o alcance autorizado, cada caminho tentado com a evidência, até onde se chegou e como fechar | não tem | descritiva |
+| `parecer` | o que a gente faz? | o que diz o guia | `generos/parecer.md` | argumentativa |
+| `tutorial` | como aprendo a fazer, praticando? | o que diz o guia | `generos/tutorial.md` | expositiva |
+| `visao` | que problema o produto resolve e para onde vai? | o que diz o guia | `generos/visao.md` | expositiva |
+
+O gênero sem guia próprio também não tem gabarito: confira-o só com `gabarito:marcas-pt-br`, e escreva-o por estas regras, que valem para todo estudo:
+
+- **A síntese primeiro,** em até três frases: o que quem decide precisa levar, mesmo que não leia o resto.
+- **O recorte e o método à vista:** o que se olhou, como e o que ficou de fora.
+- **A evidência pela chave e pela versão lida.** O documento pelo commit, a planilha pela revisão, a página pela data do acesso. Sem a versão, quem confere depois lê outra coisa e acha que o achado está errado.
+- **O vazio em dois casos.** Procurar e não haver é um achado. Não ter conseguido olhar é outro, e não prova que a coisa não existe.
+- **Fica fora a recomendação,** que é do parecer. A resenha diz o que a casa leva da solução, e a análise de risco diz o que reduz o risco.
+- **O estudo vale para a data dele.** Quando o mundo muda, faz-se outro, e o primeiro não se reescreve.
+
+### Os gêneros que a casa escreve
+
+O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (referência de classe) do molde da classe (`shape`), que a instrução de publicar manda ler. Use o guia e a voz desta pasta antes de redigir, e passe o gabarito correspondente na conferência depois do rascunho. O texto que ensina o dono e a cadeira a fazer juntos usa `tutorial`, mesmo quando a classe aponta `processo`. Quando a classe aponta `parecer`, `relint`, `tutorial` ou `visao`, vale a linha dele na tabela dos estudos:
 
 | Gênero | Guia nesta pasta | Voz | Gabarito no servidor |
 |---|---|---|---|
 | `artigo` | `generos/artigo.md` | `vozes/argumentativa.md` | `gabarito:prosa-artigo` |
-| `comparacao` | `generos/comparacao.md` | `vozes/expositiva.md` | `gabarito:prosa-comparacao` |
-| `conciliacao` | `generos/conciliacao.md` | `vozes/expositiva.md` | `gabarito:prosa-conciliacao` |
 | `contrato` | `generos/contrato.md` | `vozes/impositiva.md` | `gabarito:prosa-contrato` |
 | `deixa` | `ambiente.md` | `vozes/impositiva.md` | `gabarito:prosa-ambiente` |
 | `diretriz` | `generos/diretriz.md` | `vozes/impositiva.md` | `gabarito:prosa-diretriz` |
@@ -49,19 +84,14 @@ O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (re
 | `especificacao` | `generos/especificacao.md` | `vozes/descritiva.md` | `gabarito:prosa-especificacao` |
 | `explicacao` | `generos/explicacao.md` | `vozes/expositiva.md` | `gabarito:prosa-explicacao` |
 | `micropublicacao` | `generos/micropublicacao.md` | `vozes/argumentativa.md` | `gabarito:prosa-micropublicacao` |
-| `parecer` | `generos/parecer.md` | `vozes/argumentativa.md` | `gabarito:prosa-parecer` |
 | `pitch` | `generos/pitch.md` | `vozes/argumentativa.md` | `gabarito:prosa-pitch` |
 | `processo` | `generos/processo.md` | `vozes/descritiva.md` | `gabarito:prosa-processo` |
 | `proposta` | `generos/proposta.md` | `vozes/argumentativa.md` | `gabarito:prosa-proposta` |
 | `relato` | `generos/relato.md` | `vozes/narrativa.md` | `gabarito:prosa-relato` |
-| `relint` | `generos/relint.md` | `vozes/expositiva.md` | `gabarito:prosa-relint` |
-| `revisao` | `generos/revisao.md` | `vozes/argumentativa.md` | `gabarito:prosa-revisao` |
 | `runbook` | `generos/runbook.md` | `vozes/impositiva.md` | `gabarito:prosa-runbook` |
 | `travessia` | `generos/travessia.md` | `vozes/descritiva.md` | `gabarito:prosa-travessia` |
-| `tutorial` | `generos/tutorial.md` | `vozes/expositiva.md` | `gabarito:prosa-tutorial` |
 | `verbete` | `generos/verbete.md` | `vozes/expositiva.md` | `gabarito:verbete-conceito` |
 | `verificacao` | `generos/verificacao.md` | `vozes/impositiva.md` | `gabarito:prosa-verificacao` |
-| `visao` | `generos/visao.md` | `vozes/expositiva.md` | `gabarito:prosa-visao` |
 
 ### Como rodar o ciclo
 

@@ -40,7 +40,7 @@ O Pedido abre o card, em até três frases, com o que foi encomendado nas palavr
 - **A corrente pelo conteúdo.** O vínculo entre problema, proposta e compromisso aparece no que o texto diz: o compromisso repete em palavras o critério, o fato ou a alternativa de que saiu, sem remeter ao campo onde ele foi escrito.
 - **O item pelo nome.** No corpo, a peça, a regra ou o produto documental de que a frase trata aparece pelo nome. A chave do item (`5000.r3`) serve ao comentário e à story que cita regra do pai. A posição numa lista não serve em lugar nenhum, porque muda quando um item sai.
 - **O que o rastreador guarda fica fora.** Ordem, estado, executor, bloqueio e data de decisão aparecem na tela do card, e o texto que os repete envelhece sem aviso.
-- **Seções emprestadas.** A regra de negócio segue a régua da regra em `generos/diretriz.md`; a conferência de saída segue a régua dos itens em `generos/verificacao.md`; a falha que contesta proposta segue `generos/revisao.md`.
+- **Seções emprestadas.** A regra de negócio segue a régua da regra em `generos/diretriz.md`; a conferência de saída segue a régua dos itens em `generos/verificacao.md`; a falha que contesta proposta segue `generos/revisao-critica.md`.
 
 ## Título
 

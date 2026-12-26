@@ -1,12 +1,12 @@
-# Comparação
+# Benchmark
 
-Escolher entre candidatos, com o veredito sob condição.
+Mostrar como a casa está diante dos outros, critério a critério, com o veredito sob condição.
 
 - **Registro padrão:** voz expositiva; intento escolher; densidade desenvolvida; língua praticante.
-- **Classes:** estudo comparado, benchmark.
+- **Texto:** o doc que compara, na chave `doc:benchmark:<data>-<título>`.
 - **Pergunta do leitor:** postos sob o mesmo método e os mesmos critérios, qual candidato vence, e sob que condição?
 
-A comparação erra de dois jeitos: descreve cada candidato à parte e deixa a comparação para o leitor; ou compara por critérios que não mudam a decisão.
+O benchmark erra de dois jeitos: descreve cada candidato à parte e deixa a comparação para o leitor; ou compara por critérios que não mudam a decisão.
 
 ## O que entrega
 

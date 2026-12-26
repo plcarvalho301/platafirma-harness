@@ -3,7 +3,7 @@
   "leitor": "diretoria",
   "tipo": "componente-e-conector",
   "fontes": [
-    "referencias/instancias/observacao/2026-11-04-de-para-taxonomia-de-diagramas.md",
+    "referencias/instancias/doc/sintese/2026-11-04-de-para-taxonomia-de-diagramas.md",
     "referencias/instancias/capacidade/acervo.md"
   ],
   "entidades": [
@@ -17,7 +17,7 @@
     {
       "id": "fila_msg",
       "nome": "Fila de Ingestão",
-      "fonte": "referencias/instancias/observacao/2026-11-04-de-para-taxonomia-de-diagramas.md",
+      "fonte": "referencias/instancias/doc/sintese/2026-11-04-de-para-taxonomia-de-diagramas.md",
       "tipo": "mensagem",
       "categoria": "mensageria"
     },
