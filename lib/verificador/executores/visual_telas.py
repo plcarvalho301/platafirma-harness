@@ -1370,6 +1370,22 @@ def _aguardar_leituras_iniciais(
         pag.wait_for_timeout(passo_ms)
 
 
+def _resolver_rota_combinacao(origem: OrigemServida, comb: CombinacaoVisual) -> str:
+    rota = (
+        origem.rota_inicial(comb.estado, comb.subvista)
+        if origem.rota_inicial is not None
+        else comb.rota
+    )
+    if (
+        comb.alvo == "tela:casa"
+        and (comb.subvista or "catalogo") in _SUBVISTAS_CASA_COM_BUSCA_NO_CELULAR
+        and comb.largura <= LARGURA_CELULAR
+        and comb.estado in _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR
+    ):
+        return f"{rota}?busca={_TERMO_BUSCA_CELULAR}"
+    return rota
+
+
 def _avaliar_combinacao_tela(
     nav: Any,
     origem: OrigemServida,
@@ -1384,18 +1400,7 @@ def _avaliar_combinacao_tela(
     if origem.atualizar_subvista is not None and comb.subvista:
         origem.atualizar_subvista(comb.subvista)
 
-    rota_efetiva = (
-        origem.rota_inicial(comb.estado, comb.subvista)
-        if origem.rota_inicial is not None
-        else comb.rota
-    )
-    if (
-        comb.alvo == "tela:casa"
-        and (comb.subvista or "catalogo") in _SUBVISTAS_CASA_COM_BUSCA_NO_CELULAR
-        and comb.largura <= LARGURA_CELULAR
-        and comb.estado in _ESTADOS_QUE_PEDEM_BUSCA_NO_CELULAR
-    ):
-        rota_efetiva = f"{rota_efetiva}?busca={_TERMO_BUSCA_CELULAR}"
+    rota_efetiva = _resolver_rota_combinacao(origem, comb)
     tag = comb.rotulo
     prefixo = ctx.prefixo
     apontamentos: list[Apontamento] = []

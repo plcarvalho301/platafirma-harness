@@ -32,6 +32,7 @@ import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -651,26 +652,31 @@ def _achar_dir_compilado(raiz: Path, candidatos: Sequence[str]) -> Path | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _AlvoBuildBancada:
+    wt_ui: Path
+    card: str
+    prefixo_tmp: str
+    nome_alvo: str
+    onde: str
+    dockerfile: Path | None = None
+
+
 def _compilar_bancada_docker(
-    wt_ui: Path,
-    card: str,
+    alvo: _AlvoBuildBancada,
     *,
     pilha: ExitStack,
     env: Mapping[str, str],
     deadline: float,
-    prefixo_tmp: str,
-    nome_alvo: str,
-    onde: str,
-    dockerfile: Path | None = None,
 ) -> Path:
     """Compila um Dockerfile de `platafirma-ui` na bancada numa pasta temporária via `docker build`."""
-    recebido = f"platafirma-ui/{card}"
-    destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix=prefixo_tmp)))
+    recebido = f"platafirma-ui/{alvo.card}"
+    destino = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix=alvo.prefixo_tmp)))
     prazo_s = _prazo_restante_ms(deadline, recebido) / 1000.0
     cmd = ["docker", "build", "--progress=plain"]
-    if dockerfile is not None:
-        cmd.extend(["-f", str(dockerfile)])
-    cmd.extend([f"--output=type=local,dest={destino}", str(wt_ui)])
+    if alvo.dockerfile is not None:
+        cmd.extend(["-f", str(alvo.dockerfile)])
+    cmd.extend([f"--output=type=local,dest={destino}", str(alvo.wt_ui)])
     try:
         proc = subprocess.run(
             cmd,
@@ -684,23 +690,23 @@ def _compilar_bancada_docker(
     except subprocess.TimeoutExpired as exc:
         raise _recusa_coleta(
             recebido,
-            f"a compilação de {nome_alvo} da bancada '{card}' passou do prazo de {prazo_s:.0f} s; repita a mesma chamada",
+            f"a compilação de {alvo.nome_alvo} da bancada '{alvo.card}' passou do prazo de {prazo_s:.0f} s; repita a mesma chamada",
             saida=5,
             codigo="tempo-esgotado",
-            onde=onde,
+            onde=alvo.onde,
         ) from exc
     except OSError as exc:
         raise _recusa_coleta(
             recebido,
-            f"não foi possível chamar o Docker para compilar {nome_alvo} da bancada '{card}': {exc}",
-            onde=onde,
+            f"não foi possível chamar o Docker para compilar {alvo.nome_alvo} da bancada '{alvo.card}': {exc}",
+            onde=alvo.onde,
         ) from exc
     if proc.returncode != 0:
         fim = "\n".join(proc.stderr.strip().splitlines()[-15:])
         raise _recusa_coleta(
             recebido,
-            f"{nome_alvo} da bancada '{card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
-            onde=onde,
+            f"{alvo.nome_alvo} da bancada '{alvo.card}' não compila; corrija na bancada e repita a chamada. Fim da saída:\n{fim}",
+            onde=alvo.onde,
         )
     return destino / "usr" / "share" / "nginx" / "html"
 
@@ -722,14 +728,16 @@ def _obter_taipa_bancada(
     if compilada.is_dir():
         return compilada
     dir_taipa = _compilar_bancada_docker(
-        wt_ui,
-        card,
+        _AlvoBuildBancada(
+            wt_ui=wt_ui,
+            card=card,
+            prefixo_tmp="pf-visual-taipa-",
+            nome_alvo="a Taipa",
+            onde="coleta-visual:taipa",
+        ),
         pilha=pilha,
         env=env,
         deadline=deadline,
-        prefixo_tmp="pf-visual-taipa-",
-        nome_alvo="a Taipa",
-        onde="coleta-visual:taipa",
     )
     # As páginas de exemplo saem do build citando os ativos pelo nome com hash; a conferência usa as
     # da fonte, que citam `pf-ui.css` e `pf-ui.js` como o serviço no ar.
@@ -761,15 +769,17 @@ def _obter_rastreador_bancada(
             onde="coleta-visual:rastreador-tela",
         )
     dir_tela = _compilar_bancada_docker(
-        wt_ui,
-        card,
+        _AlvoBuildBancada(
+            wt_ui=wt_ui,
+            card=card,
+            prefixo_tmp="pf-visual-rastreador-",
+            nome_alvo="a tela do Rastreador",
+            onde="coleta-visual:rastreador-tela",
+            dockerfile=dockerfile,
+        ),
         pilha=pilha,
         env=env,
         deadline=deadline,
-        prefixo_tmp="pf-visual-rastreador-",
-        nome_alvo="a tela do Rastreador",
-        onde="coleta-visual:rastreador-tela",
-        dockerfile=dockerfile,
     )
     if not any(dir_tela.glob("*.html")):
         raise _recusa_coleta(
