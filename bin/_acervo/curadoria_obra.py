@@ -2205,16 +2205,15 @@ def _resolver_obra_espelhos(obra: str, headers: dict, ato_visivel: str, onde: st
 
 
 def _chamar_espelhos(
-    rota: str,
+    ato_visivel: str,
     headers: dict,
     payload: dict,
     *,
-    ato_visivel: str,
-    onde: str,
-    aplicar: bool,
     recebido: str,
 ) -> dict:
-    efeito_falha = "desconhecido" if aplicar else "nenhum"
+    rota = "expurgo" if ato_visivel == "recolher" else "restauro"
+    onde = f"acervo {ato_visivel} biblioteca espelho"
+    efeito_falha = "desconhecido" if payload.get("aplicar") else "nenhum"
     try:
         resp = requests.post(
             f"{BASE}/acervo/espelhos/{rota}",
@@ -2259,10 +2258,8 @@ def acao_espelhos(ato: str, obra: str | None, autor: str, aplicar: bool, como_js
     payload = {"autor": autor, "aplicar": aplicar}
     if obra:
         payload["obra"] = _resolver_obra_espelhos(obra, headers, ato_visivel, onde)
-    rota = "expurgo" if ato == "expurgar" else "restauro"
     data = _chamar_espelhos(
-        rota, headers, payload,
-        ato_visivel=ato_visivel, onde=onde, aplicar=aplicar, recebido=obra or "",
+        ato_visivel, headers, payload, recebido=obra or "",
     )
     if como_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
