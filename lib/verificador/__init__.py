@@ -32,7 +32,12 @@ except ModuleNotFoundError:  # pragma: no cover
         / "bin"
         / "python"
     )
-    if _VENV_PY.is_file() and Path(sys.executable).resolve() != _VENV_PY.resolve():
+    if (
+        _VENV_PY.is_file()
+        and os.path.abspath(sys.executable) != str(_VENV_PY)
+        and os.environ.get("PF_VERIFICADOR_REEXEC") != "1"
+    ):
+        os.environ["PF_VERIFICADOR_REEXEC"] = "1"
         _reexec_args = (
             [str(_VENV_PY), "-m", "verificador", *sys.argv[1:]]
             if sys.argv and sys.argv[0] in ("-m", "-c")
