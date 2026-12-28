@@ -1,5 +1,5 @@
 {
-  "descricao": "Recupera estado da plataforma consultando fontes declaradas.\nFontes disponíveis:\n- board (exata): capacidade trabalho, dono TI — HTTP do rastreador + header de identidade\n- fila (exata): capacidade mensagem, dono TI — XINFO STREAM · XRANGE no motor-msg\n- mesa (exata): capacidade memoria, dono dados — mapa por chave\n- registro (exata): capacidade decisao, dono gestao-operacional — decisions/INDICE.md, mantido na escrita\n- wiki (exata): capacidade conhecimento, dono dados — API do MediaWiki\n- acervo (semantica): capacidade conhecimento, dono dados — busca pelo motor (endereço), leitura por acervo ler <particao> secao (texto); papéis em ferramental_fonte_papel",
+  "descricao": "Recupera estado da plataforma consultando fontes declaradas.\nFontes disponíveis:\n- board (exata): capacidade trabalho, dono TI — HTTP do rastreador + header de identidade\n- fila (exata): capacidade mensagem, dono TI — XINFO STREAM · XRANGE no mensageria-msg\n- mesa (exata): capacidade memoria, dono dados — mapa por chave\n- registro (exata): capacidade decisao, dono gestao-operacional — decisions/INDICE.md, mantido na escrita\n- wiki (exata): capacidade conhecimento, dono dados — API do MediaWiki\n- acervo (semantica): capacidade conhecimento, dono dados — busca pelo motor (endereço), leitura por acervo ler <particao> secao (texto); papéis em ferramental_fonte_papel",
   "tokens": 165,
   "fontes": [
     {
@@ -17,7 +17,7 @@
       "dono": "TI",
       "transporte": "stream",
       "classe": "exata",
-      "contrato_de_leitura": "XINFO STREAM · XRANGE no motor-msg",
+      "contrato_de_leitura": "XINFO STREAM · XRANGE no mensageria-msg",
       "gold": "nao-calibrada"
     },
     {

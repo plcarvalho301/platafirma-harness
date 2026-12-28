@@ -1,7 +1,7 @@
 """emissao — passo 6 (quatro regras de fecho) e passo 7 (chave única e evento degradável na fila).
 
 Estado transitório exclusivo na memória do processo: nunca grava no Valkey da sessão
-(`motor-msg-mem`) e nunca transforma falha na fila após o fecho em saída 3.
+(`mensageria-msg-mem`) e nunca transforma falha na fila após o fecho em saída 3.
 """
 from __future__ import annotations
 
