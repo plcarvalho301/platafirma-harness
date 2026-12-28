@@ -423,24 +423,28 @@ codigos:
     proximo: "tarefas {ato} --help"
   - codigo: rastreador-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     regra: "api:rastreador-v2"
     diagnostico: "O serviço do rastreador não respondeu."
     cura: "Confira a saúde da stack do rastreador antes de repetir."
     proximo: "ops listar instancia"
   - codigo: banco-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     regra: "api:rastreador-v2"
     diagnostico: "O banco do rastreador está indisponível."
     cura: "Confira a saúde da stack do rastreador e repita após restabelecimento."
     proximo: "ops listar instancia"
   - codigo: eventos-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     regra: "api:rastreador-v2"
     diagnostico: "O banco de eventos está indisponível para despachar ou devolver itens de lote."
     cura: "Confira a saúde da stack de eventos antes de repetir."
     proximo: "ops listar instancia"
   - codigo: catalogo-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     regra: "api:rastreador-v2"
     diagnostico: "O catálogo compilado da casa está indisponível no rastreador."
     cura: "Confira a saúde das projeções antes de repetir."

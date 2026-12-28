@@ -238,7 +238,7 @@ operacoes:
       - "tarefas trocar <endereco> [--formato trecho] [--pedido <uuid>] [--json]"
     opcoes:
       - opcao: "--formato <formato>"
-        resumo: Use 'trecho' para substituição exata via JSON {"antes": ..., "depois": ...}.
+        resumo: "Use 'trecho' para substituição exata via JSON com chaves antes e depois."
       - opcao: "--pedido <uuid>"
         resumo: Chave de idempotência para repetição segura.
       - opcao: "--json"
