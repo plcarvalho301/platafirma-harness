@@ -57,60 +57,59 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem no rastreador
-    resumo: lista cards, quadro, espera do dono, insumos, comentários, transições ou fluxos
+    resumo: lista cards, quadro, espera-dono, insumos, comentários, transições ou fluxos
     uso:
-      - "tarefas listar [card] [--visao quadro|espera-dono] [--nivel <n>] [--selo <selo>] [--estado <e>] [--cadeira <c>] [--executor <c>] [--carteira <c>] [--capacidade <c>]... [--produto <p>] [--pai <card>] [--fluxo <f>] [--termo <txt>] [--chaves <lista>] [--incluir-ideias] [--campos <lista>] [--limite <n>] [--cursor <c>] [--json]"
-      - "tarefas listar insumo [--card <card>] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--posicao <p>] [--com-quem-esta <c>] [--todos] [--limite <n>] [--cursor <c>] [--json]"
-      - "tarefas listar comentario --card <card> [--limite <n>] [--cursor <c>] [--json]"
-      - "tarefas listar transicao --card <card> [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar [card] [--visao quadro|espera-dono] [filtros] [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar insumo [--card <c>] [--alvo <k>] [--estado <e>] [--posicao <p>] [--com-quem-esta <q>] [--todos] [--json]"
+      - "tarefas listar comentario|transicao --card <c> [--limite <n>] [--cursor <c>] [--json]"
       - "tarefas listar fluxo [--json]"
     flags:
-      - flag: "--visao <visao>"
-        resumo: "escolhe a visão da lista de cards: quadro ou espera-dono"
-      - flag: "--nivel <nivel>"
-        resumo: "filtra por nível: epico, solucao, feature, story ou ideia"
-      - flag: "--selo <selo>"
-        resumo: "filtra por selo: incidente ou pequena-entrega"
-      - flag: "--estado <estado>"
-        resumo: filtra pelo estado interno ou pelo nome curto do estágio no nível
-      - flag: "--cadeira <cadeira>"
-        resumo: filtra pela cadeira dona do card
-      - flag: "--executor <cadeira>"
-        resumo: filtra pela cadeira executora da story
-      - flag: "--carteira <cadeira>"
-        resumo: soma cards em que a cadeira é dona com stories em que é executora
-      - flag: "--capacidade <chave>"
-        resumo: filtra pela capacidade (repetível; aceita slug ou capacidade:<slug>)
-      - flag: "--produto <chave>"
-        resumo: filtra ideias pelo produto (aceita slug ou produto:<slug>)
-      - flag: "--pai <card>"
-        resumo: lista filhas diretas do card pai
-      - flag: "--fluxo <slug>"
-        resumo: filtra pelo fluxo de valor
-      - flag: "--termo <texto>"
-        resumo: filtra pelo texto contido no título do card
-      - flag: "--chaves <lista>"
-        resumo: lista explícita de chaves de cards (alcança ideias e fechados pós-troca)
+      - flag: "--visao <v>"
+        resumo: "quadro ou espera-dono"
+      - flag: "--nivel <n>"
+        resumo: "epico, solucao, feature, story ou ideia"
+      - flag: "--selo <s>"
+        resumo: "incidente ou pequena-entrega"
+      - flag: "--estado <e>"
+        resumo: estado interno ou do nível
+      - flag: "--cadeira <c>"
+        resumo: cadeira dona
+      - flag: "--executor <c>"
+        resumo: cadeira executora
+      - flag: "--carteira <c>"
+        resumo: dona mais executora
+      - flag: "--capacidade <k>"
+        resumo: capacidade (repetível)
+      - flag: "--produto <k>"
+        resumo: produto das ideias
+      - flag: "--pai <c>"
+        resumo: filhas diretas do pai
+      - flag: "--fluxo <f>"
+        resumo: fluxo de valor
+      - flag: "--termo <t>"
+        resumo: texto no título
+      - flag: "--chaves <l>"
+        resumo: chaves explícitas
       - flag: "--incluir-ideias"
-        resumo: inclui ideias captadas na lista de cards
-      - flag: "--campos <lista>"
-        resumo: projeta no banco apenas os campos solicitados
-      - flag: "--card <card>"
-        resumo: card dono dos comentários, transições ou insumos listados
-      - flag: "--alvo <chave>"
-        resumo: filtra insumos pelo alvo
-      - flag: "--posicao <posicao>"
-        resumo: filtra insumos pela posição
-      - flag: "--com-quem-esta <quem>"
-        resumo: filtra insumos pela cadeira atual ou dono
+        resumo: inclui ideias captadas
+      - flag: "--campos <l>"
+        resumo: campos projetados
+      - flag: "--card <c>"
+        resumo: card dono
+      - flag: "--alvo <k>"
+        resumo: alvo do insumo
+      - flag: "--posicao <p>"
+        resumo: posição do insumo
+      - flag: "--com-quem-esta <q>"
+        resumo: cadeira ou dono
       - flag: "--todos"
-        resumo: inclui insumos de cards fechados na listagem
+        resumo: inclui cards fechados
       - flag: "--limite <n>"
-        resumo: "quantidade de itens por página (1 a 200; padrão 50)"
-      - flag: "--cursor <marca>"
-        resumo: marca opaca da próxima página
+        resumo: "página (1..200; padrão 50)"
+      - flag: "--cursor <m>"
+        resumo: próxima página
       - flag: "--json"
-        resumo: emite a resposta estruturada em JSON
+        resumo: saída em JSON
     exemplo: "tarefas listar --carteira engenharia"
 
   - nome: verificar
