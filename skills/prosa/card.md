@@ -1,21 +1,23 @@
 # Card
 
-Como se escrevem o corpo do card em cada fluxo, o título, os itens do inventário da feature e o comentário no rastreador. Este guia e o guia do fluxo bastam para redigir. Quando este guia e a classe brigarem, vale a classe.
+Como se escrevem o corpo do card em cada nível, o título, as peças, regras e documentos da feature e o comentário no rastreador. Este guia e o guia do nível bastam para redigir. Quando este guia e a classe brigarem, vale a classe.
 
-O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê o inventário e o plano técnico e precisa de exatidão. O corpo se escreve para o dono, e o inventário, para quem constrói.
+O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê os Compromissos e o plano técnico e precisa de exatidão. O corpo se escreve para o dono, e só o plano, para quem constrói.
 
-## Fluxos do card
+## Níveis do card
 
-Abra só o guia do fluxo em que o card corre, antes do primeiro rascunho:
+Abra só o guia do nível do card, antes do primeiro rascunho:
 
-- `card/criar-frente.md` — épico em criar frente.
-- `card/desenhar-solucao.md` — feature em desenhar solução.
-- `card/especificar-entregas.md` — feature em especificar entregas (junto com `generos/proposta.md`).
-- `card/construir-entrega.md` — story em construir entrega.
+- `card/epico.md` — a frente de trabalho.
+- `card/solucao.md` — o desenho que compara caminhos.
+- `card/feature.md` — a solução desmontada em entregas (junto com `generos/proposta.md`).
+- `card/story.md` — a entrega.
+
+Todos correm no mesmo fluxo, e `tarefas ler fluxo:entregar-valor --json` diz em que estágio cada nível espera cada campo.
 
 ## O corpo em três blocos
 
-O Pedido abre o card, em até três frases, com o que foi encomendado nas palavras de quem pediu. Depois vêm oito campos, iguais em todos os fluxos:
+O Pedido abre o card, em até três frases, com o que foi encomendado nas palavras de quem pediu. Depois vêm oito campos, iguais em todos os níveis:
 
 | Bloco | Campos | O que guarda |
 |---|---|---|
@@ -38,7 +40,7 @@ O Pedido abre o card, em até três frases, com o que foi encomendado nas palavr
   - Ruim: «O contrato de cada ato e o que muda em cada régua estão no rascunho 517.»
   - Bom: «Cada ato passa a fazer sempre a mesma coisa, e nenhum deles recusa por regra própria.»
 - **A corrente pelo conteúdo.** O vínculo entre problema, proposta e compromisso aparece no que o texto diz: o compromisso repete em palavras o critério, o fato ou a alternativa de que saiu, sem remeter ao campo onde ele foi escrito.
-- **O item pelo nome.** No corpo, a peça, a regra ou o produto documental de que a frase trata aparece pelo nome. A chave do item (`5000.r3`) serve ao comentário e à story que cita regra do pai. A posição numa lista não serve em lugar nenhum, porque muda quando um item sai.
+- **O item pelo nome.** A peça, a regra ou o documento de que a frase trata aparece pelo nome, no corpo, no comentário e na story que cita regra do pai. A posição numa lista não serve em lugar nenhum, porque muda quando um item sai.
 - **O que o rastreador guarda fica fora.** Ordem, estado, executor, bloqueio e data de decisão aparecem na tela do card, e o texto que os repete envelhece sem aviso.
 - **Seções emprestadas.** A regra de negócio segue a régua da regra em `generos/diretriz.md`; a conferência de saída segue a régua dos itens em `generos/verificacao.md`; a falha que contesta proposta segue `generos/revisao-critica.md`.
 
@@ -47,35 +49,37 @@ O Pedido abre o card, em até três frases, com o que foi encomendado nas palavr
 O título é o rótulo do cartão no quadro e nomeia a mudança que o card traz, pelo nome comum. Quem lê só o título sabe o que o card quer fazer e até onde ele vai. Ele cabe em duas linhas; o que excede vai ao corpo.
 
 - **No épico:** o paradigma novo, dito como o que passa a ser verdade e para quem («As cadeiras trabalham só na casa nova»).
+- **Na solução:** o que se vai desenhar, pelo nome comum, sem o nome da alternativa escolhida.
 - **Na feature:** a coisa que passa a existir ou a mudar, pelo nome que quem a usa daria a ela.
 - **Na story:** o verbo da mudança e onde ela acontece («Remover a trava que impede esvaziar seção de card»), sem nome interno de arquivo, metáfora nem dois-pontos seguido de lista.
 - **Na task:** o passo com verbo, o que muda e onde.
 - **Na ideia:** o nome da mudança como ela se enxerga na captura; a explicação vai ao corpo livre.
 
-O título nomeia a mudança, e não a solução que a cadeira escolheu: o nome de uma alternativa da comparação não vira o nome do card. Ele acompanha o escopo. Quem muda o Pedido, o Problema, as Propostas ou os Compromissos relê o título no mesmo ato e o troca com `tarefas editar <card> --titulo "<título>"` quando o escopo cresceu, encolheu ou mudou de lugar.
+O título nomeia a mudança, e não a solução que a cadeira escolheu: o nome de uma alternativa da comparação não vira o nome do card. Ele acompanha o escopo. Quem muda o Pedido, o Problema, as Propostas ou os Compromissos relê o título no mesmo ato e o troca com `tarefas trocar <card>`, com `titulo` nos dados, quando o escopo cresceu, encolheu ou mudou de lugar.
 
 ## Task, ideia e pequena entrega
 
 - **Task:** diga o que muda naquele passo, em que arquivos, que referência abrir se travar e como se vê que deu certo. A task com plano de vários passos é story.
-- **Ideia:** título e produto bastam, e o corpo é livre.
+- **Ideia:** o título basta, com o produto quando já se sabe qual é. O corpo é um texto só, sem os oito campos.
 - **Pequena entrega:** o plano vai na tabela dos Compromissos, uma linha por conserto, e a Avaliação recebe o que se viu de cada um no ar.
 
-## O inventário da feature
+## Peças, regras e documentos da feature
 
-Cada item se lê sem o corpo, porque a aba do card e a leitura da story o servem sozinho. Classe, chave e ligações são campos do item, e o texto não os repete. A feature sai da lapidação com o inventário completo: ao menos uma peça ou um produto documental principal, cada peça com a classe e a regra dela ou a marca de sem regra, cada regra com frase, porquê e ao menos um caso, e cada produto documental com classe, ato, natureza e autoria.
+Eles vão nos Compromissos, cada grupo sob um subtítulo `###`. Cada item se entende sozinho, porque a story o cita sem trazer os outros. A feature vai à aposta com a lista completa: ao menos uma peça ou um documento, e cada regra com frase, porquê e ao menos um caso.
 
 ### Peça
 
-Escreva o nome da coisa como substantivo e o que ela faz para quem a usa, numa frase: «A aba Inventário, na tela do card aberto, que mostra ao dono as três listas, uma peça por vez.» Ação não é peça («criar o comando X» é tarefa de story). O comportamento da peça é regra dela, e documento é produto documental.
+Escreva o nome da coisa como substantivo e o que ela faz para quem a usa, numa frase: «A lista do que espera o dono, no quadro, que junta num lugar os cards que pedem decisão dele.» Ação não é peça («criar o comando X» é tarefa de story). O comportamento da peça é regra dela, e documento vai no grupo dos documentos.
 
 ### Regra de negócio
 
-A regra guarda quatro partes separadas, e cada uma tem um leitor:
+A regra leva três partes:
 
 - **A frase** diz a regra, e não um caso: o que a casa passa a fazer, guardar ou proibir, numa oração que o dono valida lendo só ela, pela régua da regra em `generos/diretriz.md`. Teste: mudar a frase muda o que a casa faz, guarda ou cita? Se só muda o jeito de a máquina chegar ao mesmo resultado, é mecanismo.
 - **O porquê** diz o motivo numa oração, sem repetir a frase com outras palavras. É dele que quem constrói tira o caso vizinho.
 - **Os casos**, de um a três, na forma «caso → resultado», na língua de quem usa. A seta liga a situação ao resultado, e não faz as vezes do verbo da regra.
-- **O mecanismo** diz como o código cumpre a regra: campo, formato, prazo ou módulo. É de quem constrói, não vai ao dono e não carrega teste, lint, prova automática nem portão que o dono não pediu com todas as letras no card.
+
+O mecanismo, que diz como o código cumpre a regra (campo, formato, prazo ou módulo), é de quem constrói: fica no plano da story, fora da feature, e não carrega teste, lint, prova automática nem portão que o dono não pediu com todas as letras no card.
 
 Exemplo:
 
@@ -86,9 +90,9 @@ casos:  arquivo do posto editado à mão → a geração seguinte o sobrescreve
         cópia diferente da gerada → a esteira do posto reprova
 ```
 
-### Produto documental
+### Documento
 
-Nomeie o documento que nasce, muda ou sai, sem repetir a classe, o ato, a natureza nem a autoria que já moram nos campos estruturados do item.
+Nomeie o documento, com a chave dele ao lado, e diga se ele nasce, muda ou sai. O texto novo se escreve num insumo do card, e não nos Compromissos.
 
 ## O comentário
 

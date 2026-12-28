@@ -5,9 +5,9 @@ description: Use SEMPRE ANTES de gravar, commitar ou enviar texto da casa ou ver
 
 # Prosa
 
-Orientar a escrita pelo gênero, pela voz e pelo fluxo antes do primeiro rascunho e conferir o texto pronto no servidor pelo ato `verificar` antes de gravar.
+Orientar a escrita pelo gênero, pela voz e pelo nível do card antes do primeiro rascunho e conferir o texto pronto no servidor pelo ato `verificar` antes de gravar.
 
-O texto da casa, o ato normativo e o verbete de conceito existem para quem chega depois entender ou fazer o que descrevem sem falar com quem os escreveu. Os guias de escrita (gêneros, vozes, registro, redação normativa, deixa, insumo e fluxos de card) moram nesta pasta, leem-se antes de escrever e bastam para redigir. Fora desta pasta, a skill só aponta instrução (`busca ler instrucao:<slug>`), e é a instrução que diz o que mais abrir. A conferência é uma chamada ao servidor, como um lint: ele aplica os detectores mecânicos (marcas de máquina e verbete de conceito), sem juiz por modelo, e devolve os apontamentos com a cura. A cadeira corrige o que foi apontado e nada mais: não julga critério, não revisa a lista de `nao-julgados` e não abre gabarito. Ficam fora da prosa: resposta de chat, nota sem destino, dado, código e frontmatter.
+O texto da casa, o ato normativo e o verbete de conceito existem para quem chega depois entender ou fazer o que descrevem sem falar com quem os escreveu. Os guias de escrita (gêneros, vozes, registro, redação normativa, deixa, insumo e níveis de card) moram nesta pasta, leem-se antes de escrever e bastam para redigir. Fora desta pasta, a skill só aponta instrução (`busca ler instrucao:<slug>`), e é a instrução que diz o que mais abrir. A conferência é uma chamada ao servidor, como um lint: ele aplica os detectores mecânicos (marcas de máquina e verbete de conceito), sem juiz por modelo, e devolve os apontamentos com a cura. A cadeira corrige o que foi apontado e nada mais: não julga critério, não revisa a lista de `nao-julgados` e não abre gabarito. Ficam fora da prosa: resposta de chat, nota sem destino, dado, código e frontmatter.
 
 ## Roteador de guias e réguas
 
@@ -23,12 +23,13 @@ Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência 
 | Insumo de card | `insumo.md`, `generos/<gênero da classe em vira>.md` (para `vira: doc`, a linha do estudo) e `vozes/<voz>.md` (para `vira: figura`, use a skill `diagrama`) | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Verbete de conceito do tesauro | `generos/verbete.md` e `vozes/expositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
 | Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `redacao-normativa.md` (em política da casa, também `generos/diretriz.md` e `vozes/impositiva.md`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, acrescente `--regua gabarito:prosa-diretriz`) |
-| Épico em criar frente | `card.md` e `card/criar-frente.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-criar-frente` e `tarefas verificar card:<n>` |
-| Feature em desenhar solução | `card.md` e `card/desenhar-solucao.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-desenhar-solucao` e `tarefas verificar card:<n>` |
-| Feature em especificar entregas | `card.md`, `card/especificar-entregas.md`, `generos/proposta.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-proposta --regua gabarito:prosa-card-especificar-entregas` e `tarefas verificar card:<n>` |
-| Story em construir entrega | `card.md` e `card/construir-entrega.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-construir-entrega` e `tarefas verificar card:<n>` |
-| Corpo de task ou de pequena entrega | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br` e `tarefas verificar card:<n>` |
-| Item do inventário da feature | `card.md` (seção O inventário da feature); em regra de negócio, também `generos/diretriz.md` e `vozes/impositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
+| Épico | `card.md` e `card/epico.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-epico` e `tarefas verificar <n>` |
+| Solução | `card.md` e `card/solucao.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-solucao` e `tarefas verificar <n>` |
+| Feature | `card.md`, `card/feature.md`, `generos/proposta.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-proposta --regua gabarito:prosa-card-feature` e `tarefas verificar <n>` |
+| Story | `card.md` e `card/story.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-story` e `tarefas verificar <n>` |
+| Corpo de ideia | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
+| Corpo de task ou de pequena entrega | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br` e, na pequena entrega, `tarefas verificar <n>` |
+| Peça, regra ou documento nos Compromissos da feature | `card.md` (seção Peças, regras e documentos da feature); em regra de negócio, também `generos/diretriz.md` e `vozes/impositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
 | Comentário no rastreador | `generos/micropublicacao.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-micropublicacao --regua gabarito:card` |
 | Carta da fila, passagem de trabalho ou item de balde | `generos/micropublicacao.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-micropublicacao` |
 | Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `generos/disposicao.md` e `vozes/expositiva.md`; para publicar, siga `busca ler instrucao:publicar-documento-da-casa` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
@@ -94,7 +95,7 @@ O gênero sai do campo `genero` (texto de instância) ou `genero_referencia` (re
 
 ### Como rodar o ciclo
 
-1. Ache o texto no roteador e abra nesta pasta os guias de gênero, voz, fluxo ou redação normativa antes de escrever a primeira linha (e `registro.md` quando o pedido trocar o registro padrão). Quando a linha do roteador trouxer uma instrução, siga-a; a skill não manda abrir referência de classe nem gabarito.
+1. Ache o texto no roteador e abra nesta pasta os guias de gênero, voz, nível do card ou redação normativa antes de escrever a primeira linha (e `registro.md` quando o pedido trocar o registro padrão). Quando a linha do roteador trouxer uma instrução, siga-a; a skill não manda abrir referência de classe nem gabarito.
 2. Redija o texto seguindo as seções da classe, os guias abertos e a linha geral abaixo. Se a `shape` declara seções, siga a ordem dela: mínimo 1 entra sempre, mínimo 0 só se muda o que o leitor faz e escrita `derivado` não se escreve à mão.
 3. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa`. É um lint: o servidor executa os detectores mecânicos aplicáveis (marcas de máquina e verbete de conceito) e devolve os apontamentos com a cura.
 4. Corrija cada apontamento pela cura dele e rode de novo até não sobrar nenhum. A lista de `nao-julgados` não pede nada da cadeira: não a revise, não julgue critério e não abra gabarito. Se o servidor recusar com régua inexistente, corrija o slug da régua.

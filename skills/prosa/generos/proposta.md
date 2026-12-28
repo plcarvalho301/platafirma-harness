@@ -3,7 +3,7 @@
 Propor uma troca conferível para quem aposta decidir.
 
 - **Registro padrão:** voz argumentativa; intento escolher; densidade corrente; língua praticante.
-- **Classes:** corpo de feature em especificar entregas (`card.md` e `card/especificar-entregas.md`) e propostas de mudança.
+- **Classes:** corpo de feature (`card.md` e `card/feature.md`) e propostas de mudança.
 - **Pergunta do leitor:** que dor isto resolve, o que muda para quem usa, o que se arrisca e como se confere que entregou?
 
 Dois leitores chegam ao texto. Quem aposta precisa saber se a coisa resolve o problema, quanto vale, quanto custa e o que pode dar errado. Quem constrói, depois, precisa saber o que fazer e o que deixar de fora.

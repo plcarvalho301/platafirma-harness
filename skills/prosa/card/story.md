@@ -1,8 +1,8 @@
-# Card em construir entrega
+# Card de story
 
 Como escrever o corpo da story (card de entrega) antes de gravar. Leia junto com `card.md`. Quem lê precisa enxergar de imediato o que a cadeira dona contratou em linguagem comum e separá-lo do plano técnico que a executora desenhou.
 
-## Os oito campos neste fluxo
+## Os oito campos na story
 
 | Campo | Bloco | O que entra na story |
 |---|---|---|
@@ -13,11 +13,11 @@ Como escrever o corpo da story (card de entrega) antes de gravar. Leia junto com
 | Propostas | miolo | regra nova, no formato «caso → resultado», até receber validação do dono, quando passa a compromisso |
 | Riscos | miolo | o que pode derrubar a Avaliação e o corte ou medida que o trata |
 | Compromissos | saída | as regras de negócio vigentes que a story cumpre e o plano (medido em, passos, peças e raio emendado) |
-| Avaliação | saída | critérios observáveis no ar que fecham a story |
+| Avaliação | saída | critérios observáveis no ar que fecham a story e, depois da conferência, o veredito de cada um |
 
 ## Contrato separado do trabalho de quem executa
 
-- **Problema que o dono lê.** Abra com um ou dois parágrafos em palavras comuns dizendo ao dono o que muda para ele e feche com a peça ou as regras do pai que a story cumpre. A story sem pai traz o registro de negócio e as regras aplicáveis no próprio corpo.
+- **Problema que o dono lê.** Abra com um ou dois parágrafos em palavras comuns dizendo ao dono o que muda para ele e feche com a peça ou as regras do pai que a story cumpre, pelo nome. A story sem pai traz no próprio corpo o pedido que a originou e as regras aplicáveis.
 - **Língua comum no contrato.** Em Problema, Resultado esperado, Avaliação, travas e entrega das Premissas e regras vigentes dos Compromissos, diga tudo pelo nome comum, sem sigla, nome de arquivo, comando nem nome de componente. Leve detalhe técnico para o raio de ataque, o ambiente e o plano.
 - **Resultado esperado em situação e efeito.** Escreva cada linha na forma «Quando acontece X → quem usa vê Y».
 - **Travas com motivo.** Cada trava nas Premissas diz o que não se faz e o porquê na mesma linha, sem criar trabalho novo.
