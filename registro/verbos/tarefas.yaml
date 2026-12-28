@@ -1,1708 +1,471 @@
 verbo: tarefas
-resumo: conduz o card no rastreador, da demanda captada à entrega
+resumo: conduz cards (épico, solução, feature, story, incidente, ideia e lote), tasks, rascunhos e comentários no rastreador
 
 operacoes:
-  - nome: listar
-    ato_catalogo: ler
-    escrita: false
-    operacao: a listagem dos cards abertos
-    resumo: lista cards abertos no funil com filtros por cadeira, estado ou nível
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a criação de card, task ou rascunho
+    resumo: cria card (epico, solucao, feature, story, incidente, ideia ou lote), task ou insumo lendo o documento YAML + Markdown da entrada padrão
     uso:
-      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas criar epico|solucao|feature|story|incidente|ideia|lote [--pedido <uuid>] [--json]"
+      - "tarefas criar task <story> [--pedido <uuid>] [--json]"
+      - "tarefas criar insumo <card> [--pedido <uuid>] [--json]"
     flags:
-      - flag: "--cadeira <slug>"
-        resumo: filtra cards pela cadeira responsável
-      - flag: "--estado <slug>"
-        resumo: filtra cards pelo estado do fluxo
-      - flag: "--nivel <nivel>"
-        resumo: "filtra por nível: epico, feature, story, task, ideia ou pequena-entrega"
-      - flag: "--fluxo <slug>"
-        resumo: filtra cards pelo fluxo de valor em que correm
-      - flag: "--originacao <tipo>"
-        resumo: "filtra por originação: negocio, tecnico ou incidente"
-      - flag: "--executor <slug>"
-        resumo: filtra cards pela cadeira executora
-      - flag: "--capacidade <slug>"
-        resumo: "filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>)"
-      - flag: "--pai <id>"
-        resumo: lista apenas filhos de um card pai
-      - flag: "--paradas"
-        resumo: inclui cards despriorizados na listagem
-      - flag: "--quadro <tipo>"
-        resumo: "exibe o quadro discovery ou delivery"
-      - flag: "--campos <lista>"
-        resumo: projeta apenas os campos indicados em JSON
-      - flag: "--ultimos <n>"
-        resumo: limita a listagem aos últimos N itens
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
       - flag: "--json"
-        resumo: emite o resultado em JSON
-    exemplo: "tarefas listar --cadeira engenharia --estado em-execucao"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: |-
+      tarefas criar story
+      # stdin:
+      ---
+      titulo: A lista de cards aceita texto do título
+      pai: 5229
+      capacidades: [capacidade:tarefas]
+      ---
+      ## Problema
 
-  - nome: listar-tudo
-    ato_catalogo: ler
-    escrita: false
-    operacao: a listagem de todos os cards abertos
-    resumo: lista todos os cards abertos do funil, incluindo paradas em despriorizada
-    uso:
-      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
-    flags:
-      - flag: "--cadeira <slug>"
-        resumo: filtra por cadeira
-      - flag: "--estado <slug>"
-        resumo: filtra por estado
-      - flag: "--nivel <nivel>"
-        resumo: "filtra por nível: epico, feature, story, task, ideia ou pequena-entrega"
-      - flag: "--fluxo <slug>"
-        resumo: filtra cards pelo fluxo de valor
-      - flag: "--originacao <tipo>"
-        resumo: "filtra por originação: negocio, tecnico ou incidente"
-      - flag: "--executor <slug>"
-        resumo: filtra por cadeira executora
-      - flag: "--capacidade <slug>"
-        resumo: "filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>)"
-      - flag: "--pai <id>"
-        resumo: lista apenas filhos de um card pai
-      - flag: "--paradas"
-        resumo: inclui cards despriorizados
-      - flag: "--campos <lista>"
-        resumo: projeta apenas os campos indicados em JSON
-      - flag: "--ultimos <n>"
-        resumo: limita a listagem aos últimos N itens
-      - flag: "--json"
-        resumo: emite em JSON
-    exemplo: "tarefas listar-tudo --nivel epico"
+      Quem procura um card pelo assunto percorre a lista inteira.
 
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    operacao: a leitura do card
-    resumo: lê os detalhes, campos e tarefas filhas de um card
+    operacao: a leitura pelo endereço
+    resumo: lê card, campo do corpo, task, rascunho, comentário ou fluxo pelo endereço
     uso:
-      - "tarefas ler <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     flags:
-      - flag: "--cabecalho"
-        resumo: exibe apenas o cabeçalho do card
-      - flag: "--todas-filhas"
-        resumo: inclui filhas terminais na listagem de filhas
+      - flag: "--campos <lista>"
+        resumo: projeta apenas os campos listados na leitura de card ou task
       - flag: "--linhas <faixa>"
-        resumo: "fatia a saída pelo intervalo de linhas (ex.: 1-80)"
+        resumo: "recorta a saída pelo intervalo de linhas (ex.: 1-80)"
       - flag: "--offset <bytes>"
-        resumo: deslocamento em bytes na saída
+        resumo: deslocamento em bytes UTF-8 na saída
       - flag: "--max-bytes <n>"
         resumo: limita a saída a n bytes
       - flag: "--inteiro"
         resumo: emite a saída inteira sem fatiamento
       - flag: "--numerar"
+        aliases: ["-n"]
         resumo: numera as linhas da saída
       - flag: "--json"
-        resumo: emite o card em JSON
-    exemplo: "tarefas ler 3650"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas ler 5231"
 
-  - nome: criar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a criação do card
-    resumo: cria um novo card no funil com título posicional, nível e campos opcionais
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    operacao: a listagem no rastreador
+    resumo: lista cards, quadro, espera do dono, insumos, comentários, transições ou fluxos
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas listar [card] [--visao quadro|espera-dono] [--nivel <n>] [--selo <selo>] [--estado <e>] [--cadeira <c>] [--executor <c>] [--carteira <c>] [--capacidade <c>]... [--produto <p>] [--pai <card>] [--fluxo <f>] [--termo <txt>] [--chaves <lista>] [--incluir-ideias] [--campos <lista>] [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar insumo [--card <card>] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--posicao <p>] [--com-quem-esta <c>] [--todos] [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar comentario --card <card> [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar transicao --card <card> [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar fluxo [--json]"
     flags:
-      - flag: "--desc <txt>"
-        resumo: corpo do card em texto
-      - flag: "--desc-stdin"
-        resumo: lê o corpo do card de stdin
-      - flag: "--secao <chave>=<txt>"
-        resumo: seção inicial pelo slug no fluxo (repetível)
+      - flag: "--visao <visao>"
+        resumo: "escolhe a visão da lista de cards: quadro ou espera-dono"
       - flag: "--nivel <nivel>"
-        resumo: "épico, feature, story, task, ideia ou pequena-entrega (padrão: story)"
-      - flag: "--fluxo <slug>"
-        resumo: "obrigatório em épico, feature, story e incidente; task e ideia em captada não levam"
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona do card
-      - flag: "--pai <id>"
-        resumo: vincula o card a um pai (obrigatório em task)
-      - flag: "--incidente"
-        resumo: cria o card na classe incidente (nasce em detectado)
-      - flag: "--originacao <tipo>"
-        resumo: "negocio, tecnico ou incidente"
-      - flag: "--executor <slug>"
-        resumo: cadeira executora do card
-      - flag: "--complexidade <nivel>"
-        resumo: "simples, medio ou complexo"
-      - flag: "--capacidade <slug>"
-        resumo: "capacidade tocada (obrigatória fora de task; repetível; slug ou capacidade:<slug>)"
-      - flag: "--produto <slug>"
-        resumo: "produto da ideia (slug ou produto:<slug>)"
+        resumo: "filtra por nível: epico, solucao, feature, story ou ideia"
+      - flag: "--selo <selo>"
+        resumo: "filtra por selo: incidente ou pequena-entrega"
       - flag: "--estado <estado>"
-        resumo: estado inicial (sobrescreve o padrão)
-      - flag: "--registro <porquê>"
-        resumo: registro de negócio (obrigatório em story sem pai)
-    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --fluxo construir-entrega --capacidade tarefas --registro \"alinhar ajuda ao parser\""
-
-  - nome: editar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a alteração do card
-    resumo: altera campos, título ou corpo de um card existente
-    uso:
-      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
-    flags:
-      - flag: "--secao <chave>"
-        resumo: edita só uma seção sem alterar as demais
-      - flag: "--titulo <txt>"
-        resumo: novo título do card
-      - flag: "--desc <txt>"
-        resumo: substitui o corpo do card em texto
-      - flag: "--desc-stdin"
-        resumo: lê o corpo do card de stdin
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona do card
-      - flag: "--sem-cadeira"
-        resumo: remove a cadeira dona do card
-      - flag: "--nivel <nivel>"
-        resumo: "épico, feature, story, task, ideia ou pequena-entrega"
-      - flag: "--originacao <tipo>"
-        resumo: "negocio, tecnico ou incidente"
-      - flag: "--executor <slug>"
-        resumo: cadeira executora do card
-      - flag: "--complexidade <nivel>"
-        resumo: "simples, medio ou complexo"
-      - flag: "--capacidade <slug>"
-        resumo: "substitui capacidades (repetível; slug ou capacidade:<slug>)"
-      - flag: "--produto <slug>"
-        resumo: "grava ou troca produto da ideia (slug ou produto:<slug>)"
-      - flag: "--sem-produto"
-        resumo: apaga o produto da ideia
-      - flag: "--pai <id>"
-        resumo: informa a story pai para resolver task curta (t<n>)
-      - flag: "--trecho"
-        resumo: troca um trecho do corpo (exige --antes e --depois)
-      - flag: "--antes <txt>"
-        resumo: trecho atual a substituir (com --trecho)
-      - flag: "--depois <txt>"
-        resumo: novo texto para o trecho; vazio apaga (com --trecho)
-      - flag: "--bruto"
-        resumo: envia --antes e --depois em HTML bruto (com --trecho)
-    exemplo: "tarefas editar 4485 --titulo \"Novo título\""
-
-  - nome: modelo
-    ato_catalogo: ler
-    escrita: false
-    operacao: a leitura do molde do card
-    resumo: mostra as seções declaradas pelo fluxo de um nível de card
-    uso:
-      - "tarefas modelo <épico|feature|story|task> [--fluxo <slug>]"
-      - "tarefas modelo --fluxo <slug>"
-      - "tarefas modelo story [refinada|derivada]"
-    flags:
+        resumo: filtra pelo estado interno ou pelo nome curto do estágio no nível
+      - flag: "--cadeira <cadeira>"
+        resumo: filtra pela cadeira dona do card
+      - flag: "--executor <cadeira>"
+        resumo: filtra pela cadeira executora da story
+      - flag: "--carteira <cadeira>"
+        resumo: soma cards em que a cadeira é dona com stories em que é executora
+      - flag: "--capacidade <chave>"
+        resumo: filtra pela capacidade (repetível; aceita slug ou capacidade:<slug>)
+      - flag: "--produto <chave>"
+        resumo: filtra ideias pelo produto (aceita slug ou produto:<slug>)
+      - flag: "--pai <card>"
+        resumo: lista filhas diretas do card pai
       - flag: "--fluxo <slug>"
-        resumo: "fluxo de valor cujas seções o molde exibe (obrigatório em épico, feature, story e incidente; task e ideia em captada não o levam)"
-    exemplo: "tarefas modelo story --fluxo exemplo"
-
-  - nome: comentar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a mudança no comentário do card
-    resumo: registra, edita ou apaga comentário de texto simples no card
-    uso:
-      - "tarefas comentar <id> [--stdin] [\"<texto>\"]"
-      - "tarefas comentar <id> --edita <n> [\"<texto>\"]"
-      - "tarefas comentar <id> --apaga <n>"
-    flags:
-      - flag: "--stdin"
-        resumo: lê o corpo do comentário da entrada padrão
-      - flag: "--edita <n>"
-        resumo: substitui o corpo do comentário n
-      - flag: "--apaga <n>"
-        resumo: apaga sumariamente o comentário n em chamada única
-    exemplo: "tarefas comentar 4485 \"revisão concluída no ar\""
-
-  - nome: comentarios
-    ato_catalogo: ler
-    escrita: false
-    operacao: a leitura dos comentários do card
-    resumo: lista os comentários de um card com paginação
-    uso:
-      - "tarefas comentarios <id> [--pagina <n>] [--json]"
-    flags:
-      - flag: "--pagina <n>"
-        resumo: seleciona a página de comentários
+        resumo: filtra pelo fluxo de valor
+      - flag: "--termo <texto>"
+        resumo: filtra pelo texto contido no título do card
+      - flag: "--chaves <lista>"
+        resumo: lista explícita de chaves de cards (alcança ideias e fechados pós-troca)
+      - flag: "--incluir-ideias"
+        resumo: inclui ideias captadas na lista de cards
+      - flag: "--campos <lista>"
+        resumo: projeta no banco apenas os campos solicitados
+      - flag: "--card <card>"
+        resumo: card dono dos comentários, transições ou insumos listados
+      - flag: "--alvo <chave>"
+        resumo: filtra insumos pelo alvo
+      - flag: "--posicao <posicao>"
+        resumo: filtra insumos pela posição
+      - flag: "--com-quem-esta <quem>"
+        resumo: filtra insumos pela cadeira atual ou dono
+      - flag: "--todos"
+        resumo: inclui insumos de cards fechados na listagem
+      - flag: "--limite <n>"
+        resumo: "quantidade de itens por página (1 a 200; padrão 50)"
+      - flag: "--cursor <marca>"
+        resumo: marca opaca da próxima página
       - flag: "--json"
-        resumo: emite os comentários em JSON
-    exemplo: "tarefas comentarios 3650 --pagina 2"
-
-  - nome: insumo
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    operacao: a operação com o insumo do card
-    resumo: administra rascunhos de insumo ligados a um card e lista rascunhos abertos por alvo (criar, editar, listar, ler, integrar, descartar, apagar)
-    uso:
-      - "tarefas insumo <card> [--estado em-escrita|integrado|descartado] [--json]"
-      - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
-      - "tarefas insumo <criar|editar|listar|ler|integrar|descartar|apagar> <card> [<iid>] [opções]"
-    subcomandos:
-      - criar
-      - editar
-      - listar
-      - ler
-      - integrar
-      - descartar
-      - apagar
-    subcomandos_detalhe:
-      - nome: criar
-        resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
-        uso:
-          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--gera <chave>]... [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
-        flags:
-          - flag: "--vira <classe>"
-            resumo: classe de documento que este insumo gera (obrigatório)
-          - flag: "--titulo <txt>"
-            resumo: título do insumo (obrigatório)
-          - flag: "--alvo <chave>"
-            resumo: ficha ou classe que o rascunho muda (<classe>:<slug>, uma só por insumo)
-          - flag: "--gera <chave>"
-            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número ou chave>; repita a opção para cada item"
-          - flag: "--posicao <posicao>"
-            resumo: posição em que o rascunho nasce (pedido, prometido, executando ou apresentado); sem ela, pedido
-          - flag: "--com <cadeira|dono>"
-            resumo: cadeira designada para o rascunho; sem ela, a que chama. Só diga dono quando a cadeira depende de um ato à mão dele, como um sudo, uma publicação ou um cadastro
-          - flag: "--desc <txt>"
-            resumo: corpo do insumo em texto
-          - flag: "--desc-stdin"
-            resumo: lê o corpo do insumo da entrada padrão
-          - flag: "--task <id>"
-            resumo: vincula o insumo a uma task aberta da story
-        exemplo: "tarefas insumo criar 4485 --vira referencia --titulo \"Mudança\" --alvo cadeira:design --desc-stdin"
-      - nome: editar
-        resumo: edita insumo em-escrita
-        uso:
-          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--gera <chave>...|--sem-gera] [--posicao <posicao>] [--com <cadeira|dono>] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
-        flags:
-          - flag: "--vira <classe>"
-            resumo: altera a classe de documento alvo
-          - flag: "--titulo <txt>"
-            resumo: altera o título do insumo
-          - flag: "--alvo <chave>"
-            resumo: define ou troca a ficha ou classe alvo (<classe>:<slug>)
-          - flag: "--sem-alvo"
-            resumo: remove o alvo gravado no insumo
-          - flag: "--gera <chave>"
-            resumo: "item que o rascunho gera: classe, <classe>:<slug> ou card:<número ou chave>; repita a opção para cada item, porque as chaves informadas trocam a lista inteira"
-          - flag: "--sem-gera"
-            resumo: esvazia a lista do que o rascunho gera
-          - flag: "--posicao <posicao>"
-            resumo: leva o rascunho a pedido, prometido, executando ou apresentado, em qualquer ordem; não muda com quem ele está
-          - flag: "--com <cadeira|dono>"
-            resumo: passa o rascunho a outra cadeira, sem mudar a posição. Só diga dono quando a cadeira depende de um ato à mão dele, como um sudo, uma publicação ou um cadastro
-          - flag: "--desc <txt>"
-            resumo: substitui o corpo do insumo
-          - flag: "--desc-stdin"
-            resumo: lê o novo corpo da entrada padrão
-          - flag: "--task <id>"
-            resumo: vincula a uma task da story
-          - flag: "--sem-task"
-            resumo: remove o vínculo com task
-        exemplo: "tarefas insumo editar 4485 12 --alvo cadeira:design"
-      - nome: listar
-        resumo: lista os insumos anexados a um card ou todos os rascunhos abertos com alvo
-        uso:
-          - "tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
-          - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
-        flags:
-          - flag: "--abertos"
-            resumo: lista rascunhos com alvo em cards abertos (sem número de card)
-          - flag: "--alvo <chave>"
-            resumo: filtra rascunhos abertos pela ficha ou classe alvo (<classe>:<slug>)
-          - flag: "--estado <estado>"
-            resumo: "filtra por estado: em-escrita, integrado ou descartado"
-          - flag: "--pagina <n>"
-            resumo: seleciona a página da listagem
-          - flag: "--por-pagina <k>"
-            resumo: quantidade de itens por página
-          - flag: "--inteiro"
-            resumo: devolve todos os insumos sem paginação
-          - flag: "--json"
-            resumo: emite a resposta em JSON
-        exemplo: "tarefas insumo listar --abertos --alvo cadeira:design"
-      - nome: ler
-        resumo: lê o corpo de um insumo
-        uso:
-          - "tarefas insumo ler <card> <iid> [--json]"
-        flags:
-          - flag: "--json"
-            resumo: emite o insumo em JSON
-        exemplo: "tarefas insumo ler 4485 12"
-      - nome: integrar
-        resumo: marca o insumo como integrado num documento ou task
-        uso:
-          - "tarefas insumo integrar <card> <iid> --em \"<destino>\" [--task <id>]"
-        flags:
-          - flag: "--em <destino>"
-            resumo: destino onde o insumo foi integrado (obrigatório)
-          - flag: "--task <id>"
-            resumo: task associada à integração
-        exemplo: "tarefas insumo integrar 4485 12 --em \"referencia:verbo\""
-      - nome: descartar
-        resumo: marca o insumo como descartado com justificativa
-        uso:
-          - "tarefas insumo descartar <card> <iid> --motivo \"<txt>\""
-        flags:
-          - flag: "--motivo <txt>"
-            resumo: justificativa do descarte (obrigatório)
-        exemplo: "tarefas insumo descartar 4485 12 --motivo \"substituído por #13\""
-      - nome: apagar
-        resumo: apaga o insumo em qualquer estado (em escrita, integrado ou descartado), sem descarte antes
-        uso:
-          - "tarefas insumo apagar <card> <iid>"
-        exemplo: "tarefas insumo apagar 4392 67"
-    exemplo: "tarefas insumo listar 3650"
-
-  - nome: mover
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a mudança de estágio do card
-    resumo: "muda o estágio de um card ou task (<card>.t<n>). `tarefas fluxo <card>` mostra os estágios e os campos obrigatórios em cada um; campo obrigatório vazio recusa a passagem. Pular estágios exige `--encadear`; fechar com comentários ou filhas abertas exige `--cascata`; recuar, despriorizar, descartar, reclassificar terminal ou fechar incidente sem mudança causadora exige `--motivo`"
-    uso:
-      - "tarefas mover <card> <estado> [--motivo \"<texto>\"] [--cascata] [--encadear]"
-    flags:
-      - flag: "--motivo <txt>"
-        resumo: "justificativa da passagem (texto livre; em `despriorizada`, código fixo do fluxo)"
-      - flag: "--cascata"
-        resumo: "confirma fechamento que apaga comentários do card e cancela filhas abertas"
-      - flag: "--encadear"
-        resumo: "percorre estágios intermediários de avanço até o destino, tudo ou nada"
-    exemplo: "tarefas mover <card> <estado> --motivo \"<justificativa>\""
-
-  - nome: fechar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o encerramento do card
-    resumo: encerra um card com justificativa
-    uso:
-      - "tarefas fechar <id> [--motivo <txt>]"
-    flags:
-      - flag: "--motivo <txt>"
-        resumo: motivo do encerramento
-    exemplo: "tarefas fechar 4485 --motivo \"entregue\""
-
-  - nome: apagar
-    ato_catalogo: apagar
-    escrita: true
-    operacao: a remoção do card
-    resumo: apaga card ainda no funil (com --cascata para filhos)
-    uso:
-      - "tarefas apagar <id> [--cascata]"
-    flags:
-      - flag: "--cascata"
-        resumo: apaga também os cards filhos
-    exemplo: "tarefas apagar 4500"
-
-  - nome: compromisso
-    ato_catalogo: ler
-    escrita: false
-    operacao: a leitura do quadro de compromisso
-    resumo: lê a configuração do quadro de compromisso e o resumo do balde aberto
-    uso:
-      - "tarefas compromisso [--json]"
-    flags:
-      - flag: "--json"
-        resumo: emite a configuração em JSON
-    exemplo: "tarefas compromisso"
-
-  - nome: pedir
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a passagem da ideia a pedido
-    resumo: transforma ideia aberta em épico, feature ou story transferindo insumos
-    uso:
-      - "tarefas pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo \"<txt>\"] [--originacao <o>] [--registro \"<txt>\"] [--json]"
-    flags:
-      - flag: "--nivel <nivel>"
-        resumo: "nível destino do card: epico, feature ou story (obrigatório)"
-      - flag: "--fluxo <slug>"
-        resumo: "fluxo de valor em que o novo card nasce (obrigatório em épico, feature e story)"
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona do novo card
-      - flag: "--executor <slug>"
-        resumo: cadeira executora do novo card
-      - flag: "--pai <id>"
-        resumo: card pai do novo card
-      - flag: "--titulo <txt>"
-        resumo: título do novo card (padrão da ideia)
-      - flag: "--originacao <tipo>"
-        resumo: "originação: negocio, tecnico ou incidente"
-      - flag: "--registro <porquê>"
-        resumo: registro de negócio para story sem pai
-      - flag: "--json"
-        resumo: emite a resposta em JSON
-    exemplo: "tarefas pedir 4901 --nivel feature --cadeira gestao-operacional"
-
-  - nome: converter
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a conversão do incidente em story
-    resumo: converte incidente aberto em story preservando chave e histórico
-    uso:
-      - "tarefas converter <incidente> [--estado <e>] [--cadeira <c>] [--executor <c>] [--json]"
-    flags:
-      - flag: "--estado <slug>"
-        resumo: estado inicial em planejado (padrão priorizada)
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona após a conversão
-      - flag: "--executor <slug>"
-        resumo: cadeira executora após a conversão
-      - flag: "--json"
-        resumo: emite a resposta em JSON
-    exemplo: "tarefas converter 4880 --estado priorizada"
-
-  - nome: estados
-    ato_catalogo: ler
-    escrita: false
-    operacao: a listagem dos estágios do card
-    resumo: lista os estados válidos do fluxo do rastreador
-    uso:
-      - "tarefas estados [--json]"
-    flags:
-      - flag: "--json"
-        resumo: emite o registro completo em JSON
-    exemplo: "tarefas estados"
-
-  - nome: sub
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a mudança do card pai
-    resumo: "lista filhas de `<pai>` (sem subcomando `listar`), subordina `<filho>` a `<pai>` ou remove o vínculo com `--sem-pai`. Não aceita `--json` nem opera tasks: para ler ou mover uma task, use `tarefas ler <card>.t<n>` ou `tarefas mover <card>.t<n> <estado>`"
-    uso:
-      - "tarefas sub <pai> [<filho>]"
-      - "tarefas sub <filho> --sem-pai"
-    flags:
-      - flag: "--sem-pai"
-        resumo: "remove o vínculo de pai do card `<filho>`"
-    exemplo: "tarefas sub <pai> <filho>"
-
-  - nome: ordenar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a mudança da prioridade do card
-    resumo: ajusta a ordem relativa de prioridade de um card
-    uso:
-      - "tarefas ordenar <id> (--antes-de <id> | --depois-de <id>)"
-    flags:
-      - flag: "--antes-de <id>"
-        resumo: posiciona antes do card indicado
-      - flag: "--depois-de <id>"
-        resumo: posiciona depois do card indicado
-    exemplo: "tarefas ordenar 4485 --antes-de 4488"
-
-  - nome: bloquear
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o registro do bloqueio entre cards
-    resumo: registra bloqueio entre dois cards (a bloqueia b)
-    uso:
-      - "tarefas bloquear <bloqueador> <bloqueado>"
-    exemplo: "tarefas bloquear 4485 4488"
-
-  - nome: desbloquear
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a retirada do bloqueio entre cards
-    resumo: remove vínculo de bloqueio entre dois cards
-    uso:
-      - "tarefas desbloquear <bloqueador> <bloqueado>"
-    exemplo: "tarefas desbloquear 4485 4488"
-
-  - nome: carteira
-    ato_catalogo: ler
-    escrita: false
-    operacao: o resumo da carteira
-    resumo: resume stories entregues, pequenas entregas, incidentes resolvidos, balde e paradas
-    uso:
-      - "tarefas carteira [--desde <AAAA-MM-DD>] [--capacidade <slug>]... [--json]"
-    flags:
-      - flag: "--desde <AAAA-MM-DD>"
-        resumo: data inicial da janela (padrão segunda-feira da semana atual)
-      - flag: "--capacidade <slug>"
-        resumo: "filtra os blocos de cards pela capacidade de negócio tocada (repetível; saídas diretas do balde ficam fora do filtro)"
-      - flag: "--json"
-        resumo: emite os blocos da carteira em JSON
-    exemplo: "tarefas carteira"
-
-  - nome: inventario
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a operação com o inventário da feature
-    resumo: administra o inventário de entregas de uma feature (peças, regras de negócio e produtos documentais)
-    uso:
-      - "tarefas inventario <feature> [--lista peca|regra|documento] [--cortados]"
-      - "tarefas inventario <ler|criar|editar|cortar|ligar|desligar> [<args>...]"
-    subcomandos:
-      - ler
-      - criar
-      - editar
-      - cortar
-      - ligar
-      - desligar
-    subcomandos_detalhe:
-      - nome: ler
-        resumo: lê peças, regras e produtos documentais do inventário da feature
-        uso:
-          - "tarefas inventario ler <feature> [--lista peca|regra|documento] [--cortados]"
-        flags:
-          - flag: "--lista <peca|regra|documento>"
-            resumo: filtra uma única lista do inventário
-          - flag: "--cortados"
-            resumo: inclui itens cortados na listagem
-        exemplo: "tarefas inventario ler 4420 --lista regra"
-      - nome: criar
-        resumo: cria peça, regra de negócio ou produto documental no inventário da feature (campos por flag, sem entrada padrão)
-        uso:
-          - "tarefas inventario criar <feature> peca --descricao <txt> [--classe <classe>] [--sobre <classe:chave>] [--sem-regra]"
-          - "tarefas inventario criar <feature> regra --frase <txt> (--peca <n> | --feature-inteira) [--porque <txt>] [--mecanismo <txt>] [--caso \"<caso → resultado>\"]... [--mora-em <n>]"
-          - "tarefas inventario criar <feature> documento --descricao <txt> --ato <nasce|muda|sai> --natureza <golden|referencia> [--classe <classe>] [--escrito-por <cadeira>] [--sobre <classe:chave>]"
-        flags:
-          - flag: "--descricao <txt>"
-            resumo: descrição do item (peça e produto documental)
-          - flag: "--classe <classe>"
-            resumo: classe declarada do item (peça e produto documental)
-          - flag: "--sobre <classe:chave>"
-            resumo: chave do alvo tocado (peça e produto documental)
-          - flag: "--sem-regra"
-            resumo: marca peça sem regra associada (peça)
-          - flag: "--frase <txt>"
-            resumo: enunciado da regra de negócio (regra)
-          - flag: "--porque <txt>"
-            resumo: motivo da regra (regra)
-          - flag: "--mecanismo <txt>"
-            resumo: mecanismo ou contrato que garante a regra (regra)
-          - flag: "--caso <caso → resultado>"
-            resumo: caso concreto da regra; repetível (regra)
-          - flag: "--peca <n>"
-            resumo: número da peça à qual a regra pertence (regra)
-          - flag: "--feature-inteira"
-            resumo: declara regra válida para a feature inteira em vez de uma peça (regra)
-          - flag: "--mora-em <n>"
-            resumo: número do produto documental onde a regra mora (regra)
-          - flag: "--ato <nasce|muda|sai>"
-            resumo: operação documental prevista (produto documental)
-          - flag: "--natureza <golden|referencia>"
-            resumo: natureza do documento (produto documental)
-          - flag: "--escrito-por <cadeira>"
-            resumo: cadeira autora do documento (produto documental)
-        exemplo: "tarefas inventario criar 5004 regra --frase \"A sangria registra o estado pendente\" --peca 1"
-      - nome: editar
-        resumo: edita peça (<feature>.p<n>), regra (<feature>.r<n>) ou produto documental (<feature>.d<n>) por flags de campo (não lê entrada padrão)
-        uso:
-          - "tarefas inventario editar <feature>.p<n> [--descricao <txt>] [--classe <classe>] [--sobre <classe:chave>] [--sem-regra]"
-          - "tarefas inventario editar <feature>.r<n> [--frase <txt>] [--porque <txt>] [--mecanismo <txt>] [--caso \"<caso → resultado>\"]... [--peca <n> | --feature-inteira] [--mora-em <n>]"
-          - "tarefas inventario editar <feature>.d<n> [--descricao <txt>] [--classe <classe>] [--ato <nasce|muda|sai>] [--natureza <golden|referencia>] [--escrito-por <cadeira>] [--sobre <classe:chave>]"
-        flags:
-          - flag: "--frase <txt>"
-            resumo: novo enunciado da regra (regra)
-          - flag: "--porque <txt>"
-            resumo: motivo da regra (regra)
-          - flag: "--mecanismo <txt>"
-            resumo: mecanismo ou contrato que garante a regra (regra)
-          - flag: "--caso <caso → resultado>"
-            resumo: substitui os casos concretos da regra; repetível (regra)
-          - flag: "--peca <n>"
-            resumo: número da peça à qual a regra pertence (regra)
-          - flag: "--feature-inteira"
-            resumo: marca regra de escopo da feature inteira (regra)
-          - flag: "--mora-em <n>"
-            resumo: número do produto documental onde a regra mora (regra)
-          - flag: "--descricao <txt>"
-            resumo: nova descrição do item (peça e produto documental)
-          - flag: "--classe <classe>"
-            resumo: classe declarada do item (peça e produto documental)
-          - flag: "--sobre <classe:chave>"
-            resumo: chave do alvo tocado (peça e produto documental)
-          - flag: "--sem-regra"
-            resumo: marca peça sem regra associada (peça)
-          - flag: "--ato <nasce|muda|sai>"
-            resumo: operação documental prevista (produto documental)
-          - flag: "--natureza <golden|referencia>"
-            resumo: natureza do documento (produto documental)
-          - flag: "--escrito-por <cadeira>"
-            resumo: cadeira autora do documento (produto documental)
-        exemplo: "tarefas inventario editar 2026.5004.r10 --frase \"A sangria preserva o estado aberto até a retomada\" --porque \"Evitar perda na compactação\""
-      - nome: cortar
-        resumo: marca item do inventário como cortado
-        uso:
-          - "tarefas inventario cortar <chave>"
-        exemplo: "tarefas inventario cortar 2026.5004.p3"
-      - nome: ligar
-        resumo: liga regra (.r<n>) ou produto documental (.d<n>) do inventário a uma story
-        uso:
-          - "tarefas inventario ligar <chave> <story>"
-        exemplo: "tarefas inventario ligar 2026.5004.r10 5012"
-      - nome: desligar
-        resumo: desliga regra (.r<n>) ou produto documental (.d<n>) do inventário de uma story
-        uso:
-          - "tarefas inventario desligar <chave> <story>"
-        exemplo: "tarefas inventario desligar 2026.5004.r10 5012"
-    exemplo: "tarefas inventario ler 4420"
-
-  - nome: aceite
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a operação com o aceite do card
-    resumo: lê as linhas do Aceite (ou Sai quando) com os vereditos da rodada aberta e grava o veredito de cada linha
-    uso:
-      - "tarefas aceite <id> [--historico] [--json]"
-      - "tarefas aceite ler <id> [--historico] [--json]"
-      - "tarefas aceite gravar <id> <linha> <veredito> [--obs \"<txt>\" | --observacao \"<txt>\"] [--json]"
-    subcomandos:
-      - ler
-      - gravar
-    subcomandos_detalhe:
-      - nome: ler
-        resumo: lê as linhas do Aceite (ou Sai quando) e os vereditos da rodada aberta
-        uso:
-          - "tarefas aceite ler <id> [--historico] [--json]"
-        flags:
-          - flag: "--historico"
-            resumo: inclui rodadas anteriores e seus vereditos
-          - flag: "--json"
-            resumo: emite a resposta bruta da API em JSON
-        exemplo: "tarefas aceite ler 4616"
-      - nome: gravar
-        resumo: grava o veredito (sim, nao ou inconclusivo) de uma linha do Aceite
-        uso:
-          - "tarefas aceite gravar <id> <linha> <sim|nao|inconclusivo> [--obs \"<txt>\" | --observacao \"<txt>\"] [--json]"
-        flags:
-          - flag: "--obs \"<txt>\""
-            aliases: ["--observacao"]
-            resumo: observação da conferência ao gravar o veredito
-          - flag: "--json"
-            resumo: emite a resposta bruta da API em JSON
-        exemplo: "tarefas aceite gravar 4616 1 sim --obs \"conferido no ar\""
-    flags:
-      - flag: "--historico"
-        resumo: inclui rodadas anteriores e seus vereditos na leitura
-      - flag: "--obs \"<txt>\""
-        aliases: ["--observacao"]
-        resumo: observação da conferência ao gravar o veredito (sinônimo --observacao)
-      - flag: "--json"
-        resumo: emite a resposta bruta da API em JSON
-    exemplo: "tarefas aceite ler 4616"
-
-  - nome: abrange
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a operação com os componentes da story
-    resumo: lê, declara ou altera os componentes da ligação abrange de uma story
-    uso:
-      - "tarefas abrange <story> [--json]"
-      - "tarefas abrange <story> <componente>... [--substituir] [--json]"
-      - "tarefas abrange <story> --retirar <componente> [--json]"
-      - "tarefas abrange <story> --limpar [--json]"
-    flags:
-      - flag: "--substituir"
-        resumo: substitui a lista atual de componentes pela lista informada
-      - flag: "--retirar <componente>"
-        resumo: remove um componente declarado da ligação abrange da story
-      - flag: "--limpar"
-        resumo: remove todos os componentes declarados em abrange da story
-      - flag: "--json"
-        resumo: emite a resposta bruta da API em JSON
-    exemplo: "tarefas abrange 4711 componente:verificador"
-
-  - nome: espera-dono
-    ato_catalogo: ler
-    escrita: false
-    operacao: a listagem dos cards à espera do dono
-    resumo: lista cards que aguardam decisão do dono
-    uso:
-      - "tarefas espera-dono [--json]"
-    flags:
-      - flag: "--json"
-        resumo: emite a lista em JSON
-    exemplo: "tarefas espera-dono"
-
-  - nome: fluxo
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a operação com o fluxo do card
-    resumo: consulta fluxos declarados e troca o fluxo de um card no pedido
-    uso:
-      - "tarefas fluxo listar [--nivel <n>] [--json]"
-      - "tarefas fluxo ler <slug> [--json]"
-      - "tarefas fluxo <id> [--json]"
-      - "tarefas fluxo trocar <id> <fluxo> [--motivo <txt>] [--json]"
-    subcomandos:
-      - listar
-      - ler
-      - trocar
-    subcomandos_detalhe:
-      - nome: listar
-        resumo: lista os fluxos declarados na projeção publicada
-        uso:
-          - "tarefas fluxo listar [--nivel <n>] [--json]"
-        flags:
-          - flag: "--nivel <nivel>"
-            resumo: filtra fluxos compatíveis com o nível informado
-          - flag: "--json"
-            resumo: emite a lista em JSON
-        exemplo: "tarefas fluxo listar --nivel story"
-      - nome: ler
-        resumo: exibe estágios e seções de um fluxo declarado
-        uso:
-          - "tarefas fluxo ler <slug> [--json]"
-        flags:
-          - flag: "--json"
-            resumo: emite a definição do fluxo em JSON
-        exemplo: "tarefas fluxo ler exemplo"
-      - nome: trocar
-        resumo: troca o fluxo de um card ainda no pedido, preservando seções incompatíveis como insumo
-        uso:
-          - "tarefas fluxo trocar <id> <fluxo> [--motivo <txt>] [--json]"
-        flags:
-          - flag: "--motivo <txt>"
-            resumo: justificativa da troca de fluxo
-          - flag: "--json"
-            resumo: emite a resposta da API em JSON
-        exemplo: "tarefas fluxo trocar 5100 especificar-entregas --motivo \"card segue fluxo da casa\""
-    flags:
-      - flag: "--nivel <nivel>"
-        resumo: filtra fluxos compatíveis com o nível informado (em listar)
-      - flag: "--motivo <txt>"
-        resumo: justificativa da troca de fluxo (em trocar)
-      - flag: "--json"
-        resumo: emite a resposta em JSON
-    exemplo: "tarefas fluxo listar"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas listar --carteira engenharia"
 
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    operacao: a conferência do card
-    resumo: verifica forma do card, antipadrões de discovery e estado contra commit pelo verificador único
+    operacao: a verificação do card
+    resumo: confere um card contra a régua declarada pela classe na Olaria e devolve o veredito sem barrar nada
     uso:
-      - "tarefas verificar card <id> [--regua <gabarito>...] [--json]"
-      - "tarefas verificar card:<id> [--regua <gabarito>...] [--json]"
+      - "tarefas verificar <card> [--regua <quesito>...] [--orcamento-ms <n>] [--json]"
     flags:
-      - flag: "--regua <gabarito>"
-        resumo: "aplica uma ou mais réguas específicas (gabarito:forma-de-card, gabarito:antipadroes-de-discovery, gabarito:estado-de-card-contra-commit)"
+      - flag: "--regua <quesito>"
+        resumo: aplica uma ou mais réguas específicas (padrão gabarito:forma-de-card)
+      - flag: "--orcamento-ms <n>"
+        resumo: fixa o orçamento de tempo em milissegundos para a verificação
       - flag: "--json"
         resumo: emite o veredito estruturado em JSON
-    exemplo: "tarefas verificar card 4748"
+    exemplo: "tarefas verificar 5231"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a alteração do objeto
+    resumo: altera dados, campos ou texto de card, campo, task ou insumo lendo a mudança da entrada padrão
+    uso:
+      - "tarefas trocar <card> [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar <card>.<campo> [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar <story>.t<n> [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar insumo:<n> [--formato trecho] [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--formato <formato>"
+        resumo: "use 'trecho' para trocar um trecho único via JSON {\"antes\": ..., \"depois\": ...}"
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: |-
+      tarefas trocar 5231
+      # stdin:
+      ---
+      executor: engenharia
+      ---
+
+  - nome: comentar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o registro de comentário
+    resumo: grava comentário imutável no card lendo o texto puro da entrada padrão
+    uso:
+      - "tarefas comentar <card> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: |-
+      tarefas comentar 5231
+      # stdin:
+      Refinamento concluído contra o contrato da API.
+
+  - nome: mover
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a transição para estado aberto
+    resumo: leva card ou task a outro estado aberto, lendo motivo opcional (ou documento YAML em despriorizada) da entrada padrão
+    uso:
+      - "tarefas mover <card|task> <estado> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas mover 5231 capturando"
+
+  - nome: encerrar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o encerramento sem volta
+    resumo: fecha card, task ou insumo em estado final, lendo motivo ou chaves de destino da entrada padrão quando exigido
+    uso:
+      - "tarefas encerrar <card|task> <estado> [--pedido <uuid>] [--json]"
+      - "tarefas encerrar insumo:<n> integrado|descartado [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: |-
+      tarefas encerrar insumo:478 integrado
+      # stdin:
+      shape:card
+      api:rastreador-v2
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    operacao: a remoção do rascunho
+    resumo: apaga um rascunho (`insumo:<n>`) em qualquer estado e devolve título, estado anterior e destinos afetados
+    uso:
+      - "tarefas apagar insumo:<n> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas apagar insumo:478"
+
+  - nome: bloquear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o registro de bloqueio
+    resumo: declara que o primeiro card trava o segundo
+    uso:
+      - "tarefas bloquear <bloqueador> <bloqueado> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas bloquear 5228 5231"
+
+  - nome: desbloquear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a retirada de bloqueio
+    resumo: remove o bloqueio entre dois cards e mostra o que ainda trava o card liberado
+    uso:
+      - "tarefas desbloquear <bloqueador> <bloqueado> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas desbloquear 5228 5231"
+
+  - nome: ordenar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a ordenação na fila única
+    resumo: posiciona um card antes ou depois de outro na ordem única do rastreador
+    uso:
+      - "tarefas ordenar <card> antes|depois <outro> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "tarefas ordenar 5231 antes 5228"
 
 exemplos:
-  - "tarefas ler 3650"
-  - "tarefas listar --cadeira engenharia"
-
-variantes:
-  ver: ler
-
-variantes_flag:
-  --dono: "--cadeira"
-  --tipo: "--nivel"
+  - "tarefas ler 5231"
+  - "tarefas listar --carteira engenharia"
 
 codigos:
   - codigo: card-inexistente
     situacao: nao-existe
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} não foi encontrado no rastreador."
-    cura: "Liste os cards abertos para conferir o número."
-    proximo: "tarefas listar"
-  - codigo: card-terminal
-    situacao: estado-nao-permite
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
-    cura: "Siga pelos cards abertos; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
+    regra: "api:rastreador-v2"
+    diagnostico: "O card solicitado não existe no rastreador."
+    cura: "Liste os cards para conferir a chave."
     proximo: "tarefas listar"
   - codigo: insumo-inexistente
     situacao: nao-existe
-    atos: [insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O insumo {insumo} não existe no card {card}."
-    cura: "Liste os insumos do card para conferir o identificador."
-    proximo: "tarefas insumo listar {card}"
-  - codigo: rodada-aceite-ausente
+    regra: "api:rastreador-v2"
+    diagnostico: "O rascunho solicitado não existe no rastreador."
+    cura: "Liste os insumos para conferir o identificador."
+    proximo: "tarefas listar insumo"
+  - codigo: comentario-inexistente
     situacao: nao-existe
-    atos: [aceite]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} não tem rodada de aceite aberta ou a linha {linha} está fora do intervalo."
-    cura: "Leia o aceite do card para conferir a rodada e os números de linha."
-    proximo: "tarefas aceite ler {card}"
-  - codigo: faixa-invalida
-    situacao: nao-cumpre-a-regra
-    atos: [ler, comentarios]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A faixa pedida não cabe na leitura do card ou está fora do formato aceito."
-    cura: "Repita com uma faixa que caiba na leitura do card."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card lido."
-      faixa:
-        obrigatorio: false
-        significado: "Opções de leitura recebidas na chamada."
-      total:
-        obrigatorio: false
-        significado: "Tamanho da leitura inteira, na unidade da faixa pedida."
-      unidade:
-        obrigatorio: false
-        significado: "Unidade do total: linhas ou bytes."
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo da recusa quando a faixa está fora do formato."
-    moldes:
-      - id: faixa-invalida-alem-do-fim
-        atos: [ler, comentarios]
-        exige_fatos: [card, faixa, total, unidade]
-        cura: "A leitura de {card} tem {total} {unidade}, e a faixa {faixa} começa depois do fim. Repita com uma faixa dentro desse total."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: "{ato}"
-          args: ["{card}"]
-      - id: faixa-invalida-formato
-        atos: [ler, comentarios]
-        exige_fatos: [card, detalhe]
-        cura: "A faixa pedida na leitura de {card} foi recusada: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: "{ato}"
-          args: ["--help"]
-  - codigo: trecho-invalido
-    situacao: nao-cumpre-a-regra
-    atos: [editar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O trecho --antes não existe ou ocorre mais de uma vez no corpo do card {card}."
-    cura: "Releia o card e informe um trecho --antes único no corpo."
-    proximo: "tarefas ler {card}"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card onde o trecho foi aplicado."
-      secao:
-        obrigatorio: false
-        significado: "Seção sugerida para repetir a edição por trecho."
-      secoes:
-        obrigatorio: false
-        significado: "Seções disponíveis ou candidatas no card."
-      ocorrencias:
-        obrigatorio: false
-        significado: "Quantidade de ocorrências do trecho --antes encontradas."
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido para a recusa do trecho."
-    moldes:
-      - id: trecho-invalido-secao-detalhe
-        atos: [editar]
-        exige_fatos: [card, secao, secoes, detalhe]
-        cura: "{detalhe}. Seções de {card}: {secoes}. Repita informando --secao {secao} com --trecho e um --antes único."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: editar
-          args: ["{card}", "--secao", "{secao}", "--trecho", "--antes", "<antes>", "--depois", "<depois>"]
-      - id: trecho-invalido-secao
-        atos: [editar]
-        exige_fatos: [card, secao, secoes]
-        cura: "O card {card} guarda o corpo por seção ({secoes}). Repita informando --secao {secao} com --trecho."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: editar
-          args: ["{card}", "--secao", "{secao}", "--trecho", "--antes", "<antes>", "--depois", "<depois>"]
-      - id: trecho-invalido-detalhe
-        atos: [editar]
-        exige_fatos: [card, detalhe]
-        cura: "O trecho não foi aplicado em {card}: {detalhe}. Releia o card e informe um --antes único."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-  - codigo: secao-obrigatoria
-    situacao: falta-algo
-    atos: [editar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} guarda o corpo por seção e exige --secao na edição."
-    cura: "Informe a seção desejada com --secao <chave> ao editar o corpo."
-    proximo: "tarefas ler {card}"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card cujo corpo é dividido por seção."
-      secao:
-        obrigatorio: false
-        significado: "Chave da primeira seção disponível no card."
-      secoes:
-        obrigatorio: false
-        significado: "Chaves das seções do card."
-    moldes:
-      - id: secao-obrigatoria-card
-        atos: [editar]
-        exige_fatos: [card, secao, secoes]
-        cura: "O card {card} guarda o corpo por seção ({secoes}); informe a seção desejada com --secao {secao}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: editar
-          args: ["{card}", "--secao", "{secao}", "--desc-stdin"]
-  - codigo: pai-ausente
-    situacao: falta-algo
-    atos: [criar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Task exige --pai apontando uma story."
-    cura: "Informe --pai <story> ao criar a task."
-    proximo: "tarefas criar --help"
-  - codigo: registro-ausente
-    situacao: falta-algo
-    atos: [criar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Story sem pai exige --registro justificando o negócio."
-    cura: "Informe --registro com o motivo de negócio ou vincule a um pai com --pai."
-    proximo: "tarefas criar --help"
-  - codigo: motivo-ausente
-    situacao: falta-algo
-    atos: [mover, fechar, insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A operação {ato} exige --motivo preenchido."
-    cura: "Informe o motivo exigido em --motivo e reenvie."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card cuja transição exige motivo."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino que exige motivo."
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido pela máquina de estados."
-    moldes:
-      - id: motivo-ausente-mover
-        atos: [mover]
-        exige_fatos: [card, destino]
-        cura: "A passagem de {card} para {destino} exige --motivo preenchido."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: mover
-          args: ["{card}", "{destino}", "--motivo", "<motivo>"]
-  - codigo: motivo-fora-da-lista
-    situacao: nome-errado
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O motivo informado não está entre os motivos aceitos para esta passagem."
-    cura: "Informe um motivo válido em --motivo conforme a regra da passagem."
-    proximo: "tarefas mover --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card em transição."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino da transição."
-      validos:
-        obrigatorio: false
-        significado: "Lista de motivos aceitos pela passagem."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: motivo-fora-da-lista-validos
-        atos: [mover]
-        exige_fatos: [card, destino, validos]
-        cura: "O motivo para levar {card} a {destino} está fora da lista aceita ({validos})."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: mover
-          args: ["{card}", "{destino}", "--motivo", "<motivo>"]
-  - codigo: cascata-exigida
-    situacao: falta-algo
-    atos: [mover, fechar, apagar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} possui filhas abertas e exige confirmação com --cascata."
-    cura: "Revise a subárvore afetada e repita com --cascata quando intencional."
-    proximo: "tarefas ler {card}"
-  - codigo: comentarios-por-apagar
-    situacao: falta-algo
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card ou as filhas que fecham junto têm comentários que serão apagados no fecho e exigem confirmação com --cascata."
-    cura: "Leve ao corpo do card o que vale guardar dos comentários e repita a chamada com --cascata."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card cuja transição apaga comentários."
-      comentarios:
-        obrigatorio: false
-        significado: "Quantidade de comentários que serão apagados no fecho."
-    moldes:
-      - id: comentarios-por-apagar-cascata
-        atos: [mover, fechar]
-        exige_fatos: [comentarios]
-        cura: "O fecho apagará {comentarios} comentários do card ou de filhas abertas. Leve ao corpo o que vale guardar e repita com --cascata."
-        proximo:
-          tipo: refaz
-          acrescentar: ["--cascata"]
-  - codigo: ciclo-de-bloqueio
-    situacao: nao-cumpre-a-regra
-    atos: [bloquear]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O bloqueio pedido fecharia um ciclo entre cards."
-    cura: "Remova ou inverta o vínculo que fecha o ciclo."
-    proximo: "tarefas bloquear --help"
-  - codigo: transicao-invalida
-    situacao: nao-cumpre-a-regra
-    atos: [mover]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A transição para {estado} não é permitida a partir do estado atual do card {card}."
-    cura: "Escolha um dos estados de destino permitidos devolvidos no diagnóstico."
-    proximo: "tarefas estados"
-  - codigo: veredito-invalido
-    situacao: nome-errado
-    atos: [aceite]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O veredito {veredito} não está entre sim, nao e inconclusivo."
-    cura: "Informe sim, nao ou inconclusivo como veredito."
-    proximo: "tarefas aceite --help"
-  - codigo: tipo-modelo-invalido
-    situacao: nome-errado
-    atos: [modelo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O molde informado não é aceito em tarefas modelo."
-    cura: "Informe um molde válido: épico, feature, story ou task."
-    proximo: ""
-  - codigo: ato-retirado
-    situacao: lugar-errado
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O ato {ato} foi retirado do verbo tarefas."
-    cura: "Use o ato equivalente em fila para baldes (dt, achado, desvio) ou o recorte por eixo em tarefas listar."
-    proximo: "fila listar balde"
-  - codigo: rastreador-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A API do rastreador não respondeu na rota {rota}."
-    cura: "Confira a saúde da stack do rastreador antes de repetir."
-    proximo: "ops listar instancia"
-  - codigo: sujeito-ausente
-    situacao: politica-negou
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A escrita no rastreador exige sujeito autenticado em PF_SUJEITO."
-    cura: "A conta não tem sujeito autenticado para gravar; devolva ao dono."
-    proximo: ""
-  - codigo: estagio-proibido
-    situacao: nao-cumpre-a-regra
-    atos: [criar, mover]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Story ou task não aceita estado anterior a priorizada."
-    cura: "Crie ou mova o card a partir de priorizada, ou use --nivel ideia ou --nivel feature para captar antes da aposta."
-    proximo: "tarefas criar --help"
-  - codigo: argumento-invalido
-    situacao: nao-cumpre-a-regra
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Os argumentos ou o corpo enviados não seguem o contrato da API do rastreador."
-    cura: "Ajuste os campos informados conforme o diagnóstico devolvido pela API."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card alvo da operação recusada."
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido pela API do rastreador para a recusa."
-    moldes:
-      - id: argumento-invalido-editar-detalhe
-        atos: [editar]
-        exige_fatos: [card, detalhe]
-        cura: "A edição de {card} foi recusada: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-      - id: argumento-invalido-detalhe
-        exige_fatos: [detalhe]
-        cura: "O pedido foi recusado: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: "{ato}"
-          args: ["--help"]
-  - codigo: transicao-recusada
-    situacao: nao-cumpre-a-regra
-    atos: [mover, fechar, criar, pedir, converter]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A máquina de estados ou um invariante recusou a transição pedida."
-    cura: "Escolha um dos destinos permitidos ou informe o campo exigido na recusa."
-    proximo: "tarefas estados"
-    fatos:
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido pela máquina de estados para a recusa."
-      destinos:
-        obrigatorio: false
-        significado: "Destinos permitidos a partir do estado atual."
-    moldes:
-      - id: transicao-recusada-detalhe
-        exige_fatos: [detalhe]
-        cura: "A transição foi recusada: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: estados
-          args: []
-  - codigo: valor-fora-do-registro
-    situacao: nome-errado
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O valor informado está fora do registro ou do catálogo de cadeiras da casa."
-    cura: "Informe um valor presente na lista de válidos devolvida no diagnóstico."
-    proximo: "tarefas estados"
-    fatos:
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido pela API do rastreador para o valor recusado."
-      validos:
-        obrigatorio: false
-        significado: "Valores válidos devolvidos pela API."
-      item:
-        obrigatorio: false
-        significado: "Item da lista do que o rascunho gera que não foi achado."
-    moldes:
-      - id: valor-fora-do-registro-item-de-gera
-        atos: [insumo]
-        exige_fatos: [item, detalhe]
-        cura: "Corrija o item {item} em --gera: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: insumo
-          args: ["--help"]
-      - id: valor-fora-do-registro-detalhe
-        exige_fatos: [detalhe]
-        cura: "O valor informado está fora do registro: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: estados
-          args: []
-  - codigo: recusa-de-papel
-    situacao: politica-negou
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O papel de quem chamou não alcança a operação pedida no rastreador."
-    cura: "A conta não tem papel autorizado para este ato; devolva ao dono."
-    proximo: ""
-  - codigo: origem-estranha
-    situacao: politica-negou
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Escrita recusada pela borda de origem do rastreador."
-    cura: "A borda negou a origem da requisição; devolva ao dono."
-    proximo: ""
-  - codigo: card-apagado
+    regra: "api:rastreador-v2"
+    diagnostico: "O comentário solicitado não existe no rastreador."
+    cura: "Liste os comentários do card para conferir o identificador."
+    proximo: "tarefas listar comentario --card <card>"
+  - codigo: campo-inexistente
     situacao: nao-existe
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card {card} foi apagado e responde com tombo permanente."
-    cura: "Siga pelo card sucessor indicado no tombo ou liste os cards abertos."
-    proximo: "tarefas listar"
-  - codigo: posto-em-disputa
-    situacao: resultado-incerto
-    frase: "Outra escrita ocupou a mesma posição; nada foi alterado."
-    atos: [ordenar, criar, mover]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Outra escrita disputou a mesma posição de ordem no rastreador."
-    cura: "Reenvie o ato após um breve intervalo para recalcular o posto."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      card:
-        obrigatorio: true
-        significado: "Chave do card cuja posição entrou em disputa."
-      apos_s:
-        obrigatorio: true
-        significado: "Intervalo em segundos indicado em Retry-After."
-    moldes:
-      - id: posto-em-disputa-repete
-        exige_fatos: [card, apos_s]
-        cura: "Aguarde {apos_s} segundo(s) e repita a chamada para recalcular o posto do card {card}."
-        proximo:
-          tipo: repete
-          vezes: 1
-          apos_s: 1
-          mesmo_pedido: true
-  - codigo: vinculo-invalido
-    situacao: nao-cumpre-a-regra
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A hierarquia ou o vínculo pedido viola uma restrição do rastreador."
-    cura: "Confira o pai, o nível e o vínculo antes de reenviar."
-    proximo: "tarefas {ato} --help"
-    fatos:
-      detalhe:
-        obrigatorio: false
-        significado: "Motivo devolvido pela API do rastreador para a recusa do vínculo."
-    moldes:
-      - id: vinculo-invalido-detalhe
-        exige_fatos: [detalhe]
-        cura: "O vínculo foi recusado: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: "{ato}"
-          args: ["--help"]
-  - codigo: conflito-de-ideia
+    regra: "api:rastreador-v2"
+    diagnostico: "O campo do corpo solicitado não existe."
+    cura: "Informe um dos nove campos aceitos no endereço."
+    proximo: "tarefas ler --help"
+  - codigo: fluxo-inexistente
+    situacao: nao-existe
+    regra: "api:rastreador-v2"
+    diagnostico: "O fluxo solicitado não existe na configuração do rastreador."
+    cura: "Liste os fluxos no ar."
+    proximo: "tarefas listar fluxo"
+  - codigo: passagem-inexistente
     situacao: estado-nao-permite
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A ideia já foi pedida ou descartada no rastreador."
-    cura: "Liste a fila aberta e siga por outra ideia."
-    proximo: "tarefas listar"
-  - codigo: sem-rodada-aberta
+    regra: "api:rastreador-v2"
+    diagnostico: "O fluxo do card não tem caminho do estado atual até o destino pedido."
+    cura: "Leia o card para ver os destinos permitidos."
+    proximo: "tarefas ler <card>"
+  - codigo: pai-antes-do-estagio-minimo
     situacao: estado-nao-permite
-    atos: [aceite]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Não há rodada de aceite aberta para gravar o veredito."
-    cura: "Leia o aceite do card para conferir o estado da rodada."
-    proximo: "tarefas aceite ler {card}"
-  - codigo: insumo-estado-invalido
-    situacao: nao-cumpre-a-regra
-    atos: [insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O estado atual do insumo não admite a operação pedida."
-    cura: "Leia o insumo para conferir o estado vigente e escolha o ato admitido."
-    proximo: "tarefas insumo listar {card}"
-  - codigo: lista-do-que-gera-ausente
-    situacao: falta-algo
-    atos: [insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O rascunho só fica em apresentado com a lista do que ele gera."
-    cura: "Repita a chamada com --gera <chave>, uma opção para cada item que o rascunho gera."
-    proximo: "tarefas insumo --help"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card dono do rascunho."
-      insumo:
-        obrigatorio: false
-        significado: "Número do rascunho; ausente quando a recusa vem da criação."
-    moldes:
-      - id: lista-do-que-gera-ausente-rascunho
-        exige_fatos: [card, insumo]
-        cura: "O rascunho {insumo} do card {card} está sem a lista do que gera. Repita a chamada com --gera <chave>, uma opção para cada item."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: insumo
-          args: ["editar", "{card}", "{insumo}", "--posicao", "apresentado", "--gera", "<chave>"]
+    regra: "api:rastreador-v2"
+    diagnostico: "A story só entra em execução sob pai apostado (em capturando ou em-homologacao)."
+    cura: "Confira o estágio do card pai antes de mover a story."
+    proximo: "tarefas ler <pai>"
+  - codigo: insumos-em-escrita-impedem
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "Rascunhos ainda em escrita impedem levar o card a apresentado ou entregue."
+    cura: "Integre ou descarte os rascunhos listados nos fatos antes de repetir."
+    proximo: "tarefas listar insumo --card <card>"
+  - codigo: filhas-abertas-impedem
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "Tasks abertas impedem levar a story a apresentado ou entregue."
+    cura: "Encerre as tasks abertas antes de repetir."
+    proximo: "tarefas ler <card>"
   - codigo: card-entregue
     situacao: estado-nao-permite
-    atos: [comentar, insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Card entregue não recebe novos comentários nem insumos."
-    cura: "Abra um novo card referenciando o card entregue quando houver trabalho novo."
-    proximo: "tarefas listar"
-  - codigo: corpo-grande
-    situacao: nao-cumpre-a-regra
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O corpo enviado excede o tamanho máximo aceito pela API."
-    cura: "Reduza o tamanho do corpo enviado."
+    regra: "api:rastreador-v2"
+    diagnostico: "Card fechado não recebe comentário, rascunho, task, filha nem bloqueio, nem permite apagar rascunho."
+    cura: "Abra um card novo quando houver trabalho adicional."
+    proximo: "tarefas criar story"
+  - codigo: dependencia-circular
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "O bloqueio pedido criaria um ciclo de espera entre cards."
+    cura: "Revise a fila devolvida nos fatos e desfaça um vínculo antes de repetir."
+    proximo: "tarefas desbloquear <bloqueador> <bloqueado>"
+  - codigo: insumo-estado-invalido
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "O estado atual do rascunho não admite esta operação."
+    cura: "Leia o rascunho para conferir o estado; no integrado, apenas 'destinos' muda."
+    proximo: "tarefas ler insumo:<n>"
+  - codigo: lista-do-que-gera-ausente
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "Rascunho em posição apresentado exige a lista 'gera' preenchida."
+    cura: "Preencha 'gera' nos dados do rascunho antes de apresentá-lo."
+    proximo: "tarefas trocar insumo:<n>"
+  - codigo: despacho-sem-elegiveis
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "Nenhum item informado para o lote está aberto no balde."
+    cura: "Confira os itens abertos no balde pelo verbo fila."
+    proximo: "fila listar balde"
+  - codigo: posto-em-disputa
+    situacao: estado-nao-permite
+    frase: "Outra escrita ocupou a mesma posição; nada foi alterado."
+    regra: "api:rastreador-v2"
+    diagnostico: "Duas escritas disputaram a mesma posição na ordem única e nada foi alterado."
+    cura: "Repita a chamada de ordenação."
+    proximo: "tarefas ordenar <card> antes|depois <outro>"
+  - codigo: vinculo-invalido
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "O vínculo de pai e filho não cabe na tabela de hierarquia do rastreador."
+    cura: "Confira o nível do pai e do filho antes de repetir."
+    proximo: "tarefas ler <card>"
+  - codigo: fluxo-incompativel
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "O fluxo não aceita este nível ou a troca de nível veio depois de proposto."
+    cura: "Use um fluxo compatível com o nível ou abra um card novo."
+    proximo: "tarefas listar fluxo"
+  - codigo: campo-ausente
+    situacao: falta-algo
+    regra: "api:rastreador-v2"
+    diagnostico: "Falta um campo obrigatório para registrar o pedido."
+    cura: "Preencha os campos indicados nos fatos e repita."
     proximo: "tarefas {ato} --help"
+  - codigo: motivo-fora-da-lista
+    situacao: nome-errado
+    regra: "api:rastreador-v2"
+    diagnostico: "O motivo informado para despriorizada está fora da lista fechada do fluxo."
+    cura: "Escolha um dos códigos aceitos devolvidos nos fatos."
+    proximo: "tarefas ler fluxo:entregar-valor"
+  - codigo: valor-fora-do-registro
+    situacao: nome-errado
+    regra: "api:rastreador-v2"
+    diagnostico: "O valor informado está fora do registro ou com chave malformada."
+    cura: "Informe um valor da lista aceita nos fatos."
+    proximo: "tarefas {ato} --help"
+  - codigo: argumento-invalido
+    situacao: nao-cumpre-a-regra
+    regra: "api:rastreador-v2"
+    diagnostico: "Os argumentos ou o corpo enviados violam o esquema do pedido."
+    cura: "Ajuste os campos conforme a ajuda do ato e repita."
+    proximo: "tarefas {ato} --help"
+  - codigo: trecho-invalido
+    situacao: nao-cumpre-a-regra
+    regra: "api:rastreador-v2"
+    diagnostico: "O trecho informado em 'antes' não ocorre exatamente uma vez no texto."
+    cura: "Releia o alvo e informe um trecho único em 'antes'."
+    proximo: "tarefas ler <endereco>"
+  - codigo: chave-ambigua
+    situacao: nao-cumpre-a-regra
+    regra: "api:rastreador-v2"
+    diagnostico: "O número curto aponta mais de um card aberto em anos diferentes."
+    cura: "Repita usando a chave inteira (<ano>.<numero>) indicada nos fatos."
+    proximo: "tarefas ler <ano>.<numero>"
+  - codigo: pedido-com-conteudo-diferente
+    situacao: nao-cumpre-a-regra
+    regra: "api:rastreador-v2"
+    diagnostico: "A chave de pedido (--pedido) já foi usada com outro corpo ou endereço."
+    cura: "Use um novo UUID em --pedido para um pedido diferente."
+    proximo: "tarefas {ato} --help"
+  - codigo: faixa-invalida
+    situacao: nao-cumpre-a-regra
+    regra: "verbo:tarefas#ler"
+    diagnostico: "A faixa pedida não cabe na leitura ou está fora do formato."
+    cura: "Repita com uma faixa válida em --linhas, --offset ou --max-bytes."
+    proximo: "tarefas ler --help"
   - codigo: metodo-nao-permitido
-    situacao: lugar-errado
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O caminho chamado não aceita o método HTTP enviado."
-    cura: "Confira o ato e os argumentos na ajuda do verbo."
-    proximo: "tarefas --help"
-  - codigo: limite-de-erros
-    situacao: resultado-incerto
-    frase: "O limite de chamadas por minuto foi atingido, e esta não rodou."
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O sujeito atingiu o limite de requisições por minuto na borda."
-    cura: "Aguarde a janela de um minuto antes de repetir a chamada."
-    proximo: ""
-    fatos:
-      apos_s:
-        obrigatorio: true
-        significado: "Intervalo em segundos até a janela de limite reabrir."
-    moldes:
-      - id: limite-de-erros-repete
-        exige_fatos: [apos_s]
-        cura: "Aguarde {apos_s} segundo(s) antes de repetir a chamada."
-        proximo:
-          tipo: repete
-          vezes: 1
-          apos_s: 60
-          mesmo_pedido: true
+    situacao: nao-cumpre-a-regra
+    regra: "api:rastreador-v2"
+    diagnostico: "O endereço da API não aceita o método enviado."
+    cura: "Consulte a ajuda do ato."
+    proximo: "tarefas {ato} --help"
+  - codigo: rastreador-indisponivel
+    situacao: parte-da-casa-falhou
+    regra: "api:rastreador-v2"
+    diagnostico: "O serviço do rastreador não respondeu."
+    cura: "Confira a saúde da stack do rastreador antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: banco-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O banco do rastreador não respondeu no prazo."
-    cura: "Confira a saúde da stack do rastreador."
+    regra: "api:rastreador-v2"
+    diagnostico: "O banco do rastreador está indisponível."
+    cura: "Confira a saúde da stack do rastreador e repita após restabelecimento."
     proximo: "ops listar instancia"
   - codigo: eventos-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O banco de eventos dos baldes não respondeu no prazo."
-    cura: "Confira a saúde da stack de eventos."
+    regra: "api:rastreador-v2"
+    diagnostico: "O banco de eventos está indisponível para despachar ou devolver itens de lote."
+    cura: "Confira a saúde da stack de eventos antes de repetir."
     proximo: "ops listar instancia"
   - codigo: catalogo-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A projeção compilada do catálogo oficial de capacidades está ausente ou ilegível no serviço de tarefas."
-    cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
+    regra: "api:rastreador-v2"
+    diagnostico: "O catálogo compilado da casa está indisponível no rastreador."
+    cura: "Confira a saúde das projeções antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: token-recusado
+    situacao: politica-negou
+    regra: "api:rastreador-v2"
+    diagnostico: "A chamada chegou sem token de acesso válido."
+    cura: "Renove a autenticação antes de repetir."
+    proximo: ""
+  - codigo: sem-sujeito
+    situacao: politica-negou
+    regra: "api:rastreador-v2"
+    diagnostico: "A escrita interna chegou sem a pessoa por quem se age."
+    cura: "A porta leva a identidade da sessão automaticamente; confira a sessão ativa."
+    proximo: ""
+  - codigo: origem-estranha
+    situacao: politica-negou
+    regra: "api:rastreador-v2"
+    diagnostico: "A escrita foi recusada pela borda de origem do rastreador."
+    cura: "A borda negou a origem da chamada; devolva ao dono."
+    proximo: ""
   - codigo: falha-interna
     situacao: resultado-incerto
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A API do rastreador devolveu falha interna inesperada."
-    cura: "Inspecione os logs do rastreador e abra incidente se o erro persistir."
-    proximo: "ops listar instancia"
-  - codigo: forma-de-card-invalida
-    situacao: nao-cumpre-a-regra
-    atos: [mover, criar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O verificador único apontou desconformidade bloqueante no card antes da escrita."
-    cura: "Ajuste as seções, metadados ou inventário apontados antes de repetir a transição."
-    proximo: "tarefas verificar card:{card}"
-  - codigo: balde-em-ato-de-card
-    situacao: lugar-errado
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
-    cura: "Opere entregas pequenas no verbo de fila, fora dos atos de card."
-    proximo: "fila listar balde"
-  - codigo: dependencia-sem-resposta
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
-    cura: "Confira a saúde da dependência antes de repetir a operação."
-    proximo: "ops listar instancia"
-  - codigo: item-inventario-nao-ligavel
-    situacao: nao-cumpre-a-regra
-    atos: [inventario]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Só regra de negócio (.r<n>) e produto documental (.d<n>) se ligam a story; peça (.p<n>) não tem vínculo direto com story."
-    cura: "Leia o inventário da feature para escolher a regra (.r<n>) ou o produto documental (.d<n>) correspondente e ligue essa chave à story."
-    proximo: "tarefas inventario --help"
-    fatos:
-      chave:
-        obrigatorio: false
-        significado: "Chave do item do inventário informado."
-      feature:
-        obrigatorio: false
-        significado: "Chave da feature dona do inventário."
-      story:
-        obrigatorio: false
-        significado: "Chave da story alvo."
-    moldes:
-      - id: item-inventario-nao-ligavel-feature
-        atos: [inventario]
-        exige_fatos: [chave, feature, story]
-        cura: "A chave {chave} é uma peça (.p<n>), e só regras (.r<n>) ou produtos documentais (.d<n>) se ligam a stories. Leia o inventário de {feature} para escolher a regra ou o produto documental e ligue-o à story {story}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: inventario
-          args: ["ler", "{feature}"]
-  - codigo: passagem-inexistente
-    situacao: estado-nao-permite
-    atos: [mover, fechar, criar, pedir, converter]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O fluxo do card não declara passagem direta do estado atual para o destino pedido."
-    cura: "Escolha um dos destinos permitidos a partir do estado atual ou use --encadear quando houver caminho válido."
-    proximo: "tarefas estados"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card em transição."
-      origem:
-        obrigatorio: false
-        significado: "Estado atual do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      fluxo:
-        obrigatorio: false
-        significado: "Fluxo de valor do card."
-      destinos:
-        obrigatorio: false
-        significado: "Destinos diretos permitidos a partir do estado atual."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: passagem-inexistente-destinos
-        atos: [mover]
-        exige_fatos: [card, origem, destino, fluxo, destinos]
-        cura: "No fluxo {fluxo}, não há passagem direta de {origem} para {destino} em {card}. Destinos diretos a partir de {origem}: {destinos}. Avance por um deles ou use --encadear."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: mover
-          args: ["{card}", "{destino}", "--encadear"]
-      - id: passagem-inexistente-sem-destinos
-        atos: [mover]
-        exige_fatos: [card, origem, destino, fluxo]
-        cura: "No fluxo {fluxo}, o card {card} em {origem} não tem passagem para {destino}. Leia o fluxo para conferir os estágios permitidos."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: fluxo
-          args: ["ler", "{fluxo}"]
-      - id: passagem-inexistente-detalhe
-        exige_fatos: [detalhe]
-        cura: "A passagem foi recusada: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: estados
-          args: []
-  - codigo: pai-antes-do-estagio-minimo
-    situacao: estado-nao-permite
-    atos: [mover, criar, pedir, converter]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O card pai ainda não atingiu o estágio mínimo exigido para esta passagem."
-    cura: "Avance o card pai até o estágio mínimo exigido antes de mover a filha."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card filha."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino da filha."
-      pai:
-        obrigatorio: false
-        significado: "Chave do card pai."
-      pai_estado:
-        obrigatorio: false
-        significado: "Estado atual do card pai."
-      estado_minimo:
-        obrigatorio: false
-        significado: "Estágio mínimo exigido no card pai."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: pai-antes-do-estagio-minimo-fatos
-        exige_fatos: [card, destino, pai, pai_estado, estado_minimo]
-        cura: "Para levar {card} a {destino}, o card pai {pai} precisa estar ao menos em {estado_minimo} (hoje está em {pai_estado}). Avance o pai primeiro."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: mover
-          args: ["{pai}", "{estado_minimo}"]
-      - id: pai-antes-do-estagio-minimo-detalhe
-        exige_fatos: [card, detalhe]
-        cura: "A transição de {card} foi barrada pelo estágio do card pai: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-  - codigo: filhas-abertas-impedem
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Filhas ainda abertas impedem a passagem do card para o destino pedido."
-    cura: "Feche as filhas pendentes ou use --cascata quando a operação admitir fecho em cascata."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card pai."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      filhas_abertas:
-        obrigatorio: false
-        significado: "Chaves das filhas ainda abertas."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: filhas-abertas-impedem-lista
-        exige_fatos: [card, destino, filhas_abertas]
-        cura: "O card {card} não pode ir a {destino} com filhas ainda abertas: {filhas_abertas}. Feche as filhas pendentes primeiro."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-  - codigo: insumos-em-escrita-impedem
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Insumos ainda em escrita impedem a passagem do card."
-    cura: "Integre ou descarte os insumos pendentes do card antes de mover."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      insumos_pendentes:
-        obrigatorio: false
-        significado: "Identificadores dos insumos ainda em escrita."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: insumos-em-escrita-impedem-lista
-        exige_fatos: [card, destino, insumos_pendentes]
-        cura: "O card {card} não pode ir a {destino} com insumos ainda em escrita: {insumos_pendentes}. Integre ou descarte cada insumo antes de mover."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: insumo
-          args: ["listar", "{card}"]
-  - codigo: aceite-pendente
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O aceite do card ainda tem linhas sem veredito sim."
-    cura: "Leia e grave o veredito sim para todas as linhas do aceite antes de mover."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: aceite-pendente-card
-        exige_fatos: [card, destino]
-        cura: "O card {card} não pode ir a {destino} porque ainda há linha do aceite sem veredito sim. Leia e grave o aceite antes de mover."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: aceite
-          args: ["ler", "{card}"]
-  - codigo: inventario-incompleto
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O inventário do card não cumpre os requisitos da passagem."
-    cura: "Leia o inventário da feature e complete os itens ou vínculos pendentes."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      faltam:
-        obrigatorio: false
-        significado: "Requisitos pendentes no inventário."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: inventario-incompleto-faltam
-        exige_fatos: [card, destino, faltam]
-        cura: "O card {card} não pode ir a {destino} porque o inventário está incompleto: {faltam}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: inventario
-          args: ["ler", "{card}"]
-      - id: inventario-incompleto-detalhe
-        exige_fatos: [card, detalhe]
-        cura: "O inventário de {card} barrou a passagem: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: inventario
-          args: ["ler", "{card}"]
-  - codigo: campo-obrigatorio-na-passagem
-    situacao: falta-algo
-    atos: [mover, criar, pedir, converter]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Faltam campos, seções ou registros obrigatórios para concluir esta passagem."
-    cura: "Preencha os itens exigidos pela passagem antes de repetir."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      faltam:
-        obrigatorio: false
-        significado: "Campos, seções ou registros ausentes."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: campo-obrigatorio-na-passagem-faltam
-        exige_fatos: [card, destino, faltam]
-        cura: "A passagem de {card} para {destino} exige preencher antes: {faltam}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-      - id: campo-obrigatorio-na-passagem-detalhe
-        exige_fatos: [card, detalhe]
-        cura: "Falta dado obrigatório para mover {card}: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-  - codigo: estado-calculado-pelas-filhas
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O estado deste card é calculado pelas filhas e não muda diretamente."
-    cura: "Avance as filhas do card para que o estado derivado acompanhe."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card cujo estado é derivado das filhas."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: estado-calculado-pelas-filhas-card
-        exige_fatos: [card]
-        cura: "O estado de {card} é calculado pelas filhas; avance as filhas em vez de mover o pai diretamente."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
-  - codigo: declaracao-dora-ausente
-    situacao: estado-nao-permite
-    atos: [mover, fechar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A passagem exige declaração de entrega ou conclusão ausente no card."
-    cura: "Preencha a declaração exigida no card antes de mover."
-    proximo: "tarefas listar"
-    fatos:
-      card:
-        obrigatorio: false
-        significado: "Chave do card."
-      destino:
-        obrigatorio: false
-        significado: "Estado destino pedido."
-      detalhe:
-        obrigatorio: false
-        significado: "Detalhe devolvido pela máquina de estados."
-    moldes:
-      - id: declaracao-dora-ausente-card
-        exige_fatos: [card, destino]
-        cura: "A passagem de {card} para {destino} exige a declaração de entrega ou conclusão pendente; leia o card para preencher o que falta."
-        proximo:
-          tipo: chama
-          verbo: tarefas
-          ato: ler
-          args: ["{card}"]
+    regra: "api:rastreador-v2"
+    diagnostico: "O rastreador devolveu erro interno inesperado."
+    cura: "Em leitura, repita; em escrita, confira o estado ou repita com o mesmo --pedido."
+    proximo: "tarefas ler <endereco>"
