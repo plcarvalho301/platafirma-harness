@@ -6,6 +6,7 @@ Regras cumpridas:
 - A `main` nunca sai; em repositório direto em `main`, worktrees legadas fora de `main` (como `sessao/*`) saem com resgate, e `--tudo` limpa a árvore fixa `main` de volta a `origin/main` após salvar sobras em `wip/...`.
 - Como a `main` anda apenas em avanço direto, ancestralidade direta em `origin/main` basta
   para reconhecer bancada ou ramo já entregues; com `--tudo`, bancadas vivas também saem com resgate.
+- Pasta solta declarada nunca sai: o clone ou a bancada que toca uma fica como está.
 - Com `--relatar`, apenas relata pendências sem modificar disco ou forge.
 """
 from __future__ import annotations
@@ -174,7 +175,7 @@ class ServicoSaneamento:
         if not wt_repo.is_dir():
             return
         for pasta in sorted(wt_repo.iterdir()):
-            if not pasta.is_dir() or pasta.name.startswith("."):
+            if not pasta.is_dir() or pasta.name.startswith(".") or self.bancada.pasta_declarada_em(pasta):
                 continue
             if _eh_worktree_orfa(pasta):
                 self._tratar_orfa(ctx, pasta)
@@ -285,6 +286,12 @@ class ServicoSaneamento:
             if not ctx.relatar:
                 self.bancada._git_cmd(ctx.base, ["worktree", "prune"])
             return
+        pasta = self.bancada.pasta_declarada_em(wt_path)
+        if pasta:
+            if ramo:
+                vivos.add(ramo)
+            ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name}: intocada (pasta:{pasta} declarada)")
+            return
         wt = self._inspecionar_worktree(ctx, wt_path, ramo)
         if self.bancada.eh_direto_em_main(ctx.repo):
             if ramo == "main":
@@ -389,6 +396,10 @@ class ServicoSaneamento:
 
         for repo in repos:
             base = self.bancada.clone_base(repo)
+            pasta = self.bancada.pasta_declarada_em(base)
+            if pasta:
+                resumo.vivas.append(f"{repo}: intocado (pasta:{pasta} declarada)")
+                continue
             if self.bancada._git_cmd(base, ["rev-parse", "--git-dir"]).returncode != 0:
                 resumo.incidentes.append(f"{repo}: .git corrompido — nada alterado")
                 continue

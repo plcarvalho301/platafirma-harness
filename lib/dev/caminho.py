@@ -364,6 +364,8 @@ class ServicoCaminho:
                 self.bancada.forge.apagar_ramo_remoto(alvo.wt, alvo.repositorio, alvo.ramo)
 
             self._limpar_marca_mesclar(alvo.wt)
+            if self.bancada.pasta_declarada_em(alvo.wt):
+                return ramo_resgate
             base = self.bancada.clone_base(alvo.repositorio)
             if self.bancada._git_cmd(base, ["worktree", "remove", "--force", str(alvo.wt)]).returncode != 0:
                 shutil.rmtree(alvo.wt, ignore_errors=True)

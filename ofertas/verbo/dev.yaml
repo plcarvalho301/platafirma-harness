@@ -1,5 +1,5 @@
 verbo: dev
-versao: "2.0.0"
+versao: "2.1.0"
 resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
 atendente: servico:verbos:dev
 capacidades:
@@ -56,9 +56,10 @@ operacoes:
   - nome: abrir
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria a bancada e o ramo do item de trabalho a partir de origin/main, ou abre a área da casa.
+    resumo: Cria a bancada e o ramo do item de trabalho a partir de origin/main, ou abre a área da casa; com pasta:<nome>, declara como bancada uma pasta sem git de /home/claudinho.
     forma:
       - "dev abrir bancada <repositorio> [<item>] [--teste] [--pedido <id>] [--json]"
+      - "dev abrir bancada pasta:<nome> <caminho-absoluto> [--json]"
     opcoes:
       - opcao: "--teste"
         resumo: Abre ramo dedicado à criação de testes, com liberação do dono e card de teste aprovado.
@@ -72,11 +73,11 @@ operacoes:
       manda:
         - nome: repositorio
           tipo: string
-          significado: Repositório da casa onde a bancada será aberta.
+          significado: Repositório da casa onde a bancada será aberta, ou pasta:<nome> com o nome curto da pasta solta.
           pode_faltar: false
         - nome: item
           tipo: string
-          significado: Número do card ou chave do item da lousa; só a área da casa dispensa.
+          significado: Número do card ou chave do item da lousa; só a área da casa dispensa. Em pasta solta, o caminho absoluto dela dentro de /home/claudinho.
           pode_faltar: true
       credencial: "Concessão de escrita em dev."
       antes: []
@@ -84,13 +85,13 @@ operacoes:
       volta:
         - nome: sha
           tipo: string
-          significado: Commit de origin/main de onde a bancada saiu ou a ponta da bancada que já estava aberta.
-          pode_faltar: false
+          significado: Commit de origin/main de onde a bancada saiu ou a ponta da bancada que já estava aberta; pasta solta não tem.
+          pode_faltar: true
         - nome: ja_aberta
           tipo: boolean
-          significado: Diz se a bancada já estava aberta antes da chamada.
-          pode_faltar: false
-      muda: "Cria a árvore de trabalho isolada e o ramo do item; bancada já aberta volta como aberta."
+          significado: Diz se a bancada já estava aberta antes da chamada; pasta solta não tem.
+          pode_faltar: true
+      muda: "Cria a árvore de trabalho isolada e o ramo do item; bancada já aberta volta como aberta. Em pasta solta, grava só o nome e o caminho, sem tocar na pasta."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
@@ -102,12 +103,16 @@ operacoes:
       - aprovacao-dono-ausente
       - modo-bancada-divergente
       - forge-indisponivel
+      - pasta-fora-da-conta
+      - pasta-inexistente
 
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê a ponta do ramo, um arquivo ou as ocorrências de um termo na bancada ou numa revisão do repositório.
+    resumo: Lê a ponta do ramo, um arquivo ou as ocorrências de um termo na bancada, na pasta solta ou numa revisão do repositório.
     forma:
+      - "dev ler bancada pasta:<nome> <caminho> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "dev ler bancada pasta:<nome> [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler bancada <repositorio> [<item>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
       - "dev ler bancada <repositorio> [<item>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
@@ -138,7 +143,7 @@ operacoes:
       manda:
         - nome: alvo
           tipo: string
-          significado: Bancada do item ou repositório a ler.
+          significado: Bancada do item, pasta solta declarada ou repositório a ler.
           pode_faltar: false
       credencial: "Concessão de leitura em dev."
       antes: []
@@ -161,18 +166,22 @@ operacoes:
       - arquivo-inexistente
       - revisao-inexistente
       - caminho-fora-da-raiz
+      - pasta-nao-declarada
+      - arquivo-fora-da-leitura
 
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios.
+    resumo: Lista bancadas abertas e pastas declaradas, arquivos da bancada ou da pasta solta, pastas de /home/claudinho ou webhooks dos repositórios.
     forma:
       - "dev listar [bancada [<repositorio> [<item> [<caminho>]]]] [--json]"
+      - "dev listar bancada pasta:<nome> [<subpasta>] [--json]"
+      - "dev listar pasta [--termo <parte-do-nome>] [--json]"
       - "dev listar webhook [--termo <padrao>] [--json]"
       - "dev listar repositorio:<repositorio> webhook [--termo <padrao>] [--json]"
     opcoes:
       - opcao: "--termo <padrao>"
-        resumo: Filtra webhooks por trecho da URL (só vale para webhook).
+        resumo: Filtra pastas por parte do nome, em qualquer nível, ou webhooks por trecho da URL (só vale para pasta e webhook).
       - opcao: "--json"
         resumo: Emite a listagem estruturada em JSON.
     exemplo: "dev listar bancada platafirma-harness 4499"
@@ -184,7 +193,7 @@ operacoes:
       volta:
         - nome: total
           tipo: integer
-          significado: Quantidade de bancadas, arquivos ou webhooks listados.
+          significado: Quantidade de bancadas, arquivos, pastas ou webhooks listados.
           pode_faltar: false
       muda: nada
       repeticao: so-le
@@ -193,6 +202,7 @@ operacoes:
       - bancada-inexistente
       - repositorio-inexistente
       - forge-indisponivel
+      - pasta-nao-declarada
 
   - nome: estado
     ato_catalogo: ler
@@ -225,6 +235,7 @@ operacoes:
       muda: nada
       repeticao: so-le
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - bancada-ambigua
@@ -265,6 +276,7 @@ operacoes:
       muda: nada
       repeticao: so-le
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - card-ausente
       - bancada-inexistente
@@ -299,6 +311,7 @@ operacoes:
       muda: nada
       repeticao: so-le
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - card-ausente
       - bancada-inexistente
@@ -306,9 +319,10 @@ operacoes:
   - nome: gravar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Grava arquivo inteiro, trecho ou patch na bancada de código, lendo o conteúdo da entrada padrão.
+    resumo: Grava arquivo inteiro, trecho ou patch na bancada de código ou na pasta solta, lendo o conteúdo da entrada padrão.
     forma:
       - "dev gravar bancada <repositorio> <item> <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+      - "dev gravar bancada pasta:<nome> <caminho> [<versao>] [--formato <f>] [--json]"
     opcoes:
       - opcao: "--formato <f>"
         resumo: Diz como ler a entrada padrão (inteiro, trecho em JSON com antes e depois, ou patch unificado de um arquivo).
@@ -334,7 +348,7 @@ operacoes:
           pode_faltar: true
       credencial: "Concessão de escrita em dev."
       antes:
-        - "A bancada está aberta."
+        - "A bancada está aberta ou a pasta solta está declarada."
     contrapartida:
       volta:
         - nome: sha
@@ -352,13 +366,15 @@ operacoes:
       - patch-invalido
       - trecho-nao-encontrado
       - trecho-ambiguo
+      - pasta-nao-declarada
 
   - nome: retirar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Remove um arquivo da árvore de trabalho da bancada.
+    resumo: Remove um arquivo da árvore de trabalho da bancada ou da pasta solta.
     forma:
       - "dev retirar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
+      - "dev retirar bancada pasta:<nome> <caminho> [--json]"
     opcoes:
       - opcao: "--pedido <id>"
         resumo: Chave de idempotência para repetição segura.
@@ -373,7 +389,7 @@ operacoes:
           pode_faltar: false
       credencial: "Concessão de escrita em dev."
       antes:
-        - "A bancada está aberta."
+        - "A bancada está aberta ou a pasta solta está declarada."
     contrapartida:
       volta:
         - nome: caminho
@@ -387,6 +403,7 @@ operacoes:
       - bancada-inexistente
       - arquivo-inexistente
       - caminho-fora-da-raiz
+      - pasta-nao-declarada
 
   - nome: restaurar
     ato_catalogo: escrever
@@ -418,6 +435,7 @@ operacoes:
       muda: "Troca o arquivo da bancada pela versão do último commit e descarta a alteração pendente dele."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - arquivo-inexistente
@@ -462,6 +480,7 @@ operacoes:
       muda: "Cria commit no ramo da bancada. Na área da casa, a mensagem lista os arquivos quando entra algum que a chamada não nomeou."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - mensagem-vazia
@@ -501,6 +520,7 @@ operacoes:
       muda: "Reescreve os commits do ramo da bancada sobre a main atual."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - arvore-suja
@@ -540,6 +560,7 @@ operacoes:
       muda: "Grava a mudança do item como julgada."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - main-andou
@@ -578,6 +599,7 @@ operacoes:
       muda: "Avança a main no forge e remove a bancada."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - main-andou
@@ -620,6 +642,7 @@ operacoes:
       muda: "Avança o ramo no forge."
       repeticao: repete-sem-efeito-novo
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - avanco-nao-linear
@@ -655,6 +678,7 @@ operacoes:
       muda: "Avança a bancada até a ponta do ramo remoto."
       repeticao: repete-sem-efeito-novo
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - ramo-inexistente
@@ -691,6 +715,7 @@ operacoes:
       muda: "Remove a bancada e grava a mudança do item como descartada."
       repeticao: repete-com-a-mesma-chave
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - forge-indisponivel
@@ -740,6 +765,7 @@ operacoes:
       muda: "Escreve o arquivo copiado na bancada, sem commit."
       repeticao: repete-sem-efeito-novo
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - origem-inexistente
@@ -785,6 +811,7 @@ operacoes:
       muda: "Regrava a trava na bancada; com --conferir, nada."
       repeticao: repete-sem-efeito-novo
     recusas:
+      - pasta-sem-git
       - forma-invalida
       - bancada-inexistente
       - trava-desatualizada
@@ -824,7 +851,7 @@ operacoes:
   - nome: sanear
     ato_catalogo: escrever
     modo: escrita
-    resumo: Recolhe bancadas entregues, legadas ou órfãs e limpa os ramos remotos vencidos.
+    resumo: Recolhe bancadas entregues, legadas ou órfãs e limpa os ramos remotos vencidos, sem tocar em pasta solta declarada.
     forma:
       - "dev sanear [<repositorio>] [--relatar] [--tudo] [--json]"
     opcoes:
@@ -896,6 +923,40 @@ operacoes:
       - confirmacao-ausente
       - forge-indisponivel
 codigos:
+  - codigo: pasta-nao-declarada
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O nome não está declarado como pasta solta."
+    cura: "Ache o caminho com dev listar pasta e declare com dev abrir bancada pasta:<nome> <caminho>."
+    proximo: "dev listar pasta"
+  - codigo: pasta-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O caminho não é uma pasta que existe."
+    cura: "Procure a pasta por parte do nome com dev listar pasta --termo."
+    proximo: "dev listar pasta"
+  - codigo: pasta-fora-da-conta
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "A pasta fica fora de /home/claudinho, já resolvidos os links simbólicos."
+    cura: "Informe o caminho absoluto de uma pasta dentro de /home/claudinho."
+    proximo: "dev listar pasta"
+  - codigo: pasta-sem-git
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O ato depende de git ou recolhe bancada, e não se aplica a pasta solta."
+    cura: "Em pasta solta valem abrir, listar, ler, gravar e retirar."
+    proximo: "dev listar"
+  - codigo: arquivo-fora-da-leitura
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O arquivo da pasta solta é binário ou passa de 16 MB."
+    cura: "Leia um arquivo de texto de até 16 MB; a listagem mostra tamanho e data de todos."
   - codigo: bancada-inexistente
     classe_saida: engano
     saida: 1

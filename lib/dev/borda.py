@@ -17,7 +17,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -42,6 +42,8 @@ from .bancada import (
     resolver_raiz_bancada,
 )
 from .forge import ConfigForge, Forge
+from .pasta_solta import ATOS_COM_PASTA, PastasSoltas, recusar_ato_de_git
+from .pastas_declaradas import eh_pasta
 from .portas import (
     BuscaIndisponivel,
     DetalheErro,
@@ -169,9 +171,10 @@ class ContextoChamadaDev:
 
 @dataclass(frozen=True, slots=True)
 class _ServicosDespacho:
-    bancada: ServicoBancada
+    bancada: ServicoBancada | PastasSoltas
     passes: Passes | None
     arvore: Path | None
+    pastas: PastasSoltas
 
 
 def _saidas_catalogo_comum() -> dict[str, int]:
@@ -315,7 +318,7 @@ def _extrair_bancada(
         )
     repositorio = posicionais[1]
     resto = list(posicionais[_MIN_POS_BANCADA:])
-    if repositorio in REPOS_DIRETO_EM_MAIN:
+    if repositorio in REPOS_DIRETO_EM_MAIN or eh_pasta(repositorio):
         return repositorio, None, resto
     if not resto:
         if exige_card_em_codigo:
@@ -521,7 +524,7 @@ def _ato_ler(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
 def _listar_bancada(pos: Sequence[str], srv: _ServicosDespacho) -> ResultadoOperacao | None:
     if len(pos) == 1:
         return srv.bancada.listar()
-    if pos[1] in REPOS_DIRETO_EM_MAIN:
+    if pos[1] in REPOS_DIRETO_EM_MAIN or eh_pasta(pos[1]):
         repo, _, sobras = _extrair_bancada("listar", pos, exige_card_em_codigo=False)
         if len(sobras) <= 1:
             return srv.bancada.listar(repo, None, sobras[0] if sobras else None)
@@ -551,6 +554,8 @@ def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
                 proximo="dev listar --help",
             ),
         )
+    if pos == ("pasta",):
+        return srv.pastas.achar(termo)
     if pos == ("webhook",):
         return srv.bancada.listar(None, webhook=True, termo=termo)
     if pos and pos[0].startswith("repositorio:"):
@@ -564,8 +569,8 @@ def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
             DetalheErro(
                 onde="dev listar",
                 recebido="--termo",
-                regra="A opção --termo em dev listar vale apenas para webhook.",
-                cura="Use 'dev listar webhook --termo <padrao>' ou 'dev listar repositorio:<repo> webhook --termo <padrao>'.",
+                regra="A opção --termo em dev listar vale apenas para pasta e webhook.",
+                cura="Use 'dev listar pasta --termo <parte-do-nome>' ou 'dev listar webhook --termo <padrao>'. Para procurar dentro dos arquivos, use dev ler com --termo.",
                 proximo="dev listar --help",
             ),
         )
@@ -821,6 +826,11 @@ def _executar_pedido(pedido: PedidoDev, srv: _ServicosDespacho) -> ResultadoOper
             arvore=srv.arvore,
         )
         raise _erro_de_recusa(rec)
+    pos = pedido.posicionais
+    if len(pos) >= _MIN_POS_BANCADA and pos[0] == "bancada" and eh_pasta(pos[1]):
+        if pedido.ato not in ATOS_COM_PASTA:
+            raise recusar_ato_de_git(pedido.ato, pos[1])
+        srv = replace(srv, bancada=srv.pastas)
     return handler(pedido, srv)
 
 
@@ -887,7 +897,12 @@ def executar_chamada(
         )
         resultado = _executar_pedido(
             pedido,
-            _ServicosDespacho(bancada=bancada_srv, passes=passes_efetivos, arvore=c.arvore),
+            _ServicosDespacho(
+                bancada=bancada_srv,
+                passes=passes_efetivos,
+                arvore=c.arvore,
+                pastas=PastasSoltas(env=env, cadeira=cadeira),
+            ),
         )
     except ErroDev as exc:
         return _emitir_recusa(exc.para_recusa(), stderr=err, saidas_comuns=saidas_comuns)

@@ -6,9 +6,13 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a abertura da bancada de código
-    resumo: cria a bancada e o ramo do item de trabalho (card ou item da lousa, sem exigir story) a partir de origin/main (ou abre a área da casa)
+    resumo: >-
+      cria a bancada e o ramo do item de trabalho (card ou item da lousa, sem exigir story) a partir de
+      origin/main (ou abre a área da casa). Com pasta:<nome>, declara como bancada uma pasta sem git de
+      /home/claudinho; repetir com outro caminho troca o caminho do nome
     uso:
       - "dev abrir bancada <repositorio> [<item>] [--teste] [--pedido <id>] [--json]"
+      - "dev abrir bancada pasta:<nome> <caminho-absoluto> [--json]"
     flags:
       - flag: "--teste"
         resumo: abre branch dedicada de criação de testes (exige liberação do dono e card de teste aprovado)
@@ -22,8 +26,10 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura do código
-    resumo: lê o sha da ponta do ramo, lê arquivo ou busca termo na bancada ou revisão do repositório
+    resumo: lê o sha da ponta do ramo, lê arquivo ou busca termo na bancada, na pasta solta ou na revisão do repositório
     uso:
+      - "dev ler bancada pasta:<nome> <caminho> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "dev ler bancada pasta:<nome> [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler bancada <repositorio> [<item>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
       - "dev ler bancada <repositorio> [<item>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
@@ -58,14 +64,19 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem das bancadas de código
-    resumo: lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios
+    resumo: >-
+      lista bancadas abertas e pastas declaradas, arquivos da bancada, arquivos da pasta solta (com tamanho
+      e data), pastas de /home/claudinho (caminho, tamanho e data, dois níveis ou, com --termo, qualquer
+      nível) ou webhooks dos repositórios
     uso:
       - "dev listar [bancada [<repositorio> [<item> [<caminho>]]]] [--json]"
+      - "dev listar bancada pasta:<nome> [<subpasta>] [--json]"
+      - "dev listar pasta [--termo <parte-do-nome>] [--json]"
       - "dev listar webhook [--termo <padrao>] [--json]"
       - "dev listar repositorio:<repositorio> webhook [--termo <padrao>] [--json]"
     flags:
       - flag: "--termo <padrao>"
-        resumo: filtra webhooks por substring na URL sanitizada (válido apenas para webhook)
+        resumo: filtra pastas por parte do nome ou webhooks por substring na URL sanitizada (válido apenas para pasta e webhook)
       - flag: "--json"
         resumo: emite a listagem estruturada em JSON
     exemplo: "dev listar bancada platafirma-harness 4499"
@@ -123,9 +134,10 @@ operacoes:
       grava arquivo em bancada aberta de repositório de código lendo o conteúdo só de stdin
       (em platafirma-casa é recusado: use casa gravar). <item> é o número do card ou turno:<id>;
       <versao> é opcional e vem do SHA-1 do blob na 1ª linha (ou campo sha em --json) de
-      dev ler bancada <repositorio> <item> <caminho>
+      dev ler bancada <repositorio> <item> <caminho>. Em pasta solta, o alvo é pasta:<nome>, sem <item>
     uso:
       - "dev gravar bancada <repositorio> <item> <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+      - "dev gravar bancada pasta:<nome> <caminho> [<versao>] [--formato <f>] [--json]"
     flags:
       - flag: "--formato <f>"
         resumo: >-
@@ -146,9 +158,10 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a remoção do arquivo de código
-    resumo: remove arquivo da árvore de trabalho da bancada
+    resumo: remove arquivo da árvore de trabalho da bancada ou da pasta solta
     uso:
       - "dev retirar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
+      - "dev retirar bancada pasta:<nome> <caminho> [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -320,7 +333,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a limpeza das bancadas vencidas
-    resumo: recolhe bancadas entregues, legadas ou órfãs, destaca clones base e limpa ramos remotos vencidos
+    resumo: recolhe bancadas entregues, legadas ou órfãs, destaca clones base e limpa ramos remotos vencidos, sem tocar em pasta solta declarada
     uso:
       - "dev sanear [<repositorio>] [--relatar] [--tudo] [--json]"
     flags:
@@ -477,6 +490,37 @@ codigos:
     diagnostico: "O caminho {caminho} escapa da raiz da bancada."
     cura: "Informe um caminho relativo dentro da raiz da bancada."
     proximo: "dev listar bancada {repositorio} {card}"
+  - codigo: pasta-nao-declarada
+    situacao: nao-existe
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O nome {pasta} não está declarado como pasta solta."
+    cura: "Ache o caminho com dev listar pasta e declare com dev abrir bancada pasta:<nome> <caminho>."
+    proximo: "dev listar pasta"
+  - codigo: pasta-inexistente
+    situacao: nao-existe
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O caminho {caminho} não é uma pasta que existe."
+    cura: "Procure a pasta por parte do nome com dev listar pasta --termo."
+    proximo: "dev listar pasta"
+  - codigo: pasta-fora-da-conta
+    situacao: nao-cumpre-a-regra
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "A pasta {caminho} fica fora de /home/claudinho, já resolvidos os links simbólicos."
+    cura: "Informe o caminho absoluto de uma pasta dentro de /home/claudinho."
+    proximo: "dev listar pasta"
+  - codigo: pasta-sem-git
+    situacao: lugar-errado
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O ato {ato} não se aplica a {pasta}: pasta solta não tem git, e o dev nunca a recolhe nem apaga."
+    cura: "Em pasta solta valem abrir, listar, ler, gravar e retirar."
+    proximo: "dev listar"
+  - codigo: arquivo-fora-da-leitura
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "verbo:dev#pasta-solta"
+    diagnostico: "O arquivo {caminho} não se lê por aqui porque {motivo}."
+    cura: "A leitura em pasta solta serve arquivo de texto de até 16 MB. A listagem mostra tamanho e data de todos."
+    proximo: "dev listar bancada {pasta}"
   - codigo: caminho-na-pasta-git
     situacao: lugar-errado
     atos: [gravar, trazer]

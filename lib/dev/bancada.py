@@ -43,6 +43,7 @@ from cliente_io.vedacao import eh_segredo
 from raizes import BancadaProibida, validar_bancada
 
 from .forge import Forge, eh_ref_main
+from .pastas_declaradas import ler_declaradas, pasta_que_toca
 from .portas import (
     DetalheErro,
     ErroDev,
@@ -817,6 +818,10 @@ class ServicoBancada:
         """Devolve o caminho do clone base (cache compartilhado de objetos) do repositório."""
         return self.raiz / repositorio
 
+    def pasta_declarada_em(self, caminho: Path) -> str | None:
+        """Nome da pasta solta declarada que toca `caminho`, que por isso não se recolhe nem apaga."""
+        return pasta_que_toca(self._env, caminho)
+
     def eh_direto_em_main(self, repositorio: str) -> bool:
         """Indica se o repositório opera em regime direto na `main` (`platafirma-casa`)."""
         return repositorio in REPOS_DIRETO_EM_MAIN
@@ -1447,10 +1452,11 @@ class ServicoBancada:
                     for b in sorted(repo_dir.iterdir())
                     if b.is_dir() and (b / ".git").exists()
                 )
+        pastas = {nome: d["caminho"] for nome, d in sorted(ler_declaradas(self._env).items())}
         return ResultadoOperacao(
             primeira_linha=f"bancadas · {len(achadas)}",
-            linhas=tuple(achadas),
-            dados={"bancadas": achadas, "total": len(achadas)},
+            linhas=(*achadas, *(f"pasta:{nome} · {caminho}" for nome, caminho in pastas.items())),
+            dados={"bancadas": achadas, "total": len(achadas), "pastas": pastas},
         )
 
     def _listar_bancadas_repo(self, repositorio: str) -> ResultadoOperacao:
@@ -1786,8 +1792,7 @@ class ServicoBancada:
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_pasta_git("gravar", f"{repositorio} {card or ''}".strip(), wt, alvo)
         self._recusar_superficie_vedada("gravar", caminho, alvo)
-        _, ramo, _, _ = self._info_bancada(wt)
-        validar_escrita_caminho(ramo, caminho, "gravar", card=_limpar_card(card) if card else None)
+        self._validar_escrita(wt, "gravar", caminho, card)
 
         if opts.versao is not None:
             try:
@@ -1871,6 +1876,11 @@ class ServicoBancada:
             ),
         )
 
+    def _validar_escrita(self, wt: Path, ato: str, caminho: str, card: str | None) -> None:
+        """Aplica a trava de arquivo de teste conforme o ramo da bancada."""
+        _, ramo, _, _ = self._info_bancada(wt)
+        validar_escrita_caminho(ramo, caminho, ato, card=_limpar_card(card) if card else None)
+
     def _recusar_superficie_vedada(self, ato: str, caminho: str, alvo: Path) -> None:
         """Recusa com saída 4 o ato que muda superfície vedada pela política de escrita."""
         politica = carregar_politica()
@@ -1887,8 +1897,7 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("retirar", caminho, alvo)
-        _, ramo, _, _ = self._info_bancada(wt)
-        validar_escrita_caminho(ramo, caminho, "retirar", card=_limpar_card(card) if card else None)
+        self._validar_escrita(wt, "retirar", caminho, card)
         try:
             alvo.unlink()
         except FileNotFoundError as exc:
@@ -1929,8 +1938,7 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("restaurar", caminho, alvo)
-        _, ramo, _, _ = self._info_bancada(wt)
-        validar_escrita_caminho(ramo, caminho, "restaurar", card=_limpar_card(card) if card else None)
+        self._validar_escrita(wt, "restaurar", caminho, card)
         proc = self._git_cmd(wt, ["checkout", "HEAD", "--", caminho])
         if proc.returncode != 0:
             raise ErroDev(
@@ -2334,6 +2342,20 @@ class ServicoBancada:
         """Guarda eventuais sobras num ramo de resgate no forge, grava o descarte na mudança e remove a bancada."""
         self._recusar_mutacao_casa("descartar", repositorio)
         wt = self.resolver_bancada(repositorio, card)
+        pasta = self.pasta_declarada_em(wt)
+        if pasta:
+            raise ErroDev(
+                2,
+                "pasta-sem-git",
+                DetalheErro(
+                    onde="dev descartar",
+                    recebido=str(wt),
+                    regra="O dev nunca recolhe nem apaga pasta declarada, e esta bancada toca uma.",
+                    cura="Em pasta solta valem abrir, listar, ler, gravar e retirar.",
+                    proximo=f"dev listar bancada pasta:{pasta}",
+                    fatos={"ato": "descartar", "pasta": f"pasta:{pasta}"},
+                ),
+            )
         base = self.clone_base(repositorio)
         sha, ramo, _, limpa = self._info_bancada(wt)
         exclusivos = int(self._git_cmd(wt, ["rev-list", "--count", "origin/main..HEAD"]).stdout.strip() or "0")
@@ -2394,8 +2416,7 @@ class ServicoBancada:
         alvo = resolver_caminho_seguro(wt, dst_rel)
         self._recusar_pasta_git("trazer", f"{repositorio} {card or ''}".strip(), wt, alvo)
         self._recusar_superficie_vedada("trazer", dst_rel, alvo)
-        _, ramo, _, _ = self._info_bancada(wt)
-        validar_escrita_caminho(ramo, dst_rel, "trazer", card=_limpar_card(card) if card else None)
+        self._validar_escrita(wt, "trazer", dst_rel, card)
         show = self._git_cmd(base_origem, ["show", f"{pedido_trazer.revisao}:{pedido_trazer.caminho_origem}"])
         if show.returncode != 0:
             raise ErroDev(
