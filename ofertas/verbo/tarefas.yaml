@@ -334,7 +334,7 @@ operacoes:
           significado: ResultadoDoMovimento devolvido pela API v2.
           pode_faltar: false
       muda: Grava as passagens de estado e efeitos em filhas ou tasks.
-      repeticao: sem-efeito-novo
+      repeticao: repete-sem-efeito-novo
     recusas:
       - passagem-inexistente
       - pai-antes-do-estagio-minimo
@@ -411,7 +411,7 @@ operacoes:
           significado: Resumo do rascunho apagado com título, estado anterior e destinos afetados.
           pode_faltar: false
       muda: Remove definitivamente o rascunho no rastreador.
-      repeticao: sem-efeito-novo
+      repeticao: repete-sem-efeito-novo
     recusas:
       - insumo-inexistente
       - card-entregue
@@ -448,7 +448,7 @@ operacoes:
           significado: ResultadoDoBloqueio com bloqueador, bloqueado e fila.
           pode_faltar: false
       muda: Grava vínculo de bloqueio entre os dois cards.
-      repeticao: sem-efeito-novo
+      repeticao: repete-sem-efeito-novo
     recusas:
       - dependencia-circular
       - card-entregue
@@ -486,7 +486,7 @@ operacoes:
           significado: Card liberado com lista restante de bloqueado_por.
           pode_faltar: false
       muda: Retira o vínculo de bloqueio entre os dois cards.
-      repeticao: sem-efeito-novo
+      repeticao: repete-sem-efeito-novo
     recusas:
       - card-inexistente
       - rastreador-indisponivel
@@ -526,7 +526,7 @@ operacoes:
           significado: ResultadoDaOrdem com o card e os dois vizinhos novos.
           pode_faltar: false
       muda: Recalcula o posto do card na ordem única.
-      repeticao: sem-efeito-novo
+      repeticao: repete-sem-efeito-novo
     recusas:
       - posto-em-disputa
       - card-inexistente
