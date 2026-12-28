@@ -1,6 +1,6 @@
 """Adaptador da fila — a caixa de cada cadeira.
 
-`spec_recuperador.md` §5: contrato = `XINFO STREAM` · `XRANGE` no motor-msg; carimbo =
+`spec_recuperador.md` §5: contrato = `XINFO STREAM` · `XRANGE` no mensageria-msg; carimbo =
 `last-generated-id`; classe exata; prefixo de `sobre` = `caixa:<quem>`. §4: chave =
 `caixa:<slug>/<stream-id>`, versão = o próprio id.
 

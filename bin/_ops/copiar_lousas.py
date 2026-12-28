@@ -412,9 +412,9 @@ def executar(params: Mapping[str, Any], *, como_json: bool = False) -> int:
         return _recusar_copia(
             _SAIDA_FORA,
             "dependencia-sem-resposta",
-            "motor-msg-mem/motor-msg",
+            "mensageria-msg-mem/mensageria-msg",
             f"não olhou: armazém indisponível ({erro}); nenhum item copiado",
-            "confira a saúde de motor-msg-mem (6380) e motor-msg (6379) em ops listar instancia",
+            "confira a saúde de mensageria-msg-mem (6380) e mensageria-msg (6379) em ops listar instancia",
         )
     _escrever_saida(res, como_json=como_json)
     if res.divergencia is not None:

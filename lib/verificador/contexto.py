@@ -1,7 +1,7 @@
 """contexto — módulo de compatibilidade sem gravação no Valkey (desativado no card #4941).
 
 Por decisão do dono (parecer insumo #190 v3 e ato:verificar), o verificador é sem estado
-e nunca grava vereditos ou estado transitório no Valkey da sessão (`motor-msg-mem`).
+e nunca grava vereditos ou estado transitório no Valkey da sessão (`mensageria-msg-mem`).
 Mantém apenas utilitários de leitura de ambiente, montagem canônica de chave e um
 gravador inerte para compatibilidade temporária de importadores durante a migração.
 """

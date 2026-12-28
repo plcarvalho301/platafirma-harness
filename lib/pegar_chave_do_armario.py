@@ -1,9 +1,9 @@
-"""Resolução da senha do Valkey das sessões (`motor/MSG_MEM_SENHA`) pelo armário de chaves.
+"""Resolução da senha do Valkey das sessões (`mensageria/MSG_MEM_SENHA`) pelo armário de chaves.
 
 O armário é versionado no platafirma-core e servido pela release em
 `$PLATAFIRMA_RELEASE/core/deploy/armario-de-chaves.yaml`; o schema pertence ao core
 (`porta/configuracao.py`). Aqui o harness apenas resolve o caminho de
-`motor/MSG_MEM_SENHA` no armário, lê o arquivo da senha na instância e a devolve
+`mensageria/MSG_MEM_SENHA` no armário, lê o arquivo da senha na instância e a devolve
 para os clientes do msg-mem autenticarem com `AUTH default <senha>`.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-SEGREDO_MSG_MEM = "motor/MSG_MEM_SENHA"
+SEGREDO_MSG_MEM = "mensageria/MSG_MEM_SENHA"
 USUARIO_MSG_MEM = "default"
 
 
@@ -86,7 +86,7 @@ def _caminho_no_armario(armario_path: Path, nome_alvo: str) -> str:
 def ler_senha_msg_mem(
     instancia_dir: Path | None = None, *, core_dir: Path | None = None
 ) -> str:
-    """Resolve `motor/MSG_MEM_SENHA` no armário do core e lê a senha na instância."""
+    """Resolve `mensageria/MSG_MEM_SENHA` no armário do core e lê a senha na instância."""
     inst = _instancia(instancia_dir)
     armario = _armario(core_dir)
     rel = _caminho_no_armario(armario, SEGREDO_MSG_MEM)

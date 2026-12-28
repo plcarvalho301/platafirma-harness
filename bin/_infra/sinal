@@ -15,7 +15,7 @@ conhece healthcheck nenhum. Tres regras que o formato existe para sustentar:
   - toda entrada que nao esta `no-ar` carrega `motivo`.
 
 Duas fontes, por necessidade: quem tem shell na imagem traz o veredito do
-proprio healthcheck do Docker; quem nao tem (oauth2-proxy, cloudflared)
+proprio healthcheck do Docker; quem nao tem (cloudflared)
 e sondado daqui, de fora, por um contendor-posto que esta na mesma rede.
 
 Depois da saude, a passada grava a SERIE dos quatro eixos do host no banco de eventos de plataforma: le
@@ -59,19 +59,14 @@ import eventos  # noqa: E402  (o cliente da rota de escrita do banco de eventos 
 SAIDA = str(raizes.instancia() / "var" / "sinal" / "servicos.json")
 # Limiar para abertura de incidente: 10 min (600s) por padrão.
 LIMIAR_INCIDENTE_SEGUNDOS = int(os.environ.get("SINAL_INCIDENTE_LIMIAR_SEGUNDOS", "600"))
-# POSTO: contêiner COM curl e NA rede `conhecimento` (plataforma-wiki_default), que é
-# onde os oauth2-proxy vivem. Era `platafirma-core-vikunja-proxy-1`, desligado com o
-# rastreador anterior: a sonda passou a devolver "No such container" e os dois proxies saíam
-# FORA com o serviço de pé — painel que acusa queda falsa treina todo mundo a ignorá-lo.
-# O landing NÃO serve: está só na rede `borda` e não enxerga os proxies.
-POSTO = "plataforma-wiki-mediawiki-1"
+# POSTO: contêiner COM curl e numa rede em que está o cloudflared (a `borda` da stack core).
+POSTO = "platafirma-core-landing-1"
 
 # Servico -> contendor. Quem tem healthcheck proprio le do Docker.
 POR_HEALTHCHECK = {
     "keycloak": "platafirma-core-keycloak-1",
     "keycloak-db": "platafirma-core-keycloak-db-1",
     "landing": "platafirma-core-landing-1",
-    "mediawiki": "plataforma-wiki-mediawiki-1",
     # a busca (platafirma-motor) e a API do acervo servem no lugar do rag-extractor-api, que saiu da stack rag (#3844, #3897)
     "motor-busca": "motor-busca",
     "acervo-guarda": "acervo-guarda",
@@ -89,9 +84,7 @@ ESTADOS_COLETA_VALIDOS = frozenset({"no-ar", "degradado", "fora", "sem-sinal"})
 # Imagem sem shell: sonda de fora, pelo posto.
 # (nome, posto, url, exige-no-corpo, reprova-se-contem)
 # O cloudflared resolve a porta dinamicamente de `--metrics` no compose do core.
-POR_SONDA_EXTERNA = [
-    ("oauth2-proxy", POSTO, "http://oauth2-proxy:4180/ping", None, None),
-]
+POR_SONDA_EXTERNA: list[tuple[str, str, str, str | None, str | None]] = []
 CLOUDFLARED_HOST = "cloudflared"
 RECUPERACOES_SEGUIDAS_PADRAO = 3
 BORDA_TIMEOUT_PADRAO_S = 5.0
@@ -104,9 +97,7 @@ PORTA_TOKENIZADOR_ESPERADO = "qwen2.5"
 _LIMITE_MOTIVO = 300
 
 # Declarado e sem sonda. Aparece na lista como sem-sinal, de proposito.
-SEM_SONDA = {
-    "mcp": "sem rota de saude propria; sonda fica para quando houver",
-}
+SEM_SONDA: dict[str, str] = {}
 
 # Servico -> unit systemd --user oneshot (disparada por timer, sem container e sem
 # healthcheck proprio). Em execucao (ActiveState=activating) sai
@@ -448,7 +439,7 @@ def _conteiner_por_host(host: str) -> str | None:
 def contendor_do_servico(nome: str) -> str | None:
     """Nome do contendor do servico, ou None quando nao ha (unit systemd, gpu, runtime) ou nao se
     resolve. A sonda externa guarda o host da rede, nao o nome do contendor do compose: acha-se por
-    `docker ps`, e so vale se for um unico (oauth2-proxy nao pode pegar oauth2-proxy-casa)."""
+    `docker ps`, e so vale se for um unico."""
     if nome in POR_HEALTHCHECK:
         return POR_HEALTHCHECK[nome]
     if nome == "cloudflared":

@@ -1373,12 +1373,12 @@ def _caminho_msg_mem_no_armario(armario: Path, host: str, porta: int) -> str:
     for bruta in texto.splitlines():
         linha = bruta.strip()
         if linha.startswith("- nome:"):
-            em_alvo = linha.split(":", 1)[1].strip().strip("\"'") == "motor/MSG_MEM_SENHA"
+            em_alvo = linha.split(":", 1)[1].strip().strip("\"'") == "mensageria/MSG_MEM_SENHA"
         elif em_alvo and linha.startswith("caminho:"):
             caminho = linha.split(":", 1)[1].strip().strip("\"'")
             if caminho:
                 return caminho
-    raise Fora(f"memória de trabalho em {host}:{porta}: motor/MSG_MEM_SENHA não declarado em {armario}")
+    raise Fora(f"memória de trabalho em {host}:{porta}: mensageria/MSG_MEM_SENHA não declarado em {armario}")
 
 
 def _ler_senha_msg_mem_stdlib(instancia_dir: Path | None, host: str, porta: int) -> str:
@@ -1801,11 +1801,11 @@ class _OperacoesTrabalhoRascunho:
 
 
 class LousaCadeira(_ConexaoValkey, _OperacoesTrabalhoRascunho):
-    """Cliente dedicado do Valkey da cadeira (motor-msg) para itens de trabalho e rascunhos.
+    """Cliente dedicado do Valkey da cadeira (mensageria-msg) para itens de trabalho e rascunhos.
 
     Opera sobre `lousa:trabalho:{<cadeira>}`, `lousa:rascunho:<trabalho>` e
     `lousa:rascunhos:trabalhos` em `FILA_REDIS_HOST:FILA_REDIS_PORT` (padrão 127.0.0.1:6379),
-    sem ler `MEM_REDIS_*` nem `motor/MSG_MEM_SENHA` e sem expor métodos de sessão.
+    sem ler `MEM_REDIS_*` nem `mensageria/MSG_MEM_SENHA` e sem expor métodos de sessão.
     """
 
     def __init__(
@@ -2596,7 +2596,7 @@ class LousaFixtura(_LousaSobreEstado):
 
 
 def lousa_da_cadeira() -> LousaCadeira | LousaFixtura:
-    """Devolve o cliente do Valkey da cadeira (motor-msg) ou a fixtura de teste quando configurada."""
+    """Devolve o cliente do Valkey da cadeira (mensageria-msg) ou a fixtura de teste quando configurada."""
     fixtura = (os.environ.get("PF_VALKEY_FIXTURE") or "").strip()
     return LousaFixtura(fixtura) if fixtura else LousaCadeira()
 
