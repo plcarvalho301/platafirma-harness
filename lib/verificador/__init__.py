@@ -21,6 +21,26 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TextIO
 
+# Auto-reexec no Python do venv harness quando chamado via `python3 -m verificador` sem jsonschema.
+try:
+    import jsonschema as _jsonschema  # noqa: F401
+except ModuleNotFoundError:  # pragma: no cover
+    _VENV_PY = (
+        Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+        / "venv"
+        / "harness"
+        / "bin"
+        / "python"
+    )
+    if _VENV_PY.is_file() and Path(sys.executable).resolve() != _VENV_PY.resolve():
+        _reexec_args = (
+            [str(_VENV_PY), "-m", "verificador", *sys.argv[1:]]
+            if sys.argv and sys.argv[0] in ("-m", "-c")
+            else [str(_VENV_PY), *sys.argv]
+        )
+        os.execv(str(_VENV_PY), _reexec_args)
+    raise
+
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa, escrever as _escrever_desfecho
 from cliente_io.retrato import Retrato

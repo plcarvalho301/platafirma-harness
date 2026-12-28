@@ -2519,12 +2519,13 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
     return 0
   fi
   printf 'gate:      conferir verbo na rev %s para o que ela mudou: %s\n' "${sha:0:7}" "${verbos[*]}"
-  local rc=0 reprovados=()
+  local rc=0 reprovados=() py_gate="$PROD_RAIZ/current/venv/harness/bin/python"
+  [ -x "$py_gate" ] || py_gate="python3"
   for v in "${verbos[@]}"; do
     rc=0
     PF_PROD_RAIZ="$PROD_RAIZ" PF_BIN_DIR="$arvore/bin" PF_HARNESS_DIR="$arvore" \
       PYTHONPATH="$arvore/lib${PYTHONPATH:+:$PYTHONPATH}" \
-      python3 -m verificador ops verificar instancia "verbo:$v" --regua checklist:declarado --json >/dev/null || rc=$?
+      "$py_gate" -m verificador ops verificar instancia "verbo:$v" --regua checklist:declarado --json >/dev/null || rc=$?
     [ "$rc" -eq 0 ] || reprovados+=("$v")
   done
   if [ "${#reprovados[@]}" -gt 0 ]; then
