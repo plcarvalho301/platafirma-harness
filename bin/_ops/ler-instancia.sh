@@ -122,6 +122,13 @@ ops_ler_instancia() {
           "Liste as stacks declaradas e informe um slug existente." \
           "ops listar instancia" "stack=$_st_slug"
       fi
+      if [ "$_st_slug" = "porta" ]; then
+        local py
+        py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler instancia stack:porta" "python" \
+          "leitura da stack porta exige interpretador Python" "verifique o venv do harness ou PF_OPS_PYTHON" "ops ler --help"
+        "$py" "$AQUI/_ops/instancia_porta.py" "$@"
+        return $?
+      fi
       estado "$_st_slug" "$@" ;;
 
     *) estado "$@" ;;

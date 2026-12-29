@@ -66,6 +66,7 @@ _PROPS_SYSTEMD = (
     "ExecStart",
     "MainPID",
     "UnitFileState",
+    "Result",
 )
 
 ExecutorCmd = Callable[[Sequence[str], Mapping[str, str], float], tuple[int, str, str]]
@@ -1174,6 +1175,7 @@ class SondasHost:
                 "exec_start": props.get("ExecStart", ""),
                 "main_pid": props.get("MainPID", ""),
                 "unit_file_state": props.get("UnitFileState", ""),
+                "result": props.get("Result", ""),
             }
 
         return self._consultar_systemctl_escopos(

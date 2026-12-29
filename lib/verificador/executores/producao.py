@@ -12,9 +12,7 @@ import json
 import os
 import re
 import shlex
-import stat
 import subprocess
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -61,6 +59,7 @@ from .producao_operacao import (
     verificar_unit,
     verificar_verbo,
 )
+from .producao_porta import verificar_stack_porta
 from .producao_rotina import verificar_rotinas_da_stack
 from .producao_seguranca import executar_verificacao_seguranca
 
@@ -73,7 +72,6 @@ _RE_SUFIXO_HEX = re.compile(r"-([0-9a-fA-F]{12,64})$")
 _RE_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{12,64})")
 _RE_HEX_DIGEST = re.compile(r"^[0-9a-fA-F]{12,64}$")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_TIMEOUT_PORTA_VALIDADOR_S = 15
 _CONTA_COLETA = "conta-de-sistema-operacional:casa:pf-coleta"
 _COLETA_OPS_PADRAO = "/usr/local/libexec/platafirma/coleta-ops"
 _COLETA_SONDA_PADRAO = "/usr/local/libexec/platafirma/coleta-sonda"
@@ -474,196 +472,8 @@ def _verificar_daemons_leitor_escritor(
     return itens, houve_nao_olhado
 
 
-def _extrair_execstart_uvicorn(linhas: Sequence[str]) -> tuple[bool, str] | None:
-    for raw in linhas:
-        limpa = raw.strip()
-        if not limpa or limpa.startswith(("#", ";")) or not limpa.startswith("ExecStart="):
-            continue
-        val = limpa.split("=", 1)[1].strip()
-        if "uvicorn" not in val:
-            continue
-        tokens = shlex.split(val)
-        eh_factory = "--factory" in tokens
-        alvo = next((t for t in tokens[1:] if ":" in t and not t.startswith("-")), None)
-        if alvo:
-            return eh_factory, alvo
-    return None
-
-
-def _resolver_arvore_porta(prod: Path) -> Path:
-    env_dir = (os.environ.get("PF_PORTA_DIR") or os.environ.get("PF_CORE_DIR") or "").strip()
-    if env_dir:
-        return Path(env_dir)
-    cand_porta = prod / "current" / "porta"
-    return cand_porta if (cand_porta / "porta").is_dir() else prod / "current" / "core"
-
-
-def _verificar_unit_e_tunel_porta(
-    u_path: Path,
-    s_path: Path,
-    motor: str,
-) -> tuple[list[VereditoItem], bool]:
-    itens: list[VereditoItem] = []
-    nao_olhado = False
-    try:
-        linhas = u_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except FileNotFoundError:
-        ap = ("PR1", str(u_path), f"unit ausente: {u_path} (4406.r2)", "instale porta.service pelo setup")
-        itens.append(item_veredito("servico:porta:unit", "nao", motor, apontamento=ap))
-    except OSError as exc:
-        nao_olhado = True
-        ap = ("PR0", str(u_path), f"não consegui ler {u_path}: {exc}", "verifique permissões de leitura")
-        itens.append(item_veredito("servico:porta:unit", "nao-sei", motor, apontamento=ap))
-    else:
-        tem_env = any(
-            ln.strip().startswith("EnvironmentFile=") and ln.strip() != "EnvironmentFile="
-            for ln in linhas
-            if ln.strip() and not ln.strip().startswith(("#", ";"))
-        )
-        if tem_env:
-            ap = ("PR7", str(u_path), "porta.service declara EnvironmentFile (4406.r2)", "remova EnvironmentFile")
-            itens.append(item_veredito("servico:porta:unit", "nao", motor, apontamento=ap))
-        else:
-            itens.append(item_veredito("servico:porta:unit", "sim", motor))
-
-    if os.geteuid() != 0:
-        # A conta dos agentes não toca segredo da casa: a recusa de alcance é o esperado, e não
-        # defeito. Existência, dono e modo do token se conferem só pela conta root (incidente 5016).
-        return itens, nao_olhado
-    try:
-        st = s_path.stat()
-    except PermissionError as exc:
-        nao_olhado = True
-        ap = (
-            "PR0",
-            str(s_path),
-            f"sem permissão para inspecionar {s_path}: {exc} (existência, dono e modo 0600 root:root não comprovados)",
-            "rode a conferência do token pela conta root, nunca pela conta dos agentes (incidente 5016)",
-        )
-        itens.append(item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap))
-    except FileNotFoundError:
-        ap = ("PR7", str(s_path), f"segredo ausente: {s_path} (4406.r2)", "provisione TUNNEL_TOKEN root:root 0600")
-        itens.append(item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap))
-    except OSError as exc:
-        nao_olhado = True
-        ap = ("PR0", str(s_path), f"não consegui inspecionar {s_path}: {exc}", "verifique acesso ao diretório do segredo")
-        itens.append(item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap))
-    else:
-        modo = stat.S_IMODE(st.st_mode)
-        legivel = (
-            (os.geteuid() != 0 and os.access(s_path, os.R_OK))
-            or st.st_uid != 0
-            or (modo & 0o077) != 0
-        )
-        if legivel:
-            msg = f"porta/TUNNEL_TOKEN legível pela conta claudinho (uid={st.st_uid} modo={oct(modo)}; 4406.r2)"
-            ap = ("PR7", str(s_path), msg, "ajuste TUNNEL_TOKEN para root:root 0600")
-            itens.append(item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap))
-        else:
-            itens.append(item_veredito("servico:porta:tunnel-token", "sim", motor))
-    return itens, nao_olhado
-
-
-def _verificar_execstart_porta(u_path: Path, arvore: Path, motor: str) -> tuple[VereditoItem, bool]:
-    alvo_ex = "servico:porta:execstart"
-    setup_path = arvore / "deploy" / "setup-porta.sh"
-    if not setup_path.is_file():
-        setup_path = arvore / "deploy" / "setup-ops.sh"
-    try:
-        inst_linhas = u_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except FileNotFoundError:
-        ap = ("PR1", str(u_path), f"unit ausente: {u_path}", "instale porta.service pelo setup da porta")
-        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
-    except OSError as exc:
-        ap = ("PR0", str(u_path), f"não consegui ler unit: {exc}", "verifique permissões de leitura")
-        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
-
-    try:
-        decl_linhas = setup_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError as exc:
-        ap = ("PR0", str(setup_path), f"setup da porta indisponível em {arvore}: {exc}", "verifique a release")
-        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
-
-    inst = _extrair_execstart_uvicorn(inst_linhas)
-    decl = _extrair_execstart_uvicorn(decl_linhas)
-    if not inst:
-        ap = ("PR4", str(u_path), f"ExecStart uvicorn ausente em {u_path}", f"converja com {setup_path}")
-        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
-    if not decl:
-        ap = ("PR0", str(setup_path), f"ExecStart uvicorn não encontrado em {setup_path}", "verifique o setup")
-        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
-    if inst != decl:
-        fmt_i = f"--factory {inst[1]}" if inst[0] else inst[1]
-        fmt_d = f"--factory {decl[1]}" if decl[0] else decl[1]
-        ap = ("PR4", str(u_path), f"unit chama '{fmt_i}', {setup_path.name} declara '{fmt_d}'", f"converja com {setup_path}")
-        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
-    return item_veredito(alvo_ex, "sim", motor), False
-
-
-def _verificar_config_porta(prod: Path, arvore: Path, motor: str) -> tuple[list[VereditoItem], bool]:
-    validador = arvore / "porta" / "configuracao.py"
-    if not validador.is_file():
-        ap = ("PR0", str(arvore), f"validador porta.configuracao ausente em {arvore}", "verifique a release")
-        itens_aus = [
-            item_veredito(cfg, "nao-sei", motor, apontamento=ap)
-            for cfg in ("servico:porta:armario-de-chaves", "servico:porta:conector-do-tunel")
-        ]
-        return itens_aus, True
-
-    py_cand = prod / "current" / "venv" / "porta" / "bin" / "python"
-    py = str(py_cand) if py_cand.is_file() else sys.executable
-    env_val = dict(os.environ)
-    env_val["PYTHONPATH"] = str(arvore)
-
-    conector_arq = arvore / "deploy" / "conector-do-tunel.yaml"
-    if not conector_arq.is_file():
-        conector_arq = arvore / "deploy" / "porta" / "conector-do-tunel.yaml"
-    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
-    if not armario_arq.is_file():
-        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
-
-    itens: list[VereditoItem] = []
-    nao_olhado = False
-    for tipo, arq, alvo_cfg in (
-        ("armario", armario_arq, "servico:porta:armario-de-chaves"),
-        ("conector", conector_arq, "servico:porta:conector-do-tunel"),
-    ):
-        try:
-            proc = subprocess.run(
-                [py, "-m", "porta.configuracao", "validar", tipo, str(arq)],
-                capture_output=True,
-                text=True,
-                env=env_val,
-                timeout=_TIMEOUT_PORTA_VALIDADOR_S,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            nao_olhado = True
-            ap = ("PR0", str(arq), f"falha ao chamar validador de {tipo}: {exc}", "verifique o venv da porta")
-            itens.append(item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap))
-            continue
-        if proc.returncode == 0:
-            itens.append(item_veredito(alvo_cfg, "sim", motor))
-        else:
-            detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
-            ap = ("PR7", str(arq), detalhe, f"corrija o esquema de {arq.name}")
-            itens.append(item_veredito(alvo_cfg, "nao", motor, apontamento=ap))
-    return itens, nao_olhado
-
-
 def _verificar_stack_porta(ctx: ContextoProducao) -> tuple[list[VereditoItem], bool]:
-    prod = Path(
-        (os.environ.get("PF_PROD_RAIZ") or os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip()
-    )
-    instancia = Path((os.environ.get("PF_INSTANCIA_DIR") or "/srv/platafirma/casa").strip())
-    u_path = Path.home() / ".config" / "systemd" / "user" / "porta.service"
-    s_path = instancia / "segredos" / "porta" / "TUNNEL_TOKEN"
-    arvore = _resolver_arvore_porta(prod)
-
-    itens_u, no_u = _verificar_unit_e_tunel_porta(u_path, s_path, ctx.regua.servico)
-    item_ex, no_ex = _verificar_execstart_porta(u_path, arvore, ctx.regua.servico)
-    itens_cfg, no_cfg = _verificar_config_porta(prod, arvore, ctx.regua.servico)
-    return [*itens_u, item_ex, *itens_cfg], (no_u or no_ex or no_cfg)
+    return verificar_stack_porta(ctx)
 
 
 def _stack_do_conteiner_resolvida(

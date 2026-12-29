@@ -328,13 +328,15 @@ def e_giro(reg):
     return reg.get("evento") not in _EVENTOS_NAO_GIRO and not _nulo(reg.get("tool"))
 
 
-def termos_nao_casaram_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None):
+def termos_nao_casaram_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None, tool=None):
     """Eventos `termo_nao_casou` do dia sem o texto do termo (conteudo fica so em `investigar`)."""
     saida = []
     for pos, reg in enumerate(fonte.linhas(dia)):
         if reg.get("evento") != "termo_nao_casou":
             continue
         if cadeira and reg.get("cadeira") != cadeira:
+            continue
+        if tool and reg.get("tool") != tool:
             continue
         if not _casa_origem(reg, sessao, azp):
             continue
@@ -538,11 +540,13 @@ def classifica(fonte, dia, cadeira=None, sessao=None, azp=None):
     return giros, par, cadeias
 
 
-def stream_eventos(giros, cadeias, tipo=None):
+def stream_eventos(giros, cadeias, tipo=None, tool=None):
     """Um objeto por evento. Um mesmo giro pode render mais de um evento — ele e o
     atomo, e os outros cinco sao leituras dele —, e cada objeto sai com o seu `tipo`."""
     saida = []
     for g in giros:
+        if tool and g.get("tool") != tool:
+            continue
         base = {c: g[c] for c in CAMPOS_GIRO}
         if tipo in (None, "giro"):
             saida.append({"tipo": "giro", **base})
@@ -564,7 +568,7 @@ def stream_eventos(giros, cadeias, tipo=None):
             saida.append({"tipo": "turno", "texto_bytes": tam if isinstance(tam, int) and not isinstance(tam, bool)
                           else None, **base})
     if tipo in (None, "cadeia"):
-        saida.extend(cadeias)
+        saida.extend(c for c in cadeias if not tool or c.get("tool") == tool)
     return saida
 
 
@@ -1338,8 +1342,8 @@ def comportamento_texto(r):
 def uso(codigo=2):
     saida = sys.stdout if codigo == 0 else sys.stderr
     saida.write("""uso:
-  metrica eventos [<dia>] [--tipo giro|erro|help|acerto|cadeia|lote|turno] [--cadeira <slug>]
-                  [--sessao <prefixo-ou-id>] [--azp <valor>] [--limite N] [--cursor <token>]
+  metrica eventos [<dia>] [--tipo giro|erro|help|acerto|cadeia|lote|turno] [--tool <verbo>]
+                  [--cadeira <slug>] [--sessao <prefixo-ou-id>] [--azp <valor>] [--limite N] [--cursor <token>]
   metrica fitas [<dia>] [--desde <dia>] [--ate <dia>] [--cadeira <slug>] [--sessao <id>]
       ciclo abertura–fecho, incompletas e bytes do bruto; janela explícita, retenção de 35 dias
   metrica documentos [mesmos filtros de fitas]
@@ -1923,11 +1927,12 @@ def main(argv):
                     continue
                 evs.extend(
                     termos_nao_casaram_do_dia(
-                        fonte, d, args.cadeira or None, args.sessao or None, args.azp or None
+                        fonte, d, args.cadeira or None, args.sessao or None, args.azp or None,
+                        args.tool or None,
                     )
                 )
         else:
-            evs = stream_eventos(giros, cadeias, args.tipo or None)
+            evs = stream_eventos(giros, cadeias, args.tipo or None, args.tool or None)
         inicio = 0
         cursor_val = (args.cursor or "").strip()
         if cursor_val:
@@ -1984,6 +1989,8 @@ def main(argv):
     if ato == "dia":
         r.update(particao.contas_do_bruto(giros))
         r["log_bytes"] = oplog.tamanho_dia(dia, LOG_OPS)
+    if ato == "eventos" and args.tool:
+        r["tool"] = args.tool
     if args.cadeira:
         r["cadeira"] = args.cadeira
     if args.sessao:

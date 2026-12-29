@@ -200,8 +200,7 @@ _REGRAS_LINEARES: tuple[_RegraProsa, ...] = (
         codigo="M30",
         nome="resto de máquina",
         padrao=re.compile(
-            r"(?:\[(?:inserir|preencher|TODO|FIXME)[^\]]*\]|\b(?:TODO|FIXME):|utm_source=|<nome>)",
-            re.IGNORECASE,
+            r"(?:(?i:\[(?:inserir|preencher|TODO|FIXME)[^\]]*\]|utm_source=|<nome>)|\b(?:TODO|FIXME):)",
         ),
         cura="Preencha o lugar, ou tire o marcador e o parâmetro de rastreio.",
         usa_linha_crua=True,

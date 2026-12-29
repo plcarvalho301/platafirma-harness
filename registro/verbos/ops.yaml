@@ -116,7 +116,7 @@ operacoes:
           - flag: "--sessao <id>"
             resumo: filtra por sessão (prefixo ou inteira)
           - flag: "--tool <verbo>"
-            resumo: filtra por verbo em casos e investigar
+            resumo: filtra por verbo em eventos, casos e investigar
           - flag: "--classe <c>"
             resumo: filtra por classe em investigar
           - flag: "--hora <HH:MM-HH:MM>"

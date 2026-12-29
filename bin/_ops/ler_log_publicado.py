@@ -24,13 +24,21 @@ if str(_LIB_DIR) not in sys.path:
 from cliente_io.recusa import Recusa, escrever
 from segredo.ocultar_da_trilha import ocultar_na_linha
 
+ESCOPOS_LOG_PUBLICADO: tuple[str, ...] = (
+    "porta",
+    "teste",
+    "release-gate",
+    "release-promover",
+    "seg",
+)
+_ESCOPOS_ALT = "|".join(ESCOPOS_LOG_PUBLICADO)
 _RE_CHAVE_LOG = re.compile(
-    r"^log:(porta|teste|release-gate|release-promover|seg)/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
+    rf"^log:({_ESCOPOS_ALT})/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
 )
 _TETO_PADRAO = 50_000
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)
 _ONDE = "ops ler telemetria"
-_FORMATO_CHAVE = "log:<porta|teste|release-gate|release-promover|seg>/<arquivo>"
+_FORMATO_CHAVE = f"log:<{_ESCOPOS_ALT}>/<arquivo>"
 _FLAGS_COM_VALOR = ("--linhas", "--offset", "--max-bytes", "--termo")
 _AVISO_DEPRECIACAO_ESCAPE = (
     "ops ler telemetria: aviso — código `fora-de-morada` (saída 4) depreciado; "
