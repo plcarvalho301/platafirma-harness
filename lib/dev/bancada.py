@@ -93,6 +93,115 @@ _PARES_VEDADOS_LEITURA = frozenset({("var", "trilha"), ("porta", "trilha")})
 
 
 
+_TETO_RESUMO_COMMIT = 260
+_RE_PRE_COMMIT_ITEM = re.compile(r"^\s*\[([^\]]+)\]\s+([^\s:]+)(?::(\d+))?:\s*(.+)$")
+_RE_PRE_COMMIT_CURA = re.compile(r"^\s*cura:\s*(.+)$")
+_SINAIS_AUTORIA_GIT = (
+    "author identity unknown",
+    "unable to auto-detect email address",
+    "please tell me who you are",
+    "empty ident name",
+    "user.name",
+    "user.email",
+)
+
+
+def _truncar_texto(texto: str, teto: int = _TETO_RESUMO_COMMIT) -> str:
+    limpo = texto.strip()
+    return limpo if len(limpo) <= teto else limpo[: teto - 1].rstrip() + "…"
+
+
+def _juntar_unicos(itens: Sequence[str], sep: str, teto: int = _TETO_RESUMO_COMMIT) -> str:
+    vistos: dict[str, None] = {}
+    for item in itens:
+        texto = item.strip()
+        if texto:
+            vistos[texto] = None
+    return _truncar_texto(sep.join(vistos), teto)
+
+
+def _resumir_erro_git(saida_erro: str) -> str:
+    linhas = [ln.strip() for ln in saida_erro.splitlines() if ln.strip()]
+    uteis = [ln for ln in linhas if not ln.startswith(("hint:", "***", "Run", "git config"))]
+    escolhidas = uteis or linhas
+    if not escolhidas:
+        return "git commit falhou sem mensagem"
+    return _juntar_unicos(escolhidas, " | ")
+
+
+def _extrair_pre_commit(saida_erro: str) -> dict[str, str] | None:
+    conferencias: list[str] = []
+    arquivos: list[str] = []
+    motivos: list[str] = []
+    curas: list[str] = []
+    for linha in saida_erro.splitlines():
+        m_item = _RE_PRE_COMMIT_ITEM.match(linha)
+        if m_item:
+            mod, arq, num, desc = m_item.groups()
+            conferencias.append(mod)
+            arquivos.append(arq)
+            loc = f"{arq}:{num}" if num else arq
+            motivos.append(f"{loc}: {desc.strip()}")
+            continue
+        m_cura = _RE_PRE_COMMIT_CURA.match(linha)
+        if m_cura:
+            curas.append(m_cura.group(1))
+    if not conferencias and "pre-commit:" not in saida_erro:
+        return None
+    fatos = {
+        "conferencia": _juntar_unicos(conferencias, ", ") or "pre-commit",
+        "motivo": _juntar_unicos(motivos, "; ") or _resumir_erro_git(saida_erro),
+    }
+    arqs_txt = _juntar_unicos(arquivos, ", ")
+    if arqs_txt:
+        fatos["arquivos"] = arqs_txt
+    curas_txt = _juntar_unicos(curas, "; ")
+    if curas_txt:
+        fatos["cura_conferencia"] = curas_txt
+    return fatos
+
+
+def _classificar_falha_commit(
+    saida_erro: str,
+    repositorio: str,
+    card: str | None,
+) -> ErroDev:
+    pre = _extrair_pre_commit(saida_erro)
+    if pre is not None:
+        fatos = {**pre, "repositorio": repositorio}
+        if card:
+            fatos["card"] = card
+        return ErroDev(
+            2,
+            "commit-recusado",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=fatos.get("arquivos") or fatos["conferencia"],
+                regra="O commit precisa cumprir as conferências de pre-commit da bancada.",
+                cura=f"Conferência {fatos['conferencia']} recusou o commit: {fatos['motivo']}.",
+                fatos=fatos,
+            ),
+        )
+    erro_git = _resumir_erro_git(saida_erro)
+    fatos_git: dict[str, str] = {"erro_git": erro_git, "repositorio": repositorio}
+    if card:
+        fatos_git["card"] = card
+    baixo = saida_erro.lower()
+    if any(sinal in baixo for sinal in _SINAIS_AUTORIA_GIT):
+        fatos_git["causa"] = "autoria-ausente"
+    return ErroDev(
+        3,
+        "git-commit-falhou",
+        DetalheErro(
+            onde="dev commitar",
+            recebido=erro_git,
+            regra="O comando git commit precisa concluir na bancada.",
+            cura=f"O git recusou o commit: {erro_git}.",
+            fatos=fatos_git,
+        ),
+    )
+
+
 _LINHAS_CABECALHO_COMPONENTE = 12
 _RE_LINHA_COMENTARIO = re.compile(r"^(?:#|//|--)")
 _RE_COMENTARIO_COMPONENTE = re.compile(
@@ -2072,10 +2181,10 @@ class ServicoBancada:
         cmd_commit[2] = msg_final
         commit_p = self._git_cmd(wt, cmd_commit)
         if commit_p.returncode != 0:
-            raise ErroDev(
-                3,
-                "dependencia-indisponivel",
-                DetalheErro(onde="dev commitar", recebido=commit_p.stderr.strip(), regra="git commit falhou."),
+            raise _classificar_falha_commit(
+                commit_p.stderr.strip() or commit_p.stdout.strip(),
+                repositorio,
+                card,
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
         if card and self.mudancas is not None:

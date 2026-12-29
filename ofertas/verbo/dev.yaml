@@ -485,6 +485,8 @@ operacoes:
       - bancada-inexistente
       - mensagem-vazia
       - nada-a-commitar
+      - commit-recusado
+      - git-commit-falhou
 
   - nome: sincronizar
     ato_catalogo: escrever
@@ -1127,6 +1129,14 @@ codigos:
     regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
     diagnostico: "A mensagem de commit na entrada padrão está vazia."
     cura: "Envie a mensagem de commit pela entrada padrão."
+  - codigo: commit-recusado
+    classe_saida: erro
+    saida: 2
+    atos:
+      - commitar
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "Uma conferência de pre-commit reprovou arquivos no commit."
+    cura: "Corrija os arquivos apontados pela conferência e repita dev commitar."
   - codigo: avanco-nao-linear
     classe_saida: erro
     saida: 2
@@ -1179,6 +1189,15 @@ codigos:
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "O resolvedor de pacotes não respondeu."
     cura: "Confira a disponibilidade do resolvedor de pacotes antes de repetir."
+  - codigo: git-commit-falhou
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
+    atos:
+      - commitar
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O comando git commit falhou na bancada."
+    cura: "Leia a mensagem do git, corrija o problema na conta ou na bancada e repita dev commitar."
   - codigo: testes-suspensos
     classe_saida: bloqueio
     saida: 4

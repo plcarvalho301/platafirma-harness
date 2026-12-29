@@ -591,6 +591,66 @@ codigos:
           verbo: "dev"
           ato: "historico"
           args: ["bancada", "{repositorio}"]
+  - codigo: commit-recusado
+    situacao: nao-cumpre-a-regra
+    frase: "A conferência recusou o commit; nenhum commit foi feito."
+    atos: [commitar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "Uma conferência de pre-commit reprovou arquivos no commit."
+    cura: "Corrija os arquivos apontados pela conferência e repita dev commitar."
+    proximo: "dev estado bancada"
+    fatos:
+      conferencia:
+        obrigatorio: false
+        significado: "Nome da conferência ou das conferências que reprovaram o commit."
+      arquivos:
+        obrigatorio: false
+        significado: "Arquivos apontados pela conferência."
+      motivo:
+        obrigatorio: false
+        significado: "Resumo do apontamento da conferência."
+      cura_conferencia:
+        obrigatorio: false
+        significado: "Correção indicada pela conferência."
+      repositorio:
+        obrigatorio: false
+        significado: "Repositório da bancada."
+      card:
+        obrigatorio: false
+        significado: "Item de trabalho da bancada, quando houver."
+    moldes:
+      - id: pre-commit-com-arquivos-e-card
+        exige_fatos: [conferencia, arquivos, motivo, cura_conferencia, repositorio, card]
+        cura: "Conferência {conferencia} reprovou {arquivos} ({motivo}). Correção: {cura_conferencia}."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "diff"
+          args: ["bancada", "{repositorio}", "{card}"]
+      - id: pre-commit-com-arquivos-casa
+        exige_fatos: [conferencia, arquivos, motivo, cura_conferencia, repositorio]
+        cura: "Conferência {conferencia} reprovou {arquivos} ({motivo}). Correção: {cura_conferencia}."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "diff"
+          args: ["bancada", "{repositorio}"]
+      - id: pre-commit-com-arquivos-sem-cura
+        exige_fatos: [conferencia, arquivos, motivo]
+        cura: "Conferência {conferencia} reprovou {arquivos} ({motivo}). Corrija os arquivos apontados e repita dev commitar."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "estado"
+          args: ["bancada"]
+      - id: pre-commit-com-motivo
+        exige_fatos: [conferencia, motivo]
+        cura: "Conferência {conferencia} recusou o commit: {motivo}. Corrija o apontamento e repita dev commitar."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "estado"
+          args: ["bancada"]
   - codigo: avanco-nao-linear
     situacao: nao-cumpre-a-regra
     atos: [empurrar, atualizar]
@@ -669,6 +729,45 @@ codigos:
     diagnostico: "A dependência {dependencia} não respondeu durante {ato}."
     cura: "Confira a saúde da dependência antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: git-commit-falhou
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    frase: "O git recusou o commit; nenhum commit foi feito."
+    atos: [commitar]
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O comando git commit falhou na bancada."
+    cura: "Leia a mensagem do git, corrija o problema na conta ou na bancada e repita dev commitar."
+    proximo: "dev estado bancada"
+    fatos:
+      causa:
+        obrigatorio: false
+        significado: "Causa identificada na saída do git, como autoria-ausente."
+      erro_git:
+        obrigatorio: false
+        significado: "Mensagem devolvida pelo git ao recusar o commit."
+      repositorio:
+        obrigatorio: false
+        significado: "Repositório da bancada."
+      card:
+        obrigatorio: false
+        significado: "Item de trabalho da bancada, quando houver."
+    moldes:
+      - id: git-autoria-ausente
+        exige_fatos: [causa, erro_git]
+        cura: "O git recusou o commit por falta de autoria na conta ({erro_git}). Configure user.name e user.email do git na conta e repita dev commitar."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "estado"
+          args: ["bancada"]
+      - id: git-erro-com-mensagem
+        exige_fatos: [erro_git]
+        cura: "O git recusou o commit: {erro_git}. Corrija a causa apontada na bancada ou no ambiente e repita dev commitar."
+        proximo:
+          tipo: chama
+          verbo: "dev"
+          ato: "estado"
+          args: ["bancada"]
   - codigo: teste-proibido-em-story
     situacao: politica-negou
     regra: "interface-de-verbo:dev#codigos-de-saida"
