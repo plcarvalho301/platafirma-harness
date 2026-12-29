@@ -586,6 +586,7 @@ operacoes:
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
+      - "seg segredo importar <stack> --de-stack <origem> <nome>..."
       - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
       - "seg segredo exigidos [<stack>]"
       - "seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]"
@@ -603,7 +604,11 @@ operacoes:
         resumo: Grava a senha sorteada em arquivo na memória do servidor; só vale com --formato bcrypt.
         se_nao_mandar: Só o resumo criptográfico fica gravado, e a senha se perde.
       - opcao: "--de <caminho.env>"
-        resumo: Diz de que arquivo importar lê os segredos; é obrigatória nele.
+        resumo: Diz de que arquivo importar lê os segredos; exclui --de-stack.
+        se_nao_mandar: A forma importar pede --de-stack.
+      - opcao: "--de-stack <origem>"
+        resumo: Diz de que stack do cofre importar copia os nomes ou subpastas pedidos; exclui --de.
+        se_nao_mandar: A forma importar pede --de.
       - opcao: "--keycloak-client <id>"
         resumo: Rotaciona o segredo deste cliente no provedor de identidade.
         se_nao_mandar: A forma rotacionar pede --postgres.

@@ -468,6 +468,13 @@ cmd_segredo_listar() {
         achados+=("$f")
       elif [ -d "$f" ]; then
         _segredo_conferir_modo "$f" 700
+        local sf
+        for sf in "$f"/*; do
+          if [ -f "$sf" ]; then
+            _segredo_conferir_modo "$sf" 600
+            achados+=("$sf")
+          fi
+        done
       fi
     done
   done
@@ -480,9 +487,10 @@ cmd_segredo_listar() {
   fi
 
   for f in "${achados[@]}"; do
-    local f_nome f_stack f_bytes f_mtime f_modo
-    f_nome="$(basename "$f")"
-    f_stack="$(basename "$(dirname "$f")")"
+    local rel f_nome f_stack f_bytes f_mtime f_modo
+    rel="${f#"$SEG_SECRETS_DIR/"}"
+    f_stack="${rel%%/*}"
+    f_nome="${rel#*/}"
     f_bytes="$(stat -c '%s' "$f")"
     f_mtime="$(date -u +%Y-%m-%dT%H:%M:%SZ -r "$f")"
     f_modo="$(stat -c '%a' "$f")"
@@ -716,24 +724,134 @@ sys.stdout.write(base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"))
 }
 
 cmd_segredo_importar() {
-  local stack="${1:-}"
-  shift || true
-  local caminho=""
+  local stack="" caminho="" de_stack="" nomes=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --de)
-        caminho="${2:-}"
-        shift 2 || true
+        [ $# -ge 2 ] || _recusar_segredo 2 "argumento-ausente" importar "$1" "argumento=--de" "formato=caminho do arquivo .env"
+        caminho="$2"
+        shift 2
+        ;;
+      --de=*)
+        caminho="${1#--de=}"
+        shift
+        ;;
+      --de-stack)
+        [ $# -ge 2 ] || _recusar_segredo 2 "argumento-ausente" importar "$1" "argumento=--de-stack" "formato=stack de origem no cofre"
+        de_stack="$2"
+        shift 2
+        ;;
+      --de-stack=*)
+        de_stack="${1#--de-stack=}"
+        shift
+        ;;
+      --*)
+        ajuda_recusar_flag seg segredo "$1"
         ;;
       *)
+        if [ -z "$stack" ]; then
+          stack="$1"
+        else
+          nomes+=("$1")
+        fi
         shift
         ;;
     esac
   done
 
   [ -n "$stack" ] || _recusar_segredo 2 "argumento-ausente" importar "" "argumento=<stack>"
+  if [[ ! "$stack" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ "$stack" == *..* ]]; then
+    _recusar_segredo 2 "alvo-invalido" importar "$stack" "alvo=$stack" "forma=<stack>"
+  fi
+  if [ -n "$caminho" ] && [ -n "$de_stack" ]; then
+    _recusar_segredo 2 "combinacao-invalida" importar "--de --de-stack" \
+      "opcoes=--de,--de-stack" "motivo_conflito=use --de ou --de-stack, nunca ambos"
+  fi
+
+  if [ -n "$de_stack" ]; then
+    if [[ ! "$de_stack" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ "$de_stack" == *..* ]]; then
+      _recusar_segredo 2 "alvo-invalido" importar "$de_stack" "alvo=$de_stack" "forma=<stack>"
+    fi
+    if [ "$de_stack" = "$stack" ]; then
+      _recusar_segredo 2 "combinacao-invalida" importar "--de-stack $de_stack" \
+        "opcoes=<stack>,--de-stack" "motivo_conflito=origem e destino apontam a mesma stack"
+    fi
+    if [ "${#nomes[@]}" -eq 0 ]; then
+      _recusar_segredo 2 "argumento-ausente" importar "$stack" \
+        "argumento=<nome>..." "formato=um ou mais nomes de segredo ou subpasta da stack de origem"
+    fi
+    local sdir_orig="$SEG_SECRETS_DIR/$de_stack"
+    [ -d "$sdir_orig" ] || _recusar_segredo 1 "segredo-inexistente" importar "$de_stack/" "alvo=$de_stack/"
+
+    local n limpo orig sub
+    for n in "${nomes[@]}"; do
+      limpo="${n%/}"
+      if [ -z "$limpo" ] || [[ ! "$limpo" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ "$limpo" == *..* ]]; then
+        _recusar_segredo 2 "alvo-invalido" importar "$n" "alvo=$n" \
+          "forma=<nome> ou <subpasta> dentro da stack de origem"
+      fi
+      orig="$sdir_orig/$limpo"
+      if [ -L "$orig" ] || { [ ! -f "$orig" ] && [ ! -d "$orig" ]; }; then
+        _recusar_segredo 1 "segredo-inexistente" importar "$de_stack/$limpo" "alvo=$de_stack/$limpo"
+      fi
+      if [ -d "$orig" ]; then
+        local tem_arq=0
+        shopt -s nullglob
+        for sub in "$orig"/*; do
+          if [ -L "$sub" ]; then
+            shopt -u nullglob
+            _recusar_segredo 2 "alvo-invalido" importar "$de_stack/$limpo" "alvo=$de_stack/$limpo" \
+              "forma=subpasta sem links simbólicos"
+          fi
+          [ -f "$sub" ] && tem_arq=1
+        done
+        shopt -u nullglob
+        [ "$tem_arq" -eq 1 ] || _recusar_segredo 1 "segredo-inexistente" importar "$de_stack/$limpo" "alvo=$de_stack/$limpo"
+      fi
+    done
+
+    local dir="$SEG_SECRETS_DIR/$stack"
+    _segredo_abrir_pasta importar "$dir"
+
+    local tmp sub_nome
+    for n in "${nomes[@]}"; do
+      limpo="${n%/}"
+      orig="$sdir_orig/$limpo"
+      if [ -f "$orig" ]; then
+        tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")"
+        chmod 600 "$tmp"
+        cat "$orig" > "$tmp"
+        sync "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$dir/$limpo"
+        chmod 600 "$dir/$limpo"
+        printf '%s\n' "$limpo"
+      elif [ -d "$orig" ]; then
+        _segredo_abrir_pasta importar "$dir/$limpo"
+        shopt -s nullglob
+        for sub in "$orig"/*; do
+          [ -f "$sub" ] && [ ! -L "$sub" ] || continue
+          sub_nome="$(basename "$sub")"
+          tmp="$(mktemp "$dir/$limpo/tmp.XXXXXXXXXX")"
+          chmod 600 "$tmp"
+          cat "$sub" > "$tmp"
+          sync "$tmp" 2>/dev/null || true
+          mv -f "$tmp" "$dir/$limpo/$sub_nome"
+          chmod 600 "$dir/$limpo/$sub_nome"
+          printf '%s/%s\n' "$limpo" "$sub_nome"
+        done
+        shopt -u nullglob
+      fi
+    done
+    return 0
+  fi
+
+  if [ "${#nomes[@]}" -gt 0 ]; then
+    _recusar_segredo 2 "argumento-excedente" importar "${nomes[0]}" \
+      "excedente=${nomes[0]}" "aceitos=<stack> --de <caminho.env> ou <stack> --de-stack <origem> <nome>..."
+  fi
   [ -n "$caminho" ] \
-    || _recusar_segredo 2 "argumento-ausente" importar "$stack" "argumento=--de" "formato=caminho do arquivo .env"
+    || _recusar_segredo 2 "argumento-ausente" importar "$stack" \
+      "argumento=--de ou --de-stack" "formato=caminho do arquivo .env ou stack de origem"
   [ -f "$caminho" ] || _recusar_segredo 1 "arquivo-inexistente" importar "$caminho" "caminho=$caminho"
 
   local dir="$SEG_SECRETS_DIR/$stack"
@@ -1085,10 +1203,17 @@ cmd_segredo_apagar() {
   local sdir="$SEG_SECRETS_DIR/$stack"
   [ -d "$sdir" ] || _recusar_segredo 1 "segredo-inexistente" apagar "$alvo" "alvo=$stack/"
 
-  local alvos=() f
+  local alvos=() subdirs=() f sf
   if [ -z "$nome" ]; then
     shopt -s nullglob
-    for f in "$sdir"/*; do [ -f "$f" ] && alvos+=("$f"); done
+    for f in "$sdir"/*; do
+      if [ -f "$f" ]; then
+        alvos+=("$f")
+      elif [ -d "$f" ]; then
+        subdirs+=("$f")
+        for sf in "$f"/*; do [ -f "$sf" ] && alvos+=("$sf"); done
+      fi
+    done
     shopt -u nullglob
   else
     [ -f "$sdir/$nome" ] || _recusar_segredo 1 "segredo-inexistente" apagar "$alvo" "alvo=$stack/$nome"
@@ -1096,14 +1221,17 @@ cmd_segredo_apagar() {
   fi
 
   if [ "$confirmar" -eq 0 ]; then
-    for f in "${alvos[@]}"; do echo "apagaria: $stack/$(basename "$f")"; done
+    for f in "${alvos[@]}"; do echo "apagaria: ${f#"$SEG_SECRETS_DIR/"}"; done
     echo "ensaio: nada apagado. Repita com --confirmar — nao tem volta."
     exit 0
   fi
 
   for f in "${alvos[@]}"; do
     if command -v shred >/dev/null 2>&1; then shred -u -z "$f"; else rm -f "$f"; fi
-    echo "apagado: $stack/$(basename "$f")"
+    echo "apagado: ${f#"$SEG_SECRETS_DIR/"}"
+  done
+  for f in "${subdirs[@]}"; do
+    rmdir "$f" 2>/dev/null && echo "apagado: ${f#"$SEG_SECRETS_DIR/"}/ (diretorio vazio)" || true
   done
   rmdir "$sdir" 2>/dev/null && echo "apagado: $stack/ (diretorio vazio)" || true
 }
