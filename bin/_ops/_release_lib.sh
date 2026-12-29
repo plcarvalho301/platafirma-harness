@@ -1127,6 +1127,7 @@ expurgar_release() {  # $1=repo [--so-atalhos]
   PLATAFIRMA_FAMILIAS="$FAMILIAS" \
   PLATAFIRMA_VENVS="$VENVS" \
   PF_HARNESS_DIR="$AQUI/.." \
+  PF_EXPURGO_FAMILIA_PROPRIA="${PF_LOCK_FAMILIA:-}" \
     python3 "$impl" "${args[@]}" || true
 }
 
@@ -3293,6 +3294,8 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       "ops promover arvore-da-release release:${stack_ref}:${sha} --etapa montar"
   fi
   _promover_carregar_estado_montar "$repo" "$sha"
+  abrir_reserva_promocao "$repo" "$sha"
+  _registrar_artefatos_reserva "$repo" "$sha"
   entrar_na_fila_de_troca "$repo" "$sha"
 
   if [ "$atual" = "$sha" ]; then
@@ -3923,10 +3926,36 @@ _extrair_familia_da_chamada() {
   fi
 }
 
+# Reserva a árvore do harness de onde esta promoção roda, antes da primeira espera. Sem isto, a troca do
+# harness no meio dela, ou a limpeza no fim dela mesma, apaga os programas que ela ainda vai chamar
+# (2026.2388.dt). A trava mora no fd 11 deste processo e dos filhos dele, e cai quando o último acaba.
+reservar_programas_da_promocao() {
+  local arv raiz sha dir tmp
+  arv="$(cd "$AQUI/.." 2>/dev/null && pwd -P)" || return 0
+  raiz="$(cd "$PROD_RAIZ/$FAMILIA_BIN" 2>/dev/null && pwd -P)" || return 0
+  sha="${arv##*/}"
+  [ "$arv" = "$raiz/$sha" ] || return 0   # fora da release (bancada, teste): nada a reservar
+  command -v flock >/dev/null || return 0
+  dir="$PONTOS/.em-promocao"
+  mkdir -p "$dir" || return 0
+  tmp="$dir/.tmp.programas.$$"
+  # a limpeza em curso termina antes de a reserva valer, como em ops_promocao_reservas.travar_imagens
+  exec 11>>"$PONTOS/.imagens.lock"
+  flock -x -w "${PF_RESERVA_ESPERA:-300}" 11 || printf 'fila:      AVISO — limpeza em curso há mais de %ss; reserva dos programas gravada sem esperar\n' "${PF_RESERVA_ESPERA:-300}" >&2
+  exec 12>"$tmp"
+  flock -x 12
+  printf '{"versao": 1, "familia": "%s", "sha": "%s", "pid": %s, "papel": "programas", "venvs": [], "imagens": []}\n' \
+    "$FAMILIA_BIN" "$sha" "$$" >&12
+  mv -f "$tmp" "$dir/programas-$FAMILIA_BIN.$$.json"
+  exec 11>&12 12>&-
+  return 0
+}
+
 # Hierarquia estrita de locks (story #4590):
 #   1. $PONTOS/.promocao.lock (LOCK_SH, fd 8) — sinaliza promocao viva para bin/_infra/limpeza-fossil
 #   2. $PONTOS/<familia>/.promocao.lock (LOCK_EX, fd 9) — serializa promocoes da mesma familia
 #   3. $PONTOS/.em-promocao/<familia>.<pid>.json (LOCK_EX) — reserva artefatos em voo contra expurgo
+#      (a dos programas, programas-<familia>.<pid>.json no fd 11, abre antes da trava 1 e não espera nenhuma)
 #   4. $PONTOS/.troca.lock (LOCK_EX, fd 7) — serializa -dev, projecoes, current e stacks
 #   5. $PONTOS/.dev-ipam.lock (LOCK_EX, folha) — serializa IPAM /26 dentro de ops_dev_implantacao.py
 entrar_na_fila_de_promocao() {  # $1=ato ; resto = args do ato
@@ -3998,14 +4027,12 @@ abrir_reserva_promocao() {  # $1=repo $2=sha
     trap '_promover_sair_limpo $?' EXIT
     trap '_promover_sair_limpo 143' TERM
   fi
-  local i=0
-  while [ ! -f "$pronto" ] && [ "$i" -lt 250 ]; do
-    if ! kill -0 "$PF_RESERVA_PID" 2>/dev/null; then
-      break
-    fi
+  # A reserva espera a limpeza em curso acabar. Seguir antes dela é montar o que a limpeza ainda apaga.
+  local fim=$(( SECONDS + ${PF_RESERVA_ESPERA:-300} ))
+  while [ ! -f "$pronto" ] && [ "$SECONDS" -lt "$fim" ] && kill -0 "$PF_RESERVA_PID" 2>/dev/null; do
     sleep 0.02
-    i=$((i + 1))
   done
+  [ -f "$pronto" ] || printf 'fila:      AVISO — reserva de %s não abriu; a limpeza de outra promoção pode apagar o que esta montar\n' "$repo" >&2
   return 0
 }
 
@@ -4220,6 +4247,14 @@ if expurgo_path is not None and expurgo_path.is_file():
         EM_USO = {}
 
 FAMILIAS_EM_PROMOCAO_SEGURA: frozenset[str] = frozenset()
+registros_venvs = [venvs_reg]
+_trava_limpeza = None
+
+
+def _venv_em_promocao(_nome: str) -> bool:
+    return False
+
+
 if reservas_path is not None and reservas_path.is_file():
     try:
         _rspec = importlib.util.spec_from_file_location("ops_promocao_reservas", str(reservas_path))
@@ -4227,7 +4262,18 @@ if reservas_path is not None and reservas_path.is_file():
             _rmod = importlib.util.module_from_spec(_rspec)
             sys.modules[_rspec.name] = _rmod
             _rspec.loader.exec_module(_rmod)
+            if not ver:
+                # Fica segura até este processo acabar: reserva nova espera a remoção terminar.
+                _trava_limpeza = _rmod.travar_imagens(pontos)
+                _trava_limpeza.__enter__()
             _prot = _rmod.coletar_protegidos(pontos)
+            registros_venvs = _rmod.registros_de_venvs(prod_raiz, venvs_reg, _prot.arvores)
+            # A promoção que limpa já reservou cada venv que montou: o resto da família dela é sobra.
+            _stacks_em_promocao = _rmod.stacks_em_promocao(_prot.familias - {familia_propria}, registros_venvs)
+
+            def _venv_em_promocao(nome: str) -> bool:
+                return _rmod.venv_em_promocao(nome, _stacks_em_promocao)
+
             FAMILIAS_EM_PROMOCAO_SEGURA = _prot.familias_seguras
             for _arv in _prot.arvores:
                 _real_arv = os.path.realpath(prod_raiz / _arv)
@@ -4339,16 +4385,18 @@ if prod_raiz.is_dir():
 
     # 4. Venvs fora do current em /opt/platafirma/current/venv e /opt/platafirma/venv
     chaves_declaradas = None
-    if venvs_reg.is_file():
+    for registro in registros_venvs:
+        if not registro.is_file():
+            continue
         try:
-            dados = json.loads(venvs_reg.read_text(encoding="utf-8"))
+            dados = json.loads(registro.read_text(encoding="utf-8"))
             if isinstance(dados, dict):
-                chaves_declaradas = {
+                chaves_declaradas = (chaves_declaradas or set()) | {
                     k for k, v in dados.items()
                     if not k.startswith("_") and k != "repositorios" and isinstance(v, dict)
                 }
         except (OSError, ValueError):
-            chaves_declaradas = None
+            continue
 
     venvs_em_uso: set[Path] = set()
     atalhos_venv = atalhos / "venv"
@@ -4374,11 +4422,8 @@ if prod_raiz.is_dir():
             except OSError:
                 real = entry
             if real not in venvs_em_uso:
-                if any(
-                    entry.name.startswith((f"{f.removeprefix('platafirma-')}-", f"{f}-"))
-                    for f in FAMILIAS_EM_PROMOCAO_SEGURA
-                ):
-                    print(f"mantido:   venv:{entry.name} (em promoção — modo seguro)")
+                if _venv_em_promocao(entry.name):
+                    print(f"mantido:   venv:{entry.name} (família em promoção)")
                     continue
                 _apagar(entry, f"venv:{entry.name}")
 

@@ -96,22 +96,39 @@ ops_ato_subir() {
         exit 3
       fi
       stack_marcar_acordado "$alvo"
-      if [ "${#extras[@]}" -eq 0 ] && stack_todos_saudaveis "$alvo"; then
-        printf 'stack:     %s pronta (todas as réplicas saudáveis)\n' "$alvo"
+      if ! declarados="$("$STACK_AJUDANTE" servicos "$alvo")"; then
+        printf 'ops: erro: não li os serviços declarados da stack '\''%s'\'', então não digo se ela está pronta\n' "$alvo" >&2
+        exit 3
+      fi
+      # serviço citado na chamada: só ele sobe, e só por ele se espera
+      pedidos=()
+      for extra in "${extras[@]+"${extras[@]}"}"; do
+        if grep -qF "$(printf 'servico\t%s\t' "$extra")" <<<"$declarados"; then pedidos+=("$extra"); fi
+      done
+      dizer_pronta() {
+        if [ "${#pedidos[@]}" -gt 0 ]; then
+          printf 'stack:     %s com os serviços pedidos saudáveis (%s); os outros não foram conferidos\n' "$alvo" "${pedidos[*]}"
+        else
+          printf 'stack:     %s pronta (todos os serviços declarados saudáveis)\n' "$alvo"
+        fi
+      }
+      pendentes="$(stack_servicos_pendentes "${pedidos[@]+"${pedidos[@]}"}" <<<"$declarados")"
+      if [ "${#extras[@]}" -eq 0 ] && [ -z "$pendentes" ]; then
+        dizer_pronta
         exit 0
       fi
+      [ -z "$pendentes" ] || printf 'stack:     %s sobe o que falta: %s\n' "$alvo" "$(paste -sd, <<<"$pendentes" | sed 's/,/, /g')"
       if ! cmd_stack up "$alvo" -d "${extras[@]+"${extras[@]}"}"; then
         printf 'ops: erro: falha ao subir stack '\''%s'\''\n' "$alvo" >&2
         exit 3
       fi
-      until stack_todos_saudaveis "$alvo"; do
+      while pendentes="$(stack_servicos_pendentes "${pedidos[@]+"${pedidos[@]}"}" <<<"$declarados")" && [ -n "$pendentes" ]; do
         agora="$(date +%s)"
         if [ "$agora" -ge "$fim" ]; then
-          if [ "$alvo" = "conversor" ]; then
-            printf 'ops: erro: conversor-nao-saudavel: stack '\''%s'\'' não ficou saudável em %ss\n' "$alvo" "$prazo_efetivo" >&2
-          else
-            printf 'ops: erro: stack '\''%s'\'' não ficou saudável em %ss\n' "$alvo" "$prazo_efetivo" >&2
-          fi
+          codigo=""
+          [ "$alvo" != "conversor" ] || codigo="conversor-nao-saudavel: "
+          printf 'ops: erro: %sstack '\''%s'\'' não ficou saudável em %ss: falta %s\n' \
+            "$codigo" "$alvo" "$prazo_efetivo" "$(paste -sd, <<<"$pendentes" | sed 's/,/, /g')" >&2
           exit 3
         fi
         restante=$(( fim - agora ))
@@ -122,7 +139,7 @@ ops_ato_subir() {
         fi
       done
       stack_marcar_acordado "$alvo"
-      printf 'stack:     %s pronta (todas as réplicas saudáveis)\n' "$alvo"
+      dizer_pronta
       exit 0
     )
     return $?

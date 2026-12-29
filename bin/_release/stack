@@ -23,6 +23,8 @@
 #   stack compose  <stack> <acao> [args...]  acao = up | down | stop | ps | logs | config | pull | build
 #                                             (passthrough ao docker compose; segredo exigido
 #                                             so antes de "up")
+#   stack servicos <stack>                   "projeto<TAB>nome" e, um por linha, "servico<TAB>nome<TAB>replicas"
+#                                             dos servicos que o "up" sobe (perfis ativos); so le
 #   stack testar   <stack> <rev>             passo de teste da imagem (
 #                                             §13): constroi as imagens da rev e roda, dentro da
 #                                             imagem, cada servico do perfil `teste` do compose.
@@ -140,7 +142,7 @@ case "${1:-}" in --ajuda|--help|-h) uso ;; esac
 ATO="$1"; STACK="$2"; shift 2 || true
 
 case "$ATO" in
-  promover|construir|compose|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
+  promover|construir|compose|servicos|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
   *) echo "erro: ato desconhecido: '$ATO' (promover|construir|compose|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
 esac
 
@@ -202,7 +204,7 @@ REPO="$(campo "$STACK" repo)"
 CURTO="${REPO#platafirma-}"
 OVERRIDE="$PLATAFIRMA_INSTANCIA/deploy/$STACK/compose.override.yaml"
 SEGREDOS_STACK="$PLATAFIRMA_INSTANCIA/segredos/$STACK"
-ENV_FILE=""; ENV_TMP=""
+ENV_FILE=""; ENV_TMP=""; ENV_SUFIXO=""
 # estado do passo de teste por selecao (so `testar` o cria e so ele o apaga; o `estagio`, filho, so o le)
 ESTADO_MEU=""
 
@@ -415,7 +417,7 @@ materializar_env() {
       printf "%s='%s'\n" "$nome" "$valor" >> "$ENV_TMP"
     done
   fi
-  ENV_FILE="$ENV_DIR/$STACK.env"
+  ENV_FILE="$ENV_DIR/$STACK$ENV_SUFIXO.env"
   mv -f "$ENV_TMP" "$ENV_FILE"; ENV_TMP=""
   exportar_taipa_lugar_unico
 }
@@ -1072,6 +1074,23 @@ case "$ATO" in
       gravar_servido "$(basename "$ARVORE")"
     fi
     exit "$rc"
+    ;;
+  servicos)
+    resolver_arvore ""
+    montar_compose "$ARV"; fixar_projeto
+    ENV_SUFIXO=".servicos.$$"   # leitura: nao apaga na saida o env-file de um "up" em curso
+    materializar_env
+    export PF_RELEASE_SHA="$SHA"
+    cd "$(dirname "$COMPOSE")"
+    LINHAS="$(config_json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for nome, s in sorted((d.get("services") or {}).items()):
+    n = (s.get("deploy") or {}).get("replicas", s.get("scale", 1))
+    print("servico\t%s\t%s" % (nome, 1 if n is None else n))
+')" || exit 3
+    printf 'projeto\t%s\n%s\n' "$PROJETO" "$LINHAS"
+    exit 0
     ;;
   tem-declaracao-dev)
     REV="${1:-}"

@@ -11,6 +11,13 @@ O expurgo de árvores, venvs e imagens consulta `coletar_protegidos(pontos_dir)`
   encerrados (incluindo morte por SIGKILL/OOM) e são ignorados e removidos;
 - arquivos travados mas com JSON corrompido ativam o modo seguro para a família
   derivada do nome do arquivo, preservando a família inteira e avisando em stderr.
+
+A reserva com `papel` igual a `programas` guarda a árvore do harness de onde uma promoção roda.
+Ela protege só essa árvore, porque a família do harness não está em promoção por causa dela.
+
+O ambiente Python leva o nome da stack (`<stack>-<hash>`), e quem está em promoção é a família.
+`stacks_em_promocao` faz a passagem pelo registro de ambientes. A família conta desde a reserva,
+antes de o primeiro ambiente ficar pronto, e enquanto a montagem separada da troca espera a vez.
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ import os
 import secrets
 import signal
 import sys
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -31,6 +39,10 @@ from typing import Any
 
 DIR_RESERVAS = ".em-promocao"
 TRAVA_IMAGENS = ".imagens.lock"
+PAPEL_PROGRAMAS = "programas"
+ESTADOS_DA_MONTAGEM = ("venvs_prontos", "projecao_pendente")
+PRAZO_DA_MONTAGEM_S = 3600
+FAMILIA_DO_REGISTRO = "platafirma-harness"
 SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_ERRO_IO = 3
@@ -46,6 +58,7 @@ class ProtegidosEmPromocao:
     imagens: frozenset[str] = frozenset()
     shas: frozenset[str] = frozenset()
     familias_seguras: frozenset[str] = frozenset()
+    familias: frozenset[str] = frozenset()
 
 
 class ReservaAtiva:
@@ -241,7 +254,7 @@ def _ler_fd_completo(fd: int) -> bytes:
 def _parsear_reserva_travada(
     caminho: Path,
     bruto: bytes,
-) -> tuple[str, str, tuple[str, ...], tuple[str, ...]] | None:
+) -> tuple[str, str, tuple[str, ...], tuple[str, ...], str] | None:
     try:
         dados = json.loads(bruto.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -263,6 +276,7 @@ def _parsear_reserva_travada(
         sha,
         _normalizar_lista([str(v) for v in venvs_raw]),
         _normalizar_lista([str(img) for img in imagens_raw]),
+        str(dados.get("papel") or "").strip(),
     )
 
 
@@ -306,7 +320,9 @@ def abrir_reserva(
 
 @contextlib.contextmanager
 def travar_imagens(pontos_dir: Path) -> Iterator[None]:
-    """Separa no tempo a limpeza de imagens e a reserva delas, sob `$pontos_dir/.imagens.lock`.
+    """Separa no tempo a limpeza e a reserva do que ela apagaria, sob `$pontos_dir/.imagens.lock`.
+
+    Vale para a limpeza de imagens e para a de árvores e ambientes.
 
     A limpeza segura a trava da leitura das reservas até apagar. Quem reserva espera a limpeza em
     curso acabar, grava a reserva e só então confere o disco; a limpeza seguinte já lê a reserva.
@@ -323,16 +339,21 @@ def travar_imagens(pontos_dir: Path) -> Iterator[None]:
 def coletar_protegidos(pontos_dir: Path) -> ProtegidosEmPromocao:
     """Coleta artefatos de reservas travadas vivas e limpa arquivos órfãos destravados."""
     reservas_dir = pontos_dir / DIR_RESERVAS
-    if not reservas_dir.is_dir():
-        return ProtegidosEmPromocao()
-
     arvores: set[str] = set()
     venvs: set[str] = set()
     imagens: set[str] = set()
     shas: set[str] = set()
     familias_seguras: set[str] = set()
+    familias: set[str] = set()
 
-    for ent in sorted(reservas_dir.iterdir(), key=lambda p: p.name):
+    for fam, rev, venvs_m in _montagens_a_espera_da_troca(pontos_dir):
+        familias.add(fam)
+        arvores.add(f"{fam}/{rev}")
+        shas.add(rev)
+        venvs.update(venvs_m)
+
+    entradas = sorted(reservas_dir.iterdir(), key=lambda p: p.name) if reservas_dir.is_dir() else []
+    for ent in entradas:
         if ent.name.startswith(".") or not ent.name.endswith(".json"):
             continue
         fd: int | None = None
@@ -362,8 +383,11 @@ def coletar_protegidos(pontos_dir: Path) -> ProtegidosEmPromocao:
                     )
                     sys.stderr.flush()
                     continue
-                fam, rev, venvs_r, imagens_r = lido
+                fam, rev, venvs_r, imagens_r, papel = lido
                 arvores.add(f"{fam}/{rev}")
+                if papel == PAPEL_PROGRAMAS:
+                    continue
+                familias.add(fam)
                 shas.add(rev)
                 venvs.update(venvs_r)
                 imagens.update(imagens_r)
@@ -382,7 +406,77 @@ def coletar_protegidos(pontos_dir: Path) -> ProtegidosEmPromocao:
         imagens=frozenset(imagens),
         shas=frozenset(shas),
         familias_seguras=frozenset(familias_seguras),
+        familias=frozenset(familias | familias_seguras),
     )
+
+
+def _montagens_a_espera_da_troca(pontos_dir: Path) -> list[tuple[str, str, tuple[str, ...]]]:
+    """[(família, sha, venvs)] montados por um processo e ainda não trocados por outro.
+
+    A montagem e a troca separadas (`--etapa`, `--fase`) são dois processos, e a reserva do primeiro
+    acaba com ele. O estado que ele grava vale por `PRAZO_DA_MONTAGEM_S`; depois disso, a montagem
+    foi abandonada e a limpeza pode levá-la.
+    """
+    achados: list[tuple[str, str, tuple[str, ...]]] = []
+    if not pontos_dir.is_dir():
+        return achados
+    agora = time.time()
+    for nome in ESTADOS_DA_MONTAGEM:
+        for arq in sorted(pontos_dir.glob(f"*/{nome}")):
+            try:
+                if agora - arq.stat().st_mtime > PRAZO_DA_MONTAGEM_S:
+                    continue
+                linhas = arq.read_text(encoding="utf-8").split()
+            except (OSError, UnicodeDecodeError):
+                continue
+            sha = next((ln.removeprefix("sha=") for ln in linhas if ln.startswith("sha=")), "")
+            if sha:
+                venvs = tuple(ln for ln in linhas if "=" not in ln) if nome == "venvs_prontos" else ()
+                achados.append((arq.parent.name, sha, venvs))
+    return achados
+
+
+def registros_de_venvs(prod_raiz: Path, em_execucao: Path, arvores: frozenset[str] = frozenset()) -> list[Path]:
+    """Registros de ambientes que valem agora: o de quem limpa, o que está no ar e o que está subindo."""
+    candidatos = [em_execucao, prod_raiz / FAMILIA_DO_REGISTRO / "current" / "registro" / "venvs.json"]
+    candidatos += [
+        prod_raiz / arv / "registro" / "venvs.json"
+        for arv in sorted(arvores)
+        if arv.startswith(f"{FAMILIA_DO_REGISTRO}/")
+    ]
+    return [c for c in candidatos if c.is_file()]
+
+
+def _familia_de_cada_stack(registro: Path) -> dict[str, str] | None:
+    try:
+        dados = json.loads(registro.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(dados, Mapping):
+        return None
+    stacks = dados.get("stacks") if isinstance(dados.get("stacks"), Mapping) else dados
+    return {
+        str(nome): str(decl.get("familia") or "")
+        for nome, decl in stacks.items()
+        if isinstance(decl, Mapping) and not str(nome).startswith("_") and nome != "repositorios"
+    }
+
+
+def stacks_em_promocao(familias: frozenset[str], registros: Sequence[Path]) -> frozenset[str] | None:
+    """Nomes de ambiente das famílias em promoção. None quando há promoção e nenhum registro se lê."""
+    if not familias:
+        return frozenset()
+    lidos = [m for m in map(_familia_de_cada_stack, registros) if m is not None]
+    if not lidos:
+        return None
+    nomes = {nome for mapa in lidos for nome, fam in mapa.items() if fam in familias}
+    nomes |= familias | {f.removeprefix("platafirma-") for f in familias}
+    return frozenset(nomes)
+
+
+def venv_em_promocao(nome_do_venv: str, stacks: frozenset[str] | None) -> bool:
+    """Diz se `<stack>-<hash>` é de família em promoção. Sem registro legível (None), todos são."""
+    return stacks is None or nome_do_venv.rpartition("-")[0] in stacks
 
 
 def _processar_linha_atualizacao(reserva: ReservaAtiva, linha: str) -> None:
@@ -460,6 +554,7 @@ def _cmd_listar(args: argparse.Namespace) -> int:
         "imagens": sorted(protegidos.imagens),
         "shas": sorted(protegidos.shas),
         "familias_seguras": sorted(protegidos.familias_seguras),
+        "familias": sorted(protegidos.familias),
     }
     sys.stdout.write(json.dumps(dados, ensure_ascii=False) + "\n")
     sys.stdout.flush()

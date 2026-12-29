@@ -313,7 +313,7 @@ operacoes:
       - flag: "--manter"
         resumo: mantém a implantação de desenvolvimento de pé após a subida (com --desenvolvimento)
       - flag: "--esperar-saude"
-        resumo: aguarda todas as réplicas da stack ficarem saudáveis com coordenação por trava
+        resumo: sobe os serviços declarados que faltam e só responde pronta com todos saudáveis
       - flag: "--prazo <segundos>"
         resumo: prazo máximo em segundos para --esperar-saude (padrão 180)
     exemplo: "ops subir instancia stack:core"

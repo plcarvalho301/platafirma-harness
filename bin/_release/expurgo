@@ -23,11 +23,14 @@ Regra de layout declarado:
 Em uso (nunca apagado; fica no disco e sai divergente em `release conferir fossil`):
   - a árvore current da família;
   - árvore declarada por contêiner existente como working_dir ou origem de bind;
-  - árvore ou venv que é cwd ou executável de processo vivo da conta.
+  - árvore ou venv que é cwd ou executável de processo vivo da conta;
+  - árvore reservada por promoção viva, a que sobe e a do harness de onde ela roda;
+  - todo venv das stacks da família em promoção, da reserva ao fim da troca.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -129,7 +132,18 @@ def familias_declaradas(prod_raiz: Path | None = None) -> set[str]:
 
 
 def venvs_declarados(prod_raiz: Path | None = None) -> set[str]:
-    arq = _caminho_venvs(prod_raiz)
+    """Stacks com ambiente no registro de quem limpa e no do harness que está no ar.
+
+    A promoção que esperou a vez limpa com o registro da release em que começou, e a stack que o
+    harness novo trouxe só está no registro dele.
+    """
+    arqs = [_caminho_venvs(prod_raiz)]
+    if prod_raiz:
+        arqs.append(prod_raiz / "platafirma-harness" / "current" / "registro" / "venvs.json")
+    return set().union(*(_venvs_do_registro(arq) for arq in arqs))
+
+
+def _venvs_do_registro(arq: Path) -> set[str]:
     try:
         dados = json.loads(arq.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -308,6 +322,24 @@ def _coletar_protegidos_promocao(inst: Path):
             file=sys.stderr,
         )
         return None, True
+
+
+def _filtro_de_venv_em_promocao(raiz: Path, protegidos, modo_seguro: bool):
+    """Devolve a função que diz se o venv, pelo nome do diretório, é de família em promoção."""
+    if modo_seguro or protegidos is None:
+        return lambda _nome: modo_seguro
+    mod = _carregar_ops_promocao_reservas()
+    registros = mod.registros_de_venvs(raiz, _caminho_venvs(raiz), protegidos.arvores)
+    # A promoção que limpa já reservou cada venv que montou: o resto da família dela é sobra.
+    outras = protegidos.familias - {os.environ.get("PF_EXPURGO_FAMILIA_PROPRIA", "")}
+    stacks = mod.stacks_em_promocao(outras, registros)
+    return lambda nome: mod.venv_em_promocao(nome, stacks)
+
+
+def _trava_da_limpeza(inst: Path):
+    """Segura as reservas novas da leitura delas até o fim da remoção."""
+    mod = _carregar_ops_promocao_reservas()
+    return mod.travar_imagens(inst / "var" / "release") if mod is not None else contextlib.nullcontext()
 
 
 def _marcar_uso_exato(mapa: dict[str, list[str]], caminho: Path, quem: str) -> None:
@@ -497,20 +529,14 @@ def diagnosticar_fosseis(
 
     # 4. Venvs fora de uso
     venv_dir = raiz / "venv"
+    venv_em_promocao = _filtro_de_venv_em_promocao(raiz, protegidos_promo, promo_modo_seguro)
     if venv_dir.is_dir():
         for ent in sorted(venv_dir.iterdir(), key=lambda p: p.name):
             real = _normalizar(ent)
             if real in venvs_protegidos:
                 continue
             usadores = list(em_uso.get(real, []))
-            venv_em_fam_segura = bool(
-                protegidos_promo is not None
-                and any(
-                    ent.name.startswith((f"{f.removeprefix('platafirma-')}-", f"{f}-"))
-                    for f in protegidos_promo.familias_seguras
-                )
-            )
-            if (promo_modo_seguro or venv_em_fam_segura) and "em promoção" not in usadores:
+            if venv_em_promocao(ent.name) and "em promoção" not in usadores:
                 usadores.append("em promoção")
             if usadores:
                 motivo = f"venv não declarado em uso por {', '.join(usadores)}"
@@ -614,7 +640,41 @@ def executar_expurgo(
 ) -> int:
     raiz = _prod_raiz(str(prod_raiz) if prod_raiz else None)
     inst = _instancia(str(instancia) if instancia else None)
+    with _trava_da_limpeza(inst):
+        removidos, mantidos = _expurgar_do_disco(
+            raiz, inst, familia=familia, so_atalhos=so_atalhos, sem_docker=sem_docker
+        )
+    if so_atalhos:
+        return 0
 
+    # Passo 3: imagens Docker fora de uso, sob a trava que a limpeza delas toma
+    if not sem_docker and os.environ.get("PF_EXPURGO_SEM_DOCKER") != "1":
+        mod = _carregar_modulo_imagens()
+        if mod is not None:
+            try:
+                with mod.trava_da_limpeza(inst):
+                    em_uso_img, inativas = mod._coletar(instancia=inst)
+                    rc_img = mod._executar_prune(inativas, em_uso_img) if inativas else 0
+                if inativas and rc_img == 0:
+                    for img in inativas:
+                        print(f"expurgo:   imagem {img['referencia']}")
+                    removidos += len(inativas)
+            except (RuntimeError, LookupError, OSError) as exc:
+                print(f"expurgo:   aviso imagens: {exc}", file=sys.stderr)
+
+    _anotar_marca(inst, f"resumo familia={familia or 'todas'} removidos={removidos} mantidos={mantidos}")
+    return 0
+
+
+def _expurgar_do_disco(
+    raiz: Path,
+    inst: Path,
+    *,
+    familia: str | None,
+    so_atalhos: bool,
+    sem_docker: bool,
+) -> tuple[int, int]:
+    """Tira atalhos, árvores e venvs fósseis e devolve (removidos, mantidos)."""
     # Passo 1: atalhos órfãos/quebrados em current/ e current/venv/ ANTES de podar venvs
     fosseis_ini, _ = diagnosticar_fosseis(
         raiz, inst, familia=familia, incluir_imagens=False, sem_docker=sem_docker
@@ -634,7 +694,7 @@ def executar_expurgo(
             print(f"expurgo:   falhou {item.categoria} {item.caminho}: {exc}", file=sys.stderr)
 
     if so_atalhos:
-        return 0
+        return removidos, mantidos
 
     # Passo 2: rediagnostica depois da remoção de atalhos órfãos (para podar venvs que ficaram sem atalho)
     fosseis, _ = diagnosticar_fosseis(
@@ -667,24 +727,7 @@ def executar_expurgo(
                 ["git", f"--git-dir={esp}", "worktree", "prune"],
                 capture_output=True, text=True, check=False,
             )
-
-    # Passo 3: imagens Docker fora de uso
-    if not sem_docker and os.environ.get("PF_EXPURGO_SEM_DOCKER") != "1":
-        mod = _carregar_modulo_imagens()
-        if mod is not None:
-            try:
-                with mod.trava_da_limpeza(inst):
-                    em_uso_img, inativas = mod._coletar(instancia=inst)
-                    rc_img = mod._executar_prune(inativas, em_uso_img) if inativas else 0
-                if inativas and rc_img == 0:
-                    for img in inativas:
-                        print(f"expurgo:   imagem {img['referencia']}")
-                    removidos += len(inativas)
-            except (RuntimeError, LookupError, OSError) as exc:
-                print(f"expurgo:   aviso imagens: {exc}", file=sys.stderr)
-
-    _anotar_marca(inst, f"resumo familia={familia or 'todas'} removidos={removidos} mantidos={mantidos}")
-    return 0
+    return removidos, mantidos
 
 
 def main(argv: list[str]) -> int:

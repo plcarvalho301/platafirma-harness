@@ -164,6 +164,7 @@ _promover_rodar_orquestrador_lote() {
 
 ops_ato_promover() {
   ATO_ATUAL="promover"
+  reservar_programas_da_promocao
   if _promover_eh_multi_alvo "$@"; then
     _promover_rodar_orquestrador_lote "$@"
     return $?

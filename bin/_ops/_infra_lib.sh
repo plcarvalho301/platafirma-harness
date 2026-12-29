@@ -2271,15 +2271,39 @@ stack_conteineres() {  # $1=slug -> linhas: nome estado saude
     2>/dev/null | sed 's#^/##'
 }
 
-stack_todos_saudaveis() {  # $1=slug -> 0 quando há contêiner e todos estão running e healthy
-  local projeto="$1" n=0 nome est saude
-  while read -r nome est saude; do
-    [ -n "$nome" ] || continue
-    n=$((n + 1))
-    [ "$est" = "running" ] || return 1
-    [ "$saude" = "healthy" ] || [ "$saude" = "-" ] || return 1
-  done < <(stack_conteineres "$projeto")
-  [ "$n" -gt 0 ]
+# Compara o declarado com o que está de pé. Conta o que a composição declara, e não o que por acaso tem
+# contêiner: com só o banco de pé, a stack parecia pronta (2026.0216.iface).
+# stdin: a saída de `stack servicos`. stdout: um serviço por linha com o que falta; vazio é tudo pronto.
+stack_servicos_pendentes() {  # [<serviço>...] : só estes
+  local tipo nome n projeto="" ids linhas="" serv est saude bons ruim
+  local -A replicas=()
+  while IFS=$'\t' read -r tipo nome n; do
+    case "$tipo" in
+      projeto) projeto="$nome" ;;
+      servico) replicas["$nome"]="${n:-1}" ;;
+    esac
+  done
+  [ "$#" -gt 0 ] || set -- $(printf '%s\n' "${!replicas[@]}" | sort)
+  if ids="$(docker ps -aq --filter "label=com.docker.compose.project=$projeto" \
+              --filter "label=com.docker.compose.oneoff=False" 2>/dev/null)" && [ -n "$ids" ]; then
+    # shellcheck disable=SC2086
+    linhas="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' $ids 2>/dev/null || true)"
+  fi
+  for nome in "$@"; do
+    bons=0 ruim=""
+    while read -r serv est saude; do
+      [ "$serv" = "$nome" ] || continue
+      if [ "$est" = "running" ] && { [ "$saude" = "healthy" ] || [ "$saude" = "-" ]; }; then
+        bons=$((bons + 1))
+      elif [ "$est" = "running" ]; then ruim="$saude"
+      else ruim="$est"; fi
+    done <<<"$linhas"
+    if [ -n "$ruim" ]; then printf '%s (%s)\n' "$nome" "$ruim"
+    elif [ "$bons" -lt "${replicas[$nome]:-1}" ]; then
+      if [ "$bons" -eq 0 ]; then printf '%s (ausente)\n' "$nome"
+      else printf '%s (%s de %s réplicas)\n' "$nome" "$bons" "${replicas[$nome]}"; fi
+    fi
+  done
 }
 
 stack_replica_livre() {  # $1=nome_conteiner -> 0 somente quando /saude responde ocupado=false
