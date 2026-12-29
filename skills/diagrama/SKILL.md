@@ -93,7 +93,7 @@ O desenho gravado conserva as cores com que foi salvo, mesmo depois que a paleta
 | `versao-ausente` (saída 2) | Faltou `--versao <n>` ao salvar em `drawio` sobre `--id` existente. | Leia `busca ler desenho:<id>` e repita com o número inteiro em `versao`. |
 | `chave-invalida` (saída 2) | Entrada ou opção fora do contrato, com o motivo na resposta (desenho inexistente, XML inválido ou com `<!DOCTYPE`, `--tirar` inválido ou fora de células soltas, célula solta sem `--id`, em HTML ou em várias páginas, célula sem `id` ou seta com rótulo fora da Olaria). | Corrija o ponto indicado no motivo e repita. |
 | `desenho-nao-redesenhado` (saída 2) | O serviço de redesenho leu o desenho e não o aceitou; nada foi gravado. | Corrija o XML no ponto indicado pelo motivo e repita. |
-| `redesenho-sem-resposta` (saída 3) | O serviço de redesenho não atendeu, falhou ou estourou o prazo; nada foi gravado e o endereço segue na versão anterior. | Confira `ops ler instancia stack:editor-de-diagramas`, relate a anomalia e pare sem contornar. |
+| `redesenho-sem-resposta` (saída 3) | O serviço de redesenho não atendeu, falhou ou estourou o prazo; nada foi gravado e o endereço segue na versão anterior. | Confira `ops ler instancia stack:taipa`, relate a anomalia e pare sem contornar. |
 | `tamanho-excedido` (saída 2) | A entrada passou de 1.048.576 bytes. | Divida o desenho ou retire imagens embutidas e repita. |
 
 ## Desenho antigo em HTML (depreciado)

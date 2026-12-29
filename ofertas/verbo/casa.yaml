@@ -585,8 +585,8 @@ codigos:
       - publicar
     regra: "verbo:casa#publicacao-de-desenhos"
     diagnostico: "O serviço que redesenha a imagem não respondeu; nada foi gravado."
-    cura: "Confira a stack editor-de-diagramas e repita a mesma chamada."
-    proximo: "ops ler instancia stack:editor-de-diagramas"
+    cura: "Confira a stack taipa e repita a mesma chamada."
+    proximo: "ops ler instancia stack:taipa"
   - codigo: olaria-indisponivel
     classe_saida: quebra
     saida: 3

@@ -1218,8 +1218,8 @@ codigos:
     atos: [publicar]
     regra: "verbo:casa#publicacao-de-desenhos"
     diagnostico: "O serviço que redesenha a imagem não respondeu; nada foi gravado."
-    cura: "Nada foi gravado. Confira a stack editor-de-diagramas e repita a mesma chamada."
-    proximo: "ops ler instancia stack:editor-de-diagramas"
+    cura: "Nada foi gravado. Confira a stack taipa e repita a mesma chamada."
+    proximo: "ops ler instancia stack:taipa"
     fatos:
       motivo:
         obrigatorio: false
@@ -1227,12 +1227,12 @@ codigos:
     moldes:
       - id: redesenho-parado-com-motivo
         exige_fatos: [motivo]
-        cura: "Nada foi gravado, porque o serviço de redesenho falhou: {motivo}. Confira a stack editor-de-diagramas e repita a mesma chamada."
+        cura: "Nada foi gravado, porque o serviço de redesenho falhou: {motivo}. Confira a stack taipa e repita a mesma chamada."
         proximo:
           tipo: chama
           verbo: "ops"
           ato: "ler"
-          args: ["instancia", "stack:editor-de-diagramas"]
+          args: ["instancia", "stack:taipa"]
   - codigo: tamanho-excedido
     situacao: nao-cumpre-a-regra
     atos: [publicar]

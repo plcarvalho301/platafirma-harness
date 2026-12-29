@@ -60,7 +60,7 @@ FONTES_DE_AVISOS: Mapping[str, FonteDeAvisos] = {
     "dependencia-externa:github.com:jgraph-drawio": FonteDeAvisos(
         nome="draw.io",
         repositorio="jgraph/drawio",
-        stack="editor-de-diagramas",
+        stack="taipa",
         raio="platafirma-ui@editor-de-diagramas/Dockerfile",
     ),
 }
