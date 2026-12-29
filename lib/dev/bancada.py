@@ -292,7 +292,7 @@ def _mensagem_cita_card(mensagem: str, limpo: str) -> bool:
 def blob_sha1(dados: bytes) -> str:
     """Calcula o SHA-1 canônico de git blob."""
     cab = f"blob {len(dados)}\0".encode("ascii")
-    return hashlib.sha1(cab + dados).hexdigest()
+    return hashlib.sha1(cab + dados, usedforsecurity=False).hexdigest()
 
 
 _EXTENSOES_CODIGO_TRILHA = (".py", ".pyi")
@@ -2135,31 +2135,7 @@ class ServicoBancada:
                 ),
             )
         wt = self.resolver_bancada(repositorio, card)
-        if caminhos:
-            alvos = self._resolver_alvos_commit(repositorio, card, wt, caminhos)
-            add_p = self._git_cmd(wt, ["add", "--", *alvos])
-            if add_p.returncode != 0:
-                raise ErroDev(
-                    3,
-                    "dependencia-indisponivel",
-                    DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
-                )
-            if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
-                raise self._erro_nada_a_commitar(wt, repositorio, card, alvos)
-            cmd_commit = ["commit", "-m", "", "--only", "--", *alvos]
-        else:
-            add_p = self._git_cmd(wt, ["add", "-A"])
-            if add_p.returncode != 0:
-                raise ErroDev(
-                    3,
-                    "dependencia-indisponivel",
-                    DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
-                )
-            diff_names = self._git_cmd(wt, ["diff", "--cached", "--name-only"])
-            alvos = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
-            if not alvos:
-                raise self._erro_nada_a_commitar(wt, repositorio, card, [])
-            cmd_commit = ["commit", "-m", ""]
+        alvos, cmd_commit = self._preparar_indice_commit(wt, repositorio, card, caminhos)
 
         msg_final = msg
         if card:
@@ -2194,6 +2170,38 @@ class ServicoBancada:
             linhas=(f"arquivos: {len(alvos)}", *(f"- {p}" for p in listados)),
             dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
         )
+
+    def _preparar_indice_commit(
+        self,
+        wt: Path,
+        repositorio: str,
+        card: str | None,
+        caminhos: Sequence[str] | None,
+    ) -> tuple[list[str], list[str]]:
+        if caminhos:
+            alvos = self._resolver_alvos_commit(repositorio, card, wt, caminhos)
+            add_p = self._git_cmd(wt, ["add", "--", *alvos])
+            if add_p.returncode != 0:
+                raise ErroDev(
+                    3,
+                    "dependencia-indisponivel",
+                    DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
+                )
+            if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
+                raise self._erro_nada_a_commitar(wt, repositorio, card, alvos)
+            return alvos, ["commit", "-m", "", "--only", "--", *alvos]
+        add_p = self._git_cmd(wt, ["add", "-A"])
+        if add_p.returncode != 0:
+            raise ErroDev(
+                3,
+                "dependencia-indisponivel",
+                DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
+            )
+        diff_names = self._git_cmd(wt, ["diff", "--cached", "--name-only"])
+        alvos = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
+        if not alvos:
+            raise self._erro_nada_a_commitar(wt, repositorio, card, [])
+        return alvos, ["commit", "-m", ""]
 
     def _arquivos_levados(
         self, repositorio: str, wt: Path, alvos: list[str], nomeados: Sequence[str] | None
