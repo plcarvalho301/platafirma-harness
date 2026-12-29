@@ -9,7 +9,7 @@
 #     irmão); com <stack>, filtra a uma só.
 # `acervo listar topologia <stack> --rotas`   — ingress do túnel que entra em cada serviço
 #     (rotas da stack).
-# `acervo listar topologia <stack> --acessos` — superfície gateada (allowlist/OIDC) da stack
+# `acervo listar topologia <stack> --acessos` — superfície da stack que autentica no realm (OIDC)
 #     (acessos da stack).
 # `acervo listar biblioteca metodos [--json]` — método padrão de conversão por tipo real (spec
 #     espelho-de-leitura §4.3): configuração do ATO DE INGESTÃO, não linha de catálogo — a
@@ -107,7 +107,7 @@ USO = """uso:
                                                 `deploy` le do stacks.json); com <stack>, so ela
   acervo listar topologia <stack> --rotas       ingress do tunel por servico
                                                 (porta de `deploy <stack> rotas`)
-  acervo listar topologia <stack> --acessos     allowlist/OIDC da superficie gateada
+  acervo listar topologia <stack> --acessos     superficie que autentica no realm (OIDC)
                                                 (porta de `deploy <stack> acessos`)
   acervo listar biblioteca metodos [--json]     metodo padrao de conversao por tipo real
                                                 configuracao
@@ -484,7 +484,7 @@ def listar_topologia_rotas(stack_slug):
     print("dashboard da Cloudflare, e nenhum arquivo do repositorio o descreve.")
 
 def listar_topologia_acessos(stack_slug):
-    """Lista allowlist/OIDC da superficie gateada.
+    """Lista as superficies da stack que autenticam no realm (OIDC).
 
     Gate declarado no registro (campo `gate`): resolve e le so aquele compose, filtrando
     pelo slug da stack. Sem gate: monta o compose PROPRIO da stack (release + override +
