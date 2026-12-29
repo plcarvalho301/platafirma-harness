@@ -107,6 +107,8 @@ def _descobrir_unidades_porta(
         setup_principal = arvore / "deploy" / "setup-ops.sh"
     setup_saude = arvore / "deploy" / "setup-ops-healthcheck.sh"
 
+    env_setup = dict(os.environ)
+    env_setup.setdefault("PLATAFIRMA_CONTA_HOME", str(Path.home()))
     unidades: list[_UnidadeDeclarada] = []
     erros: list[VereditoItem] = []
     nao_olhado = False
@@ -124,6 +126,7 @@ def _descobrir_unidades_porta(
                 ["bash", str(script), "--mostra-units"],
                 capture_output=True,
                 text=True,
+                env=env_setup,
                 timeout=_TIMEOUT_SETUP_MOSTRA_S,
                 check=False,
             )
