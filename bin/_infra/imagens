@@ -6,16 +6,19 @@
 # Critério positivo de produção:
 #   - Imagem referenciada por qualquer contêiner existente (`docker ps -a --format {{.Image}}`),
 #     resolvendo tanto o nome/tag da imagem quanto o seu ImageID (`sha256:...`).
-#   - Tudo o que não é referenciado por nenhum contêiner existente é candidato à poda.
+#   - Imagem protegida de release (atual e anterior), biblioteca, stack sob demanda, promoção
+#     em curso ou sonda do Docker (`bin/_infra/sinal`).
+#   - Tudo o que não entra nesses critérios é candidato à poda.
 #
 # `infra limpeza imagens`:
 #   - `--ver`: lista o que sairia e o espaço recuperável, sem apagar nada e sem gravar marca.
-#   - sem `--ver`: executa `docker image prune -a -f`, grava a linha de marca em `var/log/poda.log`
+#   - sem `--ver`: remove apenas as inativas coletadas, grava a linha de marca em `var/log/poda.log`
 #     e imprime o resumo e o espaço liberado.
 #
 # saída: 0 ok · 2 uso · 3 dependência ausente (docker) · 5 fonte muda (docker não respondeu)
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import os
@@ -346,6 +349,52 @@ def _imagens_sob_demanda_protegidas() -> dict[str, str]:
     return protegidas
 
 
+_IMAGEM_SONDA_PADRAO = "alpine:3"
+_MIN_ARGS_DOCKER_RUN = 3
+
+
+def _imagem_em_docker_run(no: ast.AST) -> str | None:
+    if not isinstance(no, ast.List) or len(no.elts) < _MIN_ARGS_DOCKER_RUN:
+        return None
+    itens: list[str] = []
+    for el in no.elts:
+        if not isinstance(el, ast.Constant) or not isinstance(el.value, str):
+            return None
+        itens.append(el.value)
+    if itens[:2] != ["docker", "run"]:
+        return None
+    return next((arg for arg in itens[2:] if not arg.startswith("-")), None)
+
+
+def _caminho_sinal() -> Path | None:
+    sinal = Path(__file__).resolve().with_name("sinal")
+    if sinal.is_file():
+        return sinal
+    env_h = os.environ.get("PF_HARNESS_DIR", "").strip()
+    if env_h:
+        cand = Path(env_h) / "bin" / "_infra" / "sinal"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _imagens_sonda_protegidas() -> dict[str, str]:
+    """Protege a imagem usada pela sonda do Docker em `bin/_infra/sinal`."""
+    sinal = _caminho_sinal()
+    if sinal is None:
+        return {_IMAGEM_SONDA_PADRAO: "sonda:docker"}
+    try:
+        arvore = ast.parse(sinal.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError):
+        return {_IMAGEM_SONDA_PADRAO: "sonda:docker"}
+    protegidas: dict[str, str] = {}
+    for no in ast.walk(arvore):
+        img = _imagem_em_docker_run(no)
+        if img:
+            protegidas.setdefault(img, "sonda:docker")
+    return protegidas or {_IMAGEM_SONDA_PADRAO: "sonda:docker"}
+
+
 def _carregar_ops_promocao_reservas():
     import importlib.util
 
@@ -432,7 +481,12 @@ def _motivo_release(tag: str, shas: dict[str, str]) -> str | None:
 def _coletar(instancia: Path | None = None) -> tuple[list[dict], list[dict]]:
     refs = _refs_conteineres()
     refs_promo, shas_promo, familias_seguras = _protecoes_em_promocao(instancia)
-    protegidas = {**_imagens_sob_demanda_protegidas(), **_imagens_biblioteca_protegidas(), **refs_promo}
+    protegidas = {
+        **_imagens_sonda_protegidas(),
+        **_imagens_sob_demanda_protegidas(),
+        **_imagens_biblioteca_protegidas(),
+        **refs_promo,
+    }
     shas_fam = _shas_por_familia()
     shas_current = {sha: "current" for sha in shas_fam.values()}
     shas_anteriores = _shas_anteriores_release(instancia, shas_fam)
