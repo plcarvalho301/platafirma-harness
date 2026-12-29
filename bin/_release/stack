@@ -816,6 +816,30 @@ d = yaml.safe_load(open(sys.argv[1])) or {}
 sys.exit(0 if (d.get("x-platafirma") or {}).get("sob_demanda") is True else 1)' "$COMPOSE" 2>/dev/null
 }
 
+# Servicos parados que montam uma pasta da maquina que nao existe e que esta conta nao pode criar: o "up" deles
+# falharia e levaria junto os outros da stack. Uma linha por servico: nome, tabulacao e a pasta que falta.
+servicos_sem_pasta() {
+  local de_pe
+  de_pe="$(compose ps --services --status running 2>/dev/null)" || return 1
+  config_json | DE_PE="$de_pe" python3 -c '
+import json, os, sys
+de_pe = os.environ["DE_PE"].split()
+for nome, s in sorted((json.load(sys.stdin).get("services") or {}).items()):
+    if nome in de_pe:
+        continue
+    for v in s.get("volumes") or []:
+        pasta = v.get("source") or ""
+        if v.get("type") != "bind" or not pasta:
+            continue
+        existente = pasta
+        while not os.path.lexists(existente):
+            existente = os.path.dirname(existente)
+        if existente != pasta and not os.access(existente, os.W_OK | os.X_OK):
+            print(f"{nome}\t{pasta}")
+            break
+'
+}
+
 # ARV e SHA de uma rev (vazia: current da familia); falha com a recusa impressa
 resolver_arvore() {  # $1=rev ou vazio
   local rev="$1"
@@ -912,6 +936,15 @@ case "$ATO" in
       exit "$rc"
     fi
     # Stack de pe: recria sempre na arvore do current (r15, #4404), sem pular por inalterada.
+    # O servico sem a pasta que monta fica de fora, e os outros sobem pelo nome.
+    SEM_PASTA="$(servicos_sem_pasta)" || SEM_PASTA=""
+    if [ -n "$SEM_PASTA" ]; then
+      while IFS=$'\t' read -r nome pasta; do
+        printf 'pendente:  %s/%s — não subiu na %s: falta na máquina a pasta %s\n' "$STACK" "$nome" "${SHA:0:7}" "$pasta"
+      done <<<"$SEM_PASTA"
+      mapfile -t SOBEM < <(config_json | jq -r '.services | keys[]' | grep -vxF -f <(cut -f1 <<<"$SEM_PASTA"))
+      set -- "$@" "${SOBEM[@]}"
+    fi
     rc=0
     verificar_bibliotecas_importadas || rc=$?
     if [ "$rc" -eq 0 ]; then
