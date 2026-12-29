@@ -50,7 +50,7 @@ class AdaptadorMesa(Adaptador):
                 **auth,
             )
             self._cliente.ping()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise FonteIndisponivel(Causa.FORA_DO_AR, f"{HOST}:{PORTA}") from exc
         return self._cliente
 
