@@ -1657,12 +1657,13 @@ def _item_achado_sem_ficha(
     )
 
 
-def _conteineres_do_compose(
+def _nomes_do_compose(
     slug_stack: str,
     ficha_stack: FichaProducao | None,
     ctx: ContextoProducao,
+    *,
+    com_profiles: bool,
 ) -> set[str]:
-    """Nomes dos contêineres que o compose da stack sempre põe de pé (fora os de `profiles`)."""
     composes = _lista_str(ficha_stack.dados.get("compose")) if ficha_stack else ()
     if not composes:
         item_topo = next((i for i in ctx.topologia if str(i.get("slug") or "").strip() == slug_stack), {})
@@ -1679,9 +1680,27 @@ def _conteineres_do_compose(
             continue
         projeto_doc = str(doc.get("name") or projeto or slug_stack)
         for nome, corpo in servicos.items():
-            if isinstance(corpo, Mapping) and not corpo.get("profiles"):
+            if isinstance(corpo, Mapping) and bool(corpo.get("profiles")) == com_profiles:
                 nomes.add(str(corpo.get("container_name") or f"{projeto_doc}-{nome}-1"))
     return nomes
+
+
+def _conteineres_do_compose(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    ctx: ContextoProducao,
+) -> set[str]:
+    """Nomes dos contêineres que o compose da stack sempre põe de pé (fora os de `profiles`)."""
+    return _nomes_do_compose(slug_stack, ficha_stack, ctx, com_profiles=False)
+
+
+def _conteineres_de_perfil_do_compose(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    ctx: ContextoProducao,
+) -> set[str]:
+    """Nomes dos contêineres de apoio declarados sob `profiles` no compose da stack."""
+    return _nomes_do_compose(slug_stack, ficha_stack, ctx, com_profiles=True)
 
 
 def _itens_de_substrato(  # noqa: PLR0913 -- mesma fronteira de _verificar_servico_ficha
@@ -2047,9 +2066,12 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
     itens.extend(
         _itens_de_substrato(slug_stack, ficha_stack, conts_stack, casados, digests_release, ctx)
     )
+    perfis_compose = _conteineres_de_perfil_do_compose(slug_stack, ficha_stack, ctx)
     for c in conts_stack:
         c_nome = str(c.get("nome") or "")
         if c_nome and c_nome not in casados:
+            if not c.get("ativo") and c_nome in perfis_compose:
+                continue
             itens.append(_item_achado_sem_ficha(c, slug_stack, ctx))
 
     itens.extend(_verificar_extras_stack(slug_stack, [*prontos, *itens], ctx))
@@ -2070,10 +2092,12 @@ def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
         itens.append(item)
         casados.update(nomes_cont)
 
+    perfis_por_stack: dict[str, set[str]] = {}
     for chave_st, ficha_st in sorted(ctx.fichas_stack.items()):
         slug = chave_st.removeprefix("stack:")
         conts_st = _conteineres_da_stack(slug, ficha_st, ctx)
         itens.extend(_itens_de_substrato(slug, ficha_st, conts_st, casados, (), ctx))
+        perfis_por_stack[slug] = _conteineres_de_perfil_do_compose(slug, ficha_st, ctx)
 
     for c in ctx.retrato_host.get("conteineres") or []:
         if not isinstance(c, Mapping):
@@ -2081,6 +2105,8 @@ def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
         c_nome = str(c.get("nome") or "")
         if c_nome and c_nome not in casados:
             st = _stack_do_conteiner_resolvida(c, ctx.topologia) or "host"
+            if not c.get("ativo") and c_nome in perfis_por_stack.get(st, ()):
+                continue
             itens.append(_item_achado_sem_ficha(c, st, ctx))
 
     itens.extend(_verificar_extras_stack("leitor-escritor", itens, ctx))

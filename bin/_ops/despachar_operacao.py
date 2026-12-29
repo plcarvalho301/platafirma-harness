@@ -230,6 +230,59 @@ def _rodar_subprocesso(cmd: list[str], *, env: dict[str, str] | None = None) -> 
     return proc.returncode
 
 
+def _rodar_backup(slug: str, cmd: list[str], *, env: dict[str, str] | None = None) -> int:
+    try:
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_TIMEOUT_EXEC_S,
+        )
+    except subprocess.TimeoutExpired:
+        return _recusar(
+            _ErroLocal(
+                5,
+                "tempo-esgotado",
+                f"ops despachar pipeline {slug}",
+                " ".join(cmd[:3]),
+                f"execução local passou do teto de {_TIMEOUT_EXEC_S}s",
+                "verifique o estado da instância e tente de novo",
+            )
+        )
+    if proc.returncode == 0:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        if proc.stdout:
+            sys.stdout.write(proc.stdout)
+        return 0
+    linhas_err = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
+    detalhe = " | ".join(linhas_err[-6:]) if linhas_err else (proc.stdout or "").strip()[:400]
+    detalhe = detalhe or f"pipeline {slug} saiu {proc.returncode}"
+    if proc.returncode in (2, 4):
+        return _recusar(
+            _ErroLocal(
+                2,
+                "parametro-invalido",
+                f"ops despachar pipeline {slug}",
+                detalhe[:200],
+                detalhe,
+                "corrija os parâmetros informados e repita",
+            )
+        )
+    return _recusar(
+        _ErroLocal(
+            3,
+            "dependencia-sem-resposta",
+            f"ops despachar pipeline {slug}",
+            detalhe[:200],
+            detalhe,
+            f"corrija a falha reportada em {slug} e repita",
+        )
+    )
+
+
 def _executar_backup(slug: str, params: dict[str, Any], *, como_json: bool) -> int:
     alvo = str(params.get("alvo") or "").strip()
     if not alvo:
@@ -311,7 +364,7 @@ def _executar_backup(slug: str, params: dict[str, Any], *, como_json: bool) -> i
             cmd.append("--temporario")
     if como_json:
         cmd.append("--json")
-    return _rodar_subprocesso(cmd, env=env)
+    return _rodar_backup(slug, cmd, env=env)
 
 
 def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> int:

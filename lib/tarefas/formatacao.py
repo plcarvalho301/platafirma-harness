@@ -200,7 +200,7 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
         for k, v in dados_doc:
             linhas.append(f"{k}: {_yaml_valor(v)}")
         linhas.append("---")
-        if isinstance(campos_lista, list):
+        if isinstance(campos_lista, list) and campos_lista:
             for c in campos_lista:
                 if not isinstance(c, Mapping):
                     continue

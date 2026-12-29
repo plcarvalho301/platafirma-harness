@@ -35,7 +35,7 @@
       "_nota": "platafirma-harness:bin/_acervo/backup_acervo.sh (#4806). O piso (4 KiB) repete o PISO_BYTES do script para o banco recém-criado com listas e candidatas a raiz."
     },
     "casa-db": {
-      "o_que": "Postgres da ontologia da casa (schemas casa e casa_leitura)",
+      "o_que": "Postgres da ontologia da casa (schemas casa, casa_leitura, figuras, laudos e public)",
       "cobertura": "cron do claudinho, 03:35",
       "diretorio": "/srv/platafirma/casa/dados/backups/casa",
       "padrao": "casa-*.sql.gz",
@@ -45,7 +45,8 @@
       "restauracao": {
         "tipo": "postgres",
         "conteiner": "casa-db",
-        "schema": "casa"
+        "schema": "casa",
+        "conferir_linhas": ["casa.ficha", "laudos.laudo"]
       },
       "_nota": "platafirma-conhecimento:casa-db/backup-db.sh (#4286, #4402). O piso repete o PISO_BYTES do script (64 KiB)."
     },

@@ -413,6 +413,57 @@ def _contar_tabelas_postgres(ctr: str, db_flag: str, schema: str | None) -> tupl
     return tabelas > 0, tabelas
 
 
+def _listar_schemas_postgres(ctr: str, db_flag: str) -> tuple[bool, dict[str, int]]:
+    sql_q = (
+        "SELECT table_schema, count(*) FROM information_schema.tables "
+        "WHERE table_schema NOT IN ('pg_catalog','information_schema') "
+        "GROUP BY table_schema ORDER BY table_schema"
+    )
+    p_chk = _docker_cmd(
+        ["exec", ctr, "sh", "-c", f'psql -tAF "|" -c "{sql_q}" -U "$POSTGRES_USER" {db_flag}']
+    )
+    if p_chk.returncode != 0:
+        return False, {}
+    schemas: dict[str, int] = {}
+    for ln in p_chk.stdout.decode(errors="replace").splitlines():
+        if "|" not in ln:
+            continue
+        sch, qtd = ln.split("|", 1)
+        sch = sch.strip()
+        if sch:
+            schemas[sch] = int(qtd.strip() or "0")
+    return True, schemas
+
+
+def _contar_linhas_postgres(
+    ctr: str, db_flag: str, tabelas: list[str]
+) -> tuple[bool, dict[str, int], str]:
+    contagens: dict[str, int] = {}
+    for ref in tabelas:
+        partes = ref.split(".")
+        if len(partes) != 2 or not all(_RE_IDENT_PG.fullmatch(p) for p in partes):
+            return False, contagens, f"tabela invalida em conferir_linhas: {ref!r}"
+        sch, tab = partes
+        p_chk = _docker_cmd(
+            [
+                "exec",
+                ctr,
+                "sh",
+                "-c",
+                f'psql -X -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM {sch}.{tab}" -U "$POSTGRES_USER" {db_flag}',
+            ]
+        )
+        if p_chk.returncode != 0:
+            det = (
+                p_chk.stderr.decode(errors="replace").strip()
+                or p_chk.stdout.decode(errors="replace").strip()
+            )
+            return False, contagens, f"falha ao contar {ref}: {det}"
+        linhas = [ln.strip() for ln in p_chk.stdout.decode(errors="replace").splitlines() if ln.strip()]
+        contagens[ref] = int(linhas[-1]) if linhas else 0
+    return True, contagens, ""
+
+
 def _executar_ddl_banco(ctr: str, sql: str) -> tuple[bool, str]:
     p = _docker_cmd(
         [
@@ -432,17 +483,19 @@ def _executar_ddl_banco(ctr: str, sql: str) -> tuple[bool, str]:
 def _restaurar_postgres_temporario(
     nome: str,
     geracao_info: tuple[str, int],
-    ctr: str,
-    schema: str | None,
+    rest_pg: tuple[str, str | None, list[str]],
     como_json: bool,
 ) -> int:
     caminho, tam = geracao_info
+    ctr, schema, conferir_linhas = rest_pg
     db_tmp = f"pf_tmp_rest_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     ok_cria, err_cria = _executar_ddl_banco(ctr, f"CREATE DATABASE {db_tmp} TEMPLATE template0;")
     if not ok_cria:
         print(f"infra backup restaurar: falha ao criar '{db_tmp}': {err_cria}", file=sys.stderr)
         return 1
     ok_drop = True
+    schemas: dict[str, int] = {}
+    linhas_cont: dict[str, int] = {}
     try:
         with gzip.open(caminho, "rb") as gz:
             cmd = [
@@ -471,13 +524,22 @@ def _restaurar_postgres_temporario(
                 file=sys.stderr,
             )
             return 1
+        _ok_sch, schemas = _listar_schemas_postgres(ctr, f"-d {db_tmp}")
+        if conferir_linhas:
+            ok_lin, linhas_cont, err_lin = _contar_linhas_postgres(ctr, f"-d {db_tmp}", conferir_linhas)
+            if not ok_lin:
+                print(
+                    f"infra backup restaurar: conferencia de linhas reprovou em '{nome}': {err_lin}",
+                    file=sys.stderr,
+                )
+                return 1
     finally:
         ok_drop, err_drop = _executar_ddl_banco(ctr, f"DROP DATABASE IF EXISTS {db_tmp} WITH (FORCE);")
         if not ok_drop:
             print(f"infra backup restaurar: falha ao apagar '{db_tmp}': {err_drop}", file=sys.stderr)
     if not ok_drop:
         return 1
-    res = {
+    res: dict[str, object] = {
         "alvo": nome,
         "estado": "restaurado-temporario",
         "tipo": "postgres",
@@ -486,8 +548,16 @@ def _restaurar_postgres_temporario(
         "tabelas": tabelas,
         "banco_temporario": db_tmp,
     }
-    msg = f"restaurado-temporario  {nome}  geracao={res['geracao']} ({_h(tam)})  tabelas={tabelas}"
-    print(json.dumps(res, ensure_ascii=False) if como_json else msg)
+    if schemas:
+        res["schemas"] = schemas
+    if linhas_cont:
+        res["linhas"] = linhas_cont
+    partes = [f"restaurado-temporario  {nome}  geracao={res['geracao']} ({_h(tam)})  tabelas={tabelas}"]
+    if schemas:
+        partes.append("schemas=" + ",".join(f"{k}:{v}" for k, v in schemas.items()))
+    if linhas_cont:
+        partes.append("linhas=" + ",".join(f"{k}:{v}" for k, v in linhas_cont.items()))
+    print(json.dumps(res, ensure_ascii=False) if como_json else "  ".join(partes))
     return 0
 
 
@@ -566,7 +636,8 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
             print(json.dumps(res, ensure_ascii=False) if como_json else f"ensaio-ok  {nome}  geracao={res['geracao']} ({_h(tam)}) -> conteiner={ctr}")
             return 0
         if temporario:
-            return _restaurar_postgres_temporario(nome, (caminho, tam), ctr, schema, como_json)
+            conferir_linhas = [str(x) for x in (rest.get("conferir_linhas") or []) if str(x).strip()]
+            return _restaurar_postgres_temporario(nome, (caminho, tam), (ctr, schema, conferir_linhas), como_json)
         # Restaurar
         db_flag = f"-d {database}" if database else '-d "$POSTGRES_DB"'
         with gzip.open(caminho, "rb") as gz:

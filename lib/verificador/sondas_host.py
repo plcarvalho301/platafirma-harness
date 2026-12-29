@@ -52,9 +52,9 @@ _DAEMONS_SOQUETE_PADRAO: Mapping[str, str] = {
 _RASTREADOR_BASE_PADRAO = "http://127.0.0.1:8120"
 _ROTAS_CRITICAS_RASTREADOR: tuple[str, ...] = (
     "/health",
-    "/api/registro",
-    "/api/itens?nivel=2",
-    "/api/itens?nivel=4&estado=captada",
+    "/api/fluxos",
+    "/api/itens?nivel=feature",
+    "/api/itens?nivel=ideia&estado=captada",
     "/api/espera-dono",
 )
 _ENV_GATE_PERMITIDAS = frozenset(
