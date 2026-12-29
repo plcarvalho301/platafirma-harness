@@ -62,9 +62,6 @@ from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import CardSemResposta as _CardSemResposta
 from .card import CardInexistente as _CardInexistente
 from .card import ler_card, verificar_discovery, verificar_forma_de_card
-from .card_commit import MOTIVO_SEM_REUSO as _MOTIVO_ESTADO_DO_CARD
-from .card_commit import FonteSemResposta as _FonteSemRespostaCardCommit
-from .card_commit import verificar_card_contra_commit, verificar_card_da_mudanca
 from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
@@ -95,6 +92,7 @@ SERVICO_CHAVE = "servico:verbos:lint"
 _EXIT_DETECTOR_DEPENDENCIA = 3
 _EXIT_DETECTOR_SEM_LISTA = 5
 _PRAZO_GIT_S = 30
+_MOTIVO_ESTADO_DO_CARD = "estado-do-card-mutavel"
 
 PREDICADOS_ESTEIRA = {
     **PREDICADOS_ADMISSAO,
@@ -108,7 +106,6 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "marcas-pt-br": "prosa",
     "antipadroes-de-discovery": "card",
     "forma-de-card": "card",
-    "estado-de-card-contra-commit": "card-commit",
     "antipadroes-de-organizacao-documental": "organizacao",
     "antipadroes-do-acervo": "acervo",
     "admissao": "esteira",
@@ -537,33 +534,6 @@ def _adaptar_card(
         apontamentos=apontamentos,
         versao_regua=f"rev{regua.lista.get('rev') or 1}",
         nao_julgados=nao_medidos,
-        reutilizavel=False,
-        motivo_sem_reuso=_MOTIVO_ESTADO_DO_CARD,
-    )
-
-
-def _adaptar_card_commit(
-    regua: _ReguaResolvida,
-    alvo: AlvoLint,
-    _raiz: Path,
-    ctx: _ContextoRodada,
-) -> _ResultadoDetector:
-    versao = f"rev{(regua.lista.get('rev') if regua.lista else None) or 1}"
-    chave = _chave_do_card(alvo)
-    try:
-        cliente = _cliente_rastreador(ctx)
-        if alvo.chave.startswith("card:"):
-            git = _LeitorGitReal(Path(__file__).resolve().parents[2], fim=ctx.fim)
-            apontamentos = verificar_card_contra_commit(chave, rodar_git=git._rodar, cliente=cliente)
-        else:
-            apontamentos = verificar_card_da_mudanca(chave, cliente=cliente) if alvo.card else []
-    except (FonteIndisponivel, _FonteSemRespostaCardCommit):
-        return _ResultadoDetector(
-            apontamentos=[], versao_regua=versao, nao_julgados=("CC1",), inconclusivo=True
-        )
-    return _ResultadoDetector(
-        apontamentos=apontamentos,
-        versao_regua=versao,
         reutilizavel=False,
         motivo_sem_reuso=_MOTIVO_ESTADO_DO_CARD,
     )
@@ -1798,7 +1768,6 @@ REGISTRO_ADAPTADORES: Mapping[
     "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
     "card": _adaptar_card,
-    "card-commit": _adaptar_card_commit,
     "organizacao": _adaptar_organizacao,
     "acervo": _adaptar_acervo,
     "esteira": _adaptar_esteira,

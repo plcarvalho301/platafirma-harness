@@ -62,12 +62,8 @@ if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
 from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
 from busca import catalogo_db as casa_db
 from busca import catalogo_db as resolvedor
-from busca.analitico import (
-    conferir_card_terminal_por_chave,
-    eh_chave_card,
-    executar_ler_analise,
-    filtrar_resposta_leitor_ler,
-)
+from busca import cards as cards_do_rastreador
+from busca.analitico import executar_ler_analise
 from busca.conceito import (
     ConceitoDeclarado,
     ErroDependenciaConceito,
@@ -104,6 +100,7 @@ from cliente_io.leitor import ler_config_leitura
 from cliente_io.recusa import Recusa, Recusas, escrever, escrever_lista
 from cliente_io.retrato import PRAZO_CHAMADA, Retrato
 from cliente_io.vedacao import release_raiz
+from rastreador.cliente import ClienteRastreador
 
 _FLAGS_BUSCAR = frozenset({
     "--necessidade", "--sem-lint", "--k", "--texto", "--conceito", "--ordem-id",
@@ -737,10 +734,6 @@ def ato_ler(
         raise Recusa(2, "caminho-solto-recusado", onde="chave", recebido=alvo_txt, regra=REGRA_CHAVE,
                      cura="o ler recebe a chave <classe>:<slug> ou o nome, e não o caminho do arquivo",
                      proximo=f"busca ler {shlex.quote(_chave_do_caminho(alvo_txt))}")
-    if eh_chave_card(alvo_txt) is not None:
-        rec_term = conferir_card_terminal_por_chave(alvo_txt, env=env)
-        if rec_term is not None:
-            raise rec_term
     raiz = release_raiz(release)
     with _abrir_sessao_leitura(
         abrir_retrato=abrir_retrato, autorizador=autorizador, release=raiz, env=env, bin_acesso=bin_acesso,
@@ -1456,24 +1449,14 @@ def _despachar_transporte_leitor(
 def _finalizar_resposta_ler(
     resp: Mapping[str, Any],
     envio: _EnvioLer,
-    amb: Mapping[str, str],
     saida: TextIO,
     erro: TextIO,
 ) -> int:
     ped = envio.pedido_original
-    resp_f, bloqueados = filtrar_resposta_leitor_ler(resp, env=amb, chaves_pedidas=envio.chaves)
-    resp_f, recusa_pos = _aplicar_pos_leitura_ler(resp_f, envio.norm_chaves, ped.seletor)
+    resp_f, recusa_pos = _aplicar_pos_leitura_ler(resp, envio.norm_chaves, ped.seletor)
     if recusa_pos is not None:
         return escrever_lista([recusa_pos], fluxo=erro, verbo="busca", ato="ler")
-    chave_lote = _chave_lote_ler(resp_f)
-    if bloqueados and chave_lote is not None and all(
-        not isinstance(it, Mapping) or _item_lote_ok(it) is None
-        for it in (resp_f.get(chave_lote) or ())
-    ):
-        for rec_b in bloqueados:
-            _escrever_recusa_json(rec_b, erro, saida=2, ato="ler")
-        return 2
-    rc_ler = _renderizar_resultado_leitor_ler(
+    return _renderizar_resultado_leitor_ler(
         resp_f,
         como_json=ped.como_json,
         saida=saida,
@@ -1481,7 +1464,32 @@ def _finalizar_resposta_ler(
         seletor_laudo=ped.seletor if envio.eh_laudo_ont else None,
         verboso=bool(getattr(ped, "verboso", False)) and envio.eh_laudo_ont,
     )
-    return 2 if bloqueados and rc_ler == 0 else rc_ler
+
+
+def _itens_do_leitor(resp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Abre a resposta do leitor em itens de lote, também quando ele respondeu por uma chave só."""
+    chave_lote = _chave_lote_ler(resp)
+    if chave_lote is not None:
+        return [dict(it) for it in resp.get(chave_lote) or ()]
+    saida_num = int(resp.get("exit_code", 0))
+    if isinstance(resp.get("resultado"), Mapping):
+        return [{**resp["resultado"], "exit_code": saida_num}]
+    recusa = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
+    return [{"chave": str(recusa.get("recebido") or ""), "exit_code": saida_num or 5, "recusa": recusa}]
+
+
+def _ler_com_cards(
+    envio: _EnvioLer, env: Mapping[str, str], pelo_leitor: Callable[[_EnvioLer], Mapping[str, Any]]
+) -> Mapping[str, Any]:
+    """Lê card e comentário no rastreador e o resto no leitor, e junta tudo na ordem do pedido."""
+    alvos = [cards_do_rastreador.chave_do_rastreador(ch, envio.classe) for ch in envio.chaves]
+    do_rastreador = [a for a in alvos if a is not None]
+    if not do_rastreador:
+        return pelo_leitor(envio)
+    lidos = iter(cards_do_rastreador.ler(ClienteRastreador(env=env), do_rastreador, envio.seletor))
+    outras = tuple(ch for ch, a in zip(envio.chaves, alvos, strict=True) if a is None)
+    demais = iter(_itens_do_leitor(pelo_leitor(dataclasses.replace(envio, chaves=outras))) if outras else ())
+    return cards_do_rastreador.montar_resposta([next(lidos if a is not None else demais) for a in alvos])
 
 
 def _executar_via_leitor_ou_local(
@@ -1506,6 +1514,12 @@ def _executar_via_leitor_ou_local(
     except ErroBorda as exc:
         return escrever_lista(exc.recusas, fluxo=erro, verbo="busca", ato=forma)
 
+    if forma == "listar" and pedido.classe in cards_do_rastreador.CLASSES_DO_RASTREADOR:
+        resp = cards_do_rastreador.listar(
+            ClienteRastreador(env=amb), pedido.classe, pedido, _extrair_cursor_bruto(resto)
+        )
+        return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
+
     leitor_local = kw.get("leitor_local")
     cliente = kw.get("cliente_leitor")
     if cliente is None and leitor_local is None and cfg["leitor_unico"]:
@@ -1526,12 +1540,17 @@ def _executar_via_leitor_ou_local(
         _preparar_envio_ler(pedido) if forma == "ler" else _EnvioListar(pedido, _extrair_cursor_bruto(resto))
     )
     try:
-        resp = _despachar_transporte_leitor(forma, ctx, envio, cliente, leitor_local)
+        if isinstance(envio, _EnvioLer):
+            resp = _ler_com_cards(
+                envio, amb, lambda e: _despachar_transporte_leitor(forma, ctx, e, cliente, leitor_local)
+            )
+        else:
+            resp = _despachar_transporte_leitor(forma, ctx, envio, cliente, leitor_local)
     except ErroClienteLeitor as exc:
         return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida, ato=forma)
 
     if isinstance(envio, _EnvioLer):
-        return _finalizar_resposta_ler(resp, envio, amb, saida, erro)
+        return _finalizar_resposta_ler(resp, envio, saida, erro)
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
 
 

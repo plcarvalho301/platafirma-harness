@@ -1,4 +1,4 @@
-"""Leitura analítica de bases, resultados e execuções, e o portão de card terminal da busca."""
+"""Leitura analítica de bases, resultados e execuções da busca."""
 from __future__ import annotations
 
 import dataclasses
@@ -7,23 +7,15 @@ import os
 import re
 import shlex
 import subprocess
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
 from ajuda.servir import construir_recusa_flag
 from cliente_io.fatiar import ORCAMENTO_MAX, le_memoria, teto_pagina_leitura
-from cliente_io.recusa import CAMPOS, Recusa, escrever_lista
+from cliente_io.recusa import Recusa, escrever_lista
 
 REGRA_ANALITICO = "interface-de-verbo:busca §Leitura analítica"
-REGRA_PORTAO_TERMINAL = "interface-de-verbo:busca §Portão de card terminal"
-CURA_CARD_TERMINAL = (
-    "o conteúdo de card terminal só se vê na vista analítica, montada por "
-    "acervo despachar analise preparar card-terminal --param card=<número>"
-)
 USO_LER_ANALISE = (
     "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> "
     "[--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
@@ -35,37 +27,17 @@ CLASSES_CARD = frozenset({
     "card",
     "story",
     "feature",
+    "solucao",
     "epico",
     "task",
     "ideia",
     "incidente",
     "debito-tecnico",
 })
-ESTADOS_TERMINAIS_PADRAO = frozenset({
-    "entregue",
-    "recusada",
-    "cancelada",
-    "encerrada",
-    "resolvido",
-    "descartada",
-    "concluido",
-    "fechado",
-    "cancelado",
-    "arquivado",
-    "descartado",
-    "done",
-    "closed",
-})
 
-RASTREADOR_PADRAO = "http://127.0.0.1:8120/api"
-PRAZO_HTTP_S = 10.0
-PRAZO_PORTAO_HTTP_S = 5.0
-PRAZO_REGISTRO_HTTP_S = 3.0
 PRAZO_ANALISE_S = 60.0
 LINHAS_TABELA_PADRAO = "1-50"
 TETO_LINHAS_PAGINA = 500
-
-HTTP_OK = 200
 
 SAIDA_ENGANO = 1
 SAIDA_ERRO = 2
@@ -75,7 +47,6 @@ SAIDA_INDETERMINAVEL = 5
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _RE_FAIXA_TABELA = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
-_RE_CARD_REF = re.compile(r"^(?:[a-z-]+:)?#?(.+)$", re.IGNORECASE)
 _FLAGS_COM_VALOR = frozenset({"--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
 _FLAGS_SEM_VALOR = frozenset({"--inteiro", "--json"})
 _PREFIXOS_OBJETO = (("bs-", "base"), ("rs-", "resultado"), ("ex-", "execucao"))
@@ -113,358 +84,6 @@ class ContextoAnalise:
     prazo: float = PRAZO_ANALISE_S
 
 
-def eh_classe_card(classe: str | None) -> bool:
-    """Indica se a classe pertence ao rastreador de cards."""
-    return bool(classe and classe.strip().lower() in CLASSES_CARD)
-
-
-def eh_chave_card(chave: str) -> tuple[str, str] | None:
-    """Extrai `(classe, ref)` quando a chave aponta para uma classe de card."""
-    texto = chave.strip()
-    if ":" not in texto or "/" in texto:
-        return None
-    classe, resto = texto.split(":", 1)
-    cls = classe.strip().lower()
-    ref = resto.strip().lstrip("#").strip()
-    if cls in CLASSES_CARD and ref:
-        return cls, ref
-    return None
-
-
-def card_eh_terminal(
-    item: Mapping[str, Any],
-    estados_terminais: set[str] | frozenset[str] = ESTADOS_TERMINAIS_PADRAO,
-) -> bool:
-    """Verifica se o JSON de um card indica estado terminal."""
-    fase = str(item.get("estado_fase") or "").strip().lower()
-    natureza = str(item.get("estado_natureza") or "").strip().lower()
-    if fase == "terminal" or natureza == "terminal":
-        return True
-    for campo in ("estado_derivado", "estado", "estado_mostrado"):
-        val = str(item.get(campo) or "").strip().lower()
-        if val and val in estados_terminais:
-            return True
-    return False
-
-
-def rotulo_card(item: Mapping[str, Any], fallback: str = "") -> str:
-    """Retorna a referência curta mais legível do card, sem `#`."""
-    for campo in ("rotulo", "numero", "chave", "id"):
-        val = item.get(campo)
-        if val is not None and str(val).strip():
-            return str(val).strip().lstrip("#")
-    return fallback.strip().lstrip("#")
-
-
-def _estado_legivel(item: Mapping[str, Any]) -> str:
-    for campo in ("estado_derivado", "estado", "estado_mostrado"):
-        val = str(item.get(campo) or "").strip()
-        if val:
-            return val
-    return "terminal"
-
-
-def recusa_card_terminal(
-    ref: str,
-    *,
-    estado: str = "terminal",
-    recebido: str | None = None,
-) -> Recusa:
-    """Constrói a recusa contratual de card terminal em `busca ler`."""
-    ref_limpa = ref.strip().lstrip("#") or "?"
-    chave_alvo = f"card:{ref_limpa}"
-    cura = f"card {ref_limpa} está em estado terminal ({estado}); {CURA_CARD_TERMINAL}"
-    return Recusa(
-        SAIDA_ERRO,
-        "card-terminal",
-        onde="chave",
-        recebido=recebido or chave_alvo,
-        regra=REGRA_PORTAO_TERMINAL,
-        cura=cura,
-        proximo="tarefas listar",
-    )
-
-
-def reescrever_recusa_card_terminal(
-    rec: Mapping[str, Any],
-    *,
-    chave_fallback: str = "",
-) -> dict[str, Any]:
-    """Reescreve `cura` e `proximo` de recusa `card-terminal` do leitor único."""
-    if str(rec.get("codigo") or "") != "card-terminal":
-        return dict(rec)
-    bruto = str(rec.get("recebido") or chave_fallback or "").strip()
-    m = _RE_CARD_REF.match(bruto)
-    ref = m.group(1).strip() if m else bruto
-    nova = recusa_card_terminal(ref or "?", recebido=bruto or f"card:{ref}")
-    saida_dict = dict(rec)
-    for campo in CAMPOS:
-        saida_dict[campo] = nova.campos()[campo]
-    saida_dict["saida"] = SAIDA_ERRO
-    return saida_dict
-
-
-def _base_rastreador(env: Mapping[str, str]) -> str:
-    bruta = (
-        env.get("RASTREADOR_URL")
-        or env.get("TAREFAS_BASE")
-        or env.get("PF_RASTREADOR_BASE")
-        or RASTREADOR_PADRAO
-    ).strip()
-    base = bruta.rstrip("/")
-    if not base.endswith("/api"):
-        base = f"{base}/api"
-    return base
-
-
-def _headers_rastreador(env: Mapping[str, str]) -> dict[str, str]:
-    headers = {"Accept": "application/json"}
-    quem = (env.get("PF_CADEIRA") or env.get("PF_SUJEITO") or "").strip()
-    if quem:
-        headers["x-auth-request-preferred-username"] = quem
-    return headers
-
-
-def _http_get_json(
-    url: str,
-    headers: Mapping[str, str],
-    *,
-    prazo: float = PRAZO_HTTP_S,
-) -> tuple[int, Any]:
-    req = urllib.request.Request(url, headers=dict(headers), method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=prazo) as resp:
-            corpo = resp.read().decode("utf-8", "replace")
-            return int(resp.status), json.loads(corpo) if corpo.strip() else {}
-    except urllib.error.HTTPError as exc:
-        corpo = exc.read().decode("utf-8", "replace") if exc.fp is not None else ""
-        try:
-            dados = json.loads(corpo) if corpo.strip() else {}
-        except ValueError:
-            dados = {"erro": corpo.strip()}
-        return int(exc.code), dados
-
-
-def _extrair_terminais_registro(dados: Any) -> set[str]:
-    estados = dados if isinstance(dados, list) else (dados.get("estados") if isinstance(dados, Mapping) else [])
-    extras: set[str] = set()
-    if not isinstance(estados, list):
-        return extras
-    for item in estados:
-        if not isinstance(item, Mapping):
-            continue
-        if item.get("fase") == "terminal" or item.get("natureza") == "terminal":
-            est = str(item.get("estado") or "").strip().lower()
-            if est:
-                extras.add(est)
-    return extras
-
-
-def _terminais_do_rastreador(base: str, headers: Mapping[str, str]) -> frozenset[str]:
-    try:
-        status, dados = _http_get_json(f"{base}/registro", headers, prazo=PRAZO_REGISTRO_HTTP_S)
-    except (OSError, ValueError):
-        return ESTADOS_TERMINAIS_PADRAO
-    if status != HTTP_OK:
-        return ESTADOS_TERMINAIS_PADRAO
-    return ESTADOS_TERMINAIS_PADRAO | _extrair_terminais_registro(dados)
-
-
-def _recusa_de_item_terminal(
-    item: Mapping[str, Any],
-    *,
-    ref_fallback: str,
-    chave: str,
-    terminais: frozenset[str],
-) -> Recusa | None:
-    if not card_eh_terminal(item, terminais):
-        return None
-    return recusa_card_terminal(
-        rotulo_card(item, ref_fallback),
-        estado=_estado_legivel(item),
-        recebido=chave or f"card:{ref_fallback}",
-    )
-
-
-def _buscar_item_portao(
-    base: str,
-    headers: Mapping[str, str],
-    ref: str,
-) -> Mapping[str, Any] | None:
-    st_item, item = _http_get_json(
-        f"{base}/itens/{urllib.parse.quote(str(ref), safe='')}",
-        headers,
-        prazo=PRAZO_PORTAO_HTTP_S,
-    )
-    return item if st_item == HTTP_OK and isinstance(item, Mapping) else None
-
-
-def conferir_card_terminal_por_chave(
-    chave: str,
-    *,
-    env: Mapping[str, str] | None = None,
-) -> Recusa | None:
-    """Consulta o rastreador para barrar card terminal em `busca ler` mesmo sob fatiamento."""
-    par = eh_chave_card(chave)
-    if par is None:
-        return None
-    _cls, ref = par
-    amb = os.environ if env is None else env
-    base = _base_rastreador(amb)
-    headers = _headers_rastreador(amb)
-    try:
-        item = _buscar_item_portao(base, headers, ref)
-    except (OSError, ValueError) as exc:
-        return Recusa(
-            SAIDA_QUEBRA,
-            "dependencia-indisponivel",
-            onde="rastreador",
-            recebido=chave,
-            regra=REGRA_PORTAO_TERMINAL,
-            cura=f"não foi possível confirmar o estado do card no rastreador ({exc})",
-            proximo="ops listar instancia",
-        )
-    if item is None:
-        return None
-    terminais = _terminais_do_rastreador(base, headers)
-    return _recusa_de_item_terminal(item, ref_fallback=ref, chave=chave, terminais=terminais)
-
-
-def conferir_resultado_leitor_card_terminal(
-    res: Mapping[str, Any],
-    *,
-    env: Mapping[str, str] | None = None,
-) -> Recusa | None:
-    """Inspeciona um resultado de `busca ler` na borda e devolve recusa se for card terminal."""
-    chave = str(res.get("chave") or res.get("chave_canonica") or "")
-    morada = str(res.get("morada") or "")
-    classe = str(res.get("classe") or "")
-    if morada != "rastreador" and not eh_classe_card(classe) and eh_chave_card(chave) is None:
-        return None
-
-    conteudo = str(res.get("conteudo") or "").strip()
-    if conteudo.startswith("{"):
-        try:
-            item = json.loads(conteudo)
-        except ValueError:
-            item = None
-        if isinstance(item, Mapping):
-            amb = os.environ if env is None else env
-            terminais = _terminais_do_rastreador(_base_rastreador(amb), _headers_rastreador(amb))
-            par = eh_chave_card(chave)
-            ref_fb = par[1] if par else chave
-            rec = _recusa_de_item_terminal(item, ref_fallback=ref_fb, chave=chave, terminais=terminais)
-            if rec is not None:
-                return rec
-            if any(k in item for k in ("estado", "estado_fase", "estado_natureza", "estado_derivado")):
-                return None
-
-    return conferir_card_terminal_por_chave(chave, env=env) if chave else None
-
-
-def _chave_lote_leitor(resp: Mapping[str, Any]) -> str | None:
-    if "itens" in resp:
-        return "itens"
-    if "resultados" in resp:
-        return "resultados"
-    return None
-
-
-def _corpo_item_lote_ler(it: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    if isinstance(it.get("recusa"), Mapping):
-        return None
-    if isinstance(it.get("resultado"), Mapping):
-        return it["resultado"] if it.get("ok", True) else None
-    if it.get("ok") is False:
-        return None
-    return it if int(it.get("exit_code", 0)) == 0 else None
-
-
-def _recomputar_resumo_lote(
-    resp: Mapping[str, Any],
-    filtrados: Sequence[Mapping[str, Any]],
-    bloqueados: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    saida_atual = int(resp.get("exit_code", 0))
-    nova_saida = SAIDA_ERRO if bloqueados and saida_atual == 0 else saida_atual
-    resp_novo = {**dict(resp), "ok": nova_saida == 0, "exit_code": nova_saida}
-    resumo = resp.get("resumo")
-    if isinstance(resumo, Mapping):
-        ok_n = sum(1 for it in filtrados if _corpo_item_lote_ler(it) is not None)
-        resp_novo["resumo"] = {
-            **dict(resumo),
-            "total": len(filtrados),
-            "ok": ok_n,
-            "falhas": len(filtrados) - ok_n,
-            "exit_code": nova_saida,
-        }
-    return resp_novo
-
-
-def filtrar_resposta_leitor_ler(
-    resp: Mapping[str, Any],
-    *,
-    env: Mapping[str, str] | None = None,
-    chaves_pedidas: Sequence[str] = (),
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Aplica o portão de card terminal e reescreve `card-terminal` na resposta do leitor único."""
-    chave_fb = chaves_pedidas[0] if chaves_pedidas else ""
-    chave_lote = _chave_lote_leitor(resp)
-    if not resp.get("ok") and chave_lote is None:
-        rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
-        if not rec:
-            return dict(resp), []
-        nova = reescrever_recusa_card_terminal(rec, chave_fallback=chave_fb)
-        return {**dict(resp), "recusa": nova}, []
-
-    if chave_lote is not None:
-        filtrados: list[dict[str, Any]] = []
-        bloqueados: list[dict[str, Any]] = []
-        formato_itens = chave_lote == "itens"
-        for idx, it in enumerate(resp.get(chave_lote) or ()):
-            fb = chaves_pedidas[idx] if idx < len(chaves_pedidas) else chave_fb
-            item_novo, rec_b = _filtrar_item_lote_ler(
-                it, env=env, chave_fallback=fb, formato_itens=formato_itens,
-            )
-            filtrados.append(item_novo)
-            if rec_b is not None:
-                bloqueados.append(rec_b)
-        resp_novo = _recomputar_resumo_lote(resp, filtrados, bloqueados) if bloqueados else dict(resp)
-        resp_novo[chave_lote] = filtrados
-        return resp_novo, bloqueados
-
-    res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
-    rec_term = conferir_resultado_leitor_card_terminal(res, env=env)
-    if rec_term is not None:
-        campos = rec_term.campos()
-        return {"ok": False, "exit_code": SAIDA_ERRO, "recusa": campos}, [campos]
-    return dict(resp), []
-
-
-def _filtrar_item_lote_ler(
-    it: Mapping[str, Any],
-    *,
-    env: Mapping[str, str] | None,
-    chave_fallback: str,
-    formato_itens: bool = False,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    corpo = _corpo_item_lote_ler(it)
-    if corpo is not None:
-        rec_term = conferir_resultado_leitor_card_terminal(corpo, env=env)
-        if rec_term is not None:
-            campos = rec_term.campos()
-            if formato_itens:
-                chave_it = str(corpo.get("chave") or chave_fallback)
-                return {"chave": chave_it, "exit_code": SAIDA_ERRO, "recusa": campos}, campos
-            return {"ok": False, "exit_code": SAIDA_ERRO, "recusa": campos}, campos
-        return dict(it), None
-    if isinstance(it.get("recusa"), Mapping):
-        rec_final = reescrever_recusa_card_terminal(it["recusa"], chave_fallback=chave_fallback)
-        eh_terminal = str(rec_final.get("codigo") or "") == "card-terminal"
-        return {**dict(it), "recusa": rec_final}, (rec_final if eh_terminal else None)
-    return dict(it), None
-
-
 def _classificar_com_prefixo(chave: str) -> AlvoAnalitico:
     cls_raw, resto_raw = chave.split(":", 1)
     cls = cls_raw.strip().lower()
@@ -490,8 +109,8 @@ def _classificar_com_prefixo(chave: str) -> AlvoAnalitico:
             recebido=chave,
             regra=REGRA_ANALITICO,
             fatos={"card": ref},
-            cura=f"leia o card aberto por tarefas ler; {CURA_CARD_TERMINAL}",
-            proximo=f"tarefas ler {ref}" if ref else "tarefas listar",
+            cura="leia o card, aberto ou fechado, por busca ler",
+            proximo=f"busca ler card:{ref}" if ref else "busca listar card",
         )
     raise Recusa(
         SAIDA_ERRO,

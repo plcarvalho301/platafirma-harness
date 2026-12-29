@@ -54,24 +54,6 @@ instrucoes:
           nao-sei: para
           nao-sei-na-catraca: segue
           escape: segue
-      - id: guarda-card-em-execucao
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "servico:verbos:lint"
-        reguas:
-          - "gabarito:estado-de-card-contra-commit"
-        args:
-          - "repositorio:{repositorio}"
-          - "{ler-ramo.sha}"
-          - "--card"
-          - "{card}"
-        paciencia: 30
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
       - id: guarda-codigo-teste
         verbo: ops
         substrato: "repositorio:{repositorio}"

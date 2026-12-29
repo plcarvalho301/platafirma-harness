@@ -8,13 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from rastreador.cliente import ClienteRastreador, ErroAPI
-from rastreador.estagio import (
-    EstagiosDosFluxos,
-    FluxoSemEstagio,
-    ler_situacao,
-    motivo_fora_de_execucao,
-    referencia_de_card,
-)
+from rastreador.estagio import ler_situacao, referencia_de_card
 
 from .resultado import Apontamento
 
@@ -90,14 +84,11 @@ def chaves_citadas(mensagem: str) -> list[str]:
     return citadas
 
 
-def motivo_da_recusa(
-    cliente: ClienteRastreador, ref: str, estagios: EstagiosDosFluxos
-) -> str | None:
-    """Por que o commit não pode citar o card (inexistente, fechado ou antes da execução)."""
-    situacao = ler_situacao(cliente, ref)
-    if situacao is not None and not situacao.aberto:
-        return f"{situacao.chave} já fechou em {situacao.estado}"
-    return motivo_fora_de_execucao(cliente, ref, estagios=estagios)
+def motivo_da_recusa(cliente: ClienteRastreador, ref: str) -> str | None:
+    """Por que o commit não pode citar o card: só o card que o rastreador não tem é recusado."""
+    if ler_situacao(cliente, ref) is None:
+        return f"o rastreador não tem card com a chave {ref}"
+    return None
 
 
 def verificar_commit(
@@ -107,7 +98,7 @@ def verificar_commit(
     *,
     timeout_s: Optional[float] = None,
 ) -> list[Apontamento]:
-    """Confere se os cards citados na mensagem existem, estão abertos e já chegaram à execução (falha fechada)."""
+    """Confere se os cards citados na mensagem existem, em qualquer estágio (falha fechada)."""
     raiz = Path(raiz)
     if texto_mensagem is not None:
         mensagem = texto_mensagem
@@ -139,9 +130,8 @@ def verificar_commit(
         return []
     cliente = ClienteRastreador(url_base=base, prazo_s=timeout)
     try:
-        estagios = EstagiosDosFluxos.ler(cliente)
-        recusas = [(ref, motivo_da_recusa(cliente, ref, estagios)) for ref in citadas]
-    except (ErroAPI, FluxoSemEstagio) as exc:
+        recusas = [(ref, motivo_da_recusa(cliente, ref)) for ref in citadas]
+    except ErroAPI as exc:
         raise ValueError(3, f"rastreador indisponível em {base}: {exc}") from exc
 
     return [

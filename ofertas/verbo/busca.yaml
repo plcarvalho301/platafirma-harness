@@ -1,6 +1,6 @@
 verbo: busca
 versao: "2.0.0"
-resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
+resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards) e da biblioteca.
 atendente: servico:verbos:busca
 capacidades:
   - capacidade:busca
@@ -93,7 +93,7 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Abre ficha, shape, referência, documento, desenho publicado (desenho:<id> ou desenho:<id>!imagem), card aberto ou projeção compilada pela chave lógica.
+    resumo: Abre ficha, shape, referência, documento, desenho publicado (desenho:<id> ou desenho:<id>!imagem), card aberto ou fechado, comentário ou projeção compilada pela chave lógica.
     forma:
       - "busca ler <chave> [--linhas <faixa>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--dpi <n>] [--encoding <enc>] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
       - "busca ler desenho:<id> [--json]"
@@ -124,7 +124,7 @@ operacoes:
       repeticao: so-le
     recusas:
       - caminho-solto-recusado
-      - card-terminal
+      - card-fora-do-rastreador
       - insumo-pelo-card
       - chave-inexistente
       - secao-inexistente
@@ -141,6 +141,7 @@ operacoes:
       - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
       - "busca listar shape (--filhas <classe> | --aponta-para <classe> | --capacidade capacidade:<slug>) [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
       - "busca listar desenho [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar (card | epico | solucao | feature | story | ideia | incidente) [--estado <e>] [--filhas <card>] [--capacidade capacidade:<slug>] [--prop <p>=<v>] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
     opcoes:
       - opcao: "--limite <n>"
         resumo: Limita a quantidade de itens por página.
@@ -169,6 +170,7 @@ operacoes:
       - classe-desconhecida
       - classe-inexistente
       - insumo-pelo-card
+      - card-fora-do-rastreador
       - combinacao-invalida
       - continuacao-ilegivel
       - continuacao-divergente
@@ -183,7 +185,7 @@ operacoes:
     exemplo: 'busca ler-analise base:bs-0001'
     obrigacao:
       manda:
-        - {nome: chave, tipo: string, significado: 'Objeto de análise. Card é recusado, aberto ou terminal.', pode_faltar: false}
+        - {nome: chave, tipo: string, significado: 'Objeto de análise. Card é recusado, aberto ou fechado.', pode_faltar: false}
       credencial: 'Concessão (ler, <classe>).'
       antes: []
     contrapartida:
@@ -295,24 +297,25 @@ codigos:
     diagnostico: "Caminho solto de arquivo não é aceito em busca ler."
     cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
     proximo: "busca ler --help"
-  - codigo: card-terminal
-    classe_saida: erro
-    saida: 2
+  - codigo: card-fora-do-rastreador
+    classe_saida: engano
+    saida: 1
     atos:
       - ler
-    regra: "verbo:busca"
-    diagnostico: "O card está em estado terminal, e a busca não o abre."
-    cura: "Siga pelos cards abertos; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
-    proximo: "tarefas listar"
+      - listar
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "O rastreador em uso não tem o card, que pode ter fechado antes da troca de 29/12/2026."
+    cura: "Isso não prova que o card nunca existiu: os fechados antes da troca de 29/12/2026 ficaram no banco velho, que a busca não lê. Confira o número ou procure entre os cards que o rastreador tem."
+    proximo: "busca listar card"
   - codigo: card-fora-do-ato-analitico
     classe_saida: erro
     saida: 2
     atos:
       - ler-analise
     regra: "interface-de-verbo:busca#leitura-analitica"
-    diagnostico: "A leitura analítica da busca não abre card, aberto nem terminal."
-    cura: "Leia o card aberto por tarefas ler; o conteúdo do card terminal só se vê na vista analítica, montada por acervo despachar analise preparar card-terminal --param card=<número>."
-    proximo: "tarefas ler {card}"
+    diagnostico: "A leitura analítica da busca não abre card."
+    cura: "Leia o card, aberto ou fechado, por busca ler."
+    proximo: "busca ler card:{card}"
   - codigo: insumo-pelo-card
     classe_saida: erro
     saida: 2

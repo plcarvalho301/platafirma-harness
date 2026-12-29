@@ -43,7 +43,8 @@ def separar_secao(chave: str) -> tuple[str, str | None]:
     return base, secao
 
 
-def _dobrar_texto(texto: str) -> str:
+def dobrar_texto(texto: str) -> str:
+    """Tira acento e caixa, para comparar texto como a pessoa o digita."""
     sem_acento = "".join(
         ch for ch in unicodedata.normalize("NFKD", texto) if unicodedata.category(ch) != "Mn"
     )
@@ -55,7 +56,7 @@ def slug_secao(texto: str) -> str:
     limpo = _RE_LINK_MD.sub(r"\1", texto)
     limpo = _RE_TAG_HTML.sub(" ", limpo)
     limpo = limpo.replace("`", "").replace("*", "").replace("_", "").replace("~", "")
-    return _RE_NAO_SLUG.sub("-", _dobrar_texto(limpo)).strip("-")
+    return _RE_NAO_SLUG.sub("-", dobrar_texto(limpo)).strip("-")
 
 
 def _limpar_titulo_atx(bruto: str) -> str:
@@ -244,11 +245,11 @@ def _aplicar_seletor_secao(
     trecho = linhas_doc[sec.linha_inicio - 1 : sec.linha_fim]
     termo = getattr(seletor, "termo", None) if seletor is not None else None
     if termo:
-        alvo = _dobrar_texto(str(termo))
+        alvo = dobrar_texto(str(termo))
         achadas = [
             f"L{sec.linha_inicio + off}: {ln}"
             for off, ln in enumerate(trecho)
-            if alvo in _dobrar_texto(ln)
+            if alvo in dobrar_texto(ln)
         ]
         parte = f"seção #{ancora} · termo {termo!r} ({len(achadas)} ocorrência(s))"
         conteudo = "\n".join(achadas) + ("\n" if achadas else "")
