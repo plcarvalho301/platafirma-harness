@@ -1198,7 +1198,7 @@ case "$SUB" in
           RESUMO_LOG="$(grep -v '^[[:space:]]*$' "$LOG" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//' | cut -c1-180 || true)"
           [ -n "$RESUMO_LOG" ] || RESUMO_LOG="saída $OSCAP_RC sem detalhe no log"
           _seg_recusar 3 "dependencia-indisponivel" "seg oscap avaliar" "$ALVO" "" "" "" \
-            "dependencia=oscap xccdf eval (saída $OSCAP_RC)" "detalhe=$RESUMO_LOG" "log=$LOG" "ato=oscap"
+            "dependencia=avaliação OpenSCAP (saída $OSCAP_RC)" "detalhe=$RESUMO_LOG" "log=$LOG" "ato=oscap"
         fi
         echo "perfil: $ALVO   (usuario $(id -un), $([ "$(id -u)" -eq 0 ] && echo root || echo 'SEM root — regras de /etc/shadow, /boot e sysctl NAO foram avaliadas: resultado incompleto, nao e conformidade'))"
         tr -d '\r' < "$LOG" \
