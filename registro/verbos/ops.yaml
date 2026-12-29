@@ -314,7 +314,7 @@ operacoes:
         resumo: sobe os serviços declarados que faltam e só responde pronta com todos saudáveis
       - flag: "--prazo <segundos>"
         resumo: prazo máximo em segundos para --esperar-saude (padrão 180)
-    exemplo: "ops subir instancia stack:core"
+    exemplo: "ops subir instancia stack:iam"
 
   - nome: reiniciar
     ato_catalogo: escrever
@@ -327,7 +327,7 @@ operacoes:
     flags:
       - flag: "--nao-esperar"
         resumo: retorna sem aguardar estabilização
-    exemplo: "ops reiniciar instancia stack:core"
+    exemplo: "ops reiniciar instancia stack:iam"
 
   - nome: derrubar
     ato_catalogo: escrever
@@ -344,7 +344,7 @@ operacoes:
         resumo: para os contêineres da stack com compose stop sem remover a rede externa
       - flag: "--se-ocioso"
         resumo: preserva a rede e só para a stack se todas as réplicas responderem ocupado=false em /saude
-    exemplo: "ops derrubar instancia stack:core --desenvolvimento"
+    exemplo: "ops derrubar instancia stack:iam --desenvolvimento"
 
   - nome: limpar
     escrita: true
@@ -352,10 +352,12 @@ operacoes:
     resumo: limpa sobras não declaradas de instância, sobreposições ou árvores de release fora de uso
     uso:
       - "ops limpar arvore-da-release [--ver]"
-      - "ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|<alvo>> [--ver]"
+      - "ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|deploy:<stack>|<alvo>> [--ver] [--confirmar]"
     flags:
       - flag: "--ver"
         resumo: lista o que seria removido sem alterar o disco
+      - flag: "--confirmar"
+        resumo: autoriza remover volume nomeado órfão sem contêiner
       - flag: "--so-jobs"
         resumo: restringe limpeza fossil às units platafirma-job-*
       - flag: "--dias <n>"

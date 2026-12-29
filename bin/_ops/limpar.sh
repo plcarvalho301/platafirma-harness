@@ -40,6 +40,10 @@ ops_ato_limpar() {
           shift
           [ "${1:-}" = "remover" ] && shift
           sobreposicao remover "$@" ;;
+        deploy:*)
+          local stk="${1#deploy:}"; shift
+          [ -n "$stk" ] || ajuda_recusar_uso ops limpar --recebido "deploy:" --regra "deploy:<stack> exige slug da stack"
+          _remover_deploy_stack "$stk" "$@" ;;
         *) remover "$@" ;;
       esac ;;
     logs|quarentena|jobs|fossil|imagens|cache)

@@ -149,7 +149,7 @@ operacoes:
     forma:
       - 'ops subir instancia <stack:<slug>|units|agenda|ingress> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]'
       - 'ops subir <stack> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]'
-    exemplo: 'ops subir instancia stack:core'
+    exemplo: 'ops subir instancia stack:iam'
     obrigacao:
       manda:
         - {nome: alvo, tipo: string, significado: 'Stack ou conjunto declarado a convergir.', pode_faltar: false}
@@ -168,7 +168,7 @@ operacoes:
     forma:
       - 'ops reiniciar instancia stack:<slug> [<servico>] [--nao-esperar]'
       - 'ops reiniciar <alvo> [--nao-esperar]'
-    exemplo: 'ops reiniciar instancia stack:core'
+    exemplo: 'ops reiniciar instancia stack:iam'
     obrigacao:
       manda:
         - {nome: alvo, tipo: string, significado: 'Stack, serviço ou unit reiniciada.', pode_faltar: false}
@@ -187,7 +187,7 @@ operacoes:
     forma:
       - 'ops derrubar instancia stack:<slug> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]'
       - 'ops derrubar <stack> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]'
-    exemplo: 'ops derrubar instancia stack:core --desenvolvimento'
+    exemplo: 'ops derrubar instancia stack:iam --desenvolvimento'
     obrigacao:
       manda:
         - {nome: stack, tipo: string, significado: 'Stack derrubada.', pode_faltar: false}
@@ -205,7 +205,7 @@ operacoes:
     resumo: Remove sobras não declaradas de instância, sobreposições ou árvores de release fora de uso.
     forma:
       - 'ops limpar arvore-da-release [--ver]'
-      - 'ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|<alvo>> [--ver] [--so-jobs] [--dias <n>]'
+      - 'ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|deploy:<stack>|<alvo>> [--ver] [--confirmar] [--so-jobs] [--dias <n>]'
     exemplo: 'ops limpar arvore-da-release --ver'
     obrigacao:
       manda:

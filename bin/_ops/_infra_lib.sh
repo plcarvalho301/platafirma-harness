@@ -11,8 +11,8 @@
 # consome: porta@ops-log
 # ambiente: DOCKER_HOST[=unix:///run/user/<uid>/docker.sock] porta · XDG_RUNTIME_DIR[=/run/user/<uid>] porta · DBUS_SESSION_BUS_ADDRESS[=unix:path=$XDG_RUNTIME_DIR/bus] porta (os dois só quando ausentes) · INFRA_OPS_HEALTH[=http://127.0.0.1:8010/health] porta · INFRA_RAPL[=/sys/class/powercap/intel-rapl:0/energy_uj] porta · INFRA_CPUINFO[=/proc/cpuinfo] porta · INFRA_MEMINFO[=/proc/meminfo] porta · INFRA_PRESSAO_MEMORIA[=/proc/pressure/memory] porta (medir ram) · INFRA_SLICE_EVENTS[=memory.events do slice da conta] porta (medir ram) · INFRA_FOSSIL_IDADE_H[=24] porta (limpeza fossil: horas de vida do contêiner sem label de projeto) · LONGJOB_LOGDIR[=$PLATAFIRMA_INSTANCIA/var/log/jobs] porta (limpeza fossil: onde o evento de fim do job é gravado) · INFRA_UNIT_AUTO[=porta] porta · INFRA_BACKUPS[=$AQUI/../registro/backups.json] porta · INFRA_CRONTAB_SCRIPT[=$PLATAFIRMA_RELEASE/core/deploy/instala-crontab.sh] porta · INFRA_UNITS_SCRIPT[=$PLATAFIRMA_RELEASE/core/deploy/instala-units.sh] porta · INFRA_INGRESS_FONTE[=$PLATAFIRMA_RELEASE/core/deploy/cloudflared-config.yml] porta · INFRA_INGRESS_COPIA[=$PLATAFIRMA_INSTANCIA/deploy/tuneis/cloudflared.yml] porta · INFRA_INGRESS_CONTEINER[=cloudflared] porta · INFRA_INGRESS_ESPERA[=5] porta (ingress: segundos até conferir o contêiner de pé) · OPS_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/ops] porta (saude: lido por lib/oplog, o bruto contra o teto) · INFRA_PECAS[=$AQUI/../registro/pecas.json] porta (pecas, rodar) · PF_CADEIRA e PF_SESSAO porta (rodar: a bancada da sessão, a mesma escolha de acervo exportar) · PF_SUJEITO[obrigatória em up|down|pull|build|rodar] porta (sem fallback; entra na linha de log do ato quando presente) · PLATAFIRMA_INSTANCIA, PF_RELEASE_RAIZ, PLATAFIRMA_RELEASE (lib/raizes.sh)
 # depende: docker · systemctl --user · curl · diff (ingress) · jq (cache) · nvidia-smi (cache ver, hardware, gpu) · ps (limites) · python3 · lib/oplog (saude: `python3 -m oplog teto`, o bruto contra o teto do corte) · bin/_release/stack (ajudante de up/down/ps/config/pull/build, ao lado deste bin) · bin/_infra/limpeza-logs, bin/_infra/limpeza-quarentena, bin/_infra/limpeza-fossil e bin/_infra/imagens (ajudantes de limpeza e imagens) · bin/_infra/medir-rede, bin/_infra/medir-ram, bin/_infra/medir-vram, bin/_infra/medir-cpu e bin/_infra/eixos.py (medir rede, ram, vram e cpu) · journalctl --user (medir ram: a morte por limite das units) · bin/_infra/sinal (medir rede: a medida da porta) · nvidia-smi (medir vram) · o script declarado em INFRA_CRONTAB_SCRIPT (agenda) · o script declarado em INFRA_UNITS_SCRIPT (units) · bin/_infra/rodar-peca.py, bin/_acervo/exportar e git (pecas, rodar: o registro, a bancada, o python do rag, o banco pelo cofre e a comparação com origin/main)
-# escreve: ambiente=core.hooksPath dos clones da bancada, symlinks de unit e texto de arranque nao rastreado (aplicar, por deploy-harness/instalar) · restart=contêiner/unit reiniciado (efeito, não arquivo) · remover=contêiner ou rede avulsa removida (a inspeção guardada antes em var/log/infra/removidos), unit transitória tirada da lista (reset-failed) ou unit da conta parada, desabilitada e com o arquivo movido para var/quarentena · unit-env=drop-in systemd ($HOME/.config/systemd/user/<unit>.service.d/zz-infra-env.conf) · cache=VRAM descarregada e cache local podado (vram, disco) · up/down/pull/build=contêineres e imagens da stack, via bin/_release/stack · testar=contêiner efêmero de cada serviço do perfil teste (run --rm) e as dependências dele que não estavam de pé, via bin/_release/stack · limpeza=arquivos de log/quarentena da instância apagados, imagens Docker fora de produção podadas (imagens) e cache de build/uv podado (cache); fossil=contêiner sem label de projeto removido (logs e inspeção guardados antes em var/log/infra/removidos) e unit platafirma-job-* falha tirada da lista (reset-failed) depois do evento de fim gravado no log do job · agenda=crontab do sistema (aplicar) · units=symlink das units da instância em ~/.local/share/systemd/user e daemon-reload (aplicar) · ingress=cópia da instância do ingress do túnel (deploy/core/cloudflared.yml, com a anterior ao lado em .anterior) e reinício do contêiner cloudflared · sobreposicao=compose.override.yaml da instância apagado (deploy/<stack>/, a cópia guardada antes em var/log/infra/removidos; nenhum contêiner tocado) · rodar=o que a peça declarada grava (a peça casa grava no banco do acervo) · estado/saude/logs/ps/config/backup/hardware/limites/gpu/medir=nada · imagens=nada · pecas=nada
-# substitui: docker ps/restart/logs direto · systemctl --user status/restart/cat direto · deploy <stack> up|down|ps|config|pull|build · sudo rm da sobreposição compose.override.yaml de uma stack · crontab -e a mão · cp à mão do ingress versionado para deploy/core/cloudflared.yml da instância + docker restart do cloudflared · ops-log-prune e quarentena-prune (movidos para bin/_infra/, atos de infra)
+# escreve: ambiente=core.hooksPath dos clones da bancada, symlinks de unit e texto de arranque nao rastreado (aplicar, por deploy-harness/instalar) · restart=contêiner/unit reiniciado (efeito, não arquivo) · remover=contêiner ou rede avulsa removida (a inspeção guardada antes em var/log/infra/removidos), unit transitória tirada da lista (reset-failed) ou unit da conta parada, desabilitada e com o arquivo movido para var/quarentena · unit-env=drop-in systemd ($HOME/.config/systemd/user/<unit>.service.d/zz-infra-env.conf) · cache=VRAM descarregada e cache local podado (vram, disco) · up/down/pull/build=contêineres e imagens da stack, via bin/_release/stack · testar=contêiner efêmero de cada serviço do perfil teste (run --rm) e as dependências dele que não estavam de pé, via bin/_release/stack · limpeza=arquivos de log/quarentena da instância apagados, imagens Docker fora de produção podadas (imagens) e cache de build/uv podado (cache); fossil=contêiner sem label de projeto removido (logs e inspeção guardados antes em var/log/infra/removidos) e unit platafirma-job-* falha tirada da lista (reset-failed) depois do evento de fim gravado no log do job · agenda=crontab do sistema (aplicar) · units=symlink das units da instância em ~/.local/share/systemd/user e daemon-reload (aplicar) · ingress=cópia da instância do ingress do túnel (deploy/tuneis/cloudflared.yml, com a anterior ao lado em .anterior) e reinício do contêiner cloudflared · sobreposicao=compose.override.yaml da instância apagado (deploy/<stack>/, a cópia guardada antes em var/log/infra/removidos; nenhum contêiner tocado) · rodar=o que a peça declarada grava (a peça casa grava no banco do acervo) · estado/saude/logs/ps/config/backup/hardware/limites/gpu/medir=nada · imagens=nada · pecas=nada
+# substitui: docker ps/restart/logs direto · systemctl --user status/restart/cat direto · deploy <stack> up|down|ps|config|pull|build · sudo rm da sobreposição compose.override.yaml de uma stack · crontab -e a mão · cp à mão do ingress versionado para deploy/tuneis/cloudflared.yml da instância + docker restart do cloudflared · ops-log-prune e quarentena-prune (movidos para bin/_infra/, atos de infra)
 # rotulo: medir=Medir rede
 # volta: medir=sim — só lê
 # rotulo: limpeza --fossil=Limpar o fóssil do host
@@ -1712,8 +1712,8 @@ print("stack:     %s" % (proj or "nenhuma (avulso)"))
 ' "$1"
 }
 
-_remover_volume() {  # $1=volume $2=ver
-  local v="$1" ver="$2" j proj anonimo arq stack_reg
+_remover_volume() {  # $1=volume $2=ver $3=confirmar
+  local v="$1" ver="$2" confirmar="${3:-0}" j proj anonimo arq stack_reg em_uso
   j=$(docker volume inspect -- "$v" 2>/dev/null) || { echo "infra: erro: docker volume inspect falhou em $v — nada removido" >&2; exit 5; }
   printf '%s' "$j" | _inspecao_volume_campo resumo \
     || { echo "infra: erro: inspeção do volume $v ilegível — nada removido" >&2; exit 5; }
@@ -1725,11 +1725,21 @@ _remover_volume() {  # $1=volume $2=ver
       exit 2
     fi
   fi
-  if [ "$anonimo" != "sim" ]; then
-    echo "ops: $v é volume nomeado; volumes nomeados guardam dado e não saem por ops limpar instancia" >&2
+  em_uso=$(docker ps -a --filter "volume=$v" --format '{{.Names}}' 2>/dev/null | paste -sd ',' -)
+  if [ -n "$em_uso" ]; then
+    echo "ops: $v está montado em contêiner ($em_uso); desmonte antes de remover" >&2
     exit 2
   fi
-  if [ "$ver" = 1 ]; then
+  if [ "$anonimo" != "sim" ]; then
+    if [ "$ver" = 1 ]; then
+      echo "removível: com --confirmar — volume nomeado órfão sem contêiner; repita com --confirmar para apagar sem volta"
+      return 0
+    fi
+    if [ "$confirmar" != 1 ]; then
+      echo "ops: $v é volume nomeado; volumes nomeados guardam dado e exigem --confirmar para sair por ops limpar instancia" >&2
+      exit 2
+    fi
+  elif [ "$ver" = 1 ]; then
     if [ -n "$proj" ]; then
       echo "removível: sim — volume anônimo de projeto compose '$proj' fora de stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
     else
@@ -1865,12 +1875,12 @@ _remover_unit_sem_arquivo() {  # $1=unit (.service) $2=ver
 }
 
 _remover_um_alvo() {
-  local alvo="$1" ver="$2" nome
+  local alvo="$1" ver="$2" confirmar="${3:-0}" nome
   nome="${alvo%.service}"
   nome="${nome%.timer}"
   if e_conteiner "$alvo"; then _remover_conteiner "$alvo" "$ver"; return; fi
   if e_rede "$alvo"; then _remover_rede "$alvo" "$ver"; return; fi
-  if e_volume "$alvo"; then _remover_volume "$alvo" "$ver"; return; fi
+  if e_volume "$alvo"; then _remover_volume "$alvo" "$ver" "$confirmar"; return; fi
   if e_unit "${alvo%.service}.service"; then _remover_unit "${alvo%.service}.service" "$ver"; return; fi
   if _unit_sem_arquivo "${alvo%.service}.service"; then _remover_unit_sem_arquivo "${alvo%.service}.service" "$ver"; return; fi
   if [ -n "$(_links_sem_destino "$nome.timer" "$nome.service")" ]; then _remover_temporizador_sem_arquivo "$nome" "$ver"; return; fi
@@ -1883,19 +1893,20 @@ _remover_um_alvo() {
 }
 
 remover() {
-  local ver=0 a
+  local ver=0 confirmar=0 a
   local -a alvos=()
   for a in "$@"; do
     case "$a" in
       --ver) ver=1 ;;
-      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo>... [--ver])" >&2; exit 2 ;;
+      --confirmar) confirmar=1 ;;
+      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo>... [--ver] [--confirmar])" >&2; exit 2 ;;
       *) alvos+=("$a") ;;
     esac
   done
   [ "${#alvos[@]}" -gt 0 ] || { echo "erro: remover exige ao menos um alvo explícito" >&2; exit 2; }
   [ "$ver" = 1 ] || exigir_sujeito "ops limpar instancia" || exit 3
   for a in "${alvos[@]}"; do
-    _remover_um_alvo "$a" "$ver"
+    _remover_um_alvo "$a" "$ver" "$confirmar"
   done
 }
 
@@ -2572,7 +2583,7 @@ instalar() {
 }
 
 # `infra ingress [--ver]` — o ingress do túnel `wiki`. O contêiner lê a CÓPIA da instância
-# (deploy/core/cloudflared.yml, montada pelo override), não o arquivo versionado, e nenhum
+# (deploy/tuneis/cloudflared.yml, montada pelo override), não o arquivo versionado, e nenhum
 # ato a escrevia: a rota decomissionada seguiu viva até a mão do dono copiar (#3271, #3473). O ato
 # copia o versionado da release no ar para a cópia, mostra a diferença antes e reinicia o contêiner.
 # A cópia nova entra por rename no mesmo diretório (inteira ou nada) e a anterior fica em
@@ -2740,6 +2751,50 @@ sobreposicao() {
   rm -f -- "$arq" || { printf 'infra: erro: rm de %s falhou (a cópia ficou em %s)\n' "$arq" "$copia" >&2; exit 3; }
   printf 'removida: %s (cópia guardada em %s, pedida por %s)\n' "$arq" "$copia" "$PF_SUJEITO"
   printf 'a stack no ar não foi tocada; o efeito entra no próximo: ops subir %s -d\n' "$stack"
+}
+
+# _remover_deploy_stack <stack> [--ver]: remove a pasta de deploy de instância
+# ($PLATAFIRMA_INSTANCIA/deploy/<stack>) de uma stack não mais declarada na projeção,
+# guardando cópia em $INFRA_REMOVIDOS antes da remoção.
+_remover_deploy_stack() {
+  local stack="${1:-}" ver=0 a base copia stack_reg
+  shift || true
+  for a in "$@"; do
+    case "$a" in
+      --ver) ver=1 ;;
+      -*) printf 'infra: erro: opção desconhecida em deploy:<stack>: %s\n' "$a" >&2; exit 2 ;;
+      *) printf 'infra: erro: argumento extra em deploy:<stack>: %s\n' "$a" >&2; exit 2 ;;
+    esac
+  done
+  [[ "$stack" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || {
+    printf 'infra: erro: "%s" não é slug de stack — recusado, nada removido\n' "$stack" >&2; exit 4; }
+  if stack_reg=$(_stack_do_projeto_compose "$stack"); then
+    printf 'ops: deploy/%s pertence à stack declarada %s — nada removido\n' "$stack" "$stack_reg" >&2
+    exit 2
+  fi
+  base="${PLATAFIRMA_INSTANCIA:?}/deploy/$stack"
+  if [ -L "$base" ]; then
+    printf 'infra: erro: %s é link simbólico — recusado, nada removido\n' "$base" >&2; exit 4
+  fi
+  if [ ! -e "$base" ]; then
+    printf 'ausente: %s — nada a remover\n' "$base"
+    return 0
+  fi
+  if [ ! -d "$base" ]; then
+    printf 'infra: erro: %s não é diretório — recusado, nada removido\n' "$base" >&2; exit 4
+  fi
+  printf 'deploy: %s\n' "$base"
+  find "$base" -maxdepth 3 -mindepth 1 -printf '  %P\n' 2>/dev/null || true
+  if [ "$ver" = 1 ]; then
+    printf 'ver: removeria %s, guardando cópia em %s\n' "$base" "$INFRA_REMOVIDOS"
+    return 0
+  fi
+  exigir_sujeito "ops limpar instancia deploy:$stack" || exit 3
+  mkdir -p -- "$INFRA_REMOVIDOS" || { printf 'infra: erro: não criei %s — nada removido\n' "$INFRA_REMOVIDOS" >&2; exit 3; }
+  copia="$INFRA_REMOVIDOS/deploy-$stack-$(date +%Y%m%dT%H%M%S)"
+  cp -a -- "$base" "$copia" || { rm -rf -- "$copia"; printf 'infra: erro: não consegui guardar cópia de %s — nada removido\n' "$base" >&2; exit 3; }
+  rm -rf -- "$base" || { printf 'infra: erro: falha ao remover %s (cópia em %s)\n' "$base" "$copia" >&2; exit 3; }
+  printf 'removido: %s (cópia guardada em %s, pedida por %s)\n' "$base" "$copia" "$PF_SUJEITO"
 }
 
 # limites: o teto de processos e threads da conta e a memória, lidos juntos, para medir

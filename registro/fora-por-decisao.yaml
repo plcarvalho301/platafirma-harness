@@ -4,9 +4,6 @@
 #
 # peca: o nome do serviço no arquivo do sinal, ou borda:<hostname> para um endereço público do ingress.
 pecas:
-  - peca: landing
-    desde: 2026-12-28
-    motivo: Página pública ainda não remontada depois da queda de 26/12/2026.
   - peca: motor-busca
     desde: 2026-12-28
     motivo: Busca da biblioteca espera a volta do acervo e o driver da placa liberado ao Docker.
@@ -19,21 +16,3 @@ pecas:
   - peca: analise-db
     desde: 2026-12-28
     motivo: Banco das análises ainda não restaurado depois da queda de 26/12/2026.
-  - peca: borda:platafirma.org
-    desde: 2026-12-28
-    motivo: Endereço da landing, que está fora.
-  - peca: borda:www.platafirma.org
-    desde: 2026-12-28
-    motivo: Endereço da landing, que está fora.
-  - peca: borda:tarefas.platafirma.org
-    desde: 2026-12-28
-    motivo: Tela do rastreador e o portão de login dela ainda não voltaram.
-  - peca: borda:casa.platafirma.org
-    desde: 2026-12-28
-    motivo: Telas da casa e o portão de login delas ainda não voltaram.
-  - peca: borda:controle.platafirma.org
-    desde: 2026-12-28
-    motivo: Cubo de controle e o portão de login dele ainda não voltaram.
-  - peca: borda:chat.platafirma.org
-    desde: 2026-12-28
-    motivo: Relay do Happier ainda não remontado depois da queda de 26/12/2026.
