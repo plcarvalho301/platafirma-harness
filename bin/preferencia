@@ -7,17 +7,17 @@
 # use para: ler ou gravar a preferência da pessoa da sessão (o tema da tela e as vistas salvas no Início)
 # atos: ler (leitura, preferencia), escrever (escrita, preferencia)
 # forma: texto
-# le: ler=sessao.preferencia_sujeito
-# le: escrever=sessao.preferencia_sujeito
+# le: ler=identidade.preferencia_sujeito
+# le: escrever=identidade.preferencia_sujeito
 # escreve: ler=nada
-# escreve: escrever=sessao.preferencia_sujeito
+# escreve: escrever=identidade.preferencia_sujeito
 # volta: escrever=sim — escrever o valor anterior
-# ambiente: PF_SUJEITO (obrigatória; origem: a porta, do token); SESSAO_PG_PORT[=5437] é endereço de serviço, constante do verbo; PF_BIN (só teste, aponta o bin/ com o `seg`); a senha do banco não é variável: entra por `seg segredo ler harness-sessao/SESSAO_PG_PASSWORD` no processo
-# depende: Postgres da sessao (harness-sessao-db), seg
+# ambiente: PF_SUJEITO (obrigatória; origem: a porta, do token); IDENTIDADE_PG_PORT[=5435] é endereço de serviço, constante do verbo; PF_BIN (só teste, aponta o bin/ com o `seg`); a senha do banco não é variável: entra por `seg segredo ler core/IDENTIDADE_DB_PASSWORD` no processo
+# depende: Postgres da identidade (platafirma-core-identidade-db-1), seg
 #
 # Decisão do arquiteto (#2143 do #3449): o sujeito nunca é argumento. Os dois atos leem só
 # o PF_SUJEITO que a porta injeta, então ninguém lê nem grava a preferência de outro, por
-# construção. A tabela e a migração são a 0101 (sessao/migracao/).
+# construção. A tabela e a migração são a 005 em platafirma-core/deploy/identidade/init/ (story 5408).
 #
 # A forma de cada preferência mora aqui, sem CHECK no banco (dados, no #3449): o contrato do
 # valor vale enquanto este verbo for o único escritor. Por isso `ler` nunca devolve valor
@@ -52,7 +52,7 @@ from ajuda.servir import (
 )
 
 _N_ARGS_ESCREVER = 2
-SEGREDO = "harness-sessao/SESSAO_PG_PASSWORD"
+SEGREDO = "core/IDENTIDADE_DB_PASSWORD"
 
 VOCABULARIO = {"tema": ("claro", "escuro", "sistema")}
 VISTAS = "vistas"
@@ -68,21 +68,21 @@ _RE_IDENTIFICADOR = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 EXIT_USO, EXIT_SEM_SUJEITO, EXIT_BANCO = 2, 3, 5
 
-SQL_LER = "SELECT valor, atualizado_em FROM sessao.preferencia_sujeito WHERE sujeito = %s AND preferencia = %s"
+SQL_LER = "SELECT valor, atualizado_em FROM identidade.preferencia_sujeito WHERE sujeito = %s AND preferencia = %s"
 SQL_GRAVAR = (
-    "INSERT INTO sessao.preferencia_sujeito (sujeito, preferencia, valor) VALUES (%s, %s, %s) "
+    "INSERT INTO identidade.preferencia_sujeito (sujeito, preferencia, valor) VALUES (%s, %s, %s) "
     "ON CONFLICT (sujeito, preferencia) "
     "DO UPDATE SET valor = EXCLUDED.valor, atualizado_em = now()"
 )
 # A comparação da versão e a troca vão num comando só: entre duas escritas ao mesmo tempo, a segunda
 # espera a trava da linha, encontra a hora nova e não troca nada.
 SQL_ESTREAR = (
-    "INSERT INTO sessao.preferencia_sujeito (sujeito, preferencia, valor, atualizado_em) "
+    "INSERT INTO identidade.preferencia_sujeito (sujeito, preferencia, valor, atualizado_em) "
     "VALUES (%s, %s, %s, clock_timestamp()) "
     "ON CONFLICT (sujeito, preferencia) DO NOTHING RETURNING atualizado_em"
 )
 SQL_TROCAR = (
-    "UPDATE sessao.preferencia_sujeito SET valor = %s, atualizado_em = clock_timestamp() "
+    "UPDATE identidade.preferencia_sujeito SET valor = %s, atualizado_em = clock_timestamp() "
     "WHERE sujeito = %s AND preferencia = %s AND atualizado_em = %s RETURNING atualizado_em"
 )
 
@@ -116,12 +116,12 @@ def _conecta():
         import psycopg
     except ImportError as e:
         raise BancoMudo("módulo psycopg ausente neste venv") from e
-    porta = os.environ.get("SESSAO_PG_PORT", "5437")
-    dsn = f"host=127.0.0.1 port={porta} dbname=sessao user=sessao password={_senha_pg()}"
+    porta = os.environ.get("IDENTIDADE_PG_PORT", "5435")
+    dsn = f"host=127.0.0.1 port={porta} dbname=identidade user=identidade password={_senha_pg()}"
     try:
         return psycopg.connect(dsn, connect_timeout=3)
     except Exception as e:  # noqa: BLE001 — qualquer falha aqui é banco mudo
-        raise BancoMudo(f"sessao-db não respondeu ({type(e).__name__})") from None
+        raise BancoMudo(f"identidade-db não respondeu ({type(e).__name__})") from None
 
 
 def le_do_banco(sujeito: str, preferencia: str) -> tuple[str | None, str]:
@@ -132,7 +132,7 @@ def le_do_banco(sujeito: str, preferencia: str) -> tuple[str | None, str]:
             cur.execute(SQL_LER, (sujeito, preferencia))
             linha = cur.fetchone()
     except Exception as e:  # noqa: BLE001
-        raise BancoMudo(f"leitura em sessao.preferencia_sujeito falhou ({type(e).__name__})") from None
+        raise BancoMudo(f"leitura em identidade.preferencia_sujeito falhou ({type(e).__name__})") from None
     finally:
         con.close()
     return (linha[0], linha[1].isoformat()) if linha else (None, VERSAO_VAZIA)
@@ -148,7 +148,7 @@ def grava_no_banco(sujeito: str, preferencia: str, valor: str) -> str | None:
             cur.execute(SQL_GRAVAR, (sujeito, preferencia, valor))
         con.commit()
     except Exception as e:  # noqa: BLE001
-        raise BancoMudo(f"escrita em sessao.preferencia_sujeito falhou ({type(e).__name__})") from None
+        raise BancoMudo(f"escrita em identidade.preferencia_sujeito falhou ({type(e).__name__})") from None
     finally:
         con.close()
     return linha[0] if linha else None
@@ -172,7 +172,7 @@ def troca_no_banco(sujeito: str, preferencia: str, valor: str, versao: datetime 
                 atual = cur.fetchone()
         con.commit()
     except Exception as e:  # noqa: BLE001
-        raise BancoMudo(f"escrita em sessao.preferencia_sujeito falhou ({type(e).__name__})") from None
+        raise BancoMudo(f"escrita em identidade.preferencia_sujeito falhou ({type(e).__name__})") from None
     finally:
         con.close()
     if gravada is None:
