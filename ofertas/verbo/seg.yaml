@@ -444,6 +444,11 @@ operacoes:
       - forma-invalida
       - flag-desconhecida
       - acesso-negado
+      - arquivo-inexistente
+      - perfil-ausente
+      - casco-nao-conforme
+      - dependencia-indisponivel
+      - medicao-incompleta
 
   - nome: isolacao
     ato_catalogo: verificar
@@ -847,6 +852,18 @@ codigos:
     regra: "verbo:seg#como-se-confere"
     diagnostico: "Uma conta segregada alcança o que devia estar fora do alcance dela."
     cura: "Leia a evidência da conta apontada e acerte a permissão dela."
+  - codigo: perfil-ausente
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "Falta o perfil válido ou o datastream derivado para avaliar o casco."
+    cura: "Derive o datastream com seg ssg derivar e informe um perfil existente em seg oscap avaliar."
+  - codigo: casco-nao-conforme
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A avaliação do casco pelo OpenSCAP reprovou regras do perfil pedido."
+    cura: "Liste as falhas do log com seg oscap falhas e corrija as regras reprovadas."
   - codigo: medicao-incompleta
     classe_saida: indeterminavel
     saida: 5

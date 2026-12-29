@@ -391,6 +391,20 @@ codigos:
     diagnostico: "O arquivo {caminho} não foi encontrado."
     cura: "Confira o caminho do arquivo informado antes de repetir."
     proximo: "seg segredo --help"
+    fatos:
+      caminho:
+        obrigatorio: false
+        significado: "Caminho do arquivo não encontrado."
+    moldes:
+      - id: oscap-log-ausente
+        atos: [oscap]
+        exige_fatos: [caminho]
+        cura: "Log de avaliação não encontrado em {caminho}. Confira o caminho devolvido por seg oscap avaliar."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "oscap"
+          args: ["--help"]
   - codigo: stack-inexistente
     situacao: nao-existe
     atos: [segredo]
@@ -478,11 +492,66 @@ codigos:
     proximo: "seg isolacao medir"
   - codigo: perfil-ausente
     situacao: falta-algo
+    frase: "Falta o perfil ou o datastream derivado para avaliar o casco."
     atos: [oscap]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "Falta o perfil explícito ou o datastream derivado para avaliar o casco."
     cura: "Derive o datastream com seg ssg derivar e informe o perfil em seg oscap avaliar."
     proximo: "seg oscap --help"
+    fatos:
+      datastream:
+        obrigatorio: false
+        significado: "Caminho do datastream derivado ausente."
+      perfil:
+        obrigatorio: false
+        significado: "Perfil de endurecimento pedido na avaliação."
+      motivo:
+        obrigatorio: false
+        significado: "Motivo de o perfil não estar disponível no datastream."
+    moldes:
+      - id: oscap-datastream-ausente
+        exige_fatos: [datastream]
+        cura: "Datastream derivado ausente em {datastream}. Derive a régua antes de avaliar o casco."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ssg"
+          args: ["derivar", "ssg-ubuntu2404-ds.xml"]
+      - id: oscap-perfil-desconhecido
+        exige_fatos: [perfil, motivo]
+        cura: "Perfil {perfil} indisponível ({motivo}). Confira os perfis do datastream antes de repetir."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "oscap"
+          args: ["--help"]
+  - codigo: casco-nao-conforme
+    situacao: nao-cumpre-a-regra
+    frase: "A avaliação do casco reprovou regras do perfil pedido."
+    atos: [oscap]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A avaliação do casco pelo OpenSCAP reprovou regras do perfil {perfil}."
+    cura: "Liste as falhas do log da avaliação e corrija as regras reprovadas."
+    proximo: "seg oscap --help"
+    fatos:
+      perfil:
+        obrigatorio: false
+        significado: "Perfil de endurecimento avaliado."
+      reprovadas:
+        obrigatorio: false
+        significado: "Quantidade de regras reprovadas."
+      log:
+        obrigatorio: false
+        significado: "Caminho do log da avaliação."
+    moldes:
+      - id: oscap-regras-reprovadas
+        exige_fatos: [perfil, reprovadas, log]
+        cura: "O perfil {perfil} reprovou {reprovadas} regra(s). Liste as falhas em {log}."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "oscap"
+          args: ["falhas", "{log}"]
   - codigo: flag-por-removida
     situacao: nome-errado
     atos: [conceder, revogar, importar, desligar]
@@ -516,7 +585,21 @@ codigos:
       ato:
         obrigatorio: false
         significado: "Ato de seg que dependia dela."
+      detalhe:
+        obrigatorio: false
+        significado: "Resumo do erro devolvido pela dependência."
+      log:
+        obrigatorio: false
+        significado: "Caminho do log da execução, quando houver."
     moldes:
+      - id: dependencia-com-detalhe
+        exige_fatos: [dependencia, detalhe, log]
+        cura: "{dependencia} falhou ({detalhe}). Veja o log em {log} e repita após corrigir."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "listar"
+          args: ["instancia"]
       - id: dependencia-pelo-nome
         exige_fatos: [dependencia]
         cura: "Faltou: {dependencia}. Confira esse ponto e repita a chamada."
@@ -565,11 +648,31 @@ codigos:
     proximo: "seg segredo listar"
   - codigo: medicao-incompleta
     situacao: resultado-incerto
-    atos: [isolacao]
+    atos: [isolacao, oscap]
     regra: "interface-de-verbo:seg#codigos-de-saida"
-    diagnostico: "A medição de isolamento de contas não chegou ao fim."
-    cura: "Repita a medição de isolamento para concluir a evidência."
+    diagnostico: "A medição não chegou ao fim com resultado conclusivo."
+    cura: "Repita a medição com as permissões exigidas para concluir a evidência."
     proximo: "seg isolacao medir"
+    fatos:
+      perfil:
+        obrigatorio: false
+        significado: "Perfil avaliado no OpenSCAP."
+      motivo:
+        obrigatorio: false
+        significado: "Motivo de a avaliação ter ficado incompleta."
+      log:
+        obrigatorio: false
+        significado: "Caminho do log da avaliação."
+    moldes:
+      - id: oscap-medicao-incompleta
+        atos: [oscap]
+        exige_fatos: [perfil, motivo, log]
+        cura: "Avaliação do perfil {perfil} incompleta: {motivo}. Veja {log} e execute como root para resultado conclusivo."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "oscap"
+          args: ["falhas", "{log}"]
   - codigo: ficha-estado-fora-da-transicao
     situacao: nao-cumpre-a-regra
     atos: [segredo]

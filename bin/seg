@@ -138,6 +138,14 @@ PY
   exit "$saida"
 }
 
+_seg_exigir_oscap() {  # $1=onde $2=recebido
+  command -v oscap >/dev/null 2>&1 || _seg_recusar 3 "dependencia-indisponivel" "$1" "$2" \
+    "o binário oscap (OpenSCAP) não está instalado no ambiente servido" \
+    "Instale o pacote OpenSCAP no host antes de executar seg oscap." \
+    "ops listar instancia" \
+    "dependencia=binário oscap (OpenSCAP) ausente no ambiente servido" "ato=oscap"
+}
+
 # Recusa de uma forma de `seg segredo`: frase, regra e cura saem do registro do verbo.
 # Uso: _recusar_segredo <saida> <codigo> <forma> <recebido> [fato=valor...]
 _recusar_segredo() {
@@ -1158,14 +1166,19 @@ case "$SUB" in
   oscap)
     if [ "$TEM_BARREIRA" -eq 1 ]; then
       [ "${#NATIVOS[@]}" -ge 1 ] || ajuda_recusar_uso seg oscap --recebido "--"
+      _seg_exigir_oscap "seg oscap" "${NATIVOS[0]}"
       exec oscap "${NATIVOS[@]}"
     fi
     case "$ATO" in
       -*) ajuda_recusar_flag seg oscap "$ATO" ;;
       avaliar)
         [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "avaliar" --regra "seg oscap avaliar exige perfil explicito — sem default"
+        _seg_exigir_oscap "seg oscap avaliar" "$ALVO"
         DS="$REGUA_DIR/ssg-ubuntu2404-ds-sem-cpe.xml"
-        [ -f "$DS" ] || { echo "datastream derivado ausente em $DS — rode: seg ssg derivar ssg-ubuntu2404-ds.xml" >&2; exit 1; }
+        if [ ! -f "$DS" ]; then
+          _seg_recusar 2 "perfil-ausente" "seg oscap avaliar" "$ALVO" "" "" "" \
+            "datastream=$DS" "perfil=$ALVO"
+        fi
         STAMP="$(date +%Y%m%dT%H%M)"; mkdir -p "$OUT"
         LOG="$OUT/eval-${ALVO}-${STAMP}.log"
         OSCAP_RC=0
@@ -1178,8 +1191,14 @@ case "$SUB" in
         OSCAP_RC=$?
         set -e
         if [ "$OSCAP_RC" -ne 0 ] && [ "$OSCAP_RC" -ne 2 ]; then
-          echo "erro ao executar oscap xccdf eval (exit $OSCAP_RC) para perfil $ALVO — veja $LOG" >&2
-          exit 3
+          if grep -qiE 'profile .*not found|no profile|invalid profile|unknown profile|cannot find.*profile' "$LOG"; then
+            _seg_recusar 2 "perfil-ausente" "seg oscap avaliar" "$ALVO" "" "" "" \
+              "perfil=$ALVO" "motivo=perfil não encontrado no datastream $DS"
+          fi
+          RESUMO_LOG="$(grep -v '^[[:space:]]*$' "$LOG" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//' | cut -c1-180 || true)"
+          [ -n "$RESUMO_LOG" ] || RESUMO_LOG="saída $OSCAP_RC sem detalhe no log"
+          _seg_recusar 3 "dependencia-indisponivel" "seg oscap avaliar" "$ALVO" "" "" "" \
+            "dependencia=oscap xccdf eval (saída $OSCAP_RC)" "detalhe=$RESUMO_LOG" "log=$LOG" "ato=oscap"
         fi
         echo "perfil: $ALVO   (usuario $(id -un), $([ "$(id -u)" -eq 0 ] && echo root || echo 'SEM root — regras de /etc/shadow, /boot e sysctl NAO foram avaliadas: resultado incompleto, nao e conformidade'))"
         tr -d '\r' < "$LOG" \
@@ -1190,19 +1209,27 @@ case "$SUB" in
         FAIL_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/ && $2=="fail"{c++} END{print c+0}')"
         INCOMP_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/ && ($2=="error" || $2=="unknown" || $2=="notchecked"){c++} END{print c+0}')"
         TOTAL_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/{c++} END{print c+0}')"
-        if [ "$FAIL_COUNT" -gt 0 ]; then
-          exit 1
+        if [ "$FAIL_COUNT" -gt 0 ] || [ "$OSCAP_RC" -eq 2 ]; then
+          _seg_recusar 2 "casco-nao-conforme" "seg oscap avaliar" "$ALVO" "" "" "" \
+            "perfil=$ALVO" "reprovadas=$FAIL_COUNT" "log=$LOG"
         fi
         if [ "$(id -u)" -ne 0 ] || [ "$INCOMP_COUNT" -gt 0 ] || [ "$TOTAL_COUNT" -eq 0 ]; then
-          exit 5
-        fi
-        if [ "$OSCAP_RC" -eq 2 ]; then
-          exit 1
+          if [ "$(id -u)" -ne 0 ]; then
+            MOTIVO_INCOMP="executado sem root (regras de /etc/shadow, /boot e sysctl não avaliadas)"
+          elif [ "$TOTAL_COUNT" -eq 0 ]; then
+            MOTIVO_INCOMP="nenhuma regra avaliada no log"
+          else
+            MOTIVO_INCOMP="$INCOMP_COUNT regra(s) com resultado error, unknown ou notchecked"
+          fi
+          _seg_recusar 5 "medicao-incompleta" "seg oscap avaliar" "$ALVO" "" "" "" \
+            "perfil=$ALVO" "motivo=$MOTIVO_INCOMP" "log=$LOG"
         fi
         ;;
       falhas)
         [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "falhas" --regra "seg oscap falhas exige o log a ler"
-        [ -f "$ALVO" ] || { echo "log inexistente: $ALVO" >&2; exit 1; }
+        if [ ! -f "$ALVO" ]; then
+          _seg_recusar 1 "arquivo-inexistente" "seg oscap falhas" "$ALVO" "" "" "" "caminho=$ALVO"
+        fi
         N="$(tr -d '\r' < "$ALVO" | awk -F'\t' '/^Title/{t=$2} /^Rule/{r=$2} /^Result/{if($2=="fail"){printf "%s\n    %s\n", t, r; c++}} END{exit (c?0:1)}')" \
           && printf '%s\n' "$N" \
           || echo "nenhuma regra 'fail' NESTE log ($ALVO) — nao afirma nada sobre o que o log nao avaliou"
