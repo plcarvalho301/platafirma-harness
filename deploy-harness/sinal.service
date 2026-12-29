@@ -8,8 +8,11 @@ Type=oneshot
 WorkingDirectory=/opt/platafirma/current/harness
 Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PF_CADEIRA=ti
-# Mesmo ambiente do ops-mcp: verbo que passa por API sem ele toma 401.
-EnvironmentFile=/home/claudinho/.config/ops/env
+# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
+# Segredo nao entra em unit: o verbo que precisa le do cofre da instancia.
+Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
+Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
+Environment=DOCKER_HOST=unix://%t/docker.sock
 ExecStart=/opt/platafirma/current/harness/bin/_infra/sinal
 # Saida 0 = tudo no ar; saida 1 = servico monitorado fora (informacao, nao falha da sonda).
 # Falha interna da sonda (ex.: erro ao autenticar ou abrir incidente) sai 3 e marca a unit failed.

@@ -7,9 +7,12 @@ Type=oneshot
 # Da release, nunca de clone: a unit sobrevive a bancada apagada.
 WorkingDirectory=/opt/platafirma/current/harness
 Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
-# Mesmo ambiente do ops-mcp e das outras units do harness que chamam verbo: `release conferir jobs` recusa a unit
-# que chama verbo sem ele. A cadeira que assina o que a limpeza faz e a da esteira.
-EnvironmentFile=/home/claudinho/.config/ops/env
+# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
+# Segredo nao entra em unit: o verbo que precisa le do cofre da instancia. A cadeira que assina o que a limpeza faz e
+# a da esteira.
+Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
+Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
+Environment=DOCKER_HOST=unix://%t/docker.sock
 Environment=PF_CADEIRA=ti
 Environment=PF_SUJEITO=rotina:limpeza-fossil
 # Sem --ver: a limpeza roda sozinha e nao pede aprovacao a cada

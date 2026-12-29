@@ -166,6 +166,8 @@ UNITS=(
   "deploy-harness/corte-bruto.timer|habilita"
   "deploy-harness/limpeza-fossil.service|alvo-de-timer"
   "deploy-harness/limpeza-fossil.timer|habilita"
+  "deploy-harness/limpeza-docker.service|alvo-de-timer"
+  "deploy-harness/limpeza-docker.timer|habilita"
 )
 if [ "$TEM_RELEASE" = 0 ]; then
   medido impossivel "(unit)" "release ausente — nenhuma unit do harness tem fonte"

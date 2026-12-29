@@ -16,7 +16,11 @@ conhece healthcheck nenhum. Tres regras que o formato existe para sustentar:
 
 Duas fontes, por necessidade: quem tem shell na imagem traz o veredito do
 proprio healthcheck do Docker; quem nao tem (cloudflared)
-e sondado daqui, de fora, por um contendor-posto que esta na mesma rede.
+e sondado daqui, de fora, pela porta de metricas que ele publica no loopback do host.
+
+A peca que o dono decidiu manter fora esta em registro/fora-por-decisao.yaml: ela segue na lista como
+`fora`, com `fora_por_decisao` e o motivo, e nao abre incidente. Lida no ar em leituras seguidas, a decisao dela
+se encerra sozinha (`decisoes_encerradas` do arquivo) e a queda seguinte volta a abrir incidente.
 
 Depois da saude, a passada grava a SERIE dos quatro eixos do host no banco de eventos de plataforma: le
 os eixos que a cadencia do registro diz que vencem, uma coleta so por eixo, e leva o evento pela fila local, que repoe o
@@ -47,6 +51,7 @@ HARNESS_DIR = BIN_DIR.parent
 
 # Raizes de producao: o sinal e estado da instancia, nunca da release.
 sys.path.insert(0, str(HARNESS_DIR / "lib"))
+import fora_por_decisao  # noqa: E402  (a lista declarada do que esta fora de proposito)
 import oplog  # noqa: E402  (so lib/oplog abre o bruto da porta)
 import raizes  # noqa: E402
 import topologia
@@ -59,8 +64,6 @@ import eventos  # noqa: E402  (o cliente da rota de escrita do banco de eventos 
 SAIDA = str(raizes.instancia() / "var" / "sinal" / "servicos.json")
 # Limiar para abertura de incidente: 10 min (600s) por padrão.
 LIMIAR_INCIDENTE_SEGUNDOS = int(os.environ.get("SINAL_INCIDENTE_LIMIAR_SEGUNDOS", "600"))
-# POSTO: contêiner COM curl e numa rede em que está o cloudflared (a `borda` da stack core).
-POSTO = "platafirma-core-landing-1"
 
 # Servico -> contendor. Quem tem healthcheck proprio le do Docker.
 POR_HEALTHCHECK = {
@@ -81,11 +84,9 @@ COLETA_SONDA_PADRAO = "/usr/local/libexec/platafirma/coleta-sonda"
 COLETA_SONDA_TIMEOUT_S = 10.0
 ESTADOS_COLETA_VALIDOS = frozenset({"no-ar", "degradado", "fora", "sem-sinal"})
 
-# Imagem sem shell: sonda de fora, pelo posto.
-# (nome, posto, url, exige-no-corpo, reprova-se-contem)
-# O cloudflared resolve a porta dinamicamente de `--metrics` no compose do core.
-POR_SONDA_EXTERNA: list[tuple[str, str, str, str | None, str | None]] = []
+# Imagem sem shell: a sonda le `/ready` no loopback do host, na porta de `--metrics` do compose do core.
 CLOUDFLARED_HOST = "cloudflared"
+CLOUDFLARED_TIMEOUT_S = 6.0
 RECUPERACOES_SEGUIDAS_PADRAO = 3
 BORDA_TIMEOUT_PADRAO_S = 5.0
 HTTP_BORDA_SEM_ORIGIN = 530
@@ -164,28 +165,26 @@ def do_healthcheck(nome, contendor):
     return {"estado": "fora", "exercitado": "healthcheck do contendor", "motivo": motivo}
 
 
-def do_sonda_externa(nome, posto, url, exige, proibido):
-    onde = f"GET {url} (de {posto})"
-    rc, out, err = roda(["docker", "exec", posto, "curl", "-fsS", "--max-time", "6", url])
-    if rc != 0:
-        motivo = (err or out or f"curl saiu {rc}").splitlines()[0][:300]
-        return {"estado": "fora", "exercitado": onde, "motivo": motivo}
-    if exige and exige not in out:
-        return {"estado": "degradado", "exercitado": onde,
-                "motivo": f"respondeu sem {exige} no corpo"}
-    if proibido and proibido in out:
-        return {"estado": "degradado", "exercitado": onde,
-                "motivo": f"respondeu, mas contem {proibido}"}
-    return {"estado": "no-ar", "exercitado": onde}
-
-
 def do_cloudflared() -> dict:
-    """Sonda o `/ready` do cloudflared na porta declarada em `--metrics` no compose do core."""
+    """Sonda o `/ready` do cloudflared pela porta de `--metrics` do compose do core, publicada no loopback."""
     porta, origem = topologia.porta_metricas_cloudflared(env_var="SINAL_CORE_COMPOSE")
     if porta is None:
         return {"estado": "sem-sinal", "exercitado": origem, "motivo": origem}
-    url = f"http://{CLOUDFLARED_HOST}:{porta}/ready"
-    return do_sonda_externa("cloudflared", POSTO, url, None, '"readyConnections":0')
+    url = f"http://127.0.0.1:{porta}/ready"
+    onde = f"GET {url}"
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with abridor.open(url, timeout=CLOUDFLARED_TIMEOUT_S) as resp:
+            conexoes = json.loads(resp.read().decode("utf-8", "replace"))["readyConnections"]
+    except urllib.error.HTTPError as e:           # 503: nenhuma conexao pronta com a borda
+        return {"estado": "fora", "exercitado": onde, "motivo": f"HTTP {e.code}"}
+    except _ERROS_DE_REDE as e:
+        return {"estado": "fora", "exercitado": onde, "motivo": redigir(str(e))[:_LIMITE_MOTIVO]}
+    except (ValueError, KeyError, TypeError):
+        return {"estado": "degradado", "exercitado": onde, "motivo": "respondeu sem readyConnections no corpo"}
+    if not conexoes:
+        return {"estado": "degradado", "exercitado": onde, "motivo": "respondeu, sem conexao pronta com a borda"}
+    return {"estado": "no-ar", "exercitado": onde}
 
 
 class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
@@ -265,22 +264,40 @@ def _sondar_url_borda(url: str, timeout: float = BORDA_TIMEOUT_PADRAO_S) -> tupl
         return False, redigir(str(e))[:200]
 
 
-def do_borda_ingress(url_para_host: Callable[[str], str] | None = None) -> dict:
-    """Sonda os hostnames públicos do ingress pela borda externa."""
+def do_borda_ingress(
+    url_para_host: Callable[[str], str] | None = None,
+    separados: frozenset[str] = frozenset(),
+) -> dict[str, dict]:
+    """Sonda os hostnames públicos do ingress pela borda externa.
+
+    Devolve a entrada `borda-ingress`, que reúne os hostnames, e uma entrada `borda:<hostname>` para cada um de
+    `separados`: o endereço fora por decisão não reprova os outros nem some da lista."""
     caminho = _caminho_ingress()
     hosts, erro = _hostnames_publicos_ingress(caminho)
     if erro:
-        return {"estado": "sem-sinal", "exercitado": str(caminho), "motivo": erro}
+        return {"borda-ingress": {"estado": "sem-sinal", "exercitado": str(caminho), "motivo": erro}}
     timeout = float(os.environ.get("SINAL_BORDA_TIMEOUT", str(BORDA_TIMEOUT_PADRAO_S)))
     monta_url = url_para_host or (lambda h: f"https://{h}/")
     with ThreadPoolExecutor(max_workers=min(8, len(hosts))) as pool:
         resultados = list(pool.map(lambda h: (h, *_sondar_url_borda(monta_url(h), timeout)), hosts))
-    onde = f"GET https://<host>/ ({len(hosts)} hostnames de {caminho.name})"
-    falhas = [f"{h}: {det}" for h, ok, det in resultados if not ok]
+    entradas: dict[str, dict] = {}
+    juntos = [r for r in resultados if r[0] not in separados]
+    onde = f"GET https://<host>/ ({len(juntos)} hostnames de {caminho.name})"
+    falhas = [f"{h}: {det}" for h, ok, det in juntos if not ok]
     if falhas:
-        motivo = f"{len(falhas)}/{len(hosts)} hostnames fora ({'; '.join(falhas[:4])})"[:300]
-        return {"estado": "fora", "exercitado": onde, "motivo": motivo}
-    return {"estado": "no-ar", "exercitado": onde}
+        motivo = f"{len(falhas)}/{len(juntos)} hostnames fora ({'; '.join(falhas[:4])})"[:300]
+        entradas["borda-ingress"] = {"estado": "fora", "exercitado": onde, "motivo": motivo}
+    elif juntos:
+        entradas["borda-ingress"] = {"estado": "no-ar", "exercitado": onde}
+    else:
+        entradas["borda-ingress"] = {"estado": "sem-sinal", "exercitado": None,
+                                     "motivo": "todos os hostnames do ingress estao fora por decisao"}
+    for h, ok, det in resultados:
+        if h in separados:
+            entradas[fora_por_decisao.PREFIXO_BORDA + h] = (
+                {"estado": "no-ar", "exercitado": f"GET https://{h}/"} if ok
+                else {"estado": "fora", "exercitado": f"GET https://{h}/", "motivo": det})
+    return entradas
 
 
 def do_systemd_result(nome: str, unit: str) -> dict:
@@ -438,15 +455,11 @@ def _conteiner_por_host(host: str) -> str | None:
 
 def contendor_do_servico(nome: str) -> str | None:
     """Nome do contendor do servico, ou None quando nao ha (unit systemd, gpu, runtime) ou nao se
-    resolve. A sonda externa guarda o host da rede, nao o nome do contendor do compose: acha-se por
-    `docker ps`, e so vale se for um unico."""
+    resolve. O do cloudflared se acha por `docker ps`, e so vale se for um unico."""
     if nome in POR_HEALTHCHECK:
         return POR_HEALTHCHECK[nome]
     if nome == "cloudflared":
         return _conteiner_por_host(CLOUDFLARED_HOST)
-    for n, _posto, url, _exige, _proibido in POR_SONDA_EXTERNA:
-        if n == nome:
-            return _conteiner_por_host(urlparse(url).hostname or "")
     return None
 
 def _estado_do_contendor(saida: str) -> list[str]:
@@ -618,7 +631,9 @@ def processa_estado_item(
         _tratar_nao_fora(nome, item, anterior_item)
         return
 
-    tinha_queda = anterior_item and (
+    # A peca que deixou a lista de fora por decisao ainda fora conta o tempo a partir de agora.
+    saiu_da_lista = bool(anterior_item and anterior_item.get("fora_por_decisao") and not item.get("fora_por_decisao"))
+    tinha_queda = anterior_item and not saiu_da_lista and (
         anterior_item.get("estado") == "fora"
         or anterior_item.get("fora_desde")
         or anterior_item.get("incidente_id")
@@ -639,6 +654,8 @@ def processa_estado_item(
     item.pop("recuperacoes_seguidas", None)
     if incidente_id:
         item["incidente_id"] = incidente_id
+    if item.get("fora_por_decisao"):
+        return
 
     try:
         inicio = parse_dt(fora_desde_str)
@@ -812,7 +829,7 @@ def do_porta_health(
     }
 
 
-def coleta():
+def coleta(separados: frozenset[str] = frozenset()):
     servicos = {}
     for nome, contendor in POR_HEALTHCHECK.items():
         e = do_healthcheck(nome, contendor)
@@ -821,16 +838,12 @@ def coleta():
     e = do_coleta_searxng()
     e["lido_em"] = agora()
     servicos["searxng"] = e
-    for nome, posto, url, exige, proibido in POR_SONDA_EXTERNA:
-        e = do_sonda_externa(nome, posto, url, exige, proibido)
-        e["lido_em"] = agora()
-        servicos[nome] = e
     e = do_cloudflared()
     e["lido_em"] = agora()
     servicos["cloudflared"] = e
-    e = do_borda_ingress()
-    e["lido_em"] = agora()
-    servicos["borda-ingress"] = e
+    for nome, e in do_borda_ingress(separados=separados).items():
+        e["lido_em"] = agora()
+        servicos[nome] = e
     for nome, motivo in SEM_SONDA.items():
         servicos[nome] = {"estado": "sem-sinal", "exercitado": None,
                           "motivo": motivo, "lido_em": agora()}
@@ -1347,8 +1360,18 @@ def main():
         except Exception as e:
             sys.stderr.write(f"sinal: aviso lendo anterior ({SAIDA}): {e}\n")
 
-    dados = coleta()
-    reconcilia_com_anterior(dados, anterior)
+    # Lista ilegivel nao cega o vigia: ele coleta e grava, nao abre incidente nesta passada e sai 3 (unit failed).
+    lista_ilegivel = False
+    try:
+        decisoes = fora_por_decisao.ler()
+    except fora_por_decisao.ListaInvalida as e:
+        sys.stderr.write(f"sinal: lista de fora por decisao recusada: {e}; nenhum incidente aberto nesta passada\n")
+        decisoes, lista_ilegivel = {}, True
+
+    dados = coleta(fora_por_decisao.hostnames_separados(decisoes, anterior))
+    for aviso in fora_por_decisao.aplicar(dados, anterior, decisoes, seguidas_para_voltar=RECUPERACOES_SEGUIDAS_PADRAO):
+        print(aviso)
+    reconcilia_com_anterior(dados, anterior, abre_incidente_fn=(lambda _n, _i: None) if lista_ilegivel else None)
 
     os.makedirs(os.path.dirname(SAIDA), exist_ok=True)
     tmp = SAIDA + ".tmp"
@@ -1360,13 +1383,15 @@ def main():
     fora = [n for n, e in dados["servicos"].items() if e["estado"] == "fora"]
     if dados["runtime"]["estado"] == "fora":
         fora.append("RUNTIME")
-    erro_interno = any(e.get("erro_incidente") for e in dados["servicos"].values()) or bool(
+    erro_interno = lista_ilegivel or any(e.get("erro_incidente") for e in dados["servicos"].values()) or bool(
         dados["runtime"].get("erro_incidente")
     )
     for nome, e in sorted(dados["servicos"].items()):
         extra = []
         if e.get("motivo"):
             extra.append(e["motivo"])
+        if e.get("fora_por_decisao"):
+            extra.append(f"fora por decisao: {e['fora_por_decisao']['motivo']}")
         if e.get("fora_desde"):
             extra.append(f"fora desde {e['fora_desde']}")
         if e.get("incidente_id"):

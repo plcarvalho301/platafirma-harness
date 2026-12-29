@@ -1088,6 +1088,39 @@ cache_modelos() {
   [ "$falta" -eq 0 ] || exit 1
 }
 
+# `cache disco`: poda o cache de build, as imagens fora de produção e o cache do uv. Volume nunca sai por aqui.
+# A subida segura `var/release/.promocao.lock` compartilhada do começo ao fim; a limpeza a toma exclusiva, porque imagem
+# recém-montada ainda sem contêiner parece sobra. Com subida em curso, espera INFRA_CACHE_ESPERA_SUBIDA_S segundos
+# (padrão 0) e recusa com 4; a subida que chega no meio da limpeza espera a vez na fila dela.
+cache_disco() {
+  local pontos="$PLATAFIRMA_INSTANCIA/var/release" marca="$PLATAFIRMA_INSTANCIA/var/log/poda.log" rc=0 raiz antes depois resumo
+  mkdir -p "$pontos" "${marca%/*}"
+  exec 8>>"$pontos/.promocao.lock"
+  if ! flock -x -w "${INFRA_CACHE_ESPERA_SUBIDA_S:-0}" 8; then
+    resumo="RECUSADO: subida em andamento ($(cat "$pontos/.promocao.dono" 2>/dev/null || echo 'dono desconhecido')) — nada limpo"
+    printf '%s limpeza-cache: %s\n' "$(date -Is)" "$resumo" >> "$marca"
+    echo "infra cache disco: $resumo" >&2
+    exit 4
+  fi
+  raiz="$(docker info -f '{{.DockerRootDir}}')" || { echo "infra cache disco: o docker não respondeu — nada limpo" >&2; exit 5; }
+  antes="$(df -B1 --output=avail "$raiz" | tail -n 1)"
+  docker builder prune -a -f --keep-storage "${INFRA_BUILD_CACHE_KEEP_STORAGE:-25GB}" || rc=1
+  if [ -x "$IMAGENS_AJUDANTE" ]; then
+    "$IMAGENS_AJUDANTE" limpar || rc=1
+  else
+    docker image prune -a -f || rc=1
+  fi
+  uv cache prune 2>/dev/null || true
+  depois="$(df -B1 --output=avail "$raiz" | tail -n 1)"
+  resumo="disco do Docker com $(numfmt --to=iec "$antes") livres antes e $(numfmt --to=iec "$depois") depois, $(numfmt --to=iec -- "$((depois - antes))") liberados"
+  [ "$rc" -eq 0 ] || resumo="$resumo; uma das podas falhou"
+  printf '%s limpeza-cache: %s\n' "$(date -Is)" "$resumo" >> "$marca"
+  echo "limpeza-cache: $resumo"
+  echo "volumes Docker nao sao podados aqui: volume de stack parada guarda dado; inspecione com docker volume ls."
+  echo "cache de modelo (huggingface, ollama) nao e apagado aqui: rebaixar custa GiB de re-download."
+  return "$rc"
+}
+
 # Cache: o que ocupa VRAM e o que ocupa disco. Leitura por default; liberar e explicito.
 cache() {
   local ato="${1:-ver}"
@@ -1139,15 +1172,7 @@ cache() {
       ;;
     disco)
       exigir_sujeito "infra cache disco" || exit $?
-      docker builder prune -a -f --keep-storage "${INFRA_BUILD_CACHE_KEEP_STORAGE:-25GB}"
-      if [ -x "$IMAGENS_AJUDANTE" ]; then
-        "$IMAGENS_AJUDANTE" limpar
-      else
-        docker image prune -a -f
-      fi
-      uv cache prune 2>/dev/null || true
-      echo "volumes Docker nao sao podados aqui: volume de stack parada guarda dado; inspecione com docker volume ls."
-      echo "cache de modelo (huggingface, ollama) nao e apagado aqui: rebaixar custa GiB de re-download."
+      cache_disco
       ;;
     modelos) shift; cache_modelos "$@" ;;
     *) echo "uso: infra cache [ver|vram|disco|modelos [--json]]" >&2; exit 2 ;;

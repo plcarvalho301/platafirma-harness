@@ -40,10 +40,17 @@ from pathlib import Path
 
 CABECALHO_GERADO = "# GERADO por rotina — não editar"
 
-ENV_OPS = "/home/claudinho/.config/ops/env"
 UNIT_SISTEMA = ("/usr/lib/systemd/user/", "/lib/systemd/user/")
 
 RELEASE_HARNESS = "/opt/platafirma/current/harness"
+
+# As variáveis que a porta declara na própria unit (porta@deploy/setup-ops.sh), pela conta que roda: %h é a pasta
+# dela e %t a de execução. Segredo não entra em unit: o verbo que precisa lê do cofre da instância (lib/acervo_token).
+AMBIENTE_DA_CONTA = (
+    "PDP_DIR=/opt/platafirma/current/politica-acesso",
+    "GIT_CONFIG_GLOBAL=%h/.gitconfig",
+    "DOCKER_HOST=unix://%t/docker.sock",
+)
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 _CURTA = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
@@ -94,7 +101,7 @@ def nomes_da_unit(slug):
 
 def gera_unit(declaracao):
     """Forma de deploy-harness/sinal.service e sinal.timer: Type=oneshot, release e nunca
-    clone, mesmo ambiente do ops-mcp (sem o EnvironmentFile o verbo toma 401). Sem
+    clone, ambiente da conta que roda (AMBIENTE_DA_CONTA). Sem
     SuccessExitStatus: exit != 0 do job deixa a unit failed, e é isso que o ato caidas das rotinas vê."""
     slug = declaracao["slug"]
     servico, _ = nomes_da_unit(slug)
@@ -115,7 +122,7 @@ def gera_unit(declaracao):
         "Type=oneshot",
         f"WorkingDirectory={RELEASE_HARNESS}",
         f"Environment=PATH={RELEASE_HARNESS}/bin:/usr/local/bin:/usr/bin:/bin",
-        f"EnvironmentFile={ENV_OPS}",
+        *(f"Environment={v}" for v in AMBIENTE_DA_CONTA),
         f"ExecStart={RELEASE_HARNESS}/bin/ops despachar rotina {slug}",
         "",
     ])

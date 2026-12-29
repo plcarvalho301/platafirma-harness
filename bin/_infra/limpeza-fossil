@@ -9,6 +9,7 @@
 # O nome avulso não conta (acervo-api, conversor-2, motor-pg e searxng não seguem o molde projeto-serviço-n e têm o label),
 # nem o estado. Unit: `platafirma-job-*` transiente em failed. Nada fora disso sai: a unit de rotina, a xdg-desktop-portal*,
 # o contêiner de stack de produção, o contêiner de prova com menos de 24 h, nem a implantação `-dev` com promoção viva na fila.
+# Volume nunca sai por aqui, nem o de implantação `-dev`: volume guarda dado, e quem o apaga é a própria implantação ao se desfazer.
 #
 # O que grava antes de tirar (R13). Da unit do job: o evento de fim, a linha `# fim=<ts> result=<Result>
 # status=<ExecMainStatus>` no fim do log do job em var/log/jobs; o `sessao longjob status` lê essa linha quando a unit
@@ -368,7 +369,7 @@ class Rodada:
                 print(f"infra limpeza fossil: não guardei inspeção de {nome_do_conteiner(cont)} ({e})", file=sys.stderr)
                 return
         try:
-            ops_dev_implantacao.derrubar_compose_dev(stack, pontos_dir=self.pontos_deploy)
+            ops_dev_implantacao.derrubar_compose_dev(stack, pontos_dir=self.pontos_deploy, com_volumes=False)
         except ops_dev_implantacao.ErroImplantacaoDev as e:
             self.falhou += 1
             print(
@@ -420,7 +421,7 @@ class Rodada:
                 avulsos_ou_prod.append(cont)
 
         if str(_release_raiz().resolve()) == RELEASE_PADRAO:
-            for st_extra in (_listar_recursos_dev_soltos("network") | _listar_recursos_dev_soltos("volume")):
+            for st_extra in _listar_recursos_dev_soltos("network"):
                 por_stack_dev.setdefault(st_extra, [])
         if self.pontos_deploy.is_dir():
             for arq_c in sorted(self.pontos_deploy.glob(".dev-compose-*.json")):

@@ -9,9 +9,11 @@ Type=oneshot
 # Da release, nunca de clone: a unit sobrevive a bancada apagada.
 WorkingDirectory=/opt/platafirma/current/harness
 Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
-# Mesmo ambiente do ops-mcp: a URL do acervo e, onde houver, o token; o `tarefas criar` do incidente
-# usa a mesma conta.
-EnvironmentFile=/home/claudinho/.config/ops/env
+# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
+# A URL do acervo sai do registro das instancias, e o token, do cofre da instancia (lib/acervo_token).
+Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
+Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
+Environment=DOCKER_HOST=unix://%t/docker.sock
 # Quem assina o incidente aberto pelo portao: a cadeira da esteira.
 Environment=PF_CADEIRA=ti
 # Python da release, nunca o do sistema (testes/test_fechamento_3010_harness.sh). Sem modelo: so a biblioteca

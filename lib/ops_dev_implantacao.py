@@ -878,13 +878,16 @@ def _listar_ids_docker_json(args_cmd: Sequence[str], campo_id: str) -> list[str]
     return ids
 
 
-def derrubar_compose_dev(stack: str, *, pontos_dir: Path) -> int:
-    """Derruba contêineres, redes e volumes efêmeros do projeto `<stack>-dev`."""
+def derrubar_compose_dev(stack: str, *, pontos_dir: Path, com_volumes: bool = True) -> int:
+    """Derruba contêineres, redes e volumes efêmeros do projeto `<stack>-dev`.
+
+    `com_volumes=False` deixa os volumes: é o modo da limpeza agendada, que nunca apaga volume."""
+    opcao_volumes = ["-v"] if com_volumes else []
     projeto_dev = f"{stack}-dev"
     estado_arq = _arquivo_estado_dev(pontos_dir, "compose", stack)
     minimo = json.dumps({"name": projeto_dev, "services": {}})
     subprocess.run(
-        ["docker", "compose", "-p", projeto_dev, "-f", "-", "down", "-v", "--remove-orphans"],
+        ["docker", "compose", "-p", projeto_dev, "-f", "-", "down", *opcao_volumes, "--remove-orphans"],
         input=minimo,
         text=True,
         capture_output=True,
@@ -896,13 +899,13 @@ def derrubar_compose_dev(stack: str, *, pontos_dir: Path) -> int:
     cids = _listar_ids_docker_json(["docker", "ps", "-a", "--filter", filtro_proj], "ID")
     if cids:
         subprocess.run(
-            ["docker", "rm", "-f", "-v", "--", *cids],
+            ["docker", "rm", "-f", *opcao_volumes, "--", *cids],
             capture_output=True,
             timeout=TIMEOUT_DOCKER_CURTO_S,
             check=False,
         )
 
-    for subcmd in ("network", "volume"):
+    for subcmd in ("network", "volume") if com_volumes else ("network",):
         ids = _listar_ids_docker_json(["docker", subcmd, "ls", "--filter", filtro_proj], "Name")
         ids_pf = _listar_ids_docker_json(
             [
