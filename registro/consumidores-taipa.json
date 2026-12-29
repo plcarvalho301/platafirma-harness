@@ -26,8 +26,8 @@
       "servico": "acervo-api"
     },
     {
-      "id": "platafirma-core/landing/Dockerfile",
-      "repositorio": "platafirma-core",
+      "id": "platafirma-ui/landing/Dockerfile",
+      "repositorio": "platafirma-ui",
       "dockerfile": "landing/Dockerfile",
       "modo": "servico",
       "origem": "https://platafirma.org"

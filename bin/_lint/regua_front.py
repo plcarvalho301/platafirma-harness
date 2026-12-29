@@ -45,10 +45,12 @@ class EntradaMapaTela:
     perfil: str
 
 
-# Mapa fechado de diretórios de tela fora de platafirma-ui (2026.4910.r1; wiki fora do mapa).
+# Mapa fechado de diretórios de tela em perfis auxiliares (html-proprio e ponte-terceiro).
 MAPA_TELAS_POR_REPOSITORIO: Mapping[str, tuple[EntradaMapaTela, ...]] = {
-    "platafirma-core": (
+    "platafirma-ui": (
         EntradaMapaTela("landing", PERFIL_HTML_PROPRIO),
+    ),
+    "platafirma-core": (
         EntradaMapaTela("keycloak-themes/platafirma/login", PERFIL_PONTE_TERCEIRO),
     ),
 }

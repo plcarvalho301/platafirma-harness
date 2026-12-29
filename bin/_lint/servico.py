@@ -1723,27 +1723,39 @@ def _adaptar_regua_front(
             "regua-inexistente",
             f"régua '{regua.chave_canonica}' não encontrada no acervo",
         )
+    apontamentos_totais: list[Apontamento] = []
+    nao_julgados_totais: list[str] = []
+    inconclusivo_total = False
     if repo == _regua_front.REPOSITORIO_UI:
-        return _adaptar_regua_front_ui(regua, alvo, raiz, ctx_rodada, versao)
+        res_ui = _adaptar_regua_front_ui(regua, alvo, raiz, ctx_rodada, versao)
+        apontamentos_totais.extend(res_ui.apontamentos)
+        nao_julgados_totais.extend(res_ui.nao_julgados)
+        inconclusivo_total = res_ui.inconclusivo
+        if not entradas:
+            return res_ui
 
     selecionados = _selecionar_entradas_regua_front(entradas or (), alvo, raiz, ctx_rodada)
     if not selecionados:
-        return _ResultadoDetector(apontamentos=[], versao_regua=versao)
+        return _ResultadoDetector(
+            apontamentos=apontamentos_totais,
+            versao_regua=versao,
+            nao_julgados=tuple(dict.fromkeys(nao_julgados_totais)),
+            inconclusivo=inconclusivo_total,
+        )
 
     por_perfil: dict[str, list[str]] = {}
     for perfil, caminho in selecionados:
         por_perfil.setdefault(perfil, []).append(caminho)
 
     curas = _regua_front.curas_do_gabarito(regua.lista)
-    apontamentos_totais: list[Apontamento] = []
-    nao_julgados_totais: list[str] = []
-    inconclusivo_total = False
+    raiz_taipa = raiz if repo == _regua_front.REPOSITORIO_UI else None
     for perfil, alvos_perfil in por_perfil.items():
         opcoes = _regua_front.OpcoesReguaFront(
             perfil=perfil,
             alvos=tuple(dict.fromkeys(alvos_perfil)),
             severidade="aviso",
             curas=curas,
+            raiz_taipa=raiz_taipa,
         )
         apontamentos, nao_julgados, inconclusivo = _regua_front.verificar_regua_front(
             raiz,
