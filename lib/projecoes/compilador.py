@@ -25,6 +25,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -86,6 +87,15 @@ _CODIGOS_INDISPONIVEL = frozenset(
         "casa-em-carga",
     }
 )
+_CODIGOS_TRANSITORIOS_LEITOR = frozenset(
+    {
+        "tempo-esgotado",
+        "leitor-ocupado",
+        "casa-em-carga",
+    }
+)
+# 3 esperas progressivas (4 tentativas) cobrem o pico medido de trava (~3,1 s) sem saturar o pool do leitor.
+_ESPERAS_RETENTATIVA_LEITOR_S: tuple[float, ...] = (0.5, 1.5, 3.0)
 
 
 class ErroProjecao(RuntimeError):
@@ -1216,34 +1226,92 @@ def _excecoes_transporte_leitor() -> tuple[type[BaseException], ...]:
     return tuple(tipos)
 
 
-def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, list[dict[str, Any]]]:
-    try:
-        if hasattr(leitor, "ler_fichas_da_classe"):
-            resp = leitor.ler_fichas_da_classe(ctx, classe)
-        else:
-            resp = leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
-    except ErroProjecao:
-        raise
-    except _excecoes_transporte_leitor() as exc:
-        raise ErroLeitorIndisponivel(f"falha de transporte/banco ao ler classe {classe!r}: {exc}") from exc
+def _codigo_transitorio_excecao(exc: BaseException) -> str | None:
+    if isinstance(exc, TimeoutError):
+        return "tempo-esgotado"
+    recusa = getattr(exc, "recusa", None)
+    codigo = getattr(recusa, "codigo", None) if recusa is not None else getattr(exc, "codigo", None)
+    if isinstance(recusa, Mapping):
+        codigo = recusa.get("codigo")
+    cod_txt = str(codigo or "").strip()
+    if cod_txt in _CODIGOS_TRANSITORIOS_LEITOR:
+        return cod_txt
+    causa = exc.__cause__
+    if causa is not None and causa is not exc:
+        return _codigo_transitorio_excecao(causa)
+    return None
 
-    if not isinstance(resp, Mapping):
-        raise ErroLeitorIndisponivel(f"resposta inválida do leitor para classe {classe!r}")
-    if resp.get("ok") is False:
-        rec = resp.get("recusa")
-        codigo = str(rec.get("codigo") or "") if isinstance(rec, Mapping) else ""
-        if codigo == "classe-inexistente":
-            return str(resp.get("versao") or ""), []
-        detalhe = str(rec.get("cura") or codigo) if isinstance(rec, Mapping) else str(resp)
-        if codigo in _CODIGOS_INDISPONIVEL:
-            raise ErroLeitorIndisponivel(f"leitor indisponível ao ler classe {classe!r}: {detalhe}")
-        raise ErroCompilacaoProjecao(
-            f"leitor recusou classe {classe!r} por contrato ({codigo or 'recusa'}): {detalhe}"
-        )
-    corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
-    versao = str(corpo.get("versao") or corpo.get("fornada") or "").strip()
-    yaml_txt = str(corpo.get("yaml") or "")
-    return versao, _extrair_lista_fichas(yaml_txt)
+
+def _codigo_transitorio_delegacao(exc: BaseException, detalhe: str) -> str | None:
+    cod = _codigo_transitorio_excecao(exc)
+    if cod is not None:
+        return cod
+    if exc.__cause__ is not None:
+        return None
+    for candidato in _CODIGOS_TRANSITORIOS_LEITOR:
+        if candidato in detalhe:
+            return candidato
+    baixo = detalhe.lower()
+    if "morada-sem-resposta" in baixo:
+        return None
+    if any(p in baixo for p in ("tempo", "prazo", "timeout", "ocupad", "carga", "esgotad")):
+        return "tempo-esgotado"
+    return None
+
+
+def _chamar_leitor_classe(leitor: Any, ctx: Any, classe: str) -> Any:
+    if hasattr(leitor, "ler_fichas_da_classe"):
+        return leitor.ler_fichas_da_classe(ctx, classe)
+    return leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
+
+
+def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, list[dict[str, Any]]]:
+    max_tentativas = len(_ESPERAS_RETENTATIVA_LEITOR_S) + 1
+    for tentativa in range(1, max_tentativas + 1):
+        try:
+            resp = _chamar_leitor_classe(leitor, ctx, classe)
+        except ErroProjecao:
+            raise
+        except _excecoes_transporte_leitor() as exc:
+            cod_trans = _codigo_transitorio_excecao(exc)
+            if cod_trans is not None and tentativa < max_tentativas:
+                time.sleep(_ESPERAS_RETENTATIVA_LEITOR_S[tentativa - 1])
+                continue
+            if cod_trans is not None:
+                raise ErroLeitorIndisponivel(
+                    f"leitor indisponível ao ler classe {classe!r} "
+                    f"({cod_trans} após {tentativa} tentativas): {exc}"
+                ) from exc
+            raise ErroLeitorIndisponivel(f"falha de transporte/banco ao ler classe {classe!r}: {exc}") from exc
+
+        if not isinstance(resp, Mapping):
+            raise ErroLeitorIndisponivel(f"resposta inválida do leitor para classe {classe!r}")
+        if resp.get("ok") is False:
+            rec = resp.get("recusa")
+            codigo = str(rec.get("codigo") or "") if isinstance(rec, Mapping) else ""
+            if codigo == "classe-inexistente":
+                return str(resp.get("versao") or ""), []
+            detalhe = str(rec.get("cura") or codigo) if isinstance(rec, Mapping) else str(resp)
+            if codigo in _CODIGOS_TRANSITORIOS_LEITOR:
+                if tentativa < max_tentativas:
+                    time.sleep(_ESPERAS_RETENTATIVA_LEITOR_S[tentativa - 1])
+                    continue
+                raise ErroLeitorIndisponivel(
+                    f"leitor indisponível ao ler classe {classe!r} "
+                    f"({codigo} após {tentativa} tentativas): {detalhe}"
+                )
+            if codigo in _CODIGOS_INDISPONIVEL:
+                raise ErroLeitorIndisponivel(
+                    f"leitor indisponível ao ler classe {classe!r} ({codigo}): {detalhe}"
+                )
+            raise ErroCompilacaoProjecao(
+                f"leitor recusou classe {classe!r} por contrato ({codigo or 'recusa'}): {detalhe}"
+            )
+        corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
+        versao = str(corpo.get("versao") or corpo.get("fornada") or "").strip()
+        yaml_txt = str(corpo.get("yaml") or "")
+        return versao, _extrair_lista_fichas(yaml_txt)
+    raise ErroLeitorIndisponivel(f"leitor indisponível ao ler classe {classe!r} após {max_tentativas} tentativas")
 
 
 def _coletar_classes_pelo_leitor(
@@ -1261,23 +1329,40 @@ def _coletar_classes_pelo_leitor(
     return fornada or "desconhecida", por_classe
 
 
+def _ler_texto_instrucao_com_retentativa(slug: str) -> str | dict[str, Any] | None:
+    from delegacao import ErroDelegacao
+    from delegacao.montador import ler_ficha_pelo_leitor
+
+    chave = f"instrucao:{slug}"
+    max_tentativas = len(_ESPERAS_RETENTATIVA_LEITOR_S) + 1
+    for tentativa in range(1, max_tentativas + 1):
+        try:
+            return ler_ficha_pelo_leitor(chave)
+        except ErroDelegacao as exc:
+            cod_trans = _codigo_transitorio_delegacao(exc, exc.detalhe)
+            if cod_trans is not None and tentativa < max_tentativas:
+                time.sleep(_ESPERAS_RETENTATIVA_LEITOR_S[tentativa - 1])
+                continue
+            if cod_trans is not None:
+                raise ErroLeitorIndisponivel(
+                    f"leitor indisponível ao ler {chave!r} "
+                    f"({cod_trans} após {tentativa} tentativas): {exc.detalhe}"
+                ) from exc
+            raise ErroLeitorIndisponivel(exc.detalhe) from exc
+    raise ErroLeitorIndisponivel(f"leitor indisponível ao ler {chave!r} após {max_tentativas} tentativas")
+
+
 def _anexar_textos_instrucao(por_classe: dict[str, list[dict[str, Any]]]) -> str:
     """Põe em `texto` o corpo de cada instrução que as cadeirinhas levam, e devolve o digest deles.
 
     O corpo mora no arquivo da casa, e a mudança dele não troca a fornada das fichas: sem este
     digest, a projeção seria reaproveitada com o texto antigo.
     """
-    from delegacao import ErroDelegacao
-    from delegacao.montador import ler_ficha_pelo_leitor
-
     from .delegacoes import instrucoes_em_uso
 
     textos: dict[str, str] = {}
     for slug in instrucoes_em_uso(por_classe.get("cadeirinha", ())):
-        try:
-            lido = ler_ficha_pelo_leitor(f"instrucao:{slug}")
-        except ErroDelegacao as exc:
-            raise ErroLeitorIndisponivel(exc.detalhe) from exc
+        lido = _ler_texto_instrucao_com_retentativa(slug)
         if isinstance(lido, str):
             textos[slug] = lido
     for ficha in por_classe.get("instrucao", ()):
