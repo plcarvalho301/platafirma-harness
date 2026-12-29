@@ -8,10 +8,10 @@
 # use para: «de quem é esta sessão?», autorizar, cunhar, achar a fita; limpar sessões órfãs
 # atos: abrir (escrita, sessao), registrar (escrita, sessao), ver (leitura, sessao), listar (leitura, sessao), encerrar (escrita, sessao), limpar (escrita, sessao), longjob (herdado do alvo)
 # folhas: abrir|registrar|encerrar|limpar -> sessao/cunhagem · ver|listar -> sessao/estado · longjob -> sessao/execucao-longa
-# escreve: sessao:{id} (hash no msg-mem; DEL em encerrar|limpar), ledger:{id}, giro:{id}, sessao.sessao (duravel)
-# consome: msg-mem (hash sessao:{id}) e Postgres da sessao
-# ambiente: PF_SUJEITO, PF_SESSAO_AUTORIZADA_POR, PF_SUPERFICIE[=desconhecida], PF_BIN, MEM_REDIS_HOST[=127.0.0.1], MEM_REDIS_PORT[=6380], SESSAO_PG_PORT[=5437], PF_ORDEM_ID, PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_SESSAO
-# depende: msg-mem (modulo redis), Postgres da sessao (psycopg), cliente_io.nomes_casa, seg, longjob, reidratar
+# escreve: sessao:{id} (hash no msg-mem; DEL em encerrar|limpar), ledger:{id}, giro:{id}, eventos-api /eventos/sessoes (negocio.evento)
+# consome: msg-mem (hash sessao:{id}) e eventos-api (/eventos/sessoes)
+# ambiente: PF_SUJEITO, PF_SESSAO_AUTORIZADA_POR, PF_SUPERFICIE[=desconhecida], PF_BIN, MEM_REDIS_HOST[=127.0.0.1], MEM_REDIS_PORT[=6380], EVENTOS_API_URL[=http://127.0.0.1:8111], PF_ORDEM_ID, PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_SESSAO
+# depende: msg-mem (modulo redis), eventos-api, cliente_io.nomes_casa, seg, longjob, reidratar
 # substitui: monta-sessao <cadeira> na parte que cunha; redis-cli HSET sessao:*; psql -d sessao
 # conforme: parcial — chave viva em hash e registro duravel
 from __future__ import annotations
@@ -243,62 +243,24 @@ def _canoniza(cadeira: str, voc: dict) -> str | None:
 
 
 # ------------------------------------------------------------------ registro duravel
-def _senha_pg() -> tuple[str | None, str | None]:
-    rc, out, err = _roda(["seg", "segredo", "ler", "harness-sessao/SESSAO_PG_PASSWORD"], timeout=10)
-    if rc == 0 and out.strip():
-        return out.strip(), None
-    return None, f"seg segredo ler harness-sessao/SESSAO_PG_PASSWORD: {(err or out).strip()[:120] or f'exit {rc}'}"
-
-
 def _registra_duravel(sid: str, slug: str, sujeito: str | None = None,
                       ordem_id: str | None = None) -> str | None:
-    try:
-        import psycopg
-    except ImportError:
-        return "psycopg ausente neste venv"
-    senha, motivo = _senha_pg()
-    if not senha:
-        return motivo
-    dsn = f"host=127.0.0.1 port={PG_PORTA} dbname=sessao user=sessao password={senha}"
-    try:
-        with psycopg.connect(dsn, connect_timeout=3) as con, con.cursor() as cur:
-            if ordem_id:
-                try:
-                    cur.execute(
-                        "INSERT INTO sessao.sessao (sessao_id, cadeira, chapeu, superficie, sujeito, ordem_id) "
-                        "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (sessao_id) DO UPDATE SET "
-                        "sujeito = COALESCE(sessao.sessao.sujeito, EXCLUDED.sujeito), "
-                        "ordem_id = COALESCE(EXCLUDED.ordem_id, sessao.sessao.ordem_id)",
-                        (sid, slug, None, _superficie(), sujeito or None, ordem_id))
-                    con.commit()
-                    return None
-                except Exception:  # noqa: BLE001
-                    con.rollback()
-            cur.execute(
-                "INSERT INTO sessao.sessao (sessao_id, cadeira, chapeu, superficie, sujeito) "
-                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT (sessao_id) DO UPDATE SET "
-                "sujeito = COALESCE(sessao.sessao.sujeito, EXCLUDED.sujeito)",
-                (sid, slug, None, _superficie(), sujeito or None))
-            con.commit()
-    except Exception as e:  # noqa: BLE001
-        return f"Postgres da sessao: {type(e).__name__}"
-    return None
+    if _reidratar_mod is None:
+        return "modulo bin/_sessao/reidratar.py ausente"
+    evento = _reidratar_mod.evento_abertura(
+        sid,
+        slug,
+        superficie=_superficie(),
+        sujeito=sujeito or None,
+        ordem_id=ordem_id or None,
+    )
+    _, motivo, status = _reidratar_mod.gravar_eventos_sessao([evento], _roda)
+    if status in (200, 409):
+        return None
+    return motivo or "eventos-api indisponivel"
 
 
 # ------------------------------------------------------------------ ato: registrar
-_SQL_REGISTRAR = (
-    "INSERT INTO sessao.sessao (sessao_id, cadeira, chapeu, superficie, sujeito, ordem_id, aberta_em) "
-    "VALUES (%(sessao_id)s, %(cadeira)s, %(chapeu)s, %(superficie)s, %(sujeito)s, %(ordem_id)s, "
-    "COALESCE(%(aberta_em)s::timestamptz, now())) "
-    "ON CONFLICT (sessao_id) DO UPDATE SET "
-    "chapeu = COALESCE(sessao.sessao.chapeu, EXCLUDED.chapeu), "
-    "superficie = CASE WHEN COALESCE(sessao.sessao.superficie, 'desconhecida') = 'desconhecida' "
-    "THEN EXCLUDED.superficie ELSE sessao.sessao.superficie END, "
-    "sujeito = COALESCE(sessao.sessao.sujeito, EXCLUDED.sujeito), "
-    "ordem_id = COALESCE(sessao.sessao.ordem_id, EXCLUDED.ordem_id), "
-    "aberta_em = LEAST(sessao.sessao.aberta_em, EXCLUDED.aberta_em) "
-    "RETURNING (xmax = 0)"
-)
 
 
 _SUPERFICIE_NA_PORTA = {"claude-ai": "claude.ai", "claude-code": "code"}
@@ -345,25 +307,42 @@ def ato_registrar(entrada: str, saida: Saida) -> int:
             **{c: (str(item.get(c) or "").strip() or None)
                for c in ("chapeu", "sujeito", "ordem_id", "aberta_em")},
         })
-    try:
-        import psycopg
-    except ImportError:
-        return saida.erro("psycopg ausente neste venv", 3)
-    senha, motivo = _senha_pg()
-    if not senha:
-        return saida.erro(str(motivo), 3)
-    dsn = f"host=127.0.0.1 port={PG_PORTA} dbname=sessao user=sessao password={senha}"
+    if _reidratar_mod is None:
+        return saida.erro("modulo bin/_sessao/reidratar.py ausente", 3)
+    eventos = [
+        _reidratar_mod.evento_abertura(
+            linha["sessao_id"],
+            linha["cadeira"],
+            chapeu=linha["chapeu"],
+            superficie=linha["superficie"],
+            sujeito=linha["sujeito"],
+            ordem_id=linha["ordem_id"],
+            aberta_em=linha["aberta_em"],
+        )
+        for linha in linhas
+    ]
     novas = 0
-    try:
-        with psycopg.connect(dsn, connect_timeout=3) as con, con.cursor() as cur:
-            for linha in linhas:
-                novas += bool(cur.execute(_SQL_REGISTRAR, linha).fetchone()[0])
-            con.commit()
-    except psycopg.OperationalError as e:
-        return saida.erro(f"Postgres da sessao: {type(e).__name__}; nada foi gravado", 3)
-    except psycopg.Error as e:
-        return saida.erro(f"Postgres da sessao: {type(e).__name__}; nada foi gravado", 1)
-    resumo = {"registradas": len(linhas), "novas": novas, "existentes": len(linhas) - novas}
+    existentes = 0
+    for idx in range(0, len(eventos), 500):
+        bloco = eventos[idx:idx + 500]
+        resp, motivo, status = _reidratar_mod.gravar_eventos_sessao(bloco, _roda, timeout=15.0)
+        if status == 200 and isinstance(resp, dict):
+            novas += len(resp.get("inseridos") or [])
+            existentes += len(resp.get("existentes") or [])
+            continue
+        if status == 409:
+            for ev in bloco:
+                r1, m1, s1 = _reidratar_mod.gravar_eventos_sessao([ev], _roda, timeout=5.0)
+                if s1 == 200 and isinstance(r1, dict):
+                    novas += len(r1.get("inseridos") or [])
+                    existentes += len(r1.get("existentes") or [])
+                elif s1 == 409:
+                    existentes += 1
+                else:
+                    return saida.erro(f"banco de eventos: {m1}; gravacao parcial", 3 if s1 in (0, 503) else 1)
+            continue
+        return saida.erro(f"banco de eventos: {motivo}; nada foi gravado", 3 if status in (0, 503) else 1)
+    resumo = {"registradas": len(linhas), "novas": novas, "existentes": existentes}
     if saida.json:
         print(json.dumps(resumo, ensure_ascii=False))
     else:
@@ -570,25 +549,17 @@ def ato_abrir(cadeira: str, sessao_id: str | None, saida: Saida, dry_run: bool =
 def _marca_encerrada(sids: list[str]) -> None:
     if not sids:
         return
-    try:
-        import psycopg
-    except ImportError as e:
-        print(f"sessao.sessao.encerrada_em nao gravada: {type(e).__name__}", file=sys.stderr)
+    if _reidratar_mod is None:
+        print("encerramento de sessao nao gravado: modulo reidratar ausente", file=sys.stderr)
         return
-    senha, motivo = _senha_pg()
-    if not senha:
-        print(f"sessao.sessao.encerrada_em nao gravada: {motivo}", file=sys.stderr)
-        return
-    dsn = f"host=127.0.0.1 port={PG_PORTA} dbname=sessao user=sessao password={senha}"
-    try:
-        with psycopg.connect(dsn, connect_timeout=3) as con, con.cursor() as cur:
-            cur.execute(
-                "UPDATE sessao.sessao SET encerrada_em = now() "
-                "WHERE sessao_id = ANY(%s::uuid[]) AND encerrada_em IS NULL",
-                (sids,))
-            con.commit()
-    except Exception as e:  # noqa: BLE001
-        print(f"sessao.sessao.encerrada_em nao gravada: {type(e).__name__}", file=sys.stderr)
+    cadeira_env = _sufixo(os.environ.get("PF_CADEIRA") or "") or None
+    eventos = [
+        _reidratar_mod.evento_encerramento(sid, cadeira=cadeira_env, superficie=_superficie())
+        for sid in sids
+    ]
+    _, motivo, status = _reidratar_mod.gravar_eventos_sessao(eventos, _roda)
+    if status not in (200, 409):
+        print(f"encerramento de sessao nao gravado no banco de eventos: {motivo}", file=sys.stderr)
 
 
 # ------------------------------------------------------------------ ato: ver

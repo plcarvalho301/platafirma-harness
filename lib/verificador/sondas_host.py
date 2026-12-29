@@ -1537,7 +1537,7 @@ _RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HTTP_REDIR = 300
 _MAX_LOGS_PDP = 3
 _PORTA_PG_RAG_PADRAO = 5432
-_PORTA_PG_SESSAO_PADRAO = 5437
+_PORTA_PG_EVENTOS_PADRAO = 5438
 _PG_CONNECT_TIMEOUT_S = 5
 _PG_STATEMENT_TIMEOUT_MS_PADRAO = 15000
 _PG_OPTIONS_RO = (
@@ -1559,7 +1559,6 @@ LINHA_DE_BASE_SESSAO_ORFA: Mapping[str, int] = {
     "acervo.registro": 0,
     "acervo.log(sessao_id)": 64,
     "acervo.log(origem_sessao)": 0,
-    "sessao.fita": 1,
 }
 
 TABELAS_SESSAO_ORFA: tuple[tuple[str, str, str], ...] = (
@@ -1601,14 +1600,6 @@ TABELAS_SESSAO_ORFA: tuple[tuple[str, str, str], ...] = (
         (
             "SELECT origem_sessao::text, count(*) FROM acervo.log "
             "WHERE origem_sessao IS NOT NULL GROUP BY origem_sessao"
-        ),
-    ),
-    (
-        "sessao.fita",
-        "sessao",
-        (
-            "SELECT sessao_id::text, count(*) FROM sessao.fita "
-            "WHERE sessao_id IS NOT NULL AND sessao_id != '' GROUP BY sessao_id"
         ),
     ),
 )
@@ -1919,15 +1910,14 @@ def _candidatos_conexao_pg(
     pg_options = _pg_options_ro(prazo_s)
     instancia = Path((env.get("PF_INSTANCIA_DIR") or env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
     cofre = Path((env.get("SEG_SECRETS_DIR") or str(instancia / "segredos")).strip())
-    if banco == "sessao":
-        dsn_env = (env.get("SEG_SESSAO_PG_DSN") or "").strip()
-        user_env = (env.get("SEG_SESSAO_PG_USER") or "").strip()
-        pwd_env = (env.get("SEG_SESSAO_PG_PASSWORD") or "").strip()
-        porta = int(env.get("SEG_SESSAO_PG_PORT") or env.get("SESSAO_PG_PORT") or _PORTA_PG_SESSAO_PADRAO)
-        dbname = (env.get("SEG_SESSAO_PG_DB") or env.get("SESSAO_PG_DB") or "sessao").strip()
+    if banco == "eventos":
+        dsn_env = (env.get("SEG_EVENTOS_PG_DSN") or "").strip()
+        user_env = (env.get("SEG_EVENTOS_PG_USER") or "").strip()
+        pwd_env = (env.get("SEG_EVENTOS_PG_PASSWORD") or "").strip()
+        porta = int(env.get("SEG_EVENTOS_PG_PORT") or env.get("EVENTOS_PG_PORT") or _PORTA_PG_EVENTOS_PADRAO)
+        dbname = (env.get("SEG_EVENTOS_PG_DB") or env.get("EVENTOS_PG_DB") or "eventos").strip()
         pares_cofre = [
-            ("sessao", cofre / "harness-sessao" / "SESSAO_PG_PASSWORD"),
-            ("sessao_leitor", cofre / "harness-sessao" / "SESSAO_LEITOR_PASSWORD"),
+            ("eventos", cofre / "eventos" / "EVENTOS_DB_PASSWORD"),
         ]
     else:
         dsn_env = (env.get("SEG_RAG_PG_DSN") or "").strip()
@@ -2032,9 +2022,9 @@ def sondar_sessao_orfa(
     erros: list[tuple[str, str]] = []
     limite_mono = time.monotonic() + max(0.5, float(prazo_s))
 
-    conn_sessao, senhas_sessao, err_sessao = _abrir_conexao_ro("sessao", amb, prazo_s=prazo_s)
+    conn_sessao, senhas_sessao, err_sessao = _abrir_conexao_ro("eventos", amb, prazo_s=prazo_s)
     if conn_sessao is None:
-        return {"itens": itens, "erros": [("(banco de sessao)", err_sessao)]}
+        return {"itens": itens, "erros": [("(banco de eventos)", err_sessao)]}
 
     conn_rag: Any | None = None
     senhas_rag: list[str] = []
@@ -2042,10 +2032,10 @@ def sondar_sessao_orfa(
     try:
         try:
             with conn_sessao.cursor() as cur:
-                cur.execute("SELECT sessao_id::text FROM sessao.sessao WHERE sessao_id IS NOT NULL")
+                cur.execute("SELECT sessao_id::text FROM negocio.sessao_historico WHERE sessao_id IS NOT NULL")
                 sessoes_validas = {str(r[0]).strip() for r in cur.fetchall() if r and r[0]}
-        except Exception as exc:  # noqa: BLE001 — erro ao ler sessao.sessao invalida toda a checagem
-            return {"itens": itens, "erros": [("sessao.sessao", _sanitizar_erro_pg(exc, senhas_sessao))]}
+        except Exception as exc:  # noqa: BLE001 — erro ao ler negocio.sessao_historico invalida toda a checagem
+            return {"itens": itens, "erros": [("negocio.sessao_historico", _sanitizar_erro_pg(exc, senhas_sessao))]}
 
         precisa_rag = any(banco == "rag" for _, banco, _ in tabelas)
         if precisa_rag:
@@ -2056,8 +2046,8 @@ def sondar_sessao_orfa(
             if time.monotonic() > limite_mono:
                 erros.append((nome, "tempo esgotado ao consultar banco"))
                 continue
-            conn = conn_sessao if banco == "sessao" else conn_rag
-            senhas = senhas_sessao if banco == "sessao" else senhas_rag
+            conn = conn_sessao if banco == "eventos" else conn_rag
+            senhas = senhas_sessao if banco == "eventos" else senhas_rag
             if conn is None:
                 erros.append((nome, err_rag or f"banco '{banco}' indisponivel"))
                 continue

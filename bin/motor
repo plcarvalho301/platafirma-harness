@@ -2509,8 +2509,8 @@ def cmd_sortear(inst, argv):
         sys.exit(2)
     semente = op.get("--semente", "escada-sentido-v1")
     b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
-    if not b or "sessao" not in bancos or "motor" not in bancos:
-        print("motor sortear: a instancia nao declara banco e bancos.sessao/motor na ficha do motor", file=sys.stderr)
+    if not b or "motor" not in bancos:
+        print("motor sortear: a instancia nao declara banco e bancos.motor na ficha do motor", file=sys.stderr)
         sys.exit(1)
     eventos = _psql_json(b, (
         "SELECT coalesce(json_agg(t ORDER BY t.criado_em, t.id), '[]'::json) FROM ("
@@ -2521,12 +2521,7 @@ def cmd_sortear(inst, argv):
     ate = op.get("--ate") or max((e["criado_em"] for e in eventos), default="")
     eventos = [e for e in eventos if e["criado_em"] <= ate]
     ids = sorted({e["sessao_id"] for e in eventos if sorteio.e_uuid(e.get("sessao_id"))})
-    cadeiras = {}
-    if ids:
-        linhas = _psql_json(bancos["sessao"], (
-            "SELECT coalesce(json_agg(json_build_object('sessao_id', sessao_id::text, 'cadeira', cadeira)), '[]'::json) "
-            "FROM sessao.sessao WHERE sessao_id::text IN (" + ",".join(_lit(x) for x in ids) + ")"))
-        cadeiras = {x["sessao_id"]: x["cadeira"] for x in linhas}
+    cadeiras = _cadeiras_das_sessoes(ids)
     fora = {sorteio.normalizar(e["pergunta"]) for e in eventos if e.get("origem") in sorteio.ORIGENS_FORA}
     bat = na_release(inst.get("bateria") or inst.get("gabarito", ""))
     if bat and os.path.isfile(bat):
@@ -2699,13 +2694,34 @@ def cmd_parear(inst, argv):
     print(f"tabela e top-8 por braco: {arq_md}\njson: {arq_json}")
 
 
+def _cadeiras_das_sessoes(ids):
+    """Resolve {sessao_id: cadeira} consultando o histórico de sessões em eventos-api."""
+    if not ids:
+        return {}
+    base = (os.environ.get("EVENTOS_API_URL") or "http://127.0.0.1:8111").strip().rstrip("/")
+    cadeiras = {}
+    for idx in range(0, len(ids), 200):
+        bloco = ids[idx:idx + 200]
+        qs = urllib.parse.urlencode({"sessao_id": ",".join(bloco)})
+        req = urllib.request.Request(f"{base}/eventos/sessoes?{qs}", headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                dados = json.loads(resp.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        for item in (dados.get("sessoes") or []) if isinstance(dados, dict) else []:
+            if isinstance(item, dict) and item.get("sessao_id"):
+                cadeiras[item["sessao_id"]] = item.get("cadeira")
+    return cadeiras
+
+
 def _populacao_do_log(inst, desde):
     """A populacao do `parear --do-log`: os eventos de acervo.evento_recuperacao com necessidade e chapeu nao
     nulos, lidos pelo banco como `eleger` (nunca o log da porta, #3364), cuja rota /eleger devolve `eleito_do_chapeu`,
     deduplicados por necessidade. Devolve (chamadas lidas, chamadas com eleito, populacao)."""
-    b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
-    if not b or "sessao" not in bancos:
-        print("motor parear: a instancia nao declara banco e bancos.sessao na ficha do motor", file=sys.stderr)
+    b = inst.get("banco") or {}
+    if not b:
+        print("motor parear: a instancia nao declara banco na ficha do motor", file=sys.stderr)
         sys.exit(1)
     eventos = _psql_json(b, (
         "SELECT coalesce(json_agg(t ORDER BY t.criado_em, t.id), '[]'::json) FROM ("
@@ -2717,12 +2733,7 @@ def _populacao_do_log(inst, desde):
     if desde:
         eventos = [e for e in eventos if (e.get("criado_em") or "") >= desde]
     ids = sorted({e["sessao_id"] for e in eventos if e.get("sessao_id") and _UUID.match(e["sessao_id"])})
-    cadeiras = {}
-    if ids:
-        linhas = _psql_json(bancos["sessao"], (
-            "SELECT coalesce(json_agg(json_build_object('sessao_id', sessao_id::text, 'cadeira', cadeira)), '[]'::json) "
-            "FROM sessao.sessao WHERE sessao_id::text IN (" + ",".join(_lit(x) for x in ids) + ")"))
-        cadeiras = {x["sessao_id"]: x["cadeira"] for x in (linhas or [])}
+    cadeiras = _cadeiras_das_sessoes(ids)
     itens, quem = [], []
     for e in eventos:
         cad = cadeiras.get(e.get("sessao_id")) or "-"
@@ -2962,9 +2973,9 @@ def cmd_eleger(nome_inst, inst, argv):
         print(f"eleger: argumento desconhecido {a!r}.\n  motor <inst> eleger [--desde <data>] [--json]", file=sys.stderr)
         sys.exit(2)
 
-    b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
-    if not b or "sessao" not in bancos:
-        print("motor eleger: a instancia nao declara banco e bancos.sessao na ficha do motor", file=sys.stderr)
+    b = inst.get("banco") or {}
+    if not b:
+        print("motor eleger: a instancia nao declara banco na ficha do motor", file=sys.stderr)
         sys.exit(1)
 
     eventos = _psql_json(b, (
@@ -2979,12 +2990,7 @@ def cmd_eleger(nome_inst, inst, argv):
         eventos = [e for e in eventos if (e.get("criado_em") or "") >= desde]
 
     ids = sorted({e["sessao_id"] for e in eventos if e.get("sessao_id") and _UUID.match(e["sessao_id"])})
-    cadeiras = {}
-    if ids:
-        linhas = _psql_json(bancos["sessao"], (
-            "SELECT coalesce(json_agg(json_build_object('sessao_id', sessao_id::text, 'cadeira', cadeira)), '[]'::json) "
-            "FROM sessao.sessao WHERE sessao_id::text IN (" + ",".join(_lit(x) for x in ids) + ")"))
-        cadeiras = {x["sessao_id"]: x["cadeira"] for x in (linhas or [])}
+    cadeiras = _cadeiras_das_sessoes(ids)
 
     pares = []
     itens = []
