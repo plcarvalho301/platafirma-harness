@@ -22,12 +22,6 @@ if str(_LIB_DIR) not in sys.path:
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
 
-from .ensaiar_banco_v2 import (
-    AmbienteEnsaioV2,
-    executar_ensaio_banco_v2,
-    imprimir_texto_banco_v2,
-)
-
 _RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
 _IMAGEM_PG_RASTREADOR = "postgres:18.7-trixie"
 _IMAGEM_API_RASTREADOR = "platafirma/rastreador-api:local"
@@ -498,7 +492,6 @@ def _construir_parser() -> argparse.ArgumentParser:
     p.add_argument("--bancada", default="")
     p.add_argument("--so-puro", action="store_true")
     p.add_argument("--modulo", action="append", default=[])
-    p.add_argument("--banco-v2", action="store_true")
     p.add_argument("--json", action="store_true", dest="em_json")
     return p
 
@@ -565,7 +558,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 recebido=extras[0],
                 fatos={
                     "flag": extras[0],
-                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--banco-v2", "--json"],
+                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--json"],
                 },
             )
         return _falhar(
@@ -586,19 +579,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fatos={"campo": "stack", "valor": f"stack:{stack}", "validos": ["stack:rastreador"]},
         )
 
-    if ns.banco_v2 and (ns.so_puro or ns.modulo):
-        return _falhar(
-            saida=2,
-            codigo="combinacao-invalida",
-            onde="ops ensaiar instancia stack:rastreador",
-            recebido="--banco-v2",
-            regra="--banco-v2 não combina com --so-puro nem --modulo",
-            cura="execute ops ensaiar instancia stack:rastreador --banco-v2 sem --so-puro/--modulo",
-        )
-
     try:
-        if ns.banco_v2:
-            return _rodar_fluxo_banco_v2(ns)
         return _rodar_fluxo_padrao(ns, stack)
     except ErroEnsaioStack as exc:
         return _falhar(
@@ -611,7 +592,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
 
-def _emitir_saida(relatorio: Mapping[str, Any], *, ok: bool, em_json: bool, banco_v2: bool) -> None:
+def _emitir_saida(relatorio: Mapping[str, Any], *, ok: bool, em_json: bool) -> None:
     if em_json:
         if ok:
             desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
@@ -619,35 +600,8 @@ def _emitir_saida(relatorio: Mapping[str, Any], *, ok: bool, em_json: bool, banc
             print(json.dumps(envelope, ensure_ascii=False))
         else:
             print(json.dumps(relatorio, ensure_ascii=False))
-    elif banco_v2:
-        imprimir_texto_banco_v2(relatorio)
     else:
         _imprimir_texto(relatorio)
-
-
-def _rodar_fluxo_banco_v2(ns: argparse.Namespace) -> int:
-    arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
-    amb = AmbienteEnsaioV2(
-        env=os.environ,
-        env_docker=_env_docker(os.environ),
-        python_bin=_resolver_python_rastreador(os.environ),
-        erro_cls=ErroEnsaioStack,
-        aguardar_db=_aguardar_db_bancada,
-        limpar_docker=_limpar_docker,
-    )
-    relatorio_v2 = executar_ensaio_banco_v2(arvore, origem, amb)
-    ok_v2 = bool(relatorio_v2.get("ok"))
-    _emitir_saida(relatorio_v2, ok=ok_v2, em_json=ns.em_json, banco_v2=True)
-    if not ok_v2:
-        return _falhar(
-            saida=1,
-            codigo="regra-violada",
-            onde="ops ensaiar instancia stack:rastreador",
-            recebido="--banco-v2",
-            regra="esquema, carga, sequências, cascata, backup, isolamento e receitas devem concluir sem falha",
-            cura="leia o laudo do ensaio --banco-v2, corrija o ponto falho e repita o comando",
-        )
-    return 0
 
 
 def _rodar_fluxo_padrao(ns: argparse.Namespace, stack: str) -> int:
@@ -666,7 +620,7 @@ def _rodar_fluxo_padrao(ns: argparse.Namespace, stack: str) -> int:
         "integracao": integracao.como_dict() if integracao is not None else None,
         "duracao_s": round(time.monotonic() - t0, 3),
     }
-    _emitir_saida(relatorio, ok=ok_geral, em_json=ns.em_json, banco_v2=False)
+    _emitir_saida(relatorio, ok=ok_geral, em_json=ns.em_json)
     if not ok_geral:
         falhos = [r.nome for r in puros if not r.ok]
         if integracao is not None and not integracao.ok:
