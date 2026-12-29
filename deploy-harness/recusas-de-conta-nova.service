@@ -1,0 +1,19 @@
+[Unit]
+Description=Recusas de conta nova: quem o Keycloak recusou por nao ter cadastro vira um item por dia no balde achado
+
+[Service]
+Type=oneshot
+# Da release, nunca de clone: a unit sobrevive a bancada apagada.
+WorkingDirectory=/opt/platafirma/current/harness
+Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
+# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
+# Segredo nao entra em unit: o verbo que precisa le do cofre da instancia.
+Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
+Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
+Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=PF_CADEIRA=seguranca
+Environment=PF_SUJEITO=rotina:recusas-de-conta-nova
+ExecStart=/opt/platafirma/current/venv/harness/bin/python /opt/platafirma/current/harness/bin/_acesso/recusas-de-conta-nova.py
+NoNewPrivileges=yes
+# 3 (Keycloak ou fila sem resposta) FALHA a unit de proposito; a rodada seguinte olha os mesmos dias de novo.
+TimeoutStartSec=900
