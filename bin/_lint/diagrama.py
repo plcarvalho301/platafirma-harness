@@ -43,7 +43,7 @@ def _endpoint() -> str:
         return endpoint.rstrip("/")
     try:
         p = subprocess.run(
-            ["docker", "port", "plataforma-wiki-kroki-1", "8000/tcp"],
+            ["docker", "port", "verbos-kroki", "8000/tcp"],
             capture_output=True, text=True, timeout=5,
         )
         linha = p.stdout.splitlines()[0].strip() if p.returncode == 0 and p.stdout.strip() else ""

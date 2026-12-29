@@ -1,0 +1,80 @@
+# Renderizador de diagramas (.mmd e .d2) da stack verbos, usado por servico:verbos:lint.
+# Nome fixo do projeto para manter rede e contêineres estáveis entre revisões da release.
+name: verbos
+
+x-platafirma:
+  desenvolvimento: {}
+
+services:
+  kroki:
+    image: yuzutech/kroki:0.33.0@sha256:a4341ac44cd2590124da7142d13fdf5d83eadc2b94c023d018a2227695a30da1
+    container_name: verbos-kroki
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "1001:1001"
+    mem_limit: 512m
+    pids_limit: 128
+    logging: &registro
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    # Porta só no loopback: no Docker rootless da conta o IP da rede do contêiner não é
+    # roteável do host, e bin/_lint/diagrama.py alcança o serviço por 127.0.0.1:8095.
+    ports:
+      - "127.0.0.1:8095:8000"
+    environment:
+      KROKI_MERMAID_HOST: kroki-mermaid
+      KROKI_SAFE_MODE: secure
+      KROKI_MAX_URI_LENGTH: "8000"
+    depends_on:
+      kroki-mermaid:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks: [interna]
+
+  kroki-mermaid:
+    image: yuzutech/kroki-mermaid:0.33.0@sha256:2fd07c6ef9ef99e59c288f125fdb411188569237544f7db8d69935a2d7efa08d
+    container_name: verbos-kroki-mermaid
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "1001:1001"
+    shm_size: 256m
+    mem_limit: 1g
+    pids_limit: 256
+    logging: *registro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    environment:
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_CACHE_HOME: /tmp/cache
+      HOME: /tmp
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:8002/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks: [interna]
+
+networks:
+  # Sem internal: true porque kroki publica 127.0.0.1:8095 no loopback; o modo
+  # KROKI_SAFE_MODE=secure impede busca externa a partir do texto do diagrama.
+  interna:
+    name: pf-verbos-interna
+    ipam:
+      config:
+        - subnet: 10.203.37.0/28

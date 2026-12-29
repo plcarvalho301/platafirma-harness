@@ -26,16 +26,6 @@
       "servico": "acervo-api"
     },
     {
-      "id": "platafirma-conhecimento/wiki/Dockerfile",
-      "repositorio": "platafirma-conhecimento",
-      "dockerfile": "wiki/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "lugar-unico",
-      "origem": "https://wiki.platafirma.org",
-      "stack": "conhecimento",
-      "servico": "mediawiki"
-    },
-    {
       "id": "platafirma-core/landing/Dockerfile",
       "repositorio": "platafirma-core",
       "dockerfile": "landing/Dockerfile",
