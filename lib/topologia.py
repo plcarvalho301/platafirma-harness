@@ -142,7 +142,7 @@ def porta_metricas_cloudflared(
     *,
     env_var: str | None = None,
 ) -> tuple[int | None, str]:
-    """Porta de `--metrics` do `cloudflared` no compose do `core` (fonte única)."""
+    """Porta de `--metrics` do `cloudflared` no compose de `tuneis` (fonte única)."""
     import raizes
 
     if compose_path is not None:
@@ -150,7 +150,7 @@ def porta_metricas_cloudflared(
     elif env_var and os.environ.get(env_var):
         caminho = Path(os.environ[env_var])
     else:
-        caminho = raizes.release() / "core" / "docker-compose.yml"
+        caminho = raizes.release() / "core" / "tuneis" / "docker-compose.yml"
     tokens, info = _tokens_command_cloudflared(caminho)
     if tokens is None:
         return None, info

@@ -9,7 +9,7 @@
 # atos: decidir (leitura, concessao), listar (leitura, concessao), historico (leitura, concessao), vocabulario (leitura, concessao), politica (leitura, politica), importar (escrita, concessao), conceder (escrita, concessao), revogar (escrita, concessao), desligar (escrita, sujeito), orfaos (leitura, concessao)
 # escreve: concessao.ato (conceder, revogar, desligar), concessao.eixo_valor (politica importar), realm e tabela de sujeitos da BANCADA (desligar --executar); nada nos demais
 # consome:
-# ambiente: PF_SUJEITO (fluxo OAuth; obrigatória em conceder, revogar, desligar; default em decidir), PF_SESSAO (verbo sessao abrir, só log de operação), ACESSO_DB_CONTAINER[=platafirma-core-identidade-db-1], ACESSO_DB_USER[=identidade], ACESSO_DB_NAME[=identidade] e ACESSO_POLITICA_DIR[=/opt/platafirma/current/core/acesso] (constantes com default)
+# ambiente: PF_SUJEITO (fluxo OAuth; obrigatória em conceder, revogar, desligar; default em decidir), PF_SESSAO (verbo sessao abrir, só log de operação), ACESSO_DB_CONTAINER[=identidade-db], ACESSO_DB_USER[=identidade], ACESSO_DB_NAME[=identidade] e ACESSO_POLITICA_DIR[=/opt/platafirma/current/core/acesso] (constantes com default)
 # depende: docker, python3+pdp.py do plano servido
 # substitui: psql -d identidade, kcadm.sh para desligamento, leitura manual de politica.yaml
 # conforme: parcial
@@ -53,7 +53,7 @@ set -uo pipefail
 POLITICA_DIR="${ACESSO_POLITICA_DIR:-/opt/platafirma/current/core/acesso}"
 POLITICA="${POLITICA_DIR}/politica.yaml"
 SUJEITOS="${POLITICA_DIR}/sujeitos.yaml"
-DB_CONTAINER="${ACESSO_DB_CONTAINER:-platafirma-core-identidade-db-1}"
+DB_CONTAINER="${ACESSO_DB_CONTAINER:-identidade-db}"
 DB_USER="${ACESSO_DB_USER:-identidade}"
 DB_NAME="${ACESSO_DB_NAME:-identidade}"
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'

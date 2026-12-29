@@ -67,9 +67,9 @@ LIMIAR_INCIDENTE_SEGUNDOS = int(os.environ.get("SINAL_INCIDENTE_LIMIAR_SEGUNDOS"
 
 # Servico -> contendor. Quem tem healthcheck proprio le do Docker.
 POR_HEALTHCHECK = {
-    "keycloak": "platafirma-core-keycloak-1",
-    "keycloak-db": "platafirma-core-keycloak-db-1",
-    "landing": "platafirma-core-landing-1",
+    "keycloak": "keycloak",
+    "keycloak-db": "keycloak-db",
+    "landing": "landing",
     # a busca (platafirma-motor) e a API do acervo servem no lugar do rag-extractor-api, que saiu da stack rag (#3844, #3897)
     "motor-busca": "motor-busca",
     "acervo-guarda": "acervo-guarda",

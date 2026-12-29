@@ -12,8 +12,8 @@
 # escreve: ler=nada
 # escreve: escrever=identidade.preferencia_sujeito
 # volta: escrever=sim — escrever o valor anterior
-# ambiente: PF_SUJEITO (obrigatória; origem: a porta, do token); IDENTIDADE_PG_PORT[=5435] é endereço de serviço, constante do verbo; PF_BIN (só teste, aponta o bin/ com o `seg`); a senha do banco não é variável: entra por `seg segredo ler core/IDENTIDADE_DB_PASSWORD` no processo
-# depende: Postgres da identidade (platafirma-core-identidade-db-1), seg
+# ambiente: PF_SUJEITO (obrigatória; origem: a porta, do token); IDENTIDADE_PG_PORT[=5435] é endereço de serviço, constante do verbo; PF_BIN (só teste, aponta o bin/ com o `seg`); a senha do banco não é variável: entra por `seg segredo ler iam/IDENTIDADE_DB_PASSWORD` no processo
+# depende: Postgres da identidade (identidade-db), seg
 #
 # Decisão do arquiteto (#2143 do #3449): o sujeito nunca é argumento. Os dois atos leem só
 # o PF_SUJEITO que a porta injeta, então ninguém lê nem grava a preferência de outro, por
@@ -52,7 +52,7 @@ from ajuda.servir import (
 )
 
 _N_ARGS_ESCREVER = 2
-SEGREDO = "core/IDENTIDADE_DB_PASSWORD"
+SEGREDO = "iam/IDENTIDADE_DB_PASSWORD"
 
 VOCABULARIO = {"tema": ("claro", "escuro", "sistema")}
 VISTAS = "vistas"

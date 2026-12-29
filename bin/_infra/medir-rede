@@ -17,7 +17,7 @@
 #
 # ambiente: INFRA_REDE_UNIT_OPS[=porta-tunel.service] · INFRA_REDE_UNIT_RECUPERACAO[=recuperacao-tunnel.service] ·
 #   INFRA_REDE_BORDA_METRICA[=compose do core] · INFRA_CORE_COMPOSE[=<release>/core/docker-compose.yml] ·
-#   INFRA_INGRESS_CONTEINER[=platafirma-core-cloudflared-1] ·
+#   INFRA_INGRESS_CONTEINER[=cloudflared] ·
 #   INFRA_REDE_TIMEOUT[=5] · INFRA_PROC[=/proc] · INFRA_SINAL[=bin/_infra/sinal] · INFRA_ACERVO[=bin/acervo]
 # depende: systemctl --user · docker · bin/acervo (registro de stacks) · bin/_infra/sinal (--porta) · bin/_infra/eixos.py
 # saída: 0 lido · 2 uso · 5 não consegui olhar (a fonte não respondeu)
@@ -493,7 +493,7 @@ def _linhas_dos_tuneis(
 def _consumidores(lidos: list[tuple[str, str | None, dict]]) -> list[dict]:
     """Quem consome a rede: os processos dos túneis lidos, pelas duas chaves de serviço (unit e contêiner)."""
     acervo = os.environ.get("INFRA_ACERVO") or str(eixos.ACERVO)
-    conteiner = os.environ.get("INFRA_INGRESS_CONTEINER", "platafirma-core-cloudflared-1")
+    conteiner = os.environ.get("INFRA_INGRESS_CONTEINER", "cloudflared")
     resolver = eixos.resolvedor_do_registro(acervo)
     topologia = None
     consumidores = []

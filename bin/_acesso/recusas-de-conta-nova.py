@@ -84,8 +84,8 @@ def ler_recusas(inicio: datetime, fim: datetime) -> list[datetime]:
 
 
 def ler_lugares_registrados() -> list[str]:
-    """Campo `onde` de todo achado da stack core, aberto ou encerrado."""
-    saida = chamar("fila", ["listar", "balde", "achado", "--situacao", "todas", "--filtro", "stack=core", "--json"])
+    """Campo `onde` de todo achado da stack iam, aberto ou encerrado."""
+    saida = chamar("fila", ["listar", "balde", "achado", "--situacao", "todas", "--filtro", "stack=iam", "--json"])
     try:
         return [str(item["onde"]) for item in json.loads(saida)["itens"]]
     except (ValueError, KeyError, TypeError) as exc:
@@ -113,7 +113,7 @@ def registrar_dia(lugar: str, recusas: Sequence[datetime]) -> str:
             f"--onde={lugar}",
             f"--esperado={ESPERADO}",
             "--dado=raio=platafirma-core@deploy/identidade/provisiona-realm.sh",
-            "--dado=stack=core",
+            "--dado=stack=iam",
             "--dado=gravidade=baixa",
             "--dado=controle=controle-de-seguranca:autenticacao",
             "--dado=capacidade=capacidade:acesso",

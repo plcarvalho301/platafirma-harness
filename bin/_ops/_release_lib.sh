@@ -2008,7 +2008,7 @@ publicar_pagina_erro_taipa() {  # $1=sha $2=ajudante_bin ; extrai página de err
   printf 'taipa:     página de erro publicada em %s (%s)\n' "$dest_dir" "${sha:0:7}"
 
   local gate_cid=""
-  gate_cid="$("$ajudante_bin" compose core ps -q --status running gate-casa 2>/dev/null | head -n 1 || true)"
+  gate_cid="$("$ajudante_bin" compose taipa ps -q --status running gate-casa 2>/dev/null | head -n 1 || true)"
   if [ -n "$gate_cid" ] && docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$gate_cid" 2>/dev/null | grep -Fxq '/usr/share/nginx/html/erro'; then
     if ! docker exec "$gate_cid" nginx -t >"$errf" 2>&1; then
       cat "$errf" >&2

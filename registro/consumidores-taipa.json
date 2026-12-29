@@ -39,7 +39,7 @@
       "modo": "copia",
       "fonte_copia": "lugar-unico",
       "origem": "https://auth.platafirma.org",
-      "stack": "core",
+      "stack": "iam",
       "servico": "keycloak"
     }
   ]

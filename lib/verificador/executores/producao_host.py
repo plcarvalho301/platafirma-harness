@@ -399,7 +399,7 @@ def _verificar_ingress(
     )
     copia = Path(
         os.environ.get("INFRA_INGRESS_COPIA")
-        or (_instancia_raiz() / "deploy" / "core" / "cloudflared.yml")
+        or (_instancia_raiz() / "deploy" / "tuneis" / "cloudflared.yml")
     )
     try:
         txt_fonte = fonte.read_text(encoding="utf-8")
@@ -452,7 +452,7 @@ def _verificar_ingress(
             str(copia),
             f"cópia da instância ilegível em {copia}: {exc}",
             motor,
-            "confira as permissões de deploy/core/cloudflared.yml e repita",
+            "confira as permissões de deploy/tuneis/cloudflared.yml e repita",
             parciais=parciais,
         ) from exc
 

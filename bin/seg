@@ -947,7 +947,7 @@ cmd_segredo_rotacionar() {
 
   # 1. Resolve o ID
   local out_id id
-  out_id="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get clients -r platafirma -q "clientId=$client_id" --fields id)" \
+  out_id="$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get clients -r platafirma -q "clientId=$client_id" --fields id)" \
     || _recusar_segredo 3 "dependencia-indisponivel" rotacionar "$client_id" \
       "dependencia=leitura do cliente no Keycloak (sessão vencida se renova com seg keycloak entrar)" "ato=segredo"
   id="$(echo "$out_id" | jq -r 'if type=="array" then .[0].id elif type=="object" then .id else . end' 2>/dev/null || true)"
@@ -965,13 +965,13 @@ cmd_segredo_rotacionar() {
   # falha, não se sabe se o Keycloak já trocou o valor.
   local dir="$SEG_SECRETS_DIR/$stack"
   _segredo_abrir_pasta rotacionar "$dir"
-  docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh create "clients/$id/client-secret" -r platafirma >/dev/null \
+  docker exec keycloak /opt/keycloak/bin/kcadm.sh create "clients/$id/client-secret" -r platafirma >/dev/null \
     || _recusar_segredo 3 "dependencia-indisponivel" rotacionar "$client_id" \
       "dependencia=troca do segredo no Keycloak" "ato=segredo" "efeito=desconhecido"
 
   # 3. Le secret. Daqui em diante o Keycloak já trocou, e toda falha deixa a cópia do cofre velha.
   local out_val val
-  out_val="$(docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get "clients/$id/client-secret" -r platafirma --fields value)" || true
+  out_val="$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get "clients/$id/client-secret" -r platafirma --fields value)" || true
   val="$(echo "$out_val" | jq -r 'if type=="array" then .[0].value elif type=="object" then .value else . end' 2>/dev/null || true)"
   if [ -z "$val" ] || [ "$val" = "null" ]; then
     val="$(echo "$out_val" | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
@@ -1001,22 +1001,22 @@ cmd_keycloak_entrar() {
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1001}"
 
   # Verifica existencia das variaveis dentro do conteiner
-  if ! docker exec platafirma-core-keycloak-1 sh -c '[ -n "${KC_BOOTSTRAP_ADMIN_USERNAME:-}" ] && [ -n "${KC_BOOTSTRAP_ADMIN_PASSWORD:-}" ]'; then
+  if ! docker exec keycloak sh -c '[ -n "${KC_BOOTSTRAP_ADMIN_USERNAME:-}" ] && [ -n "${KC_BOOTSTRAP_ADMIN_PASSWORD:-}" ]'; then
     echo "variaveis KC_BOOTSTRAP_ADMIN_USERNAME/PASSWORD ausentes no conteiner" >&2
-    docker exec platafirma-core-keycloak-1 sh -c 'env | sed "s/=.*/=<oculto>/"' >&2
+    docker exec keycloak sh -c 'env | sed "s/=.*/=<oculto>/"' >&2
     exit 1
   fi
 
-  docker exec platafirma-core-keycloak-1 sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" 2>&1 | sed "s/$KC_BOOTSTRAP_ADMIN_PASSWORD/<oculto>/g"'
+  docker exec keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" 2>&1 | sed "s/$KC_BOOTSTRAP_ADMIN_PASSWORD/<oculto>/g"'
 
-  docker exec platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh get realms/platafirma --fields realm >/dev/null
+  docker exec keycloak /opt/keycloak/bin/kcadm.sh get realms/platafirma --fields realm >/dev/null
 
   echo "sessao kcadm: ok"
 }
 
 # Uso: _kcadm <args-nativos>... ; junta a saida de erro, que traz o motivo da recusa do kcadm.
 _kcadm() {
-  docker exec -i platafirma-core-keycloak-1 /opt/keycloak/bin/kcadm.sh "$@" 2>&1
+  docker exec -i keycloak /opt/keycloak/bin/kcadm.sh "$@" 2>&1
 }
 
 # Manda o comando com o corpo guardado em `entrada`, da funcao que chama, para a repeticao leva-lo de novo.
