@@ -955,7 +955,8 @@ def verificar_skill(
     return itens
 
 
-def _listar_timers_usuario() -> tuple[list[str] | None, str | None]:
+def listar_timers_usuario() -> tuple[list[str] | None, str | None]:
+    """Lista os timers do systemd --user instalados na conta."""
     env_sd = derivar_ambiente_systemd()
     rc, out, err = _rodar_cmd(
         [
@@ -1134,7 +1135,7 @@ def verificar_jobs(
             lidas.append(units.fichas_de_rotina(paths["bin_irmaos"]))
         return lidas[0]
 
-    timers, erro_timers = _listar_timers_usuario()
+    timers, erro_timers = listar_timers_usuario()
     if timers is None:
         alvo_jobs = pedido.alvos[0] if pedido.alvos else "jobs:*"
         return [

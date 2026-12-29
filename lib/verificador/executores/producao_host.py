@@ -22,7 +22,7 @@ import units
 from cliente_io.recusa import Recusa
 
 from ..emissao import resolver_versao_servico_real
-from ..sondas_host import derivar_ambiente_systemd
+from .producao_operacao import listar_timers_usuario
 from ..tipos import (
     AlvoColhido,
     AmbienteVerificacao,
@@ -195,44 +195,11 @@ def _executar_script_check(
 _RESULTADOS_TIMER_OK = frozenset({"", "success"})
 
 
-def _inspecionar_rotinas_timers(
-    prazo_s: float,
-) -> tuple[int, list[dict[str, str]], str | None]:
+def _inspecionar_rotinas_timers() -> tuple[int, list[dict[str, str]], str | None]:
     """Verifica se algum serviço disparado por timer do systemd --user falhou."""
-    env_sd = derivar_ambiente_systemd()
-    timeout_s = max(0.5, min(prazo_s, _PRAZO_SCRIPT_S))
-    try:
-        proc = subprocess.run(
-            [
-                "systemctl",
-                "--user",
-                "list-units",
-                "--type=timer",
-                "--all",
-                "--no-pager",
-                "--no-legend",
-                "--plain",
-                "--output=json",
-            ],
-            capture_output=True,
-            text=True,
-            env=env_sd,
-            timeout=timeout_s,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return 0, [], f"erro ao listar timers do systemd --user: {exc}"
-    if proc.returncode != 0:
-        detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
-        return 0, [], f"systemctl --user list-units falhou: {detalhe}"
-    try:
-        bruto = json.loads(proc.stdout or "[]")
-    except ValueError as exc:
-        return 0, [], f"saída JSON inválida ao listar timers: {exc}"
-    if not isinstance(bruto, list):
-        return 0, [], "saída inesperada ao listar timers do systemd --user"
-
-    timers = [str(u["unit"]) for u in bruto if isinstance(u, Mapping) and u.get("unit")]
+    timers, erro_timers = listar_timers_usuario()
+    if timers is None:
+        return 0, [], erro_timers or "systemd --user indisponível"
     falhas: list[dict[str, str]] = []
     for timer in sorted(timers):
         dt, e1 = units.systemctl_show(timer, ["Unit", "ActiveState"])
@@ -276,7 +243,7 @@ def _verificar_agenda(
         prazo_s,
         parciais=parciais,
     )
-    total_timers, falhas, erro_timers = _inspecionar_rotinas_timers(prazo_s)
+    total_timers, falhas, erro_timers = _inspecionar_rotinas_timers()
     if erro_timers:
         raise _falha_parcial(
             chave,

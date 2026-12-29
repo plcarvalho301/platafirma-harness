@@ -328,15 +328,13 @@ def e_giro(reg):
     return reg.get("evento") not in _EVENTOS_NAO_GIRO and not _nulo(reg.get("tool"))
 
 
-def termos_nao_casaram_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None, tool=None):
+def termos_nao_casaram_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None):
     """Eventos `termo_nao_casou` do dia sem o texto do termo (conteudo fica so em `investigar`)."""
     saida = []
     for pos, reg in enumerate(fonte.linhas(dia)):
         if reg.get("evento") != "termo_nao_casou":
             continue
         if cadeira and reg.get("cadeira") != cadeira:
-            continue
-        if tool and reg.get("tool") != tool:
             continue
         if not _casa_origem(reg, sessao, azp):
             continue
@@ -540,13 +538,11 @@ def classifica(fonte, dia, cadeira=None, sessao=None, azp=None):
     return giros, par, cadeias
 
 
-def stream_eventos(giros, cadeias, tipo=None, tool=None):
+def stream_eventos(giros, cadeias, tipo=None):
     """Um objeto por evento. Um mesmo giro pode render mais de um evento — ele e o
     atomo, e os outros cinco sao leituras dele —, e cada objeto sai com o seu `tipo`."""
     saida = []
     for g in giros:
-        if tool and g.get("tool") != tool:
-            continue
         base = {c: g[c] for c in CAMPOS_GIRO}
         if tipo in (None, "giro"):
             saida.append({"tipo": "giro", **base})
@@ -568,8 +564,14 @@ def stream_eventos(giros, cadeias, tipo=None, tool=None):
             saida.append({"tipo": "turno", "texto_bytes": tam if isinstance(tam, int) and not isinstance(tam, bool)
                           else None, **base})
     if tipo in (None, "cadeia"):
-        saida.extend(c for c in cadeias if not tool or c.get("tool") == tool)
+        saida.extend(cadeias)
     return saida
+
+
+def _filtrar_eventos_por_tool(eventos: list[dict], tool: str | None) -> list[dict]:
+    if not tool:
+        return eventos
+    return [ev for ev in eventos if ev.get("tool") == tool]
 
 
 # --- camada 2: DIA (aggregate) ---------------------------------------------------
@@ -1927,12 +1929,12 @@ def main(argv):
                     continue
                 evs.extend(
                     termos_nao_casaram_do_dia(
-                        fonte, d, args.cadeira or None, args.sessao or None, args.azp or None,
-                        args.tool or None,
+                        fonte, d, args.cadeira or None, args.sessao or None, args.azp or None
                     )
                 )
         else:
-            evs = stream_eventos(giros, cadeias, args.tipo or None, args.tool or None)
+            evs = stream_eventos(giros, cadeias, args.tipo or None)
+        evs = _filtrar_eventos_por_tool(evs, args.tool or None)
         inicio = 0
         cursor_val = (args.cursor or "").strip()
         if cursor_val:

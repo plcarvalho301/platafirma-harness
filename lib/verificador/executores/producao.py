@@ -472,10 +472,6 @@ def _verificar_daemons_leitor_escritor(
     return itens, houve_nao_olhado
 
 
-def _verificar_stack_porta(ctx: ContextoProducao) -> tuple[list[VereditoItem], bool]:
-    return verificar_stack_porta(ctx)
-
-
 def _stack_do_conteiner_resolvida(
     conteiner: Mapping[str, Any],
     topologia: Sequence[Mapping[str, Any]],
@@ -1582,7 +1578,7 @@ def _verificar_extras_stack(
     ctx: ContextoProducao,
 ) -> list[VereditoItem]:
     if slug_stack == "porta":
-        itens_p, no_p = _verificar_stack_porta(ctx)
+        itens_p, no_p = verificar_stack_porta(ctx)
         if no_p:
             raise parcial_nao_olhado(
                 "porta",

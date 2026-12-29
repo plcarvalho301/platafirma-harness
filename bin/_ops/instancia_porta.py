@@ -24,6 +24,7 @@ if str(_LIB_DIR) not in sys.path:
 
 from cliente_io.recusa import Recusa, escrever
 
+_HTTP_OK = 200
 _TIMEOUT_HTTP_S = 3.0
 _TIMEOUT_SYSTEMD_S = 5.0
 _MAX_CORPO_BYTES = 1024
@@ -134,10 +135,10 @@ def _sondar_health(spec: _EspecificacaoServico) -> tuple[dict[str, Any], dict[st
         headers_brutos = {k.lower(): v.strip() for k, v in resp.getheaders()}
         cabecalhos = {k: headers_brutos[k] for k in _CABECALHOS_INTERESSE if k in headers_brutos}
         saude = {
-            "ok": resp.status == 200,
+            "ok": resp.status == _HTTP_OK,
             "http_status": resp.status,
             "corpo": corpo,
-            "erro": None if resp.status == 200 else f"HTTP {resp.status}",
+            "erro": None if resp.status == _HTTP_OK else f"HTTP {resp.status}",
         }
         return saude, cabecalhos
     except (OSError, http.client.HTTPException) as exc:
