@@ -2210,6 +2210,59 @@ raise SystemExit(0 if (not slugs or slug in slugs) else 1)
 PY
 }
 
+_stack_exigir_segredos_antes_subir() {
+  local stack="$1" arq faltando=""
+  declare -F ops_recusar >/dev/null 2>&1 || return 0
+  arq="${DEPLOY_TOPO_ARQUIVO:-${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json}"
+  [ -r "$arq" ] || return 0
+  faltando="$(python3 - "$stack" "$arq" "${PLATAFIRMA_INSTANCIA:-}" "${PF_RELEASE_RAIZ:-}" "${PLATAFIRMA_RELEASE:-}" <<'PY'
+import json, os, pathlib, sys
+
+stack, arq_path, inst, rel_raiz, rel = sys.argv[1:6]
+try:
+    dados = json.loads(pathlib.Path(arq_path).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+stacks = dados.get("stacks") if isinstance(dados, dict) else None
+info = None
+if isinstance(stacks, dict):
+    info = stacks.get(stack)
+elif isinstance(stacks, list):
+    info = next((s for s in stacks if isinstance(s, dict) and str(s.get("slug") or "").strip() == stack), None)
+if not isinstance(info, dict):
+    raise SystemExit(0)
+segredos = info.get("segredos") or []
+if isinstance(segredos, str):
+    segredos = [segredos]
+base = os.path.join(inst, "segredos", stack)
+prefixos = tuple(f"{p.rstrip('/')}/" for p in (inst, rel_raiz, rel) if p)
+ausentes = []
+for item in segredos:
+    nome = str(item or "").strip()
+    if not nome or nome.startswith("~") or ".." in nome:
+        continue
+    if nome.startswith("/"):
+        if not any(nome.startswith(p) for p in prefixos):
+            continue
+        alvo = nome
+    else:
+        alvo = os.path.join(base, nome)
+    if not os.path.exists(alvo):
+        ausentes.append(nome)
+if ausentes:
+    print(", ".join(ausentes))
+PY
+)" || return 0
+  if [ -n "$faltando" ]; then
+    ops_recusar 1 "segredo-exigido-ausente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-subir}" "$stack" \
+      "a stack '$stack' exige segredos ausentes no cofre antes de subir" \
+      "Faltam segredos exigidos para a stack '$stack' ($faltando). Nada subiu." \
+      "seg segredo exigidos $stack" \
+      "stack=$stack" "segredos=$faltando"
+  fi
+  return 0
+}
+
 cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   local acao="$1"; shift
   case "$acao" in

@@ -86,6 +86,15 @@ ops_ato_subir() {
   if [ "$esperar_saude" -eq 1 ]; then
     exigir_sujeito "ops subir" || return $?
     exigir_stack_ajudante || return $?
+    if ! _stack_registrada "$alvo"; then
+      if declare -F ops_recusar >/dev/null 2>&1; then
+        ops_recusar 1 "stack-inexistente" "ops subir" "$alvo" \
+          "a stack '$alvo' não consta na projeção de stacks" \
+          "Liste as stacks declaradas e informe um slug existente." \
+          "ops listar instancia" "stack=$alvo"
+      fi
+    fi
+    _stack_exigir_segredos_antes_subir "$alvo"
     local prazo_efetivo="${prazo:-180}"
     local passo_s="${PF_STACK_ESPERA_PASSO_S:-2}"
     (
