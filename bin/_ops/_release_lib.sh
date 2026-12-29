@@ -1701,6 +1701,29 @@ apurar_stacks_pendentes() {  # $1=repo $2=sha
 STACKS_DE_PE=()
 STACKS_RECONSTRUIDAS=()   # stacks de outros repositórios com serviço recriado nesta promoção; a ficha da release regrava a linha delas
 
+# Diz na tela o que a promoção não fez porque a peça está fora do ar. A revisão sobe mesmo assim.
+anunciar_pendente() {  # $1=peça $2=o que ficou por fazer e por quê
+  printf 'pendente:  %s — %s\n' "$1" "$2"
+}
+
+# Tira de STACKS_PROMOVER a stack parada que não se monta nesta máquina, e anuncia o que falta a ela. As outras
+# seguem. Quando ela voltar, sobe da revisão no ar.
+separar_stacks_impedidas() {  # $1=sha
+  local sha="$1" ajudante_bin s motivo
+  local -a ficam=()
+  [ "${#STACKS_PROMOVER[@]}" -gt 0 ] || return 0
+  ajudante_bin="$(achar_deploy)"
+  [ -n "$ajudante_bin" ] || return 0
+  for s in "${STACKS_PROMOVER[@]}"; do
+    if motivo="$("$ajudante_bin" impedimento "$s" "$sha" </dev/null)" && [ -n "$motivo" ]; then
+      anunciar_pendente "$s" "não subiu na ${sha:0:7}: $motivo"
+    else
+      ficam+=("$s")
+    fi
+  done
+  STACKS_PROMOVER=("${ficam[@]+"${ficam[@]}"}")
+}
+
 # Roda a composição de uma cópia da Taipa no prazo da troca. Lê taipa_img, taipa_ver, limite_s,
 # ajudante_bin, outf e errf de reconstruir_copias_taipa.
 _compor_copia_taipa() {  # $1=stack $2..=argumentos da composição
@@ -1842,11 +1865,15 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
       "${tv_info#ERRO$'\t'}" "$taipa_img" >&2
   fi
 
-  local st_c serv_c cid_c running_id rc_c errf outf cmd_retomar trecho_err imagem_guardada
+  local st_c serv_c cid_c running_id rc_c errf outf cmd_retomar trecho_err imagem_guardada motivo_c
   local limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
   errf="$(mktemp)"; outf="$(mktemp)"
   while IFS=$'\t' read -r st_c serv_c cid_c; do
     [ -n "$st_c" ] && [ -n "$serv_c" ] || continue
+    if motivo_c="$("$ajudante_bin" impedimento "$st_c" </dev/null)" && [ -n "$motivo_c" ]; then
+      anunciar_pendente "$st_c/$serv_c" "cópia da Taipa $taipa_ver por refazer: $motivo_c"
+      continue
+    fi
     running_id="$(TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
       "$ajudante_bin" compose "$st_c" ps -q --status running "$serv_c" 2>/dev/null || true)"
     rc_c=0
@@ -2105,6 +2132,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   STACK_FALHOU=""
   STACKS_RESTANTES=()
   STACKS_DE_PE=()
+  separar_stacks_impedidas "$sha"
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
   if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ]; then
     return 0
@@ -2176,6 +2204,9 @@ _reiniciar_coleta_pesquisa() {  # $1=repo $2=sha $3=atual
   local -a cmd_ops=(sudo -n /usr/local/libexec/platafirma/coleta-ops)
   if [ -n "${PF_COLETA_OPS_CMD:-}" ]; then
     read -r -a cmd_ops <<<"$PF_COLETA_OPS_CMD"
+  elif [ "$(systemctl show -p LoadState --value pf-coleta-pesquisa.service 2>/dev/null)" = "not-found" ]; then
+    anunciar_pendente "coleta" "serviço não reiniciado: pf-coleta-pesquisa.service não está instalado nesta máquina"
+    return 0
   fi
   local out_ops="" rc_ops=0
   out_ops="$("${cmd_ops[@]}" reiniciar pf-coleta-pesquisa.service 2>&1)" || rc_ops=$?
@@ -2910,7 +2941,7 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: |pendente: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA' | grep -vE '^posto:[[:space:]]*ERRO'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
   { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: |release-ficha:[[:space:]]*AVISO|bibliotecas:[[:space:]]*AVISO)|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
@@ -2931,6 +2962,7 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
   local ajud st rc_decl=0 rc_dev=0 rc_guarda=0 tem_porta_host=0
   local -a manter_args=() subidas=()
   [ "$manter_dev" -eq 1 ] && manter_args=(--manter)
+  separar_stacks_impedidas "$sha"
 
   ajud="$(achar_deploy)"
   [ -n "$ajud" ] || ajud="$AQUI/_release/stack"
@@ -3407,7 +3439,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
 
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0 reversao=0
+  local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 reconstruir=0 manter_dev=0 reversao=0
   local -a vizinhas=()
   PROMOVER_SEM_EXPURGO=0
   PROMOVER_SEM_REINICIAR_PORTA=0
@@ -3434,7 +3466,6 @@ cmd_promover() {
         shift ;;
       --sem-expurgo) PROMOVER_SEM_EXPURGO=1; shift ;;
       --sem-reiniciar-porta) PROMOVER_SEM_REINICIAR_PORTA=1; shift ;;
-      --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
       --reversao) reversao=1; shift ;;
@@ -3728,11 +3759,6 @@ cmd_promover() {
   fi
 
   if [ "$fase" != "trocar" ]; then
-    if [ "$repo" = "platafirma-conhecimento" ] && [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
-      local lote_args=()
-      [ "$confirmar_lotes" -eq 0 ] || lote_args+=(--confirmar)
-      python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
-    fi
     exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
     abrir_reserva_promocao "$repo" "$sha"
     materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }

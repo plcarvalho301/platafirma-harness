@@ -39,7 +39,7 @@ _promover_despachar_pipeline() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=1; shift ;;
-      --confirmar-lotes|--aceitar-suite-indisponivel|--manter) shift ;;
+      --aceitar-suite-indisponivel|--manter) shift ;;
       -*) ajuda_recusar_flag ops promover "$1" ;;
       *)
         if [ -z "$stack_param" ]; then

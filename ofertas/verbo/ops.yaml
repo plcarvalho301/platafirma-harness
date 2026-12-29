@@ -126,9 +126,9 @@ operacoes:
     modo: escrita
     resumo: Põe no ar, na revisão dita da main, uma stack ou todas as de um repositório.
     forma:
-      - 'ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
-      - 'ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
-      - 'ops promover <alvo1> <alvo2> [...] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]'
+      - 'ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--json]'
+      - 'ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--json]'
+      - 'ops promover <alvo1> <alvo2> [...] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--json]'
     exemplo: 'ops promover platafirma-casa platafirma-porta'
     obrigacao:
       manda:

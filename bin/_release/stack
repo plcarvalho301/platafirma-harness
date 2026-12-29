@@ -25,6 +25,9 @@
 #                                             so antes de "up")
 #   stack servicos <stack>                   "projeto<TAB>nome" e, um por linha, "servico<TAB>nome<TAB>replicas"
 #                                             dos servicos que o "up" sobe (perfis ativos); so le
+#   stack impedimento <stack> [<rev>]        diz o que falta para montar a stack parada; so le
+#                                             0 falta algo, dito no stdout - 1 nada falta, ou ela esta de pe
+#                                             3 o docker nao respondeu
 #   stack testar   <stack> <rev>             passo de teste da imagem (
 #                                             §13): constroi as imagens da rev e roda, dentro da
 #                                             imagem, cada servico do perfil `teste` do compose.
@@ -142,8 +145,8 @@ case "${1:-}" in --ajuda|--help|-h) uso ;; esac
 ATO="$1"; STACK="$2"; shift 2 || true
 
 case "$ATO" in
-  promover|construir|compose|servicos|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
-  *) echo "erro: ato desconhecido: '$ATO' (promover|construir|compose|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
+  promover|construir|compose|servicos|impedimento|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
+  *) echo "erro: ato desconhecido: '$ATO' (promover|construir|compose|impedimento|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
 esac
 
 case "$STACK" in
@@ -1090,6 +1093,31 @@ for nome, s in sorted((d.get("services") or {}).items()):
     print("servico\t%s\t%s" % (nome, 1 if n is None else n))
 ')" || exit 3
     printf 'projeto\t%s\n%s\n' "$PROJETO" "$LINHAS"
+    exit 0
+    ;;
+  # So a falta de segredo, de variavel obrigatoria ou da stack exigida conta como impedimento. Outra falha, ou a
+  # stack de pe, responde que nao: ali o erro e da subida, e quem promove tem de parar nele.
+  impedimento)
+    resolver_arvore "${1:-}"
+    montar_compose "$ARV"; fixar_projeto
+    DE_PE="$(docker ps -q --filter "label=com.docker.compose.project=$PROJETO" --filter status=running)" || exit 3
+    [ -z "$DE_PE" ] || exit 1
+    if ! SAIDA="$(exigir_segredos 2>&1)"; then
+      FALTAM="$(sed -n 's/^  AUSENTE : //p' <<<"$SAIDA")"
+    else
+      ENV_SUFIXO=".impedimento.$$"   # leitura: nao apaga na saida o env-file de um "up" em curso
+      materializar_env
+      export PF_RELEASE_SHA="$SHA"
+      cd "$(dirname "$COMPOSE")"
+      if SAIDA="$(config_json 2>&1 >/dev/null)"; then
+        SAIDA="$(exigir_de_pe 2>&1)" && exit 1
+        sed -n '1s/^recusa: //p' <<<"$SAIDA"
+        exit 0
+      fi
+      FALTAM="$(sed -n 's/.*required variable \([A-Za-z0-9_]*\) is missing.*/\1/p' <<<"$SAIDA" | sort -u)"
+    fi
+    [ -n "$FALTAM" ] || exit 1
+    printf 'a stack está parada e faltam na instância: %s\n' "$(paste -sd, <<<"$FALTAM" | sed 's/,/, /g')"
     exit 0
     ;;
   tem-declaracao-dev)

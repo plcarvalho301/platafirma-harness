@@ -278,10 +278,10 @@ operacoes:
       exige <sha|tag> explícito — em lote, use <familia>@<sha> ou release:<stack>:<sha>;
       só família sem stack (como platafirma-casa) dispensa revisão
     uso:
-      - "ops promover <familia> <sha|tag> [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
+      - "ops promover <familia> <sha|tag> [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--json]"
       - "ops promover <familia-sem-stack> [<sha>] [--reconstruir] [--reversao] [--json]"
-      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
-      - "ops promover <alvo1> <alvo2> [...] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
+      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--json]"
+      - "ops promover <alvo1> <alvo2> [...] [--reconstruir] [--reversao] [--manter] [--aceitar-suite-indisponivel] [--json]"
     flags:
       - flag: "--etapa <montar|trocar>"
         resumo: executa apenas a fatia montar ou trocar quando chamado pelo pipeline da promoção
@@ -293,8 +293,6 @@ operacoes:
         resumo: deixa subir revisão ancestral da que está no ar (sem ela, a promoção recusa a volta)
       - flag: "--aceitar-suite-indisponivel"
         resumo: autoriza promoção quando a suíte retorna saída 5 (indeterminável)
-      - flag: "--confirmar-lotes"
-        resumo: confirma lotes pendentes ao promover platafirma-conhecimento
       - flag: "--json"
         resumo: emite o resultado estruturado do lote ou do pipeline em JSON
     exemplo: "ops promover platafirma-casa platafirma-harness@<sha> --json"
@@ -941,14 +939,6 @@ codigos:
     diagnostico: "A política de acesso negou a execução da guarda {guarda}."
     cura: "A política negou esta guarda para a conta atual; devolva a decisão ao dono."
     proximo: ""
-  - codigo: lotes-em-voo
-    situacao: politica-negou
-    frase: "Há lotes de transcrição em andamento, e a promoção não começou."
-    atos: [promover]
-    regra: "pipeline:promocao#recusa-troca-parcial-e-volta"
-    diagnostico: "Há lotes de transcrição em voo bloqueando a promoção de {alvo}."
-    cura: "Aguarde os lotes terminarem ou repita com --confirmar-lotes quando autorizado."
-    proximo: "ops promover --help"
   - codigo: alvo-ausente
     situacao: falta-algo
     frase: "A promoção não começou, porque falta o alvo; nada foi alterado."
