@@ -34,6 +34,10 @@ TETO_DE_EVENTOS = 1000
 TETO_DE_HORARIOS = 20
 PRAZO_S = 90
 TETO_DO_MOTIVO = 300
+ESPERADO = (
+    "O dono diz se conhece quem tentou. Conhecido que deve entrar ganha cadastro no Keycloak; "
+    "desconhecido fica recusado, e o item se encerra."
+)
 
 
 class SemResposta(RuntimeError):
@@ -96,16 +100,18 @@ def registrar_dia(lugar: str, recusas: Sequence[datetime]) -> str:
     horarios = ", ".join(m.strftime("%H:%M") for m in recusas[:TETO_DE_HORARIOS])
     sobra = len(recusas) - TETO_DE_HORARIOS
     resto = f" e mais {sobra}" if sobra > 0 else ""
+    texto = (
+        f"Conta do Google sem cadastro tentou entrar na casa {quantas} {vezes} em {dia:%d/%m/%Y}, "
+        f"e o Keycloak recusou. Horários: {horarios}{resto}."
+    )
     return chamar(
         "fila",
         [
             "enviar", "balde", "achado",
-            f"--texto=Conta do Google sem cadastro tentou entrar na casa {quantas} {vezes} em "
-            f"{dia:%d/%m/%Y}, e o Keycloak recusou. Horários: {horarios}{resto}.",
+            f"--texto={texto}",
             f"--medido-em={dia:%Y-%m-%d}",
             f"--onde={lugar}",
-            "--esperado=O dono diz se conhece quem tentou. Conhecido que deve entrar ganha cadastro no "
-            "Keycloak; desconhecido fica recusado, e o item se encerra.",
+            f"--esperado={ESPERADO}",
             "--dado=raio=platafirma-core@deploy/identidade/provisiona-realm.sh",
             "--dado=stack=core",
             "--dado=gravidade=baixa",
