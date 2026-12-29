@@ -1083,19 +1083,14 @@ class SondasHost:
         }
 
     def sondar_projecao_rastreador(self, *, prazo_ms: int = 5000) -> dict[str, Any]:
-        """Confere rastreador.json e mapa-capacidades.json em disco e consulta /health do rastreador."""
+        """Confere rastreador.json em disco e consulta /health do rastreador."""
         override = (self._env.get("PF_PROJECOES_DIR") or "").strip()
         proj_dir = Path(override) if override else (self._release_raiz / "projecoes")
         cur_dir = proj_dir / "current"
         arq_rast = cur_dir / "rastreador.json"
-        arq_mapa = cur_dir / "mapa-capacidades.json"
         rast_ok, digest_disco, erro_rast = self._validar_projecao_disco(
             arq_rast,
             chaves_obrigatorias=("fluxos", "predicados_fechados"),
-        )
-        mapa_ok, digest_mapa, erro_mapa = self._validar_projecao_disco(
-            arq_mapa,
-            chaves_obrigatorias=("capacidades", "caminhos", "matriz", "notas_transversais"),
         )
         base = self._base_rastreador(self._env)
         timeout_s = min(5.0, max(0.5, prazo_ms / 1000.0))
@@ -1103,13 +1098,9 @@ class SondasHost:
         return {
             **saude,
             "caminho_rastreador": str(arq_rast),
-            "caminho_mapa": str(arq_mapa),
             "rastreador_integro": rast_ok,
             "erro_rastreador": erro_rast,
-            "mapa_integro": mapa_ok,
-            "erro_mapa": erro_mapa,
             "digest_disco": digest_disco,
-            "digest_mapa_disco": digest_mapa,
         }
 
     def listar_units_usuario(self, prazo_ms: int) -> list[dict[str, Any]]:

@@ -1683,17 +1683,6 @@ def _avaliar_projecao_rastreador(
                 cura="rode `ops despachar pipeline compilar-projecoes` para recompilar a cópia publicada",
             )
         )
-    if not info.get("mapa_integro"):
-        aponts_disco.append(
-            Apontamento(
-                item="PR3",
-                alvo=alvo_chave,
-                lugar=str(info.get("caminho_mapa") or "projecoes/current/mapa-capacidades.json"),
-                exigencia=str(info.get("erro_mapa") or "mapa-capacidades.json ausente ou inválido em disco"),
-                severidade="bloqueante",
-                cura="rode `ops despachar pipeline compilar-projecoes` para recompilar a cópia publicada",
-            )
-        )
     if aponts_disco:
         return (
             VereditoItem(

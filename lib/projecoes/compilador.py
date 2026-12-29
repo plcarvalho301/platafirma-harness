@@ -73,20 +73,9 @@ _CLASSES_COMPOSTAS = (
     "parada",
     "perfil",
     "cadeirinha",
-    "persona",
-    "motor",
     "llm",
     "instrucao",
-    "fluxo-de-valor",
-    "ciclo",
     "situacao",
-    "habilidade",
-    "procedimento",
-    "missao",
-    "exploracao",
-    "cadeia-de-instrucoes",
-    "rotina",
-    "guarda",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -1638,23 +1627,10 @@ def _compilar_rastreador_composto(
     pasta_fluxos = ctx.arvore_harness / "registro" / "fluxos"
     if not (esquema_fluxos.is_file() or pasta_fluxos.is_dir()):
         return {}
-    from .frases_do_mapa import CLASSES_DA_FRASE
-    from .rastreador import (
-        ErroCompilacaoRastreador,
-        compilar_mapa_capacidades,
-        compilar_rastreador,
-    )
+    from .rastreador import ErroCompilacaoRastreador, compilar_rastreador
 
     try:
         conteudo_rast = compilar_rastreador(ctx.arvore_harness, por_classe.get("shape", ()))
-        conteudo_mapa, extra_proc_mapa = compilar_mapa_capacidades(
-            por_classe.get("capacidade", ()),
-            por_classe.get("fluxo-de-valor", ()),
-            por_classe.get("ciclo", ()),
-            fornada=ctx.fornada,
-            compilado_em=ctx.compilado_em,
-            fichas_da_frase=por_classe,
-        )
     except ErroCompilacaoRastreador as exc:
         raise ErroCompilacaoProjecao(str(exc)) from exc
 
@@ -1671,34 +1647,11 @@ def _compilar_rastreador_composto(
         {"versao_formato": VERSAO_FORMATO, "procedencia": proc_rast, **conteudo_rast},
     )
 
-    fichas_mapa = [
-        "classe:capacidade",
-        "classe:fluxo-de-valor",
-        "classe:ciclo",
-        *(f"classe:{classe}" for classe in CLASSES_DA_FRASE),
-    ]
-    proc_mapa = _construir_procedencia(
-        fichas=fichas_mapa,
-        fornada=ctx.fornada,
-        revisao=ctx.revisao,
-        compilado_em=ctx.compilado_em,
-        conteudo=conteudo_mapa,
-    )
-    proc_mapa.update(extra_proc_mapa)
-    _gravar_json_canonico(
-        ctx.estagio / "mapa-capacidades.json",
-        {"versao_formato": VERSAO_FORMATO, "procedencia": proc_mapa, **conteudo_mapa},
-    )
     return {
         "rastreador": {
             "arquivo": "rastreador.json",
             "ficha": fichas_rast,
             "digest": proc_rast["digest"],
-        },
-        "mapa_capacidades": {
-            "arquivo": "mapa-capacidades.json",
-            "ficha": fichas_mapa,
-            "digest": proc_mapa["digest"],
         },
     }
 

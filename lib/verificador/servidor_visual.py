@@ -9,10 +9,11 @@ para as famílias de tela da casa:
   `pacote.dir_taipa` sob `cabecalhos.conf` (com CSP sandbox em `/taipa/icones/*.svg`),
   montagem de `registro/telas/hub.html` para `tela:hub` e bloqueio de qualquer método HTTP
   além de `GET` e `HEAD` com HTTP 405 gravado na trilha.
-- Tela do rastreador (`tela:rastreador`, cinco sub-vistas: `quadros`, `card`, `balde`,
-  `capacidades`, `hierarquia`): serve as cascas estáticas e `/taipa/*` com `cabecalhos.conf`
-  e proxy exclusivamente `GET` sobre as rotas de leitura de `ofertas/api/rastreador.yaml`
-  no estado `cheio` (com `x-auth-request-preferred-username: <sujeito>`) ou envelopes
+- Tela do rastreador (`tela:rastreador`, quatro sub-vistas: `quadros`, `card`, `balde` e
+  `hierarquia`): serve as cascas estáticas e `/taipa/*` com `cabecalhos.conf` e proxy
+  exclusivamente `GET` sobre as leituras que `ofertas/api/rastreador.yaml` e, nos baldes,
+  `eventos-borda.yaml` declaram, no estado `cheio` (com
+  `x-auth-request-preferred-username: <sujeito>`) ou envelopes
   contratuais fixos validados nos estados raros (RFC 9457 em erro).
 - Defesa em profundidade: exige sujeito humano autenticado (`PF_SUJEITO` / `PLATAFIRMA_SUJEITO`)
   e valida estados aplicáveis por família de tela antes de abrir qualquer soquete local.
@@ -94,42 +95,22 @@ _HTML_POR_SUBVISTA_RASTREADOR: Mapping[str, str] = {
     "/quadros": "quadros.html",
     "/card": "card.html",
     "/balde": "balde.html",
-    "/capacidades": "capacidades.html",
     "/hierarquia": "hierarquia.html",
 }
 
-# Só rota que o contrato do serviço declara. O balde e o mapa de capacidades vêm de outros serviços, e por
-# isso as sub-vistas deles não têm entrada aqui.
-_ROTAS_GET_COMUNS_RASTREADOR: tuple[str, ...] = (
-    "/api/espera-dono",
-    "/api/fluxos",
-    "/api/itens",
+# De onde as telas do rastreador leem: repositório, contrato nele e a variável que troca o caminho.
+_CONTRATOS_DAS_LEITURAS: tuple[tuple[str, str, str], ...] = (
+    ("platafirma-rastreador", "ofertas/api/rastreador.yaml", "PF_RASTREADOR_OPENAPI"),
+    ("platafirma-core", "deploy/eventos/servico/eventos-borda.yaml", "PF_EVENTOS_OPENAPI"),
 )
 
-_ROTAS_GET_POR_SUBVISTA: Mapping[str, tuple[str, ...]] = {
-    "quadros": (
-        *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/fluxos/{fluxo}",
-        "/api/itens/{ref}",
-        "/api/quadro/{tipo}",
-    ),
-    "card": (
-        *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/itens/{ref}",
-        "/api/chaves/{chave}",
-        "/api/itens/{ref}/comentarios",
-        "/api/itens/{ref}/insumos",
-        "/api/itens/{ref}/insumos/{iid}",
-        "/api/itens/{ref}/transicoes",
-        "/api/itens/{ref}/secoes",
-        "/api/itens/{ref}/secoes/{campo}",
-    ),
-    "hierarquia": (
-        *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/itens/{ref}",
-        "/api/chaves/{chave}",
-    ),
-}
+# A borda de eventos pede o token do portão, que a conferência não tem. A API interna serve as mesmas
+# leituras sem ele, nos caminhos da direita.
+_CAMINHOS_INTERNOS_EVENTOS: tuple[tuple[str, str], ...] = (
+    ("/api/eventos/schemas/", "/schemas/"),
+    ("/api/eventos/baldes/", "/eventos/baldes/"),
+)
+_EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
 
 _REF_CARD_CONTRATUAL = "5201"
 _REF_EPICO_CONTRATUAL = "5180"
@@ -388,7 +369,6 @@ class ServidorLocalAtivo:
     trilha: ColetorTrilhaServidor
     atualizar_tema: Callable[[str], None]
     atualizar_estado: Callable[[str], None]
-    atualizar_subvista: Callable[[str], None] | None = None
     rota_inicial_sugerida: Callable[[str, str | None], str] | None = None
 
 
@@ -944,15 +924,14 @@ def abrir_servidor_das_telas(
 
 
 # ==============================================================================
-# Adaptador proxy somente GET de `tela:rastreador` (contrato rastreador.yaml)
+# Adaptador proxy somente GET de `tela:rastreador` (contratos rastreador.yaml e eventos-borda.yaml)
 # ==============================================================================
 
 
 @dataclass(frozen=True, slots=True)
 class ContratoRastreadorAPI:
-    """Rotas GET e rotas exclusivas de mutação lidas de `ofertas/api/rastreador.yaml`."""
+    """Rotas GET e rotas exclusivas de mutação lidas dos contratos em `_CONTRATOS_DAS_LEITURAS`."""
 
-    caminho: Path
     rotas_get: tuple[tuple[str, re.Pattern[str]], ...]
     rotas_so_mutacao: tuple[tuple[str, re.Pattern[str]], ...]
 
@@ -975,41 +954,33 @@ def _compilar_template_openapi(template: str) -> re.Pattern[str]:
     return re.compile(f"^{escapado}$")
 
 
-def resolver_caminho_openapi_rastreador(
+def resolver_caminhos_openapi(
     *,
     release_raiz: Path,
     pacote: PacoteVisualColhido,
     env: Mapping[str, str],
-) -> Path:
-    """Localiza `platafirma-rastreador@ofertas/api/rastreador.yaml`."""
-    override = (env.get("PF_RASTREADOR_OPENAPI") or "").strip()
-    candidatos: list[Path] = []
-    if override:
-        candidatos.append(Path(override))
-    if pacote.card and pacote.raiz_bancada is not None:
-        candidatos.append(
-            pacote.raiz_bancada.parent.parent
-            / "platafirma-rastreador"
-            / pacote.card
-            / "ofertas"
-            / "api"
-            / "rastreador.yaml"
-        )
-    candidatos.append(
-        release_raiz / "platafirma-rastreador" / "current" / "ofertas" / "api" / "rastreador.yaml"
-    )
-    for cand in candidatos:
-        if cand.is_file():
-            return cand
-    raise _recusa_servidor(
-        "ofertas/api/rastreador.yaml",
-        f"contrato OpenAPI do rastreador ausente (procurado em {', '.join(str(c) for c in candidatos)})",
-        onde="rastreador-openapi",
-    )
+) -> tuple[Path, ...]:
+    """Localiza os contratos da API do rastreador e da borda de eventos, de onde as telas leem."""
+    caminhos: list[Path] = []
+    for repositorio, relativo, variavel in _CONTRATOS_DAS_LEITURAS:
+        override = (env.get(variavel) or "").strip()
+        candidatos: list[Path] = [Path(override)] if override else []
+        if pacote.card and pacote.raiz_bancada is not None:
+            candidatos.append(pacote.raiz_bancada.parent.parent / repositorio / pacote.card / relativo)
+        candidatos.append(release_raiz / repositorio / "current" / relativo)
+        achado = next((cand for cand in candidatos if cand.is_file()), None)
+        if achado is None:
+            raise _recusa_servidor(
+                relativo,
+                f"contrato OpenAPI ausente (procurado em {', '.join(str(c) for c in candidatos)})",
+                onde="rastreador-openapi",
+            )
+        caminhos.append(achado)
+    return tuple(caminhos)
 
 
-def carregar_contrato_rastreador(caminho: Path) -> ContratoRastreadorAPI:
-    """Carrega e valida operações `GET` e rotas de mutação de `ofertas/api/rastreador.yaml`."""
+def _ler_paths_openapi(caminho: Path) -> Mapping[Any, Any]:
+    """Lê o mapa `paths` de um contrato OpenAPI."""
     import yaml
 
     try:
@@ -1017,20 +988,25 @@ def carregar_contrato_rastreador(caminho: Path) -> ContratoRastreadorAPI:
     except (OSError, yaml.YAMLError) as exc:
         raise _recusa_servidor(
             str(caminho),
-            f"contrato rastreador.yaml ilegível em {caminho}: {exc}",
+            f"contrato OpenAPI ilegível em {caminho}: {exc}",
             onde="rastreador-openapi",
         ) from exc
     paths = doc.get("paths") if isinstance(doc, Mapping) else None
     if not isinstance(paths, Mapping) or not paths:
         raise _recusa_servidor(
             str(caminho),
-            f"contrato rastreador.yaml sem mapa 'paths' em {caminho}",
+            f"contrato OpenAPI sem mapa 'paths' em {caminho}",
             onde="rastreador-openapi",
         )
+    return paths
 
+
+def carregar_contrato_das_leituras(caminhos: Sequence[Path]) -> ContratoRastreadorAPI:
+    """Junta as leituras `GET` e as rotas só de mutação dos contratos em `caminhos`."""
     gets: list[tuple[str, re.Pattern[str]]] = []
     mutacoes: list[tuple[str, re.Pattern[str]]] = []
-    for template_raw, ops in paths.items():
+    pares = (par for caminho in caminhos for par in _ler_paths_openapi(caminho).items())
+    for template_raw, ops in pares:
         if not isinstance(template_raw, str) or not isinstance(ops, Mapping):
             continue
         template = template_raw.strip()
@@ -1049,33 +1025,9 @@ def carregar_contrato_rastreador(caminho: Path) -> ContratoRastreadorAPI:
     gets.sort(key=_chave_ord)
     mutacoes.sort(key=_chave_ord)
     return ContratoRastreadorAPI(
-        caminho=caminho,
         rotas_get=tuple(gets),
         rotas_so_mutacao=tuple(mutacoes),
     )
-
-
-def validar_listas_rastreador_contra_openapi(
-    contrato: ContratoRastreadorAPI,
-    subvistas: Sequence[str],
-) -> None:
-    """Valida que toda rota GET da lista branca das sub-vistas existe como GET em rastreador.yaml."""
-    gets_set = {tpl for tpl, _ in contrato.rotas_get}
-    for sub in subvistas:
-        rotas = _ROTAS_GET_POR_SUBVISTA.get(sub)
-        if not rotas:
-            raise _recusa_servidor(
-                sub,
-                f"os dados da sub-vista '{sub}' não vêm da API do rastreador, e a conferência não tem rota para eles",
-                onde="rastreador-openapi",
-            )
-        faltando = [r for r in rotas if r not in gets_set]
-        if faltando:
-            raise _recusa_servidor(
-                ",".join(faltando),
-                f"rota(s) GET da sub-vista '{sub}' ausente(s) em {contrato.caminho}: {', '.join(faltando)}",
-                onde="rastreador-openapi",
-            )
 
 
 def _pagina_contratual(itens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1159,6 +1111,50 @@ def _fluxo_contratual() -> dict[str, Any]:
     }
 
 
+def _baldes_contratuais(*, vazio: bool) -> dict[str, Any]:
+    """As leituras de `eventos-borda.yaml`, com um balde e um item aberto nele."""
+    schema = {
+        "balde": "debito-tecnico",
+        "nome": "Débito técnico",
+        "schema_v": 1,
+        "status": "ativo",
+        "identidade_item": {"categoria": "entrega-pequena", "sufixo": "dt"},
+        "ciclo": {"modo": "item", "jeitos_de_saida": {"resolvida": {}, "despachada": {}, "cancelada": {}}},
+        "dados": {"obrigatorios": {"stack": {"tipo": "texto", "eixo": True, "rotulo": "Stack"}}},
+    }
+    item = {
+        "balde": "debito-tecnico",
+        "chave": "2026.0001.dt",
+        "sobre": "balde:debito-tecnico:2026.0001.dt",
+        "estado": "aberta",
+        "texto": "Leitura anterior do balde preservada para inspeção do estado da região.",
+        "medido_em": "2026-12-20",
+        "onde": "tela dos baldes",
+        "esperado": "O item aparece na lista",
+        "dados": {"stack": "verbos", "raio": ["platafirma-harness@lib/verificador/servidor_visual.py"]},
+        "ancora": None,
+        "quem": None,
+        "admitido_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
+        "encerrado_em": None,
+        "historico": [],
+    }
+    itens = [] if vazio else [item]
+    return {
+        "/api/eventos/schemas/baldes": {"total": 1, "baldes": [schema]},
+        "/api/eventos/schemas/baldes/{slug}": schema,
+        "/api/eventos/baldes/{slug}": {
+            "balde": "debito-tecnico",
+            "schema_v": 1,
+            "situacao": "abertas",
+            "total": len(itens),
+            "abertas": len(itens),
+            "saidas": 0,
+            "itens": itens,
+        },
+        "/api/eventos/baldes/{slug}/{chave}": item,
+    }
+
+
 def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, bytes]:
     """Devolve `(status, content_type, body)` contratual para estados raros do rastreador."""
     if estado == "erro":
@@ -1237,6 +1233,15 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
         "/api/itens/{ref}/insumos": _pagina_contratual([]),
         "/api/itens/{ref}/transicoes": _pagina_contratual([]),
         "/api/itens/{ref}/secoes": _pagina_contratual([]),
+        "/api/registro": {
+            "cadeiras": ["design", "engenharia", "seguranca"],
+            "capacidades": [{"chave": "capacidade:canais", "nome": "Canais"}],
+            "produtos": [{"chave": "produto:rastreador", "nome": None}],
+            "classes_de_alvo": ["servico", "stack"],
+        },
+        "/api/compromisso": {"fluxo": fluxo, "saidas_dono": []},
+        "/api/carimbo": {"mudado_em": None if vazio else story["mudado_em"], "total": 0 if vazio else 2},
+        **_baldes_contratuais(vazio=vazio),
     }
     dado = mapa.get(template, {})
 
@@ -1315,16 +1320,12 @@ def abrir_servidor_rastreador(
             "pacote visual de tela:rastreador sem diretório da Taipa",
         )
 
-    subvistas = recorte.subvistas or ("quadros",)
-    caminho_openapi = resolver_caminho_openapi_rastreador(
-        release_raiz=rel_raiz,
-        pacote=pacote,
-        env=amb_env,
+    contrato = carregar_contrato_das_leituras(
+        resolver_caminhos_openapi(release_raiz=rel_raiz, pacote=pacote, env=amb_env)
     )
-    contrato = carregar_contrato_rastreador(caminho_openapi)
-    validar_listas_rastreador_contra_openapi(contrato, subvistas)
 
     base_rastreador = SondasHost._base_rastreador(amb_env)  # noqa: SLF001 -- reutiliza resolução canônica
+    base_eventos = (amb_env.get("EVENTOS_API_URL") or _EVENTOS_API_PADRAO).strip().rstrip("/")
     raiz_tela = pacote.dir_tela.resolve()
     raiz_taipa = pacote.dir_taipa.resolve()
     cabecalhos = parsear_cabecalhos_conf(pacote.cabecalhos_conf)
@@ -1333,7 +1334,6 @@ def abrir_servidor_rastreador(
     estado_mut = {
         "tema": recorte.temas[0] if recorte.temas else "claro",
         "estado": recorte.estados[0] if recorte.estados else "cheio",
-        "subvista": subvistas[0],
         "url_base": "",
     }
     import httpx
@@ -1369,12 +1369,11 @@ def abrir_servidor_rastreador(
         daemon_threads = True
         allow_reuse_address = True
 
-    def _ler_estado() -> tuple[str, str, str, str]:
+    def _ler_estado() -> tuple[str, str, str]:
         with lock_estado:
             return (
                 estado_mut["tema"],
                 estado_mut["estado"],
-                estado_mut["subvista"],
                 estado_mut["url_base"],
             )
 
@@ -1429,7 +1428,7 @@ def abrir_servidor_rastreador(
         do_OPTIONS = _recusar_escrita
 
         def _atender_api(self, caminho: str, query: str, *, enviar_corpo: bool) -> None:
-            tema, estado, subvista, url_base = _ler_estado()
+            tema, estado, url_base = _ler_estado()
             if caminho == "/api/preferencia/tema":
                 corpo = json.dumps({"valor": tema}).encode("utf-8")
                 trilha.registrar_requisicao("GET", caminho, 200, "estatico")
@@ -1489,22 +1488,7 @@ def abrir_servidor_rastreador(
                 _enviar_resposta(
                     self,
                     status=404,
-                    corpo=_problem_json(404, "Rota não declarada", f"rota '{caminho}' ausente em rastreador.yaml"),
-                    tipo="application/problem+json; charset=utf-8",
-                    caminho_req=caminho,
-                    extras=(("Cache-Control", "no-store"),),
-                    enviar_corpo=enviar_corpo,
-                )
-                return
-
-            permitidas = _ROTAS_GET_POR_SUBVISTA.get(subvista, ())
-            if tpl_get not in permitidas:
-                motivo = f"rota '{tpl_get}' fora da lista GET da sub-vista '{subvista}'"
-                trilha.registrar_escrita_bloqueada("GET", caminho, 403, motivo)
-                _enviar_resposta(
-                    self,
-                    status=403,
-                    corpo=_problem_json(403, "Rota fora da sub-vista", motivo),
+                    corpo=_problem_json(404, "Rota não declarada", f"rota '{caminho}' ausente nos contratos da tela"),
                     tipo="application/problem+json; charset=utf-8",
                     caminho_req=caminho,
                     extras=(("Cache-Control", "no-store"),),
@@ -1546,7 +1530,11 @@ def abrir_servidor_rastreador(
                 )
                 return
 
-            url_destino = f"{base_rastreador}{caminho}" + (f"?{query}" if query else "")
+            base, interno = base_rastreador, caminho
+            for exposto, servido in _CAMINHOS_INTERNOS_EVENTOS:
+                if caminho.startswith(exposto):
+                    base, interno = base_eventos, servido + caminho.removeprefix(exposto)
+            url_destino = f"{base}{interno}" + (f"?{query}" if query else "")
             try:
                 resp = _obter_cliente_http().get(
                     url_destino,
@@ -1684,18 +1672,12 @@ def abrir_servidor_rastreador(
         with lock_estado:
             estado_mut["estado"] = novo
 
-    def _atualizar_subvista(nova: str) -> None:
-        with lock_estado:
-            estado_mut["subvista"] = nova
-
     def _rota_sugerida(estado: str, subvista: str | None) -> str:
         sub = subvista or "quadros"
         if sub == "quadros":
             return "/quadros"
         if sub == "balde":
             return "/balde"
-        if sub == "capacidades":
-            return "/capacidades"
         if sub in ("card", "hierarquia"):
             if estado == "cheio":
                 if sub not in refs_cache:
@@ -1718,7 +1700,6 @@ def abrir_servidor_rastreador(
             trilha=trilha,
             atualizar_tema=_atualizar_tema,
             atualizar_estado=_atualizar_estado,
-            atualizar_subvista=_atualizar_subvista,
             rota_inicial_sugerida=_rota_sugerida,
         )
     finally:

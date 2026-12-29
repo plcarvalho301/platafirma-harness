@@ -50,7 +50,7 @@ TEMAS_VISUAIS_TELA = frozenset({"claro", "escuro"})
 ESTADOS_VISUAIS_TELA = frozenset({"cheio", "vazio", "carregando", "erro", "velho"})
 DIMENSOES_RECORTE_VISUAL = frozenset({"largura", "tema", "estado", "exemplo", "subvista"})
 TETO_COMBINACOES_RECORTE_VISUAL = 8
-SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
+SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "hierarquia")
 ROTAS_SUBVISTA_CASA: Mapping[str, str] = MappingProxyType(
     {
         "inicio": "/",
@@ -70,6 +70,7 @@ ROTAS_SUBVISTA_LOUSA: Mapping[str, str] = MappingProxyType(
         "persona": "/lousa/design?aba=persona",
         "chapeu": "/lousa/design?aba=chapeu",
         "cultura": "/lousa/design?aba=cultura",
+        "cartas": "/lousa/design?aba=cartas",
         "diagramas": "/lousa/diagramas",
     }
 )

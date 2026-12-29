@@ -1,10 +1,10 @@
-"""Compilador das projeções do rastreador (`rastreador.json` e `mapa-capacidades.json`).
+"""Compilador da projeção do rastreador (`rastreador.json`).
 
 Lê e valida os arquivos de fluxo em `registro/fluxos/*.yaml` com leitor YAML estrito
 (recusando chaves duplicadas) contra `registro/esquemas/fluxos-rastreador.schema.json`,
 cobra a lista fechada de 15 predicados e os ganchos nomeados (regra 2026.4857.r1),
 verifica boa formação do grafo (estágio inicial, finais e alcance sem nós soltos),
-agrega classes e moldes vigentes do catálogo oficial e materializa `mapa-capacidades.json`
+agrega classes e moldes vigentes do catálogo oficial e materializa `rastreador.json`
 no contrato consumido pelo serviço `rastreador-api` (regra 2026.4857.r2).
 """
 from __future__ import annotations
@@ -20,7 +20,6 @@ import referencing
 import yaml
 
 from .desfechos import _CarregadorYamlEstrito, _conferir_esquema
-from .frases_do_mapa import compilar_frases
 
 VERSAO_FORMATO_RASTREADOR: int = 1
 CAMINHO_ESQUEMA_FLUXOS = Path("registro/esquemas/fluxos-rastreador.schema.json")
@@ -57,25 +56,9 @@ GANCHOS_FECHADOS: frozenset[str] = frozenset(
     }
 )
 
-NOTAS_TRANSVERSAIS: dict[str, str] = {
-    "gatilhos": "Realiza passagens disparadas em todo fluxo de valor e ciclo.",
-    "julgamentos": "Realiza passagens decididas por condição ou resultado em todo fluxo de valor e ciclo.",
-}
-
-# O tipo do caminho é o funil que a ficha do fluxo declara (dicionario:funil) ou `ciclo`.
-TIPO_SEM_FUNIL = "sem-funil"
-_ORDEM_TIPO_CAMINHO: Mapping[str, int] = {
-    "o-funil": 0,
-    "discovery": 1,
-    "delivery": 2,
-    TIPO_SEM_FUNIL: 3,
-    "ciclo": 4,
-}
-_DATA_TAMANHO = 10
-
 
 class ErroCompilacaoRastreador(RuntimeError):
-    """Recusa fechada na compilação dos fluxos ou do mapa do rastreador."""
+    """Recusa fechada na compilação dos fluxos do rastreador."""
 
     def __init__(self, erros: Sequence[str]) -> None:
         self.erros = tuple(erros)
@@ -374,27 +357,6 @@ def _escalar(valor: Any, padrao: Any = None) -> Any:
     return padrao if valor is None else valor
 
 
-def _alvos(ficha: Mapping[str, Any], nome_ligacao: str) -> list[str]:
-    ligs = ficha.get("ligacoes")
-    if not isinstance(ligs, Mapping):
-        return []
-    bruto = ligs.get(nome_ligacao)
-    if bruto is None and isinstance(ligs.get("saida"), Mapping):
-        bruto = ligs["saida"].get(nome_ligacao)
-    if bruto is None:
-        return []
-    lista = bruto if isinstance(bruto, list) else [bruto]
-    saida: list[str] = []
-    for item in lista:
-        if isinstance(item, str) and item.strip():
-            saida.append(item.strip())
-        elif isinstance(item, Mapping):
-            alvo = str(item.get("alvo") or item.get("chave") or "").strip()
-            if alvo:
-                saida.append(alvo)
-    return saida
-
-
 def _extrair_classes_e_moldes(
     fichas_shape: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
@@ -458,150 +420,3 @@ def compilar_rastreador(
         "classes_olaria": classes_olaria,
         "moldes_shapes": moldes_shapes,
     }
-
-
-def _normalizar_autoridade(valor: str) -> str:
-    for prefixo in ("cadeira:", "persona:"):
-        if valor.startswith(prefixo):
-            return valor.removeprefix(prefixo).strip()
-    return valor.strip()
-
-
-def _extrair_capacidades_ligacao(alvos: Sequence[str]) -> list[str]:
-    caps: set[str] = set()
-    for alvo in alvos:
-        if alvo.startswith("capacidade:"):
-            slug = alvo.removeprefix("capacidade:").strip()
-            if slug:
-                caps.add(slug)
-        elif ":" not in alvo and alvo.strip():
-            caps.add(alvo.strip())
-    return sorted(caps)
-
-
-def _fornada_das_fichas(fichas: Sequence[Mapping[str, Any]], padrao: str) -> str:
-    versoes = [str(f.get("versao") or "").strip() for f in fichas if str(f.get("versao") or "").strip()]
-    return max(versoes) if versoes else padrao
-
-
-def _compilar_caminhos_fluxo(
-    fichas_fluxo: Sequence[Mapping[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[str]]]]:
-    caminhos: list[dict[str, Any]] = []
-    matriz: dict[str, dict[str, list[str]]] = {}
-    for ficha in fichas_fluxo:
-        slug = _slug_ficha(ficha, "fluxo-de-valor")
-        if not slug:
-            continue
-        tipo = str(_escalar(_primeiro(ficha, "funil", padrao=None), None) or "").strip() or TIPO_SEM_FUNIL
-        rotulo_bruto = _escalar(_primeiro(ficha, "rotulo", padrao=None), None)
-        rotulo = (
-            str(rotulo_bruto).strip()
-            if isinstance(rotulo_bruto, str) and rotulo_bruto.strip()
-            else slug.replace("-", " ")
-        )
-        alvos_proc = _alvos(ficha, "processa")
-        processa = alvos_proc[0].removeprefix("shape:").strip() or None if alvos_proc else None
-        caminhos.append({"slug": slug, "rotulo": rotulo, "tipo": tipo, "processa": processa})
-        matriz[slug] = {
-            "usa": _extrair_capacidades_ligacao(_alvos(ficha, "usa")),
-            "carece_de": _extrair_capacidades_ligacao(_alvos(ficha, "carece-de")),
-        }
-    return caminhos, matriz
-
-
-def _compilar_caminhos_ciclo(
-    fichas_ciclo: Sequence[Mapping[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[str]]]]:
-    caminhos: list[dict[str, Any]] = []
-    matriz: dict[str, dict[str, list[str]]] = {}
-    for ficha in fichas_ciclo:
-        slug = _slug_ficha(ficha, "ciclo")
-        if not slug:
-            continue
-        rotulo_bruto = _escalar(_primeiro(ficha, "rotulo", padrao=None), None)
-        rotulo = (
-            str(rotulo_bruto).strip()
-            if isinstance(rotulo_bruto, str) and rotulo_bruto.strip()
-            else slug.replace("-", " ")
-        )
-        alvos_proc = _alvos(ficha, "processa")
-        processa = alvos_proc[0].removeprefix("shape:").strip() or None if alvos_proc else None
-        caminhos.append({"slug": slug, "rotulo": rotulo, "tipo": "ciclo", "processa": processa})
-        matriz[slug] = {
-            "usa": _extrair_capacidades_ligacao(_alvos(ficha, "usa")),
-            "carece_de": _extrair_capacidades_ligacao(_alvos(ficha, "carece-de")),
-        }
-    return caminhos, matriz
-
-
-def compilar_mapa_capacidades(
-    fichas_capacidade: Sequence[Mapping[str, Any]],
-    fichas_fluxo: Sequence[Mapping[str, Any]],
-    fichas_ciclo: Sequence[Mapping[str, Any]],
-    *,
-    fornada: str,
-    compilado_em: str,
-    fichas_da_frase: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Compila o conteúdo de `mapa-capacidades.json` no contrato consumido pelo rastreador."""
-    capacidades: list[dict[str, Any]] = []
-    for ficha in fichas_capacidade:
-        slug = _slug_ficha(ficha, "capacidade")
-        if not slug:
-            continue
-        rotulo_bruto = _escalar(_primeiro(ficha, "rotulo", padrao=None), None)
-        rotulo = (
-            str(rotulo_bruto).strip()
-            if isinstance(rotulo_bruto, str) and rotulo_bruto.strip()
-            else slug.replace("-", " ")
-        )
-        alvos_aut = _alvos(ficha, "esta-sob-autoridade-de")
-        autoridade = _normalizar_autoridade(alvos_aut[0]) if alvos_aut else ""
-        dif = _escalar(_primeiro(ficha, "diferenciacao", padrao=None), None)
-        alvos_pai = _alvos(ficha, "faz-parte-de")
-        pai = alvos_pai[0].removeprefix("capacidade:").strip() or None if alvos_pai else None
-        alvos_cuida = _alvos(ficha, "cuida-de")
-        cuida_de = alvos_cuida[0].removeprefix("shape:").strip() or None if alvos_cuida else None
-        capacidades.append(
-            {
-                "slug": slug,
-                "rotulo": rotulo,
-                "autoridade": autoridade,
-                "diferenciacao": dif,
-                "pai": pai,
-                "cuida_de": cuida_de,
-            }
-        )
-    capacidades.sort(key=lambda item: item["slug"])
-
-    caminhos_f, matriz_f = _compilar_caminhos_fluxo(fichas_fluxo)
-    caminhos_c, matriz_c = _compilar_caminhos_ciclo(fichas_ciclo)
-    caminhos = sorted(
-        [*caminhos_f, *caminhos_c],
-        key=lambda item: (
-            _ORDEM_TIPO_CAMINHO.get(item["tipo"], _ORDEM_TIPO_CAMINHO[TIPO_SEM_FUNIL]),
-            item["tipo"],
-            item["slug"],
-        ),
-    )
-    matriz_bruta = {**matriz_f, **matriz_c}
-    matriz = {c["slug"]: matriz_bruta[c["slug"]] for c in caminhos}
-    fornadas = {
-        "capacidade": _fornada_das_fichas(fichas_capacidade, fornada),
-        "fluxo-de-valor": _fornada_das_fichas(fichas_fluxo, fornada),
-        "ciclo": _fornada_das_fichas(fichas_ciclo, fornada),
-    }
-    lida_em = compilado_em[:_DATA_TAMANHO] if len(compilado_em) >= _DATA_TAMANHO else compilado_em
-    conteudo = {
-        "capacidades": capacidades,
-        "caminhos": caminhos,
-        "matriz": matriz,
-        "frases": compilar_frases(fichas_da_frase or {}, caminhos, matriz),
-        "notas_transversais": dict(NOTAS_TRANSVERSAIS),
-    }
-    extra_proc: dict[str, Any] = {
-        "lida_em": lida_em,
-        "fornadas": fornadas,
-    }
-    return conteudo, extra_proc

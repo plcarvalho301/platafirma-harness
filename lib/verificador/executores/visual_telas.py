@@ -877,7 +877,6 @@ class OrigemServida:
     cabecalhos_aplicados: tuple[str, ...] = ()
     atualizar_tema: Callable[[str], None] | None = None
     atualizar_estado: Callable[[str], None] | None = None
-    atualizar_subvista: Callable[[str], None] | None = None
     trilha: ColetorTrilhaServidor | None = None
     rota_inicial: Callable[[str, str | None], str] | None = None
 
@@ -1167,7 +1166,7 @@ class ProvedorServidorDasTelas:
 
 
 class ProvedorRastreador:
-    """Serve `tela:rastreador` por sub-vista com proxy somente GET sobre `ofertas/api/rastreador.yaml`."""
+    """Serve `tela:rastreador` por sub-vista com proxy somente GET sobre os contratos de onde ela lê."""
 
     def suporta(self, alvo_chave: str, recorte: RecorteVisual) -> bool:
         del recorte
@@ -1209,7 +1208,6 @@ class ProvedorRastreador:
                 cabecalhos_aplicados=srv.cabecalhos_aplicados,
                 atualizar_tema=srv.atualizar_tema,
                 atualizar_estado=srv.atualizar_estado,
-                atualizar_subvista=srv.atualizar_subvista,
                 trilha=srv.trilha,
                 rota_inicial=srv.rota_inicial_sugerida,
             )
@@ -1397,8 +1395,6 @@ def _avaliar_combinacao_tela(
         origem.atualizar_tema(comb.tema)
     if origem.atualizar_estado is not None:
         origem.atualizar_estado(comb.estado)
-    if origem.atualizar_subvista is not None and comb.subvista:
-        origem.atualizar_subvista(comb.subvista)
 
     rota_efetiva = _resolver_rota_combinacao(origem, comb)
     tag = comb.rotulo

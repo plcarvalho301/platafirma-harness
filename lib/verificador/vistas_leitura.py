@@ -256,6 +256,7 @@ _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] =
     ("hub", "tarefas", "listar", ("--visao", "espera-dono", "--limite", "200", "--json")),
     ("lousa", "persona", "listar", ("--json",)),
     ("lousa", "fila", "status", ("--todas", "--json")),
+    ("lousa", "fila", "ler", ("engenharia", "--tudo", "--json")),
     ("lousa", "sessao", "listar", ("--json",)),
     ("lousa", "tarefas", "listar", ("--campos", "chave,titulo", "--incluir-ideias", "--limite", "200", "--json")),
     ("lousa", "expediente", "ler", ("lousa", "--cadeira", "engenharia", "--json")),
@@ -435,6 +436,22 @@ def _envelope_raro_lousa(
                     "pendentes": pendentes,
                     "penduradas": 0,
                     "estado": "vazia" if pendentes == 0 else "pendente",
+                }
+            ]
+        )
+    if verbo == "fila" and ato == "ler":
+        if estado == "vazio":
+            return _envelope_ok([])
+        return _envelope_ok(
+            [
+                {
+                    "msgid": "20261220T144500-design",
+                    "de": "design",
+                    "tipo": "pedido",
+                    "assunto": "Conferir a aba Cartas",
+                    "corpo": "Leitura anterior da caixa preservada para inspeção do estado da região.",
+                    "ref": "card:5201",
+                    "pede_acao": True,
                 }
             ]
         )
