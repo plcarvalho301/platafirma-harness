@@ -415,11 +415,10 @@ def _compose_config(args_f, projeto, env_file, profiles):
     return r.stdout
 
 def _extrair_acessos(cfg_texto, filtro):
-    """Porta o heredoc python de `deploy <stack> acessos`: allowlist e OIDC por servico.
+    """Superficies do compose resolvido que autenticam por OIDC contra o realm.
 
-    O compose resolvido normaliza volume para objeto (source/target); `filtro`, quando
-    vem do registro (campo `gate`), e o slug da stack — pra nao atribuir a ela o gate
-    de uma superficie vizinha declarada no MESMO compose (ex.: 3 oauth2-proxy no core).
+    `filtro`, quando vem do registro (campo `gate`), e o slug da stack — pra nao atribuir a
+    ela o gate de uma superficie vizinha declarada no MESMO compose (ex.: 3 oauth2-proxy no core).
     """
     import yaml
     cfg = yaml.safe_load(cfg_texto) or {}
@@ -429,35 +428,16 @@ def _extrair_acessos(cfg_texto, filtro):
     for nome, sv in servicos.items():
         if filtro and filtro not in nome:
             continue
-        alvo = next((a.split("=", 1)[1] for a in (sv.get("command") or [])
-                     if isinstance(a, str) and "authenticated-emails-file" in a), None)
-        if not alvo:
-            continue
-        achou = True
-        host = next((v.get("source") for v in (sv.get("volumes") or [])
-                     if isinstance(v, dict) and v.get("target") == alvo), None)
-        linhas.append("superficie: %s  (allowlist)" % nome)
-        linhas.append("  arquivo : %s" % (host or alvo))
-        try:
-            with open(host, encoding="utf-8") as f:
-                entra = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-            for e in entra:
-                linhas.append("  entra   : %s" % e)
-            if not entra:
-                linhas.append("  entra   : (arquivo vazio — o gate recusa todo mundo)")
-        except (OSError, TypeError):
-            linhas.append("  entra   : (arquivo nao legivel daqui)")
-    for nome, sv in servicos.items():
-        if filtro and filtro not in nome:
-            continue
         amb = sv.get("environment") or {}
         texto = (" ".join("%s=%s" % (k, v) for k, v in amb.items())
                  if isinstance(amb, dict) else " ".join(map(str, amb)))
+        cmd = sv.get("command") or []
+        texto += " " + (cmd if isinstance(cmd, str) else " ".join(map(str, cmd)))
         if "OIDC" in texto.upper() or "OPENID" in texto.upper():
             achou = True
-            linhas.append("superficie: %s  (gate proprio: OIDC contra o realm)" % nome)
-            linhas.append("  entra   : quem o realm autorizar. Enumerar exige credencial de admin do")
-            linhas.append("            Keycloak, que este verbo nao usa — e a allowlist nao cobre esta.")
+            linhas.append("superficie: %s  (OIDC contra o realm)" % nome)
+            linhas.append("  entra   : quem tem conta ativa no realm. As contas se leem no Keycloak, com")
+            linhas.append("            credencial de admin, que este verbo nao usa.")
     if not achou:
         linhas.append("nenhuma superficie gateada declarada no compose desta stack.")
     return linhas

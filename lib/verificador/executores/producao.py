@@ -84,9 +84,6 @@ _CLASSES_OPERACAO_MODULO = frozenset(
     {"verbo", "skill", "jobs", "unit", "procedencia", "ferramental"}
 )
 _CLASSES_ARTEFATOS_MODULO = frozenset({"dependencias", "front"})
-_ENV_GATE_CHAVES = frozenset(
-    {"OAUTH2_PROXY_EMAIL_DOMAINS", "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE"}
-)
 
 _ESTADO_SERVICO_DECLARADO = "declarado"
 _PREFIXO_FAMILIA = "platafirma-"
@@ -422,153 +419,6 @@ def _digests_compativeis(servido: str, declarado: str) -> bool:
     if not h_serv or not h_decl:
         return False
     return h_serv == h_decl or h_serv.startswith(h_decl) or h_decl.startswith(h_serv)
-
-
-def _args_comando_gate(cmd: object) -> list[str]:
-    if isinstance(cmd, str):
-        try:
-            return shlex.split(cmd)
-        except ValueError:
-            return cmd.split()
-    return [str(a) for a in cmd] if isinstance(cmd, list | tuple) else []
-
-
-def _e_gate_oauth2(servico: object, imagem: object) -> bool:
-    return str(servico or "").startswith("oauth2-proxy") or "oauth2-proxy" in str(imagem or "")
-
-
-def divergencia_filtro_gate(args: Sequence[str], env: Mapping[str, Any] | None = None) -> str | None:
-    """Retorna motivo da divergência no filtro de e-mail de gate oauth2-proxy, ou None se conforme."""
-    dominios: list[str] = []
-    lista = False
-    for idx, tok in enumerate(args):
-        flag, igual, valor = tok.partition("=")
-        if flag not in ("--email-domain", "--authenticated-emails-file"):
-            continue
-        if not igual:
-            valor = (
-                args[idx + 1]
-                if idx + 1 < len(args) and not args[idx + 1].startswith("--")
-                else ""
-            )
-        if flag == "--email-domain":
-            dominios.extend(d.strip() for d in valor.split(",") if d.strip())
-        elif valor.strip():
-            lista = True
-    env_map = env or {}
-    env_dom = str(env_map.get("OAUTH2_PROXY_EMAIL_DOMAINS") or "")
-    dominios.extend(d.strip() for d in env_dom.split(",") if d.strip())
-    lista = lista or bool(str(env_map.get("OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE") or "").strip())
-    curinga = "*" in dominios
-    if curinga and lista:
-        return (
-            "--email-domain=* junto de --authenticated-emails-file: o curinga casa todo e-mail "
-            "e a lista não filtra ninguém"
-        )
-    if curinga:
-        return "--email-domain=* sem lista de e-mails: o gate aceita qualquer e-mail autenticado"
-    if not lista and not dominios:
-        return "sem --authenticated-emails-file nem --email-domain: o gate não filtra e-mail"
-    return None
-
-
-def _env_gate_do_compose(env_raw: object) -> dict[str, str]:
-    out: dict[str, str] = {}
-    if isinstance(env_raw, Mapping):
-        for k, v in env_raw.items():
-            chave = str(k)
-            if chave in _ENV_GATE_CHAVES and v is not None:
-                out[chave] = str(v)
-    elif isinstance(env_raw, list):
-        for item in env_raw:
-            if isinstance(item, str) and "=" in item:
-                k, v = item.split("=", 1)
-                if k in _ENV_GATE_CHAVES:
-                    out[k] = v
-    return out
-
-
-def _ler_gate_declarado_compose(conteiner: Mapping[str, Any]) -> tuple[list[str], dict[str, str]] | None:
-    svc_nome = str(conteiner.get("servico_compose") or "").strip()
-    cfg_files = str(conteiner.get("config_files") or "").strip()
-    if not svc_nome or not cfg_files:
-        return None
-    for arq in [p.strip() for p in cfg_files.split(",") if p.strip()]:
-        try:
-            doc = yaml.safe_load(Path(arq).read_text(encoding="utf-8", errors="replace"))
-        except (OSError, yaml.YAMLError):
-            continue
-        servicos = doc.get("services") if isinstance(doc, Mapping) else None
-        svc = servicos.get(svc_nome) if isinstance(servicos, Mapping) else None
-        if isinstance(svc, Mapping):
-            return _args_comando_gate(svc.get("command")), _env_gate_do_compose(svc.get("environment"))
-    return None
-
-
-def _checar_gate_oauth2(
-    alvo_chave: str,
-    conteiner: Mapping[str, Any],
-    ctx: ContextoProducao,
-) -> list[Apontamento]:
-    c_nome = str(conteiner.get("nome") or "")
-    svc_comp = str(conteiner.get("servico_compose") or c_nome)
-    if not _e_gate_oauth2(svc_comp, conteiner.get("imagem")):
-        return []
-
-    aponts: list[Apontamento] = []
-    cmd_serv = conteiner.get("cmd")
-    env_serv = conteiner.get("env_gate")
-    if (cmd_serv is None or env_serv is None) and hasattr(ctx.adaptador, "inspecionar_gate_oauth2"):
-        prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
-        det = ctx.adaptador.inspecionar_gate_oauth2(c_nome, prazo_ms)
-        if not isinstance(det, Mapping):
-            ap = (
-                "PR0",
-                f"conteiner:{c_nome}",
-                f"gate '{c_nome}' servido não inspecionado (retorno vazio da sonda Docker)",
-                "verifique o acesso ao soquete Docker e repita a verificação",
-            )
-            raise parcial_nao_olhado(
-                "gate-oauth2",
-                alvo_chave,
-                f"inspeção do gate '{c_nome}' servido retornou vazia",
-                [item_veredito(alvo_chave, "nao-sei", ctx.regua.servico, apontamento=ap, servido=dict(conteiner))],
-            )
-        cmd_serv = det.get("cmd", [])
-        env_serv = det.get("env_gate", {})
-
-    if cmd_serv is not None or env_serv is not None:
-        div_serv = divergencia_filtro_gate(
-            _args_comando_gate(cmd_serv),
-            env_serv if isinstance(env_serv, Mapping) else {},
-        )
-        if div_serv:
-            aponts.append(
-                Apontamento(
-                    item="PR6",
-                    alvo=alvo_chave,
-                    lugar=f"conteiner:{c_nome}",
-                    exigencia=f"gate '{c_nome}' servido: {div_serv}",
-                    severidade="bloqueante",
-                    cura="configure --authenticated-emails-file sem --email-domain=* e reinicie o gate",
-                )
-            )
-
-    decl_gate = _ler_gate_declarado_compose(conteiner)
-    if decl_gate is not None:
-        div_decl = divergencia_filtro_gate(decl_gate[0], decl_gate[1])
-        if div_decl:
-            aponts.append(
-                Apontamento(
-                    item="PR6",
-                    alvo=alvo_chave,
-                    lugar=str(conteiner.get("config_files") or f"conteiner:{c_nome}"),
-                    exigencia=f"gate '{c_nome}' declarado: {div_decl}",
-                    severidade="bloqueante",
-                    cura="corrija o filtro de e-mail no compose do gate e reaplique a stack",
-                )
-            )
-    return aponts
 
 
 def _avaliar_um_daemon(
@@ -1274,8 +1124,6 @@ def _verificar_servico_conteiner(
             )
         )
 
-    apontamentos.extend(_checar_gate_oauth2(alvo_chave, conteiner, ctx))
-
     bloqueantes = [a for a in apontamentos if a.severidade == "bloqueante"]
     return VereditoItem(
         alvo=alvo_chave,
@@ -1644,7 +1492,6 @@ def _item_achado_sem_ficha(
             severidade="bloqueante",
             cura="cadastre a ficha do serviço no fichário ou remova o contêiner com `ops limpar instancia`",
         ),
-        *_checar_gate_oauth2(alvo_c, c, ctx),
     ]
     return VereditoItem(
         alvo=alvo_c,
@@ -2200,8 +2047,6 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
                     cura="cadastre a ficha do serviço no fichário ou remova a sobra com `ops limpar instancia`",
                 )
             ]
-            if cont_encontrado is not None:
-                aponts.extend(_checar_gate_oauth2(chave_alvo, cont_encontrado, ctx))
             return [
                 VereditoItem(
                     alvo=chave_alvo,

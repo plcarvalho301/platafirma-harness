@@ -57,12 +57,6 @@ _ROTAS_CRITICAS_RASTREADOR: tuple[str, ...] = (
     "/api/itens?nivel=ideia&estado=captada",
     "/api/espera-dono",
 )
-_ENV_GATE_PERMITIDAS = frozenset(
-    {
-        "OAUTH2_PROXY_EMAIL_DOMAINS",
-        "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE",
-    }
-)
 _PROPS_SYSTEMD = (
     "Id",
     "LoadState",
@@ -154,20 +148,6 @@ def _validar_segmento_seguro(valor: str, recebido: str) -> str:
             "chave fora da gramática ou caminho solto na sonda de host",
         )
     return limpo
-
-
-def _filtrar_env_gate(env_bruto: object) -> dict[str, str]:
-    """Extrai apenas variáveis de filtro de e-mail do oauth2-proxy, sem expor segredos."""
-    if not isinstance(env_bruto, list):
-        return {}
-    filtrado: dict[str, str] = {}
-    for entrada in env_bruto:
-        if not isinstance(entrada, str) or "=" not in entrada:
-            continue
-        chave, valor = entrada.split("=", 1)
-        if chave in _ENV_GATE_PERMITIDAS:
-            filtrado[chave] = valor
-    return filtrado
 
 
 def derivar_docker_socket(
@@ -787,7 +767,6 @@ class SondasHost:
         if cfg is not None:
             cmd_bruto = cfg.get("Cmd")
             dados["cmd"] = [str(a) for a in cmd_bruto] if isinstance(cmd_bruto, list) else []
-            dados["env_gate"] = _filtrar_env_gate(cfg.get("Env"))
         return dados
 
     def digest_por_etiqueta(self, prazo_ms: int) -> dict[str, str]:
@@ -864,19 +843,6 @@ class SondasHost:
             if candidato.exists():
                 return candidato
         return destino_real
-
-    def inspecionar_gate_oauth2(self, id_ou_nome: str, prazo_ms: int) -> dict[str, Any] | None:
-        """Retorna Cmd e variáveis sanitizadas de filtro de e-mail de um contêiner gate."""
-        det = self.inspecionar_conteiner(id_ou_nome, prazo_ms)
-        if det is None:
-            return None
-        return {
-            "nome": det.get("nome", ""),
-            "servico_compose": det.get("servico_compose", ""),
-            "imagem": det.get("imagem", ""),
-            "cmd": list(det.get("cmd") or []),
-            "env_gate": dict(det.get("env_gate") or {}),
-        }
 
     def sondar_daemons_leitor_escritor(
         self,
