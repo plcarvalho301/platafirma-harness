@@ -223,9 +223,9 @@ operacoes:
       - flag: "--entregar <caminho>"
         resumo: "em gerar: senha bcrypt em tmpfs 0600"
       - flag: "--de <caminho>"
-        resumo: "em importar: arquivo .env de origem"
+        resumo: "em importar: .env de origem"
       - flag: "--de-stack <origem>"
-        resumo: "em importar: stack de origem no cofre"
+        resumo: "em importar: stack de origem"
       - flag: "--keycloak-client <id>"
         resumo: "em rotacionar: cliente do Keycloak"
       - flag: "--postgres <banco> <papel>"
@@ -337,15 +337,15 @@ operacoes:
             resumo: grava a senha sorteada em 0600 em tmpfs quando --formato bcrypt
         exemplo: "seg segredo gerar <stack>/<nome> --formato hex --bytes 32"
       - nome: importar
-        resumo: importa chaves de um .env ou copia nomes e subpastas de outra stack no cofre em 0600
+        resumo: importa de .env ou copia de outra stack no cofre em 0600
         uso:
           - "seg segredo importar <stack> --de <caminho.env>"
           - "seg segredo importar <stack> --de-stack <origem> <nome>..."
         flags:
           - flag: "--de <caminho>"
-            resumo: arquivo .env de origem (mutuamente exclusivo com --de-stack)
+            resumo: arquivo .env de origem (exclui --de-stack)
           - flag: "--de-stack <origem>"
-            resumo: stack de origem no cofre para copiar nomes ou subpastas sem expor valores
+            resumo: stack de origem no cofre (exclui --de)
         exemplo: "seg segredo importar iam --de-stack core KC_ADMIN_USER"
       - nome: rotacionar
         resumo: troca client-secret no Keycloak ou senha de papel no Postgres
