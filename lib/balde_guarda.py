@@ -3,6 +3,8 @@
 Ordem expressa do dono (2026-12-15): nenhum balde admite ou remede item que mencione
 a possibilidade de testes — criar, alterar, subir ou cogitar teste. Os padrões espelham
 a guarda aplicada na rota de escrita da `servico:eventos:eventos-api`.
+
+A fala do dono não é débito, e o balde dela fica fora da proibição (dono, 2026-12-29).
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import re
 import unicodedata
 from typing import Any
 
+BALDES_FORA_DA_GUARDA_DE_TESTE = frozenset({"falas-do-dono"})
 MENSAGEM_PROIBICAO_TESTE_BALDE = (
     "É proibido registrar ou atualizar em qualquer balde item que mencione "
     "a possibilidade de testes: criar, alterar, subir ou cogitar teste."

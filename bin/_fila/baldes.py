@@ -29,7 +29,11 @@ if _LIB_DIR not in sys.path:
 
 import fichas_operacionais as fo  # noqa: E402
 from ajuda.servir import construir_recusa_flag  # noqa: E402
-from balde_guarda import CURA_PROIBICAO_TESTE_BALDE, detectar_mencao_teste_valor  # noqa: E402
+from balde_guarda import (  # noqa: E402
+    BALDES_FORA_DA_GUARDA_DE_TESTE,
+    CURA_PROIBICAO_TESTE_BALDE,
+    detectar_mencao_teste_valor,
+)
 from cliente_io.recusa import Recusa, cortar, escrever_lista  # noqa: E402
 
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
@@ -689,6 +693,8 @@ def _erro_http_para_balde(
 
 
 def _exigir_campos_balde_sem_teste(slug: str, campos: Mapping[str, Any], *, onde: str) -> None:
+    if slug in BALDES_FORA_DA_GUARDA_DE_TESTE:
+        return
     achado = detectar_mencao_teste_valor(campos, "")
     if achado is not None:
         campo, termo = achado

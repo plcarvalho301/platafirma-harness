@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml
 
+from balde_guarda import BALDES_FORA_DA_GUARDA_DE_TESTE
+
 from .degraus import TETO_ATO_BYTES
 
 _RE_PADRAO_SO_CLASSE = re.compile(r"\^([a-z0-9-]+:)\.\+\$?")
@@ -77,7 +79,10 @@ def montar_ajuda_dos_baldes(
         frase = str(frases_declaradas.get(slug) or registro.get("nome") or slug)
         dona = str(_mapa(registro.get("governanca")).get("cadeira_dona") or "").removeprefix("cadeira:")
         frases[slug] = f"{frase} ({dona})" if dona else frase
-        textos[slug] = _texto_do_balde(f"{comando} {slug}", frases[slug], registro["dados"], formas)
+        aviso = "" if slug in BALDES_FORA_DA_GUARDA_DE_TESTE else "; proibido mencionar testes"
+        textos[slug] = _texto_do_balde(
+            f"{comando} {slug}", f"{frases[slug]}{aviso}", registro["dados"], formas
+        )
     return AjudaDosBaldes(textos=textos, frases=frases)
 
 
@@ -124,7 +129,7 @@ def _texto_do_balde(
         linhas = [
             f"uso: {chamada} \"<texto>\" <opções>",
             "",
-            f"admite {frase}; proibido mencionar testes",
+            f"admite {frase}",
             "",
             "opções:",
             *corpo,
