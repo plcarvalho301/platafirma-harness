@@ -10,27 +10,35 @@ Regras impostas:
       escrita para grupo/outros;
   (2) selo individual do dono no host (`testes-aprovados/<card>.aprovado`), pertencente a
       `root` e sem escrita para grupo/outros, apontando o card de teste e a story pronta;
-  (3) no rastreador, o card de teste como story (`nivel=2`) em `em-execucao` dedicado a
-      teste, e a story de código vinculada no selo como story (`nivel=2`) em `entregue`;
+  (3) no rastreador, o card de teste como story planejada no estágio de execução e dedicada a
+      teste, e a story de código vinculada no selo como story planejada no estágio de entrega;
+      o papel de cada estágio quem diz é o rastreador;
   (4) exclusão mútua com bancadas de código (`fabrica/*`).
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
-import urllib.error
-import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from rastreador.cliente import ClienteRastreador, ErroAPI
+from rastreador.estagio import (
+    PAPEL_ENTREGA,
+    PAPEL_EXECUCAO,
+    SELO_INCIDENTE,
+    ler_situacao,
+    referencia_de_card,
+)
 
 from .portas import DetalheErro, ErroDev
 
 _SAIDA_ACESSO = 4
 _SAIDA_INDETERMINAVEL = 5
-_NIVEL_STORY = 2
+_NIVEL_STORY = "story"
+_PRAZO_RASTREADOR_S = 5.0
 _UID_ROOT = 0
 _MASCARA_ESCRITA_TERCEIROS = 0o022
 _COLUNAS_MINIMAS_STATUS = 2
@@ -89,8 +97,6 @@ _SUFIXOS_TESTE = (
     ".bats",
     "_test.rs",
 )
-_ESTADO_CARD_TESTE = "em-execucao"
-_ESTADO_STORY_PRONTA = "entregue"
 
 
 def eh_ramo_teste(ramo: str) -> bool:
@@ -292,46 +298,39 @@ def listar_bancadas_por_modo(raiz: Path) -> tuple[list[str], list[str]]:
 
 
 def _card_eh_dedicado_a_teste(dados: Mapping[str, Any]) -> bool:
-    if str(dados.get("tipo_demanda") or "").strip().lower() == "teste":
+    if "[teste]" in str(dados.get("titulo") or "").lower():
         return True
-    if str(dados.get("origem") or "").strip().lower() == "teste":
-        return True
-    titulo = str(dados.get("titulo") or "").lower()
-    descricao = str(dados.get("descricao") or "").lower()
-    return "[teste]" in titulo or "modo: teste" in descricao
+    campos = dados.get("campos") or ()
+    return any("modo: teste" in str(c.get("texto") or "").lower() for c in campos if isinstance(c, Mapping))
 
 
-def _buscar_item_rastreador(item_id: str, base: str) -> dict[str, Any]:
-    url = f"{base.rstrip('/')}/itens/{item_id}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+def _buscar_card(item_id: str, cliente: ClienteRastreador) -> tuple[dict[str, Any], str]:
+    """`(card, papel do estágio em que ele está)`; qualquer dúvida recusa, em falha fechada."""
+    causa: ErroAPI | None = None
+    ref = referencia_de_card(item_id)
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            dados = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise ErroDev(
-            _SAIDA_ACESSO,
-            "card-nao-autorizado-para-teste",
-            DetalheErro(
-                onde="dev trava-testes",
-                recebido=item_id,
-                regra="Branch de teste exige conferência no rastreador em falha fechada.",
-                cura="Confirme o número do card e a disponibilidade do rastreador.",
-                proximo=f"tarefas ler {item_id}",
-            ),
-        ) from exc
-    if not isinstance(dados, dict):
-        raise ErroDev(
-            _SAIDA_ACESSO,
-            "card-nao-autorizado-para-teste",
-            DetalheErro(
-                onde="dev trava-testes",
-                recebido=item_id,
-                regra="Resposta inválida do rastreador ao conferir card de teste.",
-                cura="Confira o card no rastreador.",
-                proximo=f"tarefas ler {item_id}",
-            ),
-        )
-    return dados
+        situacao = ler_situacao(cliente, ref) if ref else None
+        if situacao is not None:
+            dados = cliente.obter_item(situacao.chave).dados
+            if isinstance(dados, dict):
+                return dados, situacao.papel
+    except ErroAPI as exc:
+        causa = exc
+    raise ErroDev(
+        _SAIDA_ACESSO,
+        "card-nao-autorizado-para-teste",
+        DetalheErro(
+            onde="dev trava-testes",
+            recebido=item_id,
+            regra="Branch de teste exige conferência no rastreador em falha fechada.",
+            cura="Confirme o número do card e a disponibilidade do rastreador.",
+            proximo=f"tarefas ler {item_id}",
+        ),
+    ) from causa
+
+
+def _eh_story_planejada(dados: Mapping[str, Any]) -> bool:
+    return dados.get("nivel") == _NIVEL_STORY and SELO_INCIDENTE not in (dados.get("selos") or ())
 
 
 def verificar_card_de_teste(
@@ -353,35 +352,35 @@ def verificar_card_de_teste(
             or _TAREFAS_BASE_PADRAO
         )
     ).strip().rstrip("/")
-    base = bruta if bruta.endswith("/api") else f"{bruta}/api"
+    cliente = ClienteRastreador(url_base=bruta, prazo_s=_PRAZO_RASTREADOR_S)
 
-    dados_teste = _buscar_item_rastreador(selo["card"], base)
-    nivel_teste = dados_teste.get("nivel")
-    estado_teste = str(dados_teste.get("estado") or "").strip().lower()
-    if nivel_teste != _NIVEL_STORY or estado_teste != _ESTADO_CARD_TESTE or not _card_eh_dedicado_a_teste(dados_teste):
+    dados_teste, papel_teste = _buscar_card(selo["card"], cliente)
+    if (
+        not _eh_story_planejada(dados_teste)
+        or papel_teste != PAPEL_EXECUCAO
+        or not _card_eh_dedicado_a_teste(dados_teste)
+    ):
         raise ErroDev(
             _SAIDA_ACESSO,
             "card-nao-autorizado-para-teste",
             DetalheErro(
                 onde="dev trava-testes",
-                recebido=f"card {selo['card']} (nivel={nivel_teste}, estado={estado_teste or '?'})",
-                regra="Branch de teste exige story dedicada de teste (nivel=2) em estado em-execucao.",
+                recebido=f"card {selo['card']} ({dados_teste.get('nivel')} em {dados_teste.get('estado')})",
+                regra="Branch de teste exige story dedicada de teste no estágio de execução.",
                 cura="Use uma story dedicada de teste em execução aprovada pelo dono.",
                 proximo=f"tarefas ler {selo['card']}",
             ),
         )
 
-    dados_story = _buscar_item_rastreador(selo["story_pronta"], base)
-    nivel_story = dados_story.get("nivel")
-    estado_story = str(dados_story.get("estado") or "").strip().lower()
-    if nivel_story != _NIVEL_STORY or estado_story != _ESTADO_STORY_PRONTA:
+    dados_story, papel_story = _buscar_card(selo["story_pronta"], cliente)
+    if not _eh_story_planejada(dados_story) or papel_story != PAPEL_ENTREGA:
         raise ErroDev(
             _SAIDA_ACESSO,
             "story-nao-pronta-para-teste",
             DetalheErro(
                 onde="dev trava-testes",
-                recebido=f"story {selo['story_pronta']} (nivel={nivel_story}, estado={estado_story or '?'})",
-                regra="Nenhum teste novo pode ser criado sem a story de código vinculada em estado entregue.",
+                recebido=f"story {selo['story_pronta']} ({dados_story.get('nivel')} em {dados_story.get('estado')})",
+                regra="Nenhum teste novo pode ser criado sem a story de código vinculada já entregue.",
                 cura="Conclua e entregue a story de código antes de abrir ou alterar branch de teste.",
                 proximo=f"tarefas ler {selo['story_pronta']}",
             ),

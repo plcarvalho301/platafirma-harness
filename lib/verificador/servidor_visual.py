@@ -98,58 +98,34 @@ _HTML_POR_SUBVISTA_RASTREADOR: Mapping[str, str] = {
     "/hierarquia": "hierarquia.html",
 }
 
+# Só rota que o contrato do serviço declara. O balde e o mapa de capacidades vêm de outros serviços, e por
+# isso as sub-vistas deles não têm entrada aqui.
 _ROTAS_GET_COMUNS_RASTREADOR: tuple[str, ...] = (
-    "/api/registro",
     "/api/espera-dono",
-    "/api/carimbo",
-    "/api/eu",
+    "/api/fluxos",
+    "/api/itens",
 )
 
 _ROTAS_GET_POR_SUBVISTA: Mapping[str, tuple[str, ...]] = {
     "quadros": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/compromisso",
-        "/api/fluxos",
         "/api/fluxos/{fluxo}",
-        "/api/itens",
-        "/api/itens/{ref}/transicoes",
+        "/api/itens/{ref}",
         "/api/quadro/{tipo}",
     ),
     "card": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/compromisso",
-        "/api/fluxos",
-        "/api/itens",
         "/api/itens/{ref}",
         "/api/chaves/{chave}",
-        "/api/itens/{ref}/aceite",
         "/api/itens/{ref}/comentarios",
         "/api/itens/{ref}/insumos",
         "/api/itens/{ref}/insumos/{iid}",
-        "/api/figuras/{ref}/{iid}",
         "/api/itens/{ref}/transicoes",
-        "/api/itens/{ref}/eventos",
         "/api/itens/{ref}/secoes",
-        "/api/itens/{ref}/secoes/{chave}",
-        "/api/itens/{ref}/inventario",
-        "/api/itens/{ref}/abrange",
-        "/api/itens/{ref}/metricas",
-    ),
-    "balde": (
-        *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/eventos/schemas/baldes",
-        "/api/eventos/baldes/{slug}",
-        "/api/eventos/baldes/{slug}/{chave}",
-    ),
-    "capacidades": (
-        *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/mapa-capacidades",
+        "/api/itens/{ref}/secoes/{campo}",
     ),
     "hierarquia": (
         *_ROTAS_GET_COMUNS_RASTREADOR,
-        "/api/compromisso",
-        "/api/fluxos",
-        "/api/itens",
         "/api/itens/{ref}",
         "/api/chaves/{chave}",
     ),
@@ -1090,7 +1066,7 @@ def validar_listas_rastreador_contra_openapi(
         if not rotas:
             raise _recusa_servidor(
                 sub,
-                f"sub-vista '{sub}' sem contrato de rotas GET definido",
+                f"os dados da sub-vista '{sub}' não vêm da API do rastreador, e a conferência não tem rota para eles",
                 onde="rastreador-openapi",
             )
         faltando = [r for r in rotas if r not in gets_set]
@@ -1100,6 +1076,87 @@ def validar_listas_rastreador_contra_openapi(
                 f"rota(s) GET da sub-vista '{sub}' ausente(s) em {contrato.caminho}: {', '.join(faltando)}",
                 onde="rastreador-openapi",
             )
+
+
+def _pagina_contratual(itens: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"itens": itens, "total": len(itens), "proximo": None}
+
+
+def _card_contratual(
+    numero: str,
+    *,
+    titulo: str,
+    nivel: str,
+    estagio: str,
+    cadeira: str,
+    pai: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Card em execução na forma de `CardDaLista`, de `ofertas/api/rastreador.yaml`."""
+    instante = f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z"
+    return {
+        "chave": f"2026.{numero}",
+        "rotulo": numero,
+        "titulo": titulo,
+        "nivel": nivel,
+        "fluxo": "entregar-valor",
+        "fluxo_versao": "2.0.0",
+        "estado": "capturando",
+        "estagio": estagio,
+        "fase": "executando",
+        "aberto": True,
+        "parada": None,
+        "cadeira": cadeira,
+        "executor": "engenharia" if nivel == "story" else None,
+        "alvo": None,
+        "produto": None,
+        "capacidades": ["capacidade:canais"],
+        "componentes": [],
+        "pai": {c: pai[c] for c in ("chave", "nivel", "titulo", "estado", "estagio")} if pai else None,
+        "contagem": {"filhas": {}, "tasks": {}, "comentarios": 0, "rascunhos_em_escrita": 0},
+        "sinal": None,
+        "campos_em_branco": [],
+        "bloqueia": [],
+        "bloqueado_por": [],
+        "espera_dono_desde": None,
+        "selos": [],
+        "restauracao": None,
+        "posto": numero,
+        "criado_em": instante,
+        "mudou": {"sujeito": "visual-contrato", "cadeira": cadeira},
+        "mudado_em": instante,
+    }
+
+
+def _fluxo_contratual() -> dict[str, Any]:
+    """Os estágios abertos de `entregar-valor` com o nome que a story mostra em cada um."""
+    estagios = (
+        ("proposto", 10, "nascimento", "pedido", "priorizada"),
+        ("lapidado", 20, "aposta", "prometido", "refinada"),
+        ("capturando", 30, "execucao", "executando", "executando"),
+        ("em-homologacao", 40, "homologacao", "apresentado", "apresentada"),
+    )
+    return {
+        "fluxo": "entregar-valor",
+        "versao": "2.0.0",
+        "nome": "Entregar valor",
+        "selo": None,
+        "niveis": ["epico", "solucao", "feature", "story"],
+        "motivos_de_parada": [],
+        "estagios": [
+            {
+                "id": ident,
+                "ordem": ordem,
+                "papel": papel,
+                "coluna": coluna,
+                "final": False,
+                "dono_esperado": [],
+                "nomes": {"story": {"nome": nome, "curto": nome}},
+            }
+            for ident, ordem, papel, coluna, nome in estagios
+        ],
+        "passagens": [],
+        "campos": [],
+    }
 
 
 def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, bytes]:
@@ -1116,190 +1173,70 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
         )
 
     vazio = estado == "vazio"
-    item_exemplo: dict[str, Any] = {
-        "id": int(_REF_CARD_CONTRATUAL),
-        "chave": f"2026.{_REF_CARD_CONTRATUAL}",
-        "titulo": "Renderização local somente leitura das telas",
-        "nivel": 2,
-        "nivel_nome": "story",
-        "estado": "em-execucao",
-        "fluxo": "construir-entrega",
-        "cadeira": "seguranca",
-        "executor": "engenharia",
-        "pai": int(_REF_EPICO_CONTRATUAL),
-        "pai_chave": f"2026.{_REF_EPICO_CONTRATUAL}",
-        "ancestrais": [
-            {
-                "id": int(_REF_EPICO_CONTRATUAL),
-                "chave": f"2026.{_REF_EPICO_CONTRATUAL}",
-                "titulo": "Conferência visual sob demanda de telas e peças da Taipa",
-                "nivel": 1,
-                "estado": "em-execucao",
-            }
-        ],
-        "filhas": [],
-        "bloqueada_por": [],
-        "atualizado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
-    }
-
-    epico_exemplo: dict[str, Any] = {
-        "id": int(_REF_EPICO_CONTRATUAL),
-        "chave": f"2026.{_REF_EPICO_CONTRATUAL}",
-        "titulo": "Conferência visual sob demanda de telas e peças da Taipa",
-        "nivel": 1,
-        "nivel_nome": "feature",
-        "estado": "em-execucao",
-        "fluxo": "entregar-valor",
-        "cadeira": "design",
-        "executor": "engenharia",
+    epico = _card_contratual(
+        _REF_EPICO_CONTRATUAL,
+        titulo="Conferência visual sob demanda de telas e peças da Taipa",
+        nivel="epico",
+        estagio="capturando",
+        cadeira="design",
+    )
+    story = _card_contratual(
+        _REF_CARD_CONTRATUAL,
+        titulo="Renderização local somente leitura das telas",
+        nivel="story",
+        estagio="executando",
+        cadeira="seguranca",
+        pai=epico,
+    )
+    fluxo = _fluxo_contratual()
+    epico_inteiro = {
+        **epico,
+        "destinos": [],
         "ancestrais": [],
-        "filhas": [] if vazio else [item_exemplo],
-        "bloqueada_por": [],
-        "atualizado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
+        "filhas": [] if vazio else [story],
+        "tasks": [],
+        "campos": [],
+        "texto": None,
+        "lote": None,
     }
-
-    item_vazio = {"id": int(_REF_CARD_CONTRATUAL), "titulo": "Sem dados", "estado": "priorizada", "filhas": []}
     mapa: dict[str, Any] = {
-        "/api/registro": {
-            "estados": [
-                {"estado": "priorizada", "nome": "Priorizada", "fase": "funil"},
-                {"estado": "em-execucao", "nome": "Em execução", "fase": "delivery"},
-                {"estado": "entregue", "nome": "Entregue", "fase": "terminal"},
-            ],
-            "niveis": [
-                {"nivel": 0, "nome": "epico"},
-                {"nivel": 1, "nome": "feature"},
-                {"nivel": 2, "nome": "story"},
-                {"nivel": 3, "nome": "task"},
-                {"nivel": 4, "nome": "ideia"},
-            ],
-            "cadeiras": [
-                {"slug": "engenharia", "nome": "Engenharia"},
-                {"slug": "design", "nome": "Design"},
-                {"slug": "seguranca", "nome": "Segurança"},
-            ],
-        },
-        "/api/compromisso": {
-            "colunas": [
-                {"codigo": "pedido", "codigo_canonico": "pedido", "nome": "Pedido"},
-                {"codigo": "prometido", "codigo_canonico": "prometido", "nome": "Prometido"},
-                {"codigo": "executando", "codigo_canonico": "executando", "nome": "Executando"},
-                {"codigo": "apresentado", "codigo_canonico": "apresentado", "nome": "Apresentado"},
-            ],
+        "/api/fluxos": _pagina_contratual([fluxo]),
+        "/api/fluxos/{fluxo}": fluxo,
+        "/api/espera-dono": {**_pagina_contratual([]), "orfaos": 0},
+        "/api/itens": _pagina_contratual([] if vazio else [epico, story]),
+        "/api/quadro/{tipo}": {
             "raias": [
-                {"codigo": "entregar-valor", "nome": "Entregar valor", "fluxos": ["entregar-valor"]},
-                {"codigo": "construir-entrega", "nome": "Construir entrega", "fluxos": ["construir-entrega"]},
-            ],
-            "backlog": [],
-            "matriz": {"em-execucao": "executando", "priorizada": "prometido"},
-        },
-        "/api/fluxos": [
-            {"slug": "entregar-valor", "nome": "Entregar valor", "estagios": ["priorizada", "em-execucao"]},
-            {"slug": "construir-entrega", "nome": "Construir entrega", "estagios": ["priorizada", "em-execucao"]},
-        ],
-        "/api/espera-dono": {
-            "do_dono": {
-                "perguntas": [],
-                "prontos_para_aposta": [],
-                "em_homologacao": [],
-                "total": 0,
-            },
-            "com_cadeiras": {"cards": [], "abertos": 0, "orfaos": 0},
-            "gerado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
-        },
-        "/api/carimbo": {"carimbo": "2026-12-20T11:45:00Z", "itens": 0 if vazio else 1},
-        "/api/eu": {"usuario": "visual-contrato", "autenticado": True},
-        "/api/itens": [] if vazio else [epico_exemplo, item_exemplo],
-        "/api/quadro/{tipo}": {"colunas": [], "itens": [] if vazio else [item_exemplo]},
-        "/api/itens/{ref}": item_vazio if vazio else epico_exemplo,
-        "/api/chaves/{chave}": item_vazio if vazio else epico_exemplo,
-        "/api/itens/{ref}/aceite": {"linhas": [], "rodada_aberta": False},
-        "/api/itens/{ref}/comentarios": [],
-        "/api/itens/{ref}/insumos": [],
-        "/api/itens/{ref}/transicoes": [],
-        "/api/itens/{ref}/eventos": [],
-        "/api/itens/{ref}/secoes": [],
-        "/api/itens/{ref}/abrange": [],
-        "/api/itens/{ref}/inventario": {"pecas": [], "regras": [], "produtos": []},
-        "/api/itens/{ref}/metricas": {"lead_time_s": None, "cycle_time_s": None},
-        "/api/eventos/schemas/baldes": {
-            "baldes": []
-            if vazio
-            else [
                 {
-                    "balde": "debito-tecnico",
-                    "nome": "Débitos técnicos",
-                    "identidade_item": {"sufixo": "dt"},
-                    "ciclo": {"jeitos_de_saida": ["resolvida", "despachada", "cancelada", "englobada"]},
-                    "dados": {
-                        "obrigatorios": {
-                            "stack": {"eixo": True, "rotulo": "Stack", "tipo": "texto"},
-                            "capacidade": {"eixo": True, "rotulo": "Capacidade", "tipo": "lista_chave_ficha"},
-                            "produto": {"eixo": True, "rotulo": "Produto", "tipo": "lista_chave_ficha"},
-                            "conserto": {
-                                "eixo": True,
-                                "rotulo": "Conserto",
-                                "tipo": "enum",
-                                "valores": ["codigo", "ficha-ou-documento", "codigo-e-ficha-ou-documento"],
-                            },
+                    "raia": "story",
+                    "colunas": [
+                        {
+                            "fase": est["coluna"],
+                            "estado": est["id"],
+                            "estagio": est["nomes"]["story"]["curto"],
+                            "contagem": len(cards),
+                            "cards": cards,
                         }
-                    },
+                        for est in fluxo["estagios"]
+                        for cards in [[story] if est["id"] == story["estado"] and not vazio else []]
+                    ],
                 }
-            ],
+            ]
         },
-        "/api/eventos/baldes/{slug}": {
-            "itens": []
-            if vazio
-            else [
-                {
-                    "balde": "debito-tecnico",
-                    "chave": "2026.0001.dt",
-                    "texto": "Item contratual para conferência visual",
-                    "estado": "aberta",
-                    "medido_em": "2026-12-20",
-                    "admitido_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
-                    "dados": {"stack": "stack:harness", "cadeira": "engenharia"},
-                }
-            ],
+        "/api/itens/{ref}": epico_inteiro,
+        "/api/chaves/{chave}": {
+            "chave": epico["chave"],
+            "classe": "card",
+            "caminho": f"/api/itens/{epico['chave']}",
+            "nivel": epico["nivel"],
+            "fluxo": epico["fluxo"],
+            "estado": epico["estado"],
+            "papel": "execucao",
+            "aberto": True,
         },
-        "/api/eventos/baldes/{slug}/{chave}": {
-            "balde": "debito-tecnico",
-            "chave": "2026.0001.dt",
-            "texto": "Item contratual",
-            "estado": "aberta",
-            "medido_em": "2026-12-20",
-            "dados": {"stack": "stack:harness", "cadeira": "engenharia"},
-        },
-        "/api/mapa-capacidades": {
-            "procedencia": {
-                "fornada": "contrato-visual-01",
-                "lida_em": "2026-12-20",
-                "fornadas": 1,
-            },
-            "capacidades": []
-            if vazio
-            else [{"slug": "qualidade", "rotulo": "Qualidade", "autoridade": "engenharia"}],
-            "caminhos": []
-            if vazio
-            else [
-                {
-                    "slug": "entregar-valor",
-                    "rotulo": "Entregar valor",
-                    "tipo": "o-funil",
-                    "processa": "card",
-                }
-            ],
-            "matriz": {} if vazio else {"entregar-valor": {"usa": ["qualidade"], "carece_de": []}},
-            "frases": {"todo_fluxo": {}, "por_caminho": {}}
-            if vazio
-            else {
-                "todo_fluxo": {},
-                "por_caminho": {
-                    "entregar-valor": {"qualidade": "Entregar valor usa a capacidade qualidade."}
-                },
-            },
-            "notas_transversais": {},
-        },
+        "/api/itens/{ref}/comentarios": _pagina_contratual([]),
+        "/api/itens/{ref}/insumos": _pagina_contratual([]),
+        "/api/itens/{ref}/transicoes": _pagina_contratual([]),
+        "/api/itens/{ref}/secoes": _pagina_contratual([]),
     }
     dado = mapa.get(template, {})
 
@@ -1322,7 +1259,7 @@ def _descobrir_ref_rastreador_vivo(
     try:
         with httpx.Client(timeout=min(5.0, restante), follow_redirects=False) as cli:
             resp = cli.get(
-                f"{base_rastreador}/api/itens?limite_terminal=1",
+                f"{base_rastreador}/api/itens?limite=200",
                 headers={
                     "x-auth-request-preferred-username": sujeito,
                     "Accept": "application/json",
@@ -1336,7 +1273,7 @@ def _descobrir_ref_rastreador_vivo(
             return _REF_EPICO_CONTRATUAL if subvista == "hierarquia" else _REF_CARD_CONTRATUAL
         if subvista == "hierarquia":
             for it in itens:
-                if isinstance(it, Mapping) and it.get("nivel") in (0, 1) and it.get("chave"):
+                if isinstance(it, Mapping) and it.get("nivel") in ("epico", "solucao", "feature") and it.get("chave"):
                     return str(it["chave"])
         for it in itens:
             if isinstance(it, Mapping) and it.get("chave"):

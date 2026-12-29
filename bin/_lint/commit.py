@@ -1,13 +1,20 @@
 """commit — verificacao de mensagens de commit contra o rastreador."""
 from __future__ import annotations
 
-import json
 import os
+import re
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional
+
+from rastreador.cliente import ClienteRastreador, ErroAPI
+from rastreador.estagio import (
+    EstagiosDosFluxos,
+    FluxoSemEstagio,
+    ler_situacao,
+    motivo_fora_de_execucao,
+    referencia_de_card,
+)
 
 from .resultado import Apontamento
 
@@ -15,6 +22,8 @@ DECLARACAO_DE_COMMIT = ".conferir-commit"
 BASE_RASTREADOR_PADRAO = "http://127.0.0.1:8120/api"
 BASE_RASTREADOR = BASE_RASTREADOR_PADRAO
 TIMEOUT_RASTREADOR = 3.0
+_RE_TRAILER = re.compile(r"^[ \t]*item[ \t]*:[ \t]*(.+?)[ \t]*$", re.IGNORECASE)
+_RE_SEPARADOR = re.compile(r"[\s,;]+")
 
 
 def normalizar_base_rastreador(bruta: str) -> str:
@@ -63,25 +72,32 @@ def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
     return config
 
 
-def pergunta_ao_rastreador(base: str, mensagem: str, timeout: float = TIMEOUT_RASTREADOR) -> tuple[Optional[dict], Optional[str]]:
-    """Manda a mensagem e devolve (veredito, erro). Um dos dois e None, nunca os dois."""
-    raiz = normalizar_base_rastreador(base)
-    corpo = json.dumps({"mensagem": mensagem}).encode("utf-8")
-    req = urllib.request.Request(
-        f"{raiz}/revisoes/conferir", data=corpo, method="POST",
-        headers={"content-type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 — loopback declarado
-            return json.loads(r.read().decode("utf-8")), None
-    except urllib.error.HTTPError as e:
-        return None, f"{base} respondeu HTTP {e.code}"
-    except urllib.error.URLError as e:
-        return None, f"{base} nao respondeu ({e.reason})"
-    except (TimeoutError, OSError) as e:
-        return None, f"{base} nao respondeu ({type(e).__name__})"
-    except (ValueError, KeyError) as e:
-        return None, f"{base} respondeu o que nao e veredito ({type(e).__name__})"
+def chaves_citadas(mensagem: str) -> list[str]:
+    """Chaves de card citadas nos trailers `item: <chave>`, na ordem e sem repetir.
+
+    Só o trailer conta como citação: `#<n>` em prosa pode ser número de outra coisa. Chave de
+    balde e chave própria de bancada não são card e ficam de fora.
+    """
+    citadas: list[str] = []
+    for linha in mensagem.splitlines():
+        achado = _RE_TRAILER.match(linha)
+        if not achado:
+            continue
+        for pedaco in _RE_SEPARADOR.split(achado.group(1)):
+            ref = referencia_de_card(pedaco.strip("()[]."))
+            if ref and ref not in citadas:
+                citadas.append(ref)
+    return citadas
+
+
+def motivo_da_recusa(
+    cliente: ClienteRastreador, ref: str, estagios: EstagiosDosFluxos
+) -> str | None:
+    """Por que o commit não pode citar o card (inexistente, fechado ou antes da execução)."""
+    situacao = ler_situacao(cliente, ref)
+    if situacao is not None and not situacao.aberto:
+        return f"{situacao.chave} já fechou em {situacao.estado}"
+    return motivo_fora_de_execucao(cliente, ref, estagios=estagios)
 
 
 def verificar_commit(
@@ -91,7 +107,7 @@ def verificar_commit(
     *,
     timeout_s: Optional[float] = None,
 ) -> list[Apontamento]:
-    """Verifica se mensagem de commit cita IDs válidos e abertos no rastreador (fail closed)."""
+    """Confere se os cards citados na mensagem existem, estão abertos e já chegaram à execução (falha fechada)."""
     raiz = Path(raiz)
     if texto_mensagem is not None:
         mensagem = texto_mensagem
@@ -118,39 +134,25 @@ def verificar_commit(
     if timeout_s is not None:
         timeout = max(0.5, min(timeout, float(timeout_s)))
 
-    veredito, erro = pergunta_ao_rastreador(base, mensagem, timeout)
-    if veredito is None:
-        raise ValueError(3, f"rastreador indisponível em {base}: {erro}")
+    citadas = chaves_citadas(mensagem)
+    if not citadas:
+        return []
+    cliente = ClienteRastreador(url_base=base, prazo_s=timeout)
+    try:
+        estagios = EstagiosDosFluxos.ler(cliente)
+        recusas = [(ref, motivo_da_recusa(cliente, ref, estagios)) for ref in citadas]
+    except (ErroAPI, FluxoSemEstagio) as exc:
+        raise ValueError(3, f"rastreador indisponível em {base}: {exc}") from exc
 
-    apontamentos: list[Apontamento] = []
-    recusas = veredito.get("recusas") or []
-    avisos = veredito.get("avisos") or []
-
-    for r in recusas:
-        item_id = r.get("id", "?")
-        texto_recusa = r.get("texto") or f"item #{item_id} invalido ou fechado"
-        apontamentos.append(
-            Apontamento(
-                str(alvo),
-                1,
-                f"recusa do rastreador: {texto_recusa}",
-                f"corrigir ou remover a citacao #{item_id} no commit",
-                severidade="bloqueante",
-                id="ID_RECUSADO",
-            )
+    return [
+        Apontamento(
+            str(alvo),
+            1,
+            f"recusa do rastreador: {motivo}",
+            f"corrija ou retire a citação de {ref} no commit",
+            severidade="bloqueante",
+            id="ID_RECUSADO",
         )
-
-    for a in avisos:
-        texto_aviso = a.get("texto", str(a))
-        apontamentos.append(
-            Apontamento(
-                str(alvo),
-                1,
-                f"aviso do rastreador: {texto_aviso}",
-                "revisar citacao de card no commit",
-                severidade="aviso",
-                id="ID_AVISO",
-            )
-        )
-
-    return apontamentos
+        for ref, motivo in recusas
+        if motivo
+    ]

@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -139,25 +138,6 @@ _SQL_COLUNAS_PROSA_SHAPE = (
     "WHERE table_schema = 'casa' AND table_name = 'shape' "
     "AND column_name IN ('genero', 'genero_referencia', 'densidade')"
 )
-
-_ESTADOS_TERMINAIS_CARD = frozenset(
-    {
-        "entregue",
-        "recusada",
-        "cancelada",
-        "encerrada",
-        "resolvido",
-        "resolvida",
-        "descartada",
-    }
-)
-
-
-def _sem_acento(texto: str) -> str:
-    return "".join(
-        ch for ch in unicodedata.normalize("NFD", texto) if unicodedata.category(ch) != "Mn"
-    )
-
 
 def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
     """Normaliza recusas internas do `Retrato` para a tabela de códigos do ato `verificar`."""
@@ -1054,18 +1034,6 @@ def _importar_leitor_rastreador() -> tuple[Any, type[Exception]]:
     return _LeitorRastreadorReal, FonteIndisponivel
 
 
-def _item_card_terminal(item: Mapping[str, Any]) -> bool:
-    if str(item.get("estado_natureza") or "").strip().lower() == "terminal":
-        return True
-    if str(item.get("estado_fase") or "").strip().lower() == "terminal":
-        return True
-    for campo in ("estado", "estado_derivado"):
-        val = _sem_acento(str(item.get(campo) or "").strip().lower())
-        if val in _ESTADOS_TERMINAIS_CARD:
-            return True
-    return False
-
-
 def _ler_item_rastreador(
     chave: str,
     num: str,
@@ -1119,7 +1087,7 @@ def carregar_alvo_card(
     item = _ler_item_rastreador(chave, num, rastreador=rastreador, prazo_s=prazo_s)
     if item.get("_inexistente"):
         raise _recusa_card_inexistente(chave, num)
-    if _item_card_terminal(item):
+    if item.get("aberto") is False:
         raise Recusa(
             1,
             "card-terminal",

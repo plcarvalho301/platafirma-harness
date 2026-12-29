@@ -4,7 +4,7 @@ Implementa o adaptador injetável `EnviarPortaFn` para `ClientePortaDasTelas` da
 do servidor das telas (`tela:hub`, `tela:lousa`, `tela:casa` e `tela:figuras`):
 
 - valida cada ato (unitário ou em lote, até 12 itens) contra `projecoes/current/vistas-canal.json`,
-  exigindo `escrita: false` (e subcomando `listar` ou `ler` em atos duais como `tarefas insumo`);
+  exigindo `escrita: false` (e subcomando `listar` ou `ler` em atos duais);
 - no estado `cheio`, executa `bin/<verbo>` sob o sujeito humano autenticado (`PF_SUJEITO` /
   `PLATAFIRMA_SUJEITO`) dentro do prazo monotônico restante, sem tocar em `porta-telas.socket`;
 - nos estados raros (`vazio`, `carregando`, `erro`, `velho`), devolve envelopes contratuais fixos
@@ -253,16 +253,16 @@ def _envelope_erro_servico(motivo: str) -> tuple[int, dict[str, Any]]:
 _ATOS_ENVELOPES_CONTRATUAIS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("hub", "ops", "listar", ("instancia", "telas", "--json")),
     ("hub", "preferencia", "ler", ("tema", "--json")),
-    ("hub", "tarefas", "espera-dono", ("--json",)),
+    ("hub", "tarefas", "listar", ("--visao", "espera-dono", "--limite", "200", "--json")),
     ("lousa", "persona", "listar", ("--json",)),
     ("lousa", "fila", "status", ("--todas", "--json")),
     ("lousa", "sessao", "listar", ("--json",)),
-    ("lousa", "tarefas", "listar-tudo", ("--campos", "id,titulo", "--json")),
+    ("lousa", "tarefas", "listar", ("--campos", "chave,titulo", "--incluir-ideias", "--limite", "200", "--json")),
     ("lousa", "expediente", "ler", ("lousa", "--cadeira", "engenharia", "--json")),
     ("lousa", "busca", "listar", ("desenho", "--json")),
     ("casa", "busca", "ler", ("shape:shape", "--fichas", "--json")),
     ("casa", "busca", "consultar", ("tela", "--json")),
-    ("casa", "tarefas", "insumo", ("listar", "--abertos", "--json")),
+    ("casa", "tarefas", "listar", ("insumo", "--estado", "em-escrita", "--limite", "200", "--json")),
     ("casa", "preferencia", "ler", ("vistas", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_FIGURA_CONTRATUAL}", "--json")),
     ("figuras", "busca", "ler", (f"desenho:{UUID_DIAGRAMA_CONTRATUAL}", "--json")),
@@ -338,6 +338,19 @@ def _catalogo_yaml_contratual(*, vazio: bool) -> dict[str, str]:
     }
 
 
+def _lista_de_tarefas_contratual(classe: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
+    """A lista de uma página só, na forma que `tarefas listar --json` devolve."""
+    return {
+        "classe": classe,
+        "itens": itens,
+        "total": len(itens),
+        "parcial": False,
+        "cursor": None,
+        "avisos": [],
+        "proximo": None,
+    }
+
+
 def _envelope_raro_hub(
     verbo: str,
     ato: str,
@@ -361,19 +374,8 @@ def _envelope_raro_hub(
                 ]
             }
         )
-    if verbo == "tarefas" and ato == "espera-dono":
-        return _envelope_ok(
-            {
-                "do_dono": {
-                    "perguntas": [],
-                    "prontos_para_aposta": [],
-                    "em_homologacao": [],
-                    "total": 0,
-                },
-                "com_cadeiras": {"cards": [], "abertos": 0, "orfaos": 0},
-                "gerado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00Z",
-            }
-        )
+    if verbo == "tarefas" and ato == "listar":
+        return _envelope_ok({**_lista_de_tarefas_contratual("espera-dono", []), "orfaos": 0})
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista hub")
 
 
@@ -440,9 +442,13 @@ def _envelope_raro_lousa(
         if estado == "vazio":
             return _envelope_ok({"sessoes": []})
         return _envelope_ok({"sessoes": [{"cadeira": "engenharia", "ativa": True}]})
-    if verbo == "tarefas" and ato == "listar-tudo":
-        titulos = [] if estado == "vazio" else [{"id": 5201, "titulo": "Conferir a renderização local das telas"}]
-        return _envelope_ok({"itens": titulos})
+    if verbo == "tarefas" and ato == "listar":
+        titulos = (
+            []
+            if estado == "vazio"
+            else [{"chave": "2026.5201", "titulo": "Conferir a renderização local das telas"}]
+        )
+        return _envelope_ok(_lista_de_tarefas_contratual("card", titulos))
     if verbo == "expediente" and ato == "ler":
         if estado == "vazio":
             return _envelope_ok([])
@@ -452,7 +458,7 @@ def _envelope_raro_lousa(
                     "chave": "card:5201",
                     "card": "5201",
                     "situacao": "em_curso",
-                    "estagio": "em-execucao",
+                    "estagio": "capturando",
                     "chapeu": "back-end",
                     "proxima_jogada": "Conferir renderização local somente leitura no estado anterior",
                     "criterio_fecho": "Faixa de dado antigo visível acima do conteúdo preservado",
@@ -482,8 +488,8 @@ def _envelope_raro_casa(
     if estado == "erro":
         return _envelope_erro_servico("fichário indisponível (envelope contratual de erro)")
     vazio = estado == "vazio"
-    if verbo == "tarefas" and ato == "insumo":
-        return _envelope_ok({"itens": []})
+    if verbo == "tarefas" and ato == "listar":
+        return _envelope_ok(_lista_de_tarefas_contratual("insumo", []))
     if verbo == "preferencia" and ato == "ler":
         if vazio:
             return _envelope_ok(

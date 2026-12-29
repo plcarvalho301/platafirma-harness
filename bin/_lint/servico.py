@@ -33,6 +33,8 @@ from busca.catalogo_db import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
 from busca.catalogo_db import ficha_da_chave as _ficha_da_chave
 from cliente_io.recusa import Recusa as _RecusaLeitura
 from cliente_io.retrato import Retrato as _RetratoLeitura
+from rastreador.cliente import ClienteRastreador
+from rastreador.estagio import referencia_de_card
 from verificador.contexto import (
     CONTEXTO_GRAVADO,
     CONTEXTO_NAO_GRAVADO,
@@ -57,9 +59,12 @@ from .acervo import ErroAcervo, medir_acervo
 from .alcance import cadeia_de_alcance, politica_dir_padrao, verificar_alcance
 from .arranque import verificar_arranque
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
-from .card import verificar_card_regua, verificar_forma_de_card
+from .card import CardSemResposta as _CardSemResposta
+from .card import CardInexistente as _CardInexistente
+from .card import ler_card, verificar_discovery, verificar_forma_de_card
+from .card_commit import MOTIVO_SEM_REUSO as _MOTIVO_ESTADO_DO_CARD
 from .card_commit import FonteSemResposta as _FonteSemRespostaCardCommit
-from .card_commit import verificar_card_contra_commit
+from .card_commit import verificar_card_contra_commit, verificar_card_da_mudanca
 from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
@@ -497,41 +502,44 @@ def _adaptar_prosa(
     )
 
 
+def _cliente_rastreador(ctx: _ContextoRodada) -> ClienteRastreador:
+    """Cliente do rastreador com o que resta do prazo da rodada."""
+    restante = ctx.fim - time.monotonic()
+    if restante <= 0:
+        raise FonteIndisponivel("prazo esgotado antes de consultar o rastreador")
+    return ClienteRastreador(url_base=_base_rastreador(), prazo_s=min(float(_TIMEOUT_RASTREADOR), restante))
+
+
+def _chave_do_card(alvo: AlvoLint) -> str:
+    return (alvo.card or alvo.chave.split(":", 1)[-1]).lstrip("#").strip()
+
+
 def _adaptar_card(
     regua: _ReguaResolvida,
     alvo: AlvoLint,
-    raiz: Path,
-    _ctx: _ContextoRodada,
+    _raiz: Path,
+    ctx: _ContextoRodada,
 ) -> _ResultadoDetector:
-    texto = alvo.texto
-    if texto is None and alvo.caminho:
-        texto = (raiz / alvo.caminho).read_text(encoding="utf-8", errors="replace")
-    nome_alvo = alvo.caminho or alvo.chave
-    if texto is None and not alvo.caminho and alvo.chave.startswith("card:"):
-        ref = alvo.chave.split(":", 1)[1].lstrip("#").strip()
-        if ref.isdigit():
-            nome_alvo = f"#{ref}"
-        elif ref:
-            nome_alvo = ref
-    if regua.slug == _CHAVE_FORMA_DE_CARD:
-        apontamentos, _chave, rev, _avisos = verificar_forma_de_card(
-            alvo=nome_alvo,
-            texto=texto,
-            raiz=raiz,
-            fluxo=alvo.fluxo or None,
-            lista=regua.lista,
-        )
-    else:
-        apontamentos, _chave, rev, _avisos = verificar_card_regua(
-            alvo=nome_alvo,
-            texto=texto,
-            raiz=raiz,
-            fluxo=alvo.fluxo or None,
-            lista=regua.lista,
-            fecha_existe=None,
-        )
-    rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
-    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
+    if not regua.lista:
+        raise ErroServicoLint(1, "regua-inexistente", f"régua '{regua.slug}' não encontrada no acervo")
+    ref = referencia_de_card(_chave_do_card(alvo))
+    if ref is None:
+        raise ErroServicoLint(1, "alvo-incompleto", f"a régua '{regua.slug}' julga card, e '{alvo.chave}' não é chave de card")
+    verificar = verificar_forma_de_card if regua.slug == _CHAVE_FORMA_DE_CARD else verificar_discovery
+    try:
+        cliente = _cliente_rastreador(ctx)
+        apontamentos, nao_medidos = verificar(ler_card(cliente, ref), regua.lista, cliente=cliente)
+    except _CardInexistente as exc:
+        raise ErroServicoLint(1, "alvo-inexistente", str(exc)) from exc
+    except _CardSemResposta as exc:
+        raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
+    return _ResultadoDetector(
+        apontamentos=apontamentos,
+        versao_regua=f"rev{regua.lista.get('rev') or 1}",
+        nao_julgados=nao_medidos,
+        reutilizavel=False,
+        motivo_sem_reuso=_MOTIVO_ESTADO_DO_CARD,
+    )
 
 
 def _adaptar_card_commit(
@@ -540,17 +548,25 @@ def _adaptar_card_commit(
     _raiz: Path,
     ctx: _ContextoRodada,
 ) -> _ResultadoDetector:
-    rev = (regua.lista.get("rev") if regua.lista else None) or 1
-    numero = (alvo.card or alvo.chave.split(":", 1)[-1]).lstrip("#").strip()
-    git = _LeitorGitReal(Path(__file__).resolve().parents[2], fim=ctx.fim)
-    rastreador = _LeitorRastreadorReal(fim=ctx.fim)
+    versao = f"rev{(regua.lista.get('rev') if regua.lista else None) or 1}"
+    chave = _chave_do_card(alvo)
     try:
-        apontamentos = verificar_card_contra_commit(
-            numero, rodar_git=git._rodar, estado_do_card=rastreador.estado, nome_alvo=alvo.chave)
+        cliente = _cliente_rastreador(ctx)
+        if alvo.chave.startswith("card:"):
+            git = _LeitorGitReal(Path(__file__).resolve().parents[2], fim=ctx.fim)
+            apontamentos = verificar_card_contra_commit(chave, rodar_git=git._rodar, cliente=cliente)
+        else:
+            apontamentos = verificar_card_da_mudanca(chave, cliente=cliente) if alvo.card else []
     except (FonteIndisponivel, _FonteSemRespostaCardCommit):
-        return _ResultadoDetector(apontamentos=[], versao_regua=f"rev{rev}",
-                                  nao_julgados=("CC1",), inconclusivo=True)
-    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev}")
+        return _ResultadoDetector(
+            apontamentos=[], versao_regua=versao, nao_julgados=("CC1",), inconclusivo=True
+        )
+    return _ResultadoDetector(
+        apontamentos=apontamentos,
+        versao_regua=versao,
+        reutilizavel=False,
+        motivo_sem_reuso=_MOTIVO_ESTADO_DO_CARD,
+    )
 
 
 def _adaptar_organizacao(
@@ -681,6 +697,7 @@ class _LeitorGitReal:
 # puro de débito do balde) são a mesma resposta para a guarda: o card não existe como
 # item. Só falha de transporte ou 5xx vira FonteIndisponivel.
 _HTTP_NAO_ENCONTRADO = frozenset({404, 410})
+_HTTP_CHAVE_DE_OUTRA_CLASSE = 400
 
 
 _EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
@@ -742,7 +759,13 @@ class _LeitorRastreadorReal:
         self._cache: dict[str, Mapping[str, Any]] = {}
         self._schemas_baldes: list[Mapping[str, Any]] | None = None
 
-    def _get_json_url(self, url: str, *, rotulo: str) -> Mapping[str, Any] | None:
+    def _get_json_url(
+        self,
+        url: str,
+        *,
+        rotulo: str,
+        sem_item: frozenset[int] = _HTTP_NAO_ENCONTRADO,
+    ) -> Mapping[str, Any] | None:
         timeout = float(_TIMEOUT_RASTREADOR)
         if self._fim is not None:
             restante = self._fim - time.monotonic()
@@ -754,7 +777,7 @@ class _LeitorRastreadorReal:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 dados = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            if exc.code in _HTTP_NAO_ENCONTRADO:
+            if exc.code in sem_item:
                 return None
             raise FonteIndisponivel(f"{rotulo} indisponível em {url}: {exc}") from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
@@ -762,9 +785,6 @@ class _LeitorRastreadorReal:
         if not isinstance(dados, Mapping):
             raise FonteIndisponivel(f"resposta inesperada de {rotulo}")
         return dados
-
-    def _get_json(self, sufixo: str) -> Mapping[str, Any] | None:
-        return self._get_json_url(f"{self._base}{sufixo}", rotulo="rastreador")
 
     def _ler_schemas_baldes(self) -> list[Mapping[str, Any]]:
         if self._schemas_baldes is not None:
@@ -775,14 +795,17 @@ class _LeitorRastreadorReal:
         return self._schemas_baldes
 
     def _ler_item(self, card: str) -> Mapping[str, Any]:
-        num = card.strip().lstrip("#")
-        if len(num) > 1 and num[0].lower() in {"s", "f", "e"} and num[1].isdigit():
-            num = num[1:]
+        num = referencia_de_card(card) or card.strip().lstrip("#")
         chave_cache = f"item:{num}"
         if chave_cache in self._cache:
             return self._cache[chave_cache]
         ref_enc = urllib.parse.quote(num, safe="")
-        dados_item = self._get_json(f"/itens/{ref_enc}")
+        # Chave que não é de card (a de um balde, por exemplo) volta 400: também é «não há card».
+        dados_item = self._get_json_url(
+            f"{self._base}/itens/{ref_enc}",
+            rotulo="rastreador",
+            sem_item=_HTTP_NAO_ENCONTRADO | {_HTTP_CHAVE_DE_OUTRA_CLASSE},
+        )
         dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}
         self._cache[chave_cache] = dados
         return dados
@@ -838,7 +861,7 @@ class _LeitorRastreadorReal:
                     if item.get("_inexistente"):
                         return "despachada"
                     est_item = str(item.get("estado") or "").strip()
-                    if est_item.lower() not in {"aberta", "em-execucao"}:
+                    if not item.get("aberto"):
                         return est_item or "despachada"
                     ultimo_ativo = est_item
                 elif jeito:
@@ -873,7 +896,8 @@ class _LeitorRastreadorReal:
         item = self._ler_item(card)
         if item.get("_inexistente"):
             return ""
-        return str(item.get("descricao") or item.get("corpo") or "")
+        campos = [str(c.get("texto") or "") for c in item.get("campos") or () if isinstance(c, Mapping)]
+        return "\n\n".join(p for p in (str(item.get("titulo") or ""), *campos) if p)
 
 
 _ARQUIVO_ESCAPES_PADRAO = "escapes-do-dono.jsonl"

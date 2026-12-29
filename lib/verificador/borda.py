@@ -63,9 +63,8 @@ _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/@-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
-_RE_CARD_NUM = re.compile(r"^#?\d+$")
-_RE_CARD_PE = re.compile(r"^(?:pe-\d+|\d{4}\.\d+\.pe)$", re.IGNORECASE)
+_RE_CARD = re.compile(r"^#?[sfe]?(?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?$", re.IGNORECASE)
+_RE_CARD_ALVO = re.compile(r"^#?(?:pe-\d+|(?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?)$", re.IGNORECASE)
 _RE_CARD_DT = re.compile(
     r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
 )
@@ -113,11 +112,7 @@ def _eh_caminho_solto(token: str) -> bool:
 
 def _normalizar_slug_card_alvo(cand: str) -> str | None:
     limpo = cand.strip()
-    if _RE_CARD_NUM.fullmatch(limpo):
-        return limpo.lstrip("#")
-    if _RE_CARD_PE.fullmatch(limpo):
-        return limpo.lower()
-    return None
+    return limpo.lstrip("#").lower() if _RE_CARD_ALVO.fullmatch(limpo) else None
 
 
 def _normalizar_alvo_card(limpo: str, token: str) -> str:
@@ -129,7 +124,7 @@ def _normalizar_alvo_card(limpo: str, token: str) -> str:
             onde="alvo",
             recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="informe uma chave de card válida em card:<n> ou card:pe-<n> (ex.: tarefas verificar card:4748)",
+            cura="informe a chave do card com ou sem o ano (ex.: tarefas verificar 4748, 2026.4748 ou 2280.pe)",
             proximo="tarefas verificar card <n>",
         )
     return f"card:{slug}"
@@ -179,7 +174,7 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
                 onde="alvo",
                 recebido=sanitizar_recebido(posicionais[1]),
                 regra=_REGRA_BORDA,
-                cura="informe um número ou chave de pequena entrega válida após 'card' (ex.: tarefas verificar card 4748 ou card pe-2142)",
+                cura="informe a chave do card com ou sem o ano (ex.: tarefas verificar 4748, 2026.4748 ou 2280.pe)",
                 proximo="tarefas verificar card <n>",
             )
         if len(posicionais) == 1:
@@ -323,7 +318,7 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
             proximo=f"{verbo} verificar tela:lousa --card 5199 --regua gabarito:conferir-telas-bancada --recorte largura=1440 --recorte tema=escuro --recorte estado=cheio",
         )
     if limpo and _RE_CARD.fullmatch(limpo):
-        return limpo.lstrip("#")
+        return limpo.lstrip("#").lower()
     if limpo and (_RE_CARD_DT.fullmatch(limpo) or _RE_CARD_DT_CANONICA.fullmatch(limpo)):
         return limpo.lower()
     if limpo.lower().startswith("card:") and _RE_CARD.fullmatch(limpo[len("card:"):]):

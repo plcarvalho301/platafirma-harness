@@ -1,132 +1,36 @@
-"""card_commit — detector do gabarito estado-de-card-contra-commit.
+"""card_commit — detector do gabarito estado-de-card-contra-commit (CC1).
 
-Commits de `main` nos últimos 14 dias ou ramos `fabrica/<n>-*` que citam `#<n>` exigem que o
-card já tenha chegado a `em-execucao` ou a estado posterior (ou de mitigação, em incidente).
-Mora atrás da fachada do serviço de lint (`bin/_lint/servico.py`), no lugar do executor que
-corria à parte em `lib/verificador/executores/card_commit.py`.
+Código só chega à `main` por card que já chegou à execução. O detector julga de dois lados:
 
-O detector lê o conjunto de estados avançados diretamente do vocabulário vivo servido pelo
-rastreador (`/api/registro`), derivando os estados a partir dos marcos de execução e mitigação
-por ordem de fluxo, sem lista fixa escrita no módulo.
+- a mudança que vai subir (`repositorio:<repo>` com `--card`): o card da bancada tem de ter
+  chegado à execução. Chave própria da bancada e chave de balde não são card e passam;
+- o card (`card:<chave>`): commit de `main` nos últimos 14 dias ou ramo `fabrica/<card>` que o
+  cita exige o mesmo.
+
+O estágio do card e a ordem dos estágios vêm do rastreador, por `rastreador.estagio`.
+Mora atrás da fachada do serviço de lint (`bin/_lint/servico.py`).
 """
 from __future__ import annotations
 
-import json
 import re
 import subprocess
-import unicodedata
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
-from typing import Any
+from collections.abc import Callable
 
-from .commit import TIMEOUT_RASTREADOR, base_rastreador, normalizar_base_rastreador
+from rastreador.cliente import ClienteRastreador, ErroAPI
+from rastreador.estagio import FluxoSemEstagio, motivo_fora_de_execucao, referencia_de_card
+
 from .resultado import Apontamento
 
 CHAVE = "estado-de-card-contra-commit"
 JANELA_DIAS = 14
-CURA_CC1 = "mova o card para em-execucao antes de commitar ou retire a citação indevida"
-_HTTP_NAO_ENCONTRADO = 404
-_MARCO_POR_CLASSE: Mapping[str, str] = {
-    "planejado": "em-execucao",
-    "incidente": "em-mitigacao",
-}
-_RE_PARENTESES = re.compile(r"\(.*?\)")
-_RE_SEPARADOR = re.compile(r"[\s_]+")
+CURA_CC1 = "leve o card à execução com `tarefas mover` antes de subir a mudança, ou use a chave do card que a pediu"
+MOTIVO_SEM_REUSO = "estado-do-card-mutavel"
 
 RodarGit = Callable[..., "subprocess.CompletedProcess[str]"]
-LeitorVocabulario = Callable[[], Sequence[Mapping[str, Any]]]
 
 
 class FonteSemResposta(RuntimeError):
     """Git ou rastreador não respondeu: o veredito fica inconclusivo, sem apontar."""
-
-
-def _normalizar_estado(texto: str) -> str:
-    limpo = _RE_PARENTESES.sub("", unicodedata.normalize("NFKD", texto or ""))
-    sem_acento = "".join(ch for ch in limpo if not unicodedata.combining(ch))
-    return _RE_SEPARADOR.sub("-", sem_acento.strip().lower()).strip("-")
-
-
-def carregar_vocabulario_estados(
-    base: str | None = None,
-    *,
-    timeout: float | None = None,
-) -> tuple[Mapping[str, Any], ...]:
-    """Lê a lista viva de estados do vocabulário do rastreador (`GET /api/registro`)."""
-    raiz = normalizar_base_rastreador(base or base_rastreador())
-    prazo = float(TIMEOUT_RASTREADOR if timeout is None else timeout)
-    url = f"{raiz}/registro"
-    req = urllib.request.Request(url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=prazo) as resp:
-            dados = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise FonteSemResposta(
-            f"rastreador não serviu vocabulário de estados em {url}: HTTP {exc.code}"
-        ) from exc
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise FonteSemResposta(
-            f"rastreador indisponível ao ler vocabulário de estados em {url}: {exc}"
-        ) from exc
-    estados = dados.get("estados") if isinstance(dados, Mapping) else None
-    if not isinstance(estados, list) or not estados:
-        raise FonteSemResposta(
-            f"vocabulário de estados vazio ou mal formado em {url}"
-        )
-    return tuple(item for item in estados if isinstance(item, Mapping))
-
-
-def estados_avancados_do_vocabulario(
-    estados: Sequence[Mapping[str, Any]],
-) -> frozenset[str]:
-    """Deriva os estados avançados a partir da ordem dos marcos no vocabulário vivo."""
-    pisos: dict[str, int] = {}
-    for item in estados:
-        slug = _normalizar_estado(str(item.get("estado") or ""))
-        classe = _normalizar_estado(str(item.get("classe") or ""))
-        ordem = item.get("ordem")
-        if not isinstance(ordem, int):
-            continue
-        if classe in _MARCO_POR_CLASSE and slug == _MARCO_POR_CLASSE[classe]:
-            pisos[classe] = ordem
-
-    faltam = sorted(set(_MARCO_POR_CLASSE) - set(pisos))
-    if faltam:
-        raise FonteSemResposta(
-            f"vocabulário do rastreador sem marco de fluxo para classe(s): {', '.join(faltam)}"
-        )
-
-    avancados: set[str] = set()
-    for item in estados:
-        classe = _normalizar_estado(str(item.get("classe") or ""))
-        ordem = item.get("ordem")
-        if classe not in pisos or not isinstance(ordem, int) or ordem < pisos[classe]:
-            continue
-        for campo in ("estado", "nome"):
-            norm = _normalizar_estado(str(item.get(campo) or ""))
-            if norm:
-                avancados.add(norm)
-    return frozenset(avancados)
-
-
-def avancou(
-    estado: str,
-    *,
-    estados_avancados: AbstractSet[str] | None = None,
-    vocabulario_estados: LeitorVocabulario | None = None,
-) -> bool:
-    """O estado do card já chegou a em-execucao (ou em-mitigacao) ou a estado posterior?"""
-    norm = _normalizar_estado(estado)
-    if not norm:
-        return False
-    if estados_avancados is None:
-        leitor = vocabulario_estados or carregar_vocabulario_estados
-        conjunto = estados_avancados_do_vocabulario(leitor())
-    else:
-        conjunto = frozenset(_normalizar_estado(item) for item in estados_avancados if item)
-    return norm in conjunto
 
 
 def _ref_main(rodar_git: RodarGit) -> str:
@@ -137,58 +41,66 @@ def _ref_main(rodar_git: RodarGit) -> str:
     raise FonteSemResposta("nem origin/main nem main resolvem na árvore julgada")
 
 
-def citacoes_do_card(numero: str, rodar_git: RodarGit) -> tuple[list[str], list[str]]:
-    """(shas de main que citam #<n> na janela, ramos fabrica/<n>-*)."""
-    ref = _ref_main(rodar_git)
+def _padroes(ref: str) -> tuple[str, re.Pattern[str]]:
+    """(expressão da citação no commit, padrão do ramo) nas formas em que a casa escreve a chave."""
+    numero = str(int(ref.removesuffix(".pe").removeprefix("pe-").rsplit(".", 1)[-1]))
+    if "pe" in ref:
+        formas = rf"(pe-0*{numero}|([0-9]{{4}}|[0-9]{{2}})\.0*{numero}\.pe)"
+        citacao = rf"\b{formas}\b"
+    else:
+        formas = rf"(([0-9]{{4}}|[0-9]{{2}})\.)?0*{numero}"
+        citacao = rf"#{formas}\b"
+    return citacao, re.compile(rf"(?:^|/)fabrica/{formas}(?:-.*)?$")
+
+
+def citacoes_do_card(ref: str, rodar_git: RodarGit) -> tuple[list[str], list[str]]:
+    """(shas de main que citam o card na janela, ramos `fabrica/<card>`)."""
+    citacao, ramo_do_card = _padroes(ref)
     log = rodar_git(
-        "log",
-        ref,
-        f"--since={JANELA_DIAS}.days.ago",
-        "-E",
-        "--grep",
-        rf"#{numero}\b",
-        "--format=%H",
+        "log", _ref_main(rodar_git), f"--since={JANELA_DIAS}.days.ago", "-E", "--grep", citacao, "--format=%H"
     )
     if log.returncode != 0:
-        raise FonteSemResposta(f"git log falhou ao buscar #{numero}: {log.stderr.strip()[:200]}")
-    shas = [ln.strip() for ln in log.stdout.splitlines() if ln.strip()]
-    br = rodar_git("branch", "-a", "--list", f"*fabrica/{numero}-*")
+        raise FonteSemResposta(f"git log falhou ao buscar {ref}: {log.stderr.strip()[:200]}")
+    br = rodar_git("for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes")
     if br.returncode != 0:
-        raise FonteSemResposta(
-            f"git branch falhou ao listar ramos de #{numero}: {br.stderr.strip()[:200]}"
-        )
-    ramos = [ln.strip().lstrip("* ").strip() for ln in br.stdout.splitlines() if ln.strip()]
+        raise FonteSemResposta(f"git falhou ao listar os ramos de {ref}: {br.stderr.strip()[:200]}")
+    shas = [ln.strip() for ln in log.stdout.splitlines() if ln.strip()]
+    ramos = [ln.strip() for ln in br.stdout.splitlines() if ramo_do_card.search(ln.strip())]
     return shas, ramos
 
 
+def _motivo(cliente: ClienteRastreador, ref: str) -> str | None:
+    try:
+        return motivo_fora_de_execucao(cliente, ref)
+    except (ErroAPI, FluxoSemEstagio) as exc:
+        raise FonteSemResposta(f"rastreador não disse o estágio do card {ref}: {exc}") from exc
+
+
+def _cc1(nome_alvo: str, motivo: str) -> list[Apontamento]:
+    return [Apontamento(nome_alvo, 1, f"CC1 {motivo}", CURA_CC1, severidade="bloqueante", id="CC1")]
+
+
+def verificar_card_da_mudanca(chave: str, *, cliente: ClienteRastreador) -> list[Apontamento]:
+    """Aponta CC1 quando a mudança é de card que ainda não chegou à execução."""
+    ref = referencia_de_card(chave)
+    motivo = _motivo(cliente, ref) if ref else None
+    return _cc1(f"card:{ref}", motivo) if motivo else []
+
+
 def verificar_card_contra_commit(
-    numero: str,
+    chave: str,
     *,
     rodar_git: RodarGit,
-    estado_do_card: Callable[[str], str | None],
-    nome_alvo: str | None = None,
-    vocabulario_estados: LeitorVocabulario | None = None,
+    cliente: ClienteRastreador,
 ) -> list[Apontamento]:
-    """Aponta CC1 quando commit ou ramo cita o card e o rastreador ainda não o pôs em execução."""
-    numero = numero.strip().lstrip("#")
-    shas, ramos = citacoes_do_card(numero, rodar_git)
-    if not shas and not ramos:
+    """Aponta CC1 quando commit ou ramo cita o card e ele ainda não chegou à execução."""
+    ref = referencia_de_card(chave)
+    if ref is None:
         return []
-    estado = str(estado_do_card(numero) or "").strip()
-    if avancou(estado, vocabulario_estados=vocabulario_estados):
+    shas, ramos = citacoes_do_card(ref, rodar_git)
+    motivo = _motivo(cliente, ref) if shas or ramos else None
+    if not motivo:
         return []
-    motivo = f"CC1 commit ou ramo cita #{numero}, mas o rastreador diz «{estado or 'sem estado'}»"
-    if shas:
-        motivo += f" (sha {shas[0][:7]})"
-    if ramos:
-        motivo += f"; ramo(s): {', '.join(ramos[:3])}"
-    return [
-        Apontamento(
-            nome_alvo or f"card:{numero}",
-            1,
-            motivo,
-            CURA_CC1,
-            severidade="bloqueante",
-            id="CC1",
-        )
-    ]
+    onde = [f"commit {shas[0][:7]}"] if shas else []
+    onde += [f"ramo {r}" for r in ramos[:3]]
+    return _cc1(f"card:{ref}", f"{motivo}, mas a mudança já o cita ({', '.join(onde)})")

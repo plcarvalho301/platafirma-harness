@@ -94,6 +94,12 @@ def _construir_mapeamento(loader: yaml.SafeLoader, node: yaml.MappingNode) -> di
     return mapa
 
 
+# Chave de card tem a forma de um número com casa decimal (`2026.5230`), e o YAML a leria como
+# 2026.523. Nenhum dado do card é decimal: o que tem ponto fica texto, como `tarefas ler` imprime.
+_CarregadorSemDuplicata.yaml_implicit_resolvers = {
+    inicial: [(tag, padrao) for tag, padrao in resolvedores if tag != "tag:yaml.org,2002:float"]
+    for inicial, resolvedores in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
 _CarregadorSemDuplicata.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construir_mapeamento
 )
