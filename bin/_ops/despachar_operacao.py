@@ -58,6 +58,7 @@ class _ErroLocal:
     regra: str
     cura: str
     proximo: str = "ops despachar --help"
+    fatos: dict[str, str] | None = None
 
 
 def _recusar(erro: _ErroLocal) -> int:
@@ -71,6 +72,7 @@ def _recusar(erro: _ErroLocal) -> int:
                 cura=erro.cura,
                 proximo=erro.proximo,
                 saida=erro.saida,
+                fatos=erro.fatos or {},
             )
         ],
         verbo="ops",
@@ -279,6 +281,7 @@ def _rodar_backup(slug: str, cmd: list[str], *, env: dict[str, str] | None = Non
             detalhe[:200],
             detalhe,
             f"corrija a falha reportada em {slug} e repita",
+            fatos={"motivo": detalhe},
         )
     )
 

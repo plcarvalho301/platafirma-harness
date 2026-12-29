@@ -908,6 +908,19 @@ codigos:
     diagnostico: "A dependência {dependencia} necessária para {ato} não respondeu."
     cura: "Confira a saúde dos serviços e dependências antes de repetir."
     proximo: "ops listar instancia"
+    fatos:
+      motivo:
+        obrigatorio: false
+        significado: "Mensagem devolvida pela operação ou pelo banco quando a execução falhou."
+    moldes:
+      - id: dependencia-sem-resposta-com-motivo
+        exige_fatos: [motivo]
+        cura: "{motivo}"
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "listar"
+          args: ["instancia"]
   - codigo: pre-autorizacao-negada
     situacao: politica-negou
     atos: [despachar, promover, subir]

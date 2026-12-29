@@ -3728,7 +3728,7 @@ cmd_promover() {
   fi
 
   if [ "$fase" != "trocar" ]; then
-    if [ "$repo" = "platafirma-conhecimento" ]; then
+    if [ "$repo" = "platafirma-conhecimento" ] && [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
       local lote_args=()
       [ "$confirmar_lotes" -eq 0 ] || lote_args+=(--confirmar)
       python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
