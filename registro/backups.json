@@ -152,12 +152,6 @@
       "cobertura": "nenhuma",
       "alcance": "aqui",
       "_nota": "Mesma postura do keycloak-db: política de acesso e sujeitos estão versionados no git."
-    },
-    "mdm_rh-db": {
-      "o_que": "Postgres de golden source de RH (vínculo, cargo, lotação)",
-      "cobertura": "nenhuma",
-      "alcance": "aqui",
-      "_nota": "Mesma postura do keycloak-db: seed versionado no repositório do core."
     }
   }
 }

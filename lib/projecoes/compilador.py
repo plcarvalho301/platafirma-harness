@@ -50,7 +50,6 @@ SAIDA_VERSAO = 5
 _MODO_DIR_PUBLICO = (
     stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
 )
-_BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
 _VIAS_GATILHO: frozenset[str] = frozenset({"tool-na-porta", "skill-no-harness"})
 _PREFIXO_FAMILIA = "platafirma-"
 _CLASSES_BASE = (
@@ -542,8 +541,6 @@ def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, 
             _escalar(_primeiro_campo(ficha, "banco-slug", "banco_slug", "banco", padrao="")) or ""
         ).strip()
         if not (slug_banco and conteiner and base and dono):
-            continue
-        if slug_banco in _BANCOS_FORA_DA_CASA:
             continue
         entrada: dict[str, Any] = {
             "conteiner": conteiner,
