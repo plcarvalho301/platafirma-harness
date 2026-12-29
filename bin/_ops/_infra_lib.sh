@@ -2232,7 +2232,32 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   local suf=""
   [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
   printf 'stack:     %s → %s compose %s %s%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "$acao" "$suf"
+  if [ "$acao" = "up" ] && declare -F ops_recusar >/dev/null 2>&1; then
+    _stack_up_capturando_segredos "$stack" "$@"
+    return $?
+  fi
   "$STACK_AJUDANTE" compose "$stack" "$acao" "$@"
+}
+
+_stack_up_capturando_segredos() {  # $1=stack ; resto: args compose
+  local stack="$1"; shift
+  local err_arq rc=0 segredos_faltando=""
+  err_arq="$(mktemp)" || return 3
+  "$STACK_AJUDANTE" compose "$stack" up "$@" 2>"$err_arq" || rc=$?
+  if [ "$rc" -eq 1 ] && grep -qE '^  AUSENTE : ' "$err_arq" && grep -qF 'recusa: faltam ' "$err_arq"; then
+    segredos_faltando="$(sed -n 's/^  AUSENTE : //p' "$err_arq" | paste -sd, - | sed 's/,/, /g')"
+    rm -f "$err_arq"
+    ops_recusar 1 "segredo-exigido-ausente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-subir}" "$stack" \
+      "a stack '$stack' exige segredos ausentes no cofre antes de subir" \
+      "Faltam segredos exigidos para a stack '$stack' ($segredos_faltando). Nada subiu." \
+      "seg segredo exigidos $stack" \
+      "stack=$stack" "segredos=$segredos_faltando"
+  fi
+  if [ -s "$err_arq" ]; then
+    cat "$err_arq" >&2
+  fi
+  rm -f "$err_arq"
+  return "$rc"
 }
 
 STACK_TRAVA_DIR="${PF_STACK_TRAVA_DIR:-$PLATAFIRMA_INSTANCIA/var/stack-trava}"

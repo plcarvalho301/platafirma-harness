@@ -574,6 +574,38 @@ codigos:
     diagnostico: "A stack {stack} não existe nas declarações da casa."
     cura: "Liste as stacks declaradas e informe um slug existente."
     proximo: "ops listar instancia"
+  - codigo: segredo-exigido-ausente
+    situacao: nao-existe
+    frase: "Falta um segredo exigido para subir a stack; nada subiu."
+    atos: [subir]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Faltam segredos exigidos no cofre para subir a stack {stack}."
+    cura: "Gere ou grave os segredos ausentes antes de subir a stack; nada subiu."
+    proximo: "seg segredo exigidos {stack}"
+    fatos:
+      stack:
+        obrigatorio: false
+        significado: "Slug da stack cuja subida foi recusada."
+      segredos:
+        obrigatorio: false
+        significado: "Nomes dos segredos exigidos ausentes no cofre."
+    moldes:
+      - id: segredos-ausentes-da-stack
+        exige_fatos: [stack, segredos]
+        cura: "Faltam segredos exigidos para a stack {stack}: {segredos}. Nada subiu; gere ou grave cada segredo ausente e repita a subida."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["exigidos", "{stack}"]
+      - id: segredos-ausentes-sem-lista
+        exige_fatos: [stack]
+        cura: "Faltam segredos exigidos para a stack {stack}. Nada subiu; confira a lista de segredos exigidos e repita a subida."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "segredo"
+          args: ["exigidos", "{stack}"]
   - codigo: execucao-inexistente
     situacao: nao-existe
     atos: [ler]

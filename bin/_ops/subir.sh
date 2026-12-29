@@ -118,7 +118,12 @@ ops_ato_subir() {
         exit 0
       fi
       [ -z "$pendentes" ] || printf 'stack:     %s sobe o que falta: %s\n' "$alvo" "$(paste -sd, <<<"$pendentes" | sed 's/,/, /g')"
-      if ! cmd_stack up "$alvo" -d "${extras[@]+"${extras[@]}"}"; then
+      up_rc=0
+      cmd_stack up "$alvo" -d "${extras[@]+"${extras[@]}"}" || up_rc=$?
+      if [ "$up_rc" -ne 0 ]; then
+        if [ -n "${PF_DESFECHO_ARQUIVO:-}" ] && [ -s "$PF_DESFECHO_ARQUIVO" ]; then
+          exit "$up_rc"
+        fi
         printf 'ops: erro: falha ao subir stack '\''%s'\''\n' "$alvo" >&2
         exit 3
       fi

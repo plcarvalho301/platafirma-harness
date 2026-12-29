@@ -160,7 +160,7 @@ operacoes:
         - {nome: estado, tipo: string, significado: 'Estado do serviço depois da subida.', pode_faltar: false}
       muda: 'Leva o serviço ao estado declarado.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, acesso-negado, segredo-exigido-ausente]
   - nome: reiniciar
     ato_catalogo: escrever
     modo: escrita
@@ -340,6 +340,15 @@ operacoes:
       repeticao: repete-sem-efeito-novo
     recusas: [forma-invalida, acesso-negado]
 codigos:
+  - codigo: segredo-exigido-ausente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - subir
+    regra: "verbo:ops"
+    diagnostico: "Falta no cofre um segredo exigido pela stack; nada subiu."
+    cura: "Confira os segredos ausentes em seg segredo exigidos <stack>, gere ou grave os que faltam e repita a subida."
+    proximo: "seg segredo exigidos"
   - codigo: linha-inexistente
     classe_saida: engano
     saida: 1
