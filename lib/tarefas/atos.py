@@ -959,7 +959,12 @@ def executar_listar(
     total = int(bruto.get("total", len(itens)))
     prox_cur = bruto.get("proximo")
     prox_cmd = _montar_proxima_pagina("card", args, str(prox_cur) if prox_cur else None)
-    texto = formatar_lista_cards_texto(itens, total=total, proxima_chamada=prox_cmd)
+    texto = formatar_lista_cards_texto(
+        itens,
+        total=total,
+        proxima_chamada=prox_cmd,
+        por_produto=params.get("nivel") == "ideia" or "produto" in params,
+    )
     json_out = (
         envelope_json_listar(
             classe="card",

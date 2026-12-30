@@ -398,24 +398,57 @@ def formatar_fluxo_texto(fluxo: Mapping[str, Any]) -> str:
     return "\n".join(linhas).rstrip() + "\n"
 
 
+def _linha_de_card(it: Mapping[str, Any], *, com_produto: bool) -> str:
+    ch = str(it.get("chave") or "")
+    nv = _fmt_nivel_selos(it.get("nivel"), it.get("selos"))
+    est = _fmt_estado_estagio(it.get("estado"), it.get("estagio"))
+    cad = str(it.get("cadeira") or "-")
+    exe = str(it.get("executor") or "-")
+    tit = str(it.get("titulo") or "")
+    if com_produto and it.get("produto"):
+        tit = f"{tit} [{it['produto']}]".strip()
+    vinc = it.get("vinculada_a")
+    if isinstance(vinc, Mapping) and vinc.get("chave"):
+        tit = f"{tit} [vinculada a {vinc['chave']}]".strip()
+    return f"{ch}\t{nv}\t{est}\t{cad}\t{exe}\t{tit}"
+
+
+def _agrupar_por_produto(
+    itens: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, list[Mapping[str, Any]]]]:
+    """Os grupos na ordem da primeira ideia de cada produto, com as ideias sem produto no fim.
+
+    É a mesma regra do backlog da tela, e a ordem recebida vale dentro de cada grupo.
+    """
+    grupos: dict[str, list[Mapping[str, Any]]] = {}
+    for it in itens:
+        grupos.setdefault(str(it.get("produto") or ""), []).append(it)
+    sem_produto = grupos.pop("", None)
+    ordenados = list(grupos.items())
+    if sem_produto:
+        ordenados.append(("sem produto", sem_produto))
+    return ordenados
+
+
 def formatar_lista_cards_texto(
     itens: Sequence[Mapping[str, Any]],
     *,
     total: int,
     proxima_chamada: str | None = None,
+    por_produto: bool = False,
 ) -> str:
+    """Uma linha por card, na ordem recebida ou, com `por_produto`, sob a chave de cada produto.
+
+    Fora do agrupamento, o card que tem produto o traz ao lado do título. Quando a projeção de campos
+    deixa o produto de fora, a lista sai sem grupo, porque não se sabe de que produto é cada ideia.
+    """
     linhas = [f"cards · {len(itens)} de {total}"]
-    for it in itens:
-        ch = str(it.get("chave") or "")
-        nv = _fmt_nivel_selos(it.get("nivel"), it.get("selos"))
-        est = _fmt_estado_estagio(it.get("estado"), it.get("estagio"))
-        cad = str(it.get("cadeira") or "-")
-        exe = str(it.get("executor") or "-")
-        tit = str(it.get("titulo") or "")
-        vinc = it.get("vinculada_a")
-        if isinstance(vinc, Mapping) and vinc.get("chave"):
-            tit = f"{tit} [vinculada a {vinc['chave']}]".strip()
-        linhas.append(f"{ch}\t{nv}\t{est}\t{cad}\t{exe}\t{tit}")
+    if por_produto and all("produto" in it for it in itens):
+        for produto, ideias in _agrupar_por_produto(itens):
+            linhas.append(produto)
+            linhas.extend(_linha_de_card(it, com_produto=False) for it in ideias)
+    else:
+        linhas.extend(_linha_de_card(it, com_produto=True) for it in itens)
     if proxima_chamada:
         linhas.append(f"próxima página: {proxima_chamada}")
     return "\n".join(linhas) + "\n"
