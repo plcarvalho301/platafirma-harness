@@ -12,12 +12,13 @@ from typing import IO, Protocol
 
 import oplog_extracao
 import raizes
+from telemetria_porta import ClienteTelemetria, Falha
+
 from conversas import contar_uma_vez, exportacoes, pares
 from conversas.banco import Banco, ChamadaDoTurno
 from conversas.comum import Sinal
 from conversas.contar_uma_vez import EnvioGravado
 from conversas.gravacao import Conta, Gravador
-from telemetria_porta import ClienteTelemetria, Falha
 
 _SEM_A_FALA_NO_BALDE = 5
 _INTERVALO_PROGRESSO_S = 10.0
