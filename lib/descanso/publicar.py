@@ -43,7 +43,7 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from balde_guarda import (  # noqa: E402
+from balde_guarda import (
     BALDES_COM_GUARDA_DE_TESTE,
     detectar_mencao_teste_texto,
     detectar_mencao_teste_valor,
