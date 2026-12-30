@@ -1,5 +1,5 @@
 nome: projecao-frases-da-fala
-versao: "1.0.0"
+versao: "1.1.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
@@ -45,9 +45,14 @@ contrapartida:
       tipo: array
       significado: >-
         As entradas da lista, em ordem de nome, que não tem sentido na leitura. Cada uma traz nome,
-        parte do laudo, valor, onde pode casar (qualquer, sozinha ou comeco-da-fala), frases, que
-        casam por palavra inteira, e moldes, na escrita de biblioteca:comparador-de-frases. O valor
-        pode citar um pedaço variável do molde, como em card:<alvo>.
+        parte do laudo (alvo, exploracao, ficha ou grau), onde pode casar (qualquer, sozinha ou
+        comeco-da-fala), frases, que casam por palavra inteira, e moldes, na escrita de
+        biblioteca:comparador-de-frases. Traz também valor ou procura, e nunca os dois. O valor
+        pode citar um pedaço variável do molde, como em card:<alvo>. A procura, que só existe em alvo
+        e em ficha, diz o que quem chama o motor deve procurar, com tipo (alvo-por-extenso,
+        nome-sem-chave ou grafia), classes, filtros, criterio (mais-recente ou nulo), limite e termo
+        (nulo ou, só em ficha, resto-da-oracao, que tira o nome a procurar do que segue o molde na
+        oração). Os seis campos vêm sempre.
       pode_faltar: false
   muda: nada
   repeticao: so-le

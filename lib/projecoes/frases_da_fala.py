@@ -30,10 +30,17 @@ _RE_PEDACO = re.compile(r"<([a-z][a-z0-9_]*)[^<>]*>")
 _VALOR_POR_PARTE = {
     "alvo": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
     "exploracao": re.compile(r"exploracao:[a-z0-9][a-z0-9-]*"),
+    "ficha": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
     "grau": re.compile(r"baixo|medio|alto"),
 }
 _LUGARES = ("qualquer", "sozinha", "comeco-da-fala")
-_CAMPOS = frozenset({"nome", "parte", "valor", "onde", "frases", "moldes"})
+_CAMPOS = frozenset({"nome", "parte", "valor", "procura", "onde", "frases", "moldes"})
+# O que o motor aceita numa procura, conforme api:meta-motor.
+_PARTES_QUE_PROCURAM = ("alvo", "ficha")
+_CAMPOS_DA_PROCURA = frozenset({"tipo", "classes", "filtros", "criterio", "limite", "termo"})
+_TIPOS_DE_PROCURA = ("alvo-por-extenso", "nome-sem-chave", "grafia")
+_CRITERIO = "mais-recente"
+_TERMO = "resto-da-oracao"
 
 
 class ErroCompilacaoFrases(RuntimeError):
@@ -114,23 +121,68 @@ def _conferir_entrada(bruta: Mapping[Any, Any]) -> tuple[dict[str, Any], list[st
     onde = bruta.get("onde", _LUGARES[0])
     if onde not in _LUGARES:
         erros.append(f"onde deve ser {', '.join(_LUGARES)}, e veio {onde!r}")
-    parte, valor = bruta.get("parte"), bruta.get("valor")
+    parte = bruta.get("parte")
     forma = _VALOR_POR_PARTE.get(parte) if isinstance(parte, str) else None
     if forma is None:
         erros.append(f"parte deve ser {', '.join(_VALOR_POR_PARTE)}, e veio {parte!r}")
-    elif not isinstance(valor, str) or not forma.fullmatch(_RE_PEDACO.sub("0", valor)):
-        erros.append(f"valor {valor!r} não serve para a parte {parte}")
-    else:
-        erros.extend(_conferir_pedacos(valor, frases, moldes))
-    entrada = {
-        "nome": bruta["nome"],
-        "parte": parte,
-        "valor": valor,
-        "onde": onde,
-        "frases": frases,
-        "moldes": moldes,
-    }
+    if ("valor" in bruta) == ("procura" in bruta):
+        erros.append("a entrada deve trazer valor ou procura, e um só")
+    entrada = {"nome": bruta["nome"], "parte": parte, "onde": onde, "frases": frases, "moldes": moldes}
+    if "valor" in bruta:
+        valor = entrada["valor"] = bruta["valor"]
+        if forma is not None:
+            erros.extend(_conferir_valor(valor, parte, forma, (*frases, *moldes)))
+    if "procura" in bruta:
+        entrada["procura"], erros_da_procura = _conferir_procura(bruta["procura"], parte)
+        erros.extend(erros_da_procura)
     return entrada, erros
+
+
+def _conferir_valor(
+    valor: Any, parte: str, forma: re.Pattern[str], padroes: tuple[str, ...]
+) -> list[str]:
+    if not isinstance(valor, str) or not forma.fullmatch(_RE_PEDACO.sub("0", valor)):
+        return [f"valor {valor!r} não serve para a parte {parte}"]
+    return _conferir_pedacos(valor, padroes)
+
+
+def _conferir_procura(crua: Any, parte: Any) -> tuple[dict[str, Any], list[str]]:
+    """Confere a procura e a devolve com todos os campos, que o motor exige mesmo quando vazios."""
+    if not isinstance(crua, Mapping):
+        return {}, ["procura não é um mapa"]
+    erros = [f"procura: campo desconhecido {campo!r}" for campo in crua if campo not in _CAMPOS_DA_PROCURA]
+    if parte not in _PARTES_QUE_PROCURAM:
+        erros.append(f"procura só serve para {' e '.join(_PARTES_QUE_PROCURAM)}, e a parte é {parte}")
+    tipo, classes, limite = crua.get("tipo"), crua.get("classes"), crua.get("limite")
+    filtros = crua.get("filtros", {})
+    criterio, termo = crua.get("criterio"), crua.get("termo")
+    if tipo not in _TIPOS_DE_PROCURA:
+        erros.append(f"procura: tipo deve ser {', '.join(_TIPOS_DE_PROCURA)}, e veio {tipo!r}")
+    if not isinstance(classes, list) or not all(
+        isinstance(classe, str) and _RE_NOME.fullmatch(classe) for classe in classes
+    ):
+        erros.append(f"procura: classes deve ser uma lista de slugs, e veio {classes!r}")
+    if not isinstance(filtros, Mapping) or not all(
+        isinstance(texto, str) and texto.strip() for par in filtros.items() for texto in par
+    ):
+        erros.append(f"procura: filtros deve ser um mapa de textos, e veio {filtros!r}")
+    # `True` também é int, e não serve de limite.
+    if type(limite) is not int or limite < 1:
+        erros.append(f"procura: limite deve ser um inteiro a partir de 1, e veio {limite!r}")
+    if criterio not in (None, _CRITERIO):
+        erros.append(f"procura: criterio deve ser {_CRITERIO} ou nulo, e veio {criterio!r}")
+    if termo not in (None, _TERMO):
+        erros.append(f"procura: termo deve ser {_TERMO} ou nulo, e veio {termo!r}")
+    elif termo is not None and parte != "ficha":
+        erros.append("procura: termo só serve para a parte ficha")
+    return {
+        "tipo": tipo,
+        "classes": classes,
+        "filtros": filtros,
+        "criterio": criterio,
+        "limite": limite,
+        "termo": termo,
+    }, erros
 
 
 def _ler_textos(
@@ -154,14 +206,14 @@ def _ler_textos(
     return textos
 
 
-def _conferir_pedacos(valor: str, frases: list[str], moldes: list[str]) -> list[str]:
+def _conferir_pedacos(valor: str, padroes: tuple[str, ...]) -> list[str]:
     """O valor que cita pedaço variável só se preenche se toda frase ou molde da entrada o trouxer."""
     citados = set(_RE_PEDACO.findall(valor))
     if not citados:
         return []
     return [
         f"{texto!r} não traz o pedaço variável que o valor cita"
-        for texto in (*frases, *moldes)
+        for texto in padroes
         if not citados <= set(_RE_PEDACO.findall(texto))
     ]
 
