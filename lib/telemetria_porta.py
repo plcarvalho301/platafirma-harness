@@ -33,6 +33,8 @@ import raizes
 INICIO = date(2026, 12, 28)
 LOTE = 1000
 SCHEMA_V = 1
+# A versão 2 da chamada traz turno_fonte, classe_fonte e origem_sessao; a maior troca o sinal já gravado.
+SCHEMA_V_CHAMADA = 2
 TIMEOUT_PADRAO_S = 180.0
 API_URL_PADRAO = "http://127.0.0.1:8114"
 DB_HOST_PADRAO = "127.0.0.1"
@@ -280,6 +282,9 @@ def _payload_chamada(reg: dict[str, Any], release: str) -> dict[str, Any]:
         "molde": _texto(reg.get("molde")),
         "proximo_verbo": _texto(reg.get("proximo_verbo")),
         "proximo_ato": _texto(reg.get("proximo_ato")),
+        "turno_fonte": _texto(reg.get("turno_fonte")),
+        "classe_fonte": _texto(reg.get("classe_fonte")) or oplog.classificar(reg)["classe_fonte"],
+        "origem_sessao": _uuid_str(reg.get("origem_sessao")),
     })
 
 
@@ -430,7 +435,7 @@ def traduzir_linha(
         "esfera": esfera,
         "instrumento": instrumento,
         "tipo_de_sinal": tipo,
-        "schema_v": SCHEMA_V,
+        "schema_v": SCHEMA_V_CHAMADA if tipo == "chamada" else SCHEMA_V,
         "ts": ts_iso,
         "origem": origem,
         "sobre": sobre,
