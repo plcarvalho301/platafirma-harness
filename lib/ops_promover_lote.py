@@ -3,7 +3,8 @@
 Valida todos os alvos antes de tocar o host, particiona em ondas:
   - Onda 0: `platafirma-harness` e `platafirma-ui` (quando há consumidor no lote);
   - Onda 1: famílias independentes (preparação paralela até `PF_PROMOCAO_PARALELO`, padrão 2;
-    troca serializada em `.troca.lock` respeitando `reversao.exige`);
+    as projeções e os atalhos trocam um de cada vez, em `.troca.lock`; a stack que declara
+    `reversao.exige` sobe depois da exigida);
   - Onda 2: `platafirma-leitor-escritor`;
   - Onda 3: `platafirma-porta` (sempre por último).
 
