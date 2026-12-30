@@ -6,28 +6,28 @@
 # forma: objeto (declarar, desligar) / lista (listar) / fluxo (rodar) / predicado (caidas)
 # use para: delegar ação assíncrona ou por cron, «agenda isso toda noite»; «o que está agendado?»; desligar delegação; e sempre que uma execução cair, «o job caiu», rotina parada
 # atos: declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita, agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
-# ato: declarar <slug> --roda "<verbo> [args]"|pipeline:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] — grava a ficha pelo acervo (idempotente: igual é «já declarada», diferente é 409) e, com timer, escreve <slug>.service e <slug>.timer, habilita e agenda
+# ato: declarar <slug> --roda "<verbo> [args]"|pipeline:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] — grava a ficha no registro local da instância (idempotente: igual é «já declarada», diferente sai 1) e, com timer, escreve <slug>.service e <slug>.timer, habilita e agenda
 #  --slo é obrigatório com timer: 1d, 6h, 30m, 90s, 1d12h ou ISO 8601 (P1D); o comando guarda só o quando (gatilho, responsável, SLO)
-#  evento:<tipo> sai 4, e agente:<slug> sai 2 com o despacho de delegação na cura; mudar uma declaração é desligar e declarar de novo
-# ato: listar [--estado viva|caida|planejada] [--json] — uma linha por declaração (dono, gatilho, último evento, estado, rodando), numa chamada do usuário; o estado vem calculado do serviço
+#  evento:<tipo> sai 2, e agente:<slug> sai 2 com o despacho de delegação na cura; mudar uma declaração é trocar ou retirar e declarar de novo
+# ato: listar [--estado viva|caida|planejada] [--json] — uma linha por declaração (dono, gatilho, último evento, estado, rodando), numa chamada do usuário; o estado é derivado dos eventos no registro local
 # ato: rodar <slug> — grava inicio, executa o argv da ficha sem shell, grava fim com o exit do que rodou e sai com ele; é o ExecStart da unit gerada
-# ato: desligar <slug> [--autor <cadeira>] — para o timer e o service, tira o .wants, apaga as units geradas, reset-failed, daemon-reload e só então retira a ficha; é a volta de declarar e se repete sem dano
+# ato: desligar <slug> [--autor <cadeira>] — para o timer e o service, tira o .wants, apaga as units geradas, reset-failed, daemon-reload e retira a ficha no registro local; é a volta de declarar e se repete sem dano
 # ato: caidas — cruza systemctl --user com as fichas e com os declarantes de `release conferir jobs`; unit de rotina failed ou unit sem declarante abre incidente, sem duplicar
-# exit: 0 ok · 1 negativo de mérito (declaração divergente, verbo ou cadeira desconhecidos, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora ou falha de credencial (acervo 401, sem a rota ou fora do ar, systemctl, .wants sem escrita) · 4 recusa de política (403, evento, unit homônima ou de manifesto, recursão: --roda "ops despachar rotina ...") · 5 indeterminável (não consegui olhar o systemd ou o serviço); rodar sai com o exit do que rodou
+# exit: 0 ok · 1 negativo de mérito (declaração divergente, slug não declarado, caidas com divergência) · 2 uso · 3 dependência fora (registro local inacessível, systemctl, .wants sem escrita) · 4 recusa de política (unit homônima ou de manifesto, recursão) · 5 indeterminável (não consegui olhar o systemd ou o registro); rodar sai com o exit do que rodou
 # le: declarar=arquivo-local
-# le: listar=acervo.registro
-# le: rodar=acervo.registro
-# le: desligar=acervo.registro,arquivo-local
-# le: caidas=acervo.registro,arquivo-local
-# escreve: declarar=acervo.registro,arquivo-local
+# le: listar=arquivo-local
+# le: rodar=arquivo-local
+# le: desligar=arquivo-local
+# le: caidas=arquivo-local
+# escreve: declarar=arquivo-local
 # escreve: listar=nada
-# escreve: rodar=acervo.registro
-# escreve: desligar=acervo.registro,arquivo-local
+# escreve: rodar=arquivo-local
+# escreve: desligar=arquivo-local
 # escreve: caidas=rastreador
-# consome: motor_acervo@platafirma-conhecimento/rag/motor_acervo/openapi/acervo-escrita.yaml >=1.1.0, tarefas
-# ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao comando disparado; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_ROTINA_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
-# escrita: declarar grava a ficha pela API do acervo e <slug>.service e <slug>.timer na morada das units, mais o link no timers.target.wants; desligar desfaz; rodar grava dois eventos pela API; caidas abre incidente por `tarefas criar`; nada em listar
-# depende: systemctl --user, systemd-analyze, tarefas, lib/units, lib/raizes, lib/ajuda
+# consome: tarefas
+# ambiente: PF_ROTINAS_DIR (opcional; pasta do registro local de rotinas no lugar de <instancia>/var/automacao; teste/override) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao comando disparado; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_ROTINA_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
+# escrita: declarar grava a ficha em <instancia>/var/automacao e <slug>.service e <slug>.timer na morada das units, mais o link no timers.target.wants; desligar desfaz; rodar grava dois eventos no registro local; caidas abre incidente por `tarefas criar`; nada em listar
+# depende: systemctl --user, systemd-analyze, tarefas, lib/units, lib/raizes, lib/ajuda, bin/_ops/rotinas_registro
 # conforme: parcial — evento:<tipo> fica recusado até a ligação na fila; parar e historico são de story nova; o .wants de ~/.config/systemd/user pode exigir o dono da máquina
 #
 from __future__ import annotations
@@ -35,7 +35,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-import http.client
 import json
 import os
 import re
@@ -45,21 +44,16 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 _AQUI = Path(__file__).resolve().parent.parent
+if str(_AQUI) not in sys.path:
+    sys.path.insert(0, str(_AQUI))
 sys.path.insert(0, str(_AQUI.parent / "lib"))
-import acervo_token  # noqa: E402
-import motor_enderecos  # noqa: E402
+from _ops import rotinas_registro  # noqa: E402
 from ajuda.servir import (
-    DetalheRecusaUso,
     atender_ajuda_se_pedida,
-    recusar_ato,
     recusar_flag,
-    recusar_uso,
 )
 from cliente_io.recusa import Recusa, escrever as _escrever_recusa  # noqa: E402
 import raizes  # noqa: E402
@@ -69,37 +63,29 @@ ESTADOS = ("viva", "caida", "caída", "planejada")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 REF = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-NEGOCIO_404 = ("AutomacaoNaoDeclarada", "EventoNaoEncontrado")           # o 404 que o serviço decide
 JOB_DE_SESSAO = "platafirma-job-"                                        # sessao longjob: declarado por construção
 CADEIA = "PF_ROTINA_SLUGS"                                            # os slugs que o rodar já atravessou (recursão)
 ESTADOS_ABERTOS = ("detectado", "em-mitigacao", "mitigado")             # o incidente ainda não terminou
 LIMITE_INCIDENTES = 10                                                   # criados por rodada de caidas (cabe nos 60 s)
 ESPERA_TRAVA_S = 30.0
-ESPERA_ACERVO_S = 120.0                                                  # quanto o rodar espera o acervo voltar de um reinício
-INTERVALO_ACERVO_S = 5.0
-ACERVO_URL = (os.environ.get("MOTOR_ACERVO_URL") or os.environ.get("RAG_API_URL")
-              or os.environ.get("RAG_API_BASE") or motor_enderecos.api_acervo()).rstrip("/")
-
-
-def _segundos() -> float:
-    try:
-        return float(os.environ.get("RAG_TIMEOUT_S") or "10")
-    except ValueError:
-        return 10.0
-
-
-TIMEOUT_S = _segundos()
-
-CURA = {
-    "DeclaracaoDivergente": "mudar é retirar e criar de novo (ops retirar fichario rotina:<slug>)",
-    "TimerSemSlo": "timer pede --slo",
-}
 
 
 class Falha(Exception):
     def __init__(self, codigo: int, msg: str):
         super().__init__(msg)
         self.codigo, self.msg = codigo, msg
+
+
+_ATO_NO_VERBO = {
+    "declarar": "criar",
+    "trocar": "trocar",
+    "ensaiar": "ensaiar",
+    "listar": "listar",
+    "ler": "ler",
+    "rodar": "despachar",
+    "desligar": "retirar",
+    "caidas": "verificar",
+}
 
 
 def _erro(
@@ -111,7 +97,9 @@ def _erro(
     fatos: dict | None = None,
 ) -> int:
     padrao = (
-        "forma-invalida"
+        "alvo-inexistente"
+        if codigo == 1
+        else "forma-invalida"
         if codigo == 2
         else "dependencia-sem-resposta"
         if codigo == 3
@@ -119,12 +107,15 @@ def _erro(
     )
     cod = codigo_desfecho or padrao
     saida_norm = codigo if codigo in (1, 2, 3, 4, 5) else 3
+    fatos_finais = dict(fatos) if fatos else {}
+    if cod == "dependencia-sem-resposta" and "motivo" not in fatos_finais and msg:
+        fatos_finais["motivo"] = msg
     rec = Recusa(
         saida=saida_norm,
         codigo=cod,
         onde=f"ops {ato}".strip(),
         recebido=msg,
-        fatos=fatos or {},
+        fatos=fatos_finais,
     )
     return _escrever_recusa(rec, verbo="ops", ato=ato)
 
@@ -187,81 +178,38 @@ def _trava(nome: str):
         os.close(fd)                                                # fechar solta a trava
 
 
-# --- o acervo, pela API (rotina não escreve por psql) -----------------------------------------
-
-def _chama(metodo: str, caminho: str, corpo: dict | None = None, params: dict | None = None,
-           aceita: tuple = (200,)) -> tuple[int, object]:
-    """(status, objeto) de uma chamada ao acervo. O que não está em `aceita` vira Falha com o exit da tabela:
-    409/422 e o 404 do serviço = 1 · 401 (credencial), 503, rota ausente e conexão recusada = 3 (com o nome do recurso) ·
-    403 = 4 · outro 5xx e conexão que cai = 5 · outro 4xx = 2. HTTPError antes de URLError: é subclasse."""
-    recurso = caminho
-    url = ACERVO_URL + caminho + ("?" + urllib.parse.urlencode(params) if params else "")
-    cab = {"Accept": "application/json"}
-    dados = None
-    if corpo is not None:
-        dados = json.dumps(corpo).encode()
-        cab["Content-Type"] = "application/json"
-    token = acervo_token.ler_token_acervo()
-    if token:
-        cab["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, data=dados, method=metodo, headers=cab)
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-            status, bruto = r.status, r.read()
-    except urllib.error.HTTPError as e:
-        status, bruto = e.code, e.read()
-    except urllib.error.URLError as e:
-        if isinstance(e.reason, TimeoutError):
-            raise Falha(5, f"acervo {recurso}: {ACERVO_URL} passou de {TIMEOUT_S:g}s sem resposta") from None
-        raise Falha(3, f"acervo {recurso}: {ACERVO_URL} não respondeu ({e.reason})") from None
-    except (OSError, http.client.HTTPException) as e:
-        raise Falha(5, f"acervo {recurso}: a conexão caiu sem resposta ({type(e).__name__}); "
-                       f"não se sabe se o {metodo} valeu") from None
-    obj = None
-    if bruto:
-        try:
-            obj = json.loads(bruto)
-        except ValueError:
-            obj = None
-    titulo = obj.get("title") if isinstance(obj, dict) else None
-    detalhe = obj.get("detail") if isinstance(obj, dict) else None
-    if status in (404, 405) and titulo not in NEGOCIO_404:
-        raise Falha(3, f"acervo {recurso}: rota ausente em {ACERVO_URL} (HTTP {status}); "
-                       "o contrato acervo-escrita >=1.1.0 não está no ar")
-    if status in aceita:
-        return status, obj
-    msg = f"acervo {metodo} {recurso}: HTTP {status}" + (f" {titulo}" if titulo else "") + (f": {detalhe}" if detalhe else "")
-    if titulo in CURA:
-        msg += f" — {CURA[titulo]}"
-    if status in (401, 503):
-        codigo = 3
-    elif status >= 500:
-        codigo = 5
-    elif status == 403:
-        codigo = 4
-    elif status in (404, 409, 422):
-        codigo = 1
-    else:
-        codigo = 2
-    raise Falha(codigo, msg)
-
+# --- registro local de rotinas (instância) --------------------------------------------------
 
 def _todas(estado: str | None = None) -> list[dict]:
-    """As fichas ativas, seguindo `proximo` até acabar: uma chamada do usuário, N do cliente (§C2)."""
-    itens: list[dict] = []
-    cursor, vistos = None, set()
-    while True:
-        params = {k: v for k, v in (("estado", estado), ("cursor", cursor)) if v}
-        _, corpo = _chama("GET", "/acervo/automacoes", params=params or None)
-        if not isinstance(corpo, dict) or not isinstance(corpo.get("itens"), list):
-            raise Falha(5, "acervo /acervo/automacoes devolveu corpo fora do contrato (sem itens)")
-        itens += corpo["itens"]
-        cursor = corpo.get("proximo")
-        if not cursor:
-            return itens
-        if cursor in vistos:
-            raise Falha(5, "acervo /acervo/automacoes: a paginação voltou ao mesmo cursor")
-        vistos.add(cursor)
+    """As fichas ativas do registro local da instância, com estado derivado."""
+    try:
+        return rotinas_registro.listar(estado=estado)
+    except rotinas_registro.ErroRegistro as e:
+        raise Falha(e.codigo, e.msg) from None
+
+
+def _ler_ficha(slug: str) -> dict | None:
+    """A ficha ativa de `slug` no registro local, ou None."""
+    try:
+        return rotinas_registro.ler(slug)
+    except rotinas_registro.ErroRegistro as e:
+        raise Falha(e.codigo, e.msg) from None
+
+
+def _declarar_ficha(slug: str, corpo: dict) -> tuple[bool, dict]:
+    """Grava ou confirma idempotência da declaração no registro local."""
+    try:
+        return rotinas_registro.declarar(slug, corpo)
+    except rotinas_registro.ErroRegistro as e:
+        raise Falha(e.codigo, e.msg) from None
+
+
+def _retirar_ficha(slug: str, autor: str) -> str:
+    """Retira a declaração ativa no registro local."""
+    try:
+        return rotinas_registro.retirar(slug, autor)
+    except rotinas_registro.ErroRegistro as e:
+        raise Falha(e.codigo, e.msg) from None
 
 
 def _sha_no_ar() -> str | None:
@@ -278,26 +226,27 @@ def _evento(
     exit_code: int | None = None,
     mensagem: str | None = None,
 ) -> None:
-    """inicio ou fim (§C4). O `ts` nunca vai do cliente; falha ao gravar é aviso e não muda o exit de `rodar`."""
-    corpo = {"fonte": slug, "tipo": tipo, "unit": f"{slug}.service", "verbo": ficha.get("roda_ref"),
-             "ator": os.environ.get("PF_CADEIRA", "").strip() or f"rotina:{slug}"}
+    """Grava evento inicio ou fim no registro local; falha é aviso e não muda o exit de `rodar`."""
     sessao = os.environ.get("PF_SESSAO", "").strip()
-    if UUID.fullmatch(sessao):
-        corpo["sessao_id"] = sessao
-    ordem = os.environ.get("PF_ORDEM_ID", "").strip()
-    if ordem:
-        corpo["ordem_id"] = ordem
-    if tipo == "fim":
-        corpo["exit_code"] = exit_code
-        sha = _sha_no_ar()
-        if sha:
-            corpo["sha"] = sha
-        if mensagem:
-            corpo["mensagem"] = mensagem[:500]
+    sessao_valida = sessao if UUID.fullmatch(sessao) else None
+    ordem = os.environ.get("PF_ORDEM_ID", "").strip() or None
+    sha = _sha_no_ar() if tipo == "fim" else None
     try:
-        _chama("POST", "/acervo/registro/eventos", corpo, aceita=(201,))
-    except Falha as f:
-        print(f"rotina: aviso: o evento {tipo} de {slug} não foi gravado ({f.msg})", file=sys.stderr)
+        rotinas_registro.registrar_evento(
+            slug,
+            str(ficha.get("id") or ""),
+            tipo,
+            exit_code=exit_code if tipo == "fim" else None,
+            unit=f"{slug}.service",
+            verbo=str(ficha.get("roda_ref") or "") or None,
+            ator=os.environ.get("PF_CADEIRA", "").strip() or f"rotina:{slug}",
+            sessao_id=sessao_valida,
+            ordem_id=ordem,
+            sha=sha,
+            mensagem=mensagem if tipo == "fim" else None,
+        )
+    except rotinas_registro.ErroRegistro as e:
+        print(f"rotina: aviso: o evento {tipo} de {slug} não foi gravado ({e.msg})", file=sys.stderr)
 
 
 # --- resultado de mérito -> mesa da cadeira dona do achado (DT 838) ---------------------------------
@@ -719,26 +668,27 @@ def ato_declarar(
     saidas_merito: str | None = None,
     mesa_para: str | None = None,
 ) -> int:
-    """Ordem fixa: valida o uso (nada toca o serviço), PUT, e só então a unit."""
+    """Ordem fixa: valida o uso (nada toca o disco), grava no registro local, e só então a unit."""
     corpo, tipo, arg, merito_desejado, _autor_v = _validar_declaracao(
         slug, roda, trigger, dono, slo, autor_arg, saidas_merito, mesa_para
     )
     with _trava("units"):
         if tipo == "timer":
             _guarda_unit_alheia(slug)
-        status, _ = _chama("PUT", f"/acervo/automacoes/{slug}", corpo, aceita=(200, 201))
-        if status == 200:
+        criada, _ = _declarar_ficha(slug, corpo)
+        if not criada:
             atual = _ler_merito(slug)
             if atual != merito_desejado:
                 return _erro(
                     f"{slug} já está declarada com política de mérito diferente; use ops trocar fichario rotina:{slug}",
                     1,
+                    ato="criar",
                 )
         elif merito_desejado:
             _gravar_merito(slug, merito_desejado["saidas_merito"], merito_desejado["mesa_para"])
         else:
             _apagar_merito(slug)
-        print(f"{'declarada' if status == 201 else 'já declarada'}: {slug}")
+        print(f"{'declarada' if criada else 'já declarada'}: {slug}")
         if tipo == "timer":
             _escreve_units(slug, arg)
     return 0
@@ -759,13 +709,16 @@ def ato_trocar(
         slug, roda, trigger, dono, slo, autor_arg, saidas_merito, mesa_para
     )
     with _trava("units"):
-        status_get, _ = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
-        if status_get == 404:
-            return _erro(f"{slug} não está declarada; crie antes com ops criar fichario rotina:{slug}", 1)
+        if _ler_ficha(slug) is None:
+            return _erro(
+                f"{slug} não está declarada; crie antes com ops criar fichario rotina:{slug}",
+                1,
+                ato="trocar",
+            )
         if tipo == "timer":
             _guarda_unit_alheia(slug)
         _desliga(slug, autor)
-        _chama("PUT", f"/acervo/automacoes/{slug}", corpo, aceita=(200, 201))
+        _declarar_ficha(slug, corpo)
         if merito_desejado:
             _gravar_merito(slug, merito_desejado["saidas_merito"], merito_desejado["mesa_para"])
         else:
@@ -798,12 +751,12 @@ def ato_ensaiar(
 
 
 def ato_ler(slug: str, como_json: bool) -> int:
-    """Lê uma declaração de rotina em GET /acervo/automacoes/<slug>."""
+    """Lê uma declaração de rotina no registro local."""
     if not units.SLUG.fullmatch(slug):
-        return _erro(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2)
-    status, ficha = _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
-    if status == 404 or not isinstance(ficha, dict):
-        return _erro(f"{slug} não está declarada (sem ficha ativa)", 1)
+        return _erro(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2, ato="ler")
+    ficha = _ler_ficha(slug)
+    if ficha is None:
+        return _erro(f"{slug} não está declarada (sem ficha ativa)", 1, ato="ler")
     if como_json:
         print(json.dumps(ficha, ensure_ascii=False))
     else:
@@ -830,7 +783,7 @@ def ato_listar(estado: str | None, como_json: bool) -> int:
     except Falha as f:
         if como_json:
             print(json.dumps({"erro": f.msg}, ensure_ascii=False))
-        return _erro(f.msg, f.codigo)
+        return _erro(f.msg, f.codigo, ato="listar")
     if como_json:
         print(json.dumps(itens, ensure_ascii=False))
     else:
@@ -839,37 +792,24 @@ def ato_listar(estado: str | None, como_json: bool) -> int:
     return 0
 
 
-def _ler_ficha_para_rodar(slug: str) -> tuple[int, object]:
-    """(status, ficha) da rotina a rodar, repetindo a leitura enquanto o acervo não responde.
-
-    O timer dispara na hora marcada mesmo com o acervo reiniciando, e a rotina diária que desiste na primeira tentativa
-    só volta no dia seguinte. Passada a espera, o journal ganha o serviço e a chamada que não responderam, porque a
-    recusa que vai à fita não os traz."""
-    limite = time.monotonic() + ESPERA_ACERVO_S
-    avisou = False
-    while True:
-        try:
-            return _chama("GET", f"/acervo/automacoes/{slug}", aceita=(200, 404))
-        except Falha as f:
-            if f.codigo not in (3, 5) or time.monotonic() >= limite:
-                print(f"rotina: {slug} não começou: {f.msg}", file=sys.stderr, flush=True)
-                raise
-            if not avisou:
-                print(f"rotina: {slug} espera até {ESPERA_ACERVO_S:g}s: {f.msg}", file=sys.stderr, flush=True)
-                avisou = True
-        time.sleep(INTERVALO_ACERVO_S)
-
-
 def ato_rodar(slug: str) -> int:
     if not units.SLUG.fullmatch(slug):
-        return _erro(f"slug inválido: {slug!r}", 2)
+        return _erro(f"slug inválido: {slug!r}", 2, ato="despachar")
     cadeia = [s for s in os.environ.get(CADEIA, "").split(",") if s]
     if slug in cadeia:                                              # antes de gravar inicio: nada se toca
-        return _erro(f"{slug} já está na cadeia de execução da rotina ({','.join(cadeia)}): recursão; não executo", 4)
-    status, ficha = _ler_ficha_para_rodar(slug)
-    if status == 404 or not isinstance(ficha, dict):
-        print(f"rotina: {slug} não começou: sem ficha ativa no acervo", file=sys.stderr, flush=True)
-        return _erro(f"{slug} não está declarada (sem ficha ativa); ops criar fichario rotina:{slug} ...", 1)
+        return _erro(
+            f"{slug} já está na cadeia de execução da rotina ({','.join(cadeia)}): recursão; não executo",
+            4,
+            ato="despachar",
+        )
+    ficha = _ler_ficha(slug)
+    if ficha is None:
+        print(f"rotina: {slug} não começou: sem ficha ativa no registro local", file=sys.stderr, flush=True)
+        return _erro(
+            f"{slug} não está declarada (sem ficha ativa); ops criar fichario rotina:{slug} ...",
+            1,
+            ato="despachar",
+        )
     ref = str(ficha.get("roda_ref") or "")
     if not REF.fullmatch(ref):
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
@@ -1019,21 +959,19 @@ def ato_desligar(slug: str, autor_arg: str | None) -> int:
 
 
 def _desliga(slug: str, autor: str) -> int:
-    caminho = f"/acervo/automacoes/{slug}"
-    status, _ = _chama("GET", caminho, aceita=(200, 404))
+    ficha = _ler_ficha(slug)
     removidas = _desfaz_units(slug)
     _apagar_merito(slug)
-    if status == 404:
+    if ficha is None:
         if removidas:
             print(f"{slug}: sem ficha ativa; unit removida ({', '.join(removidas)})")
             return 0
-        # sem ficha ativa e sem unit: a retirada anterior responde 204 (já desligada); slug nunca visto, 404
-        resposta, _ = _chama("DELETE", caminho, params={"autor": autor}, aceita=(204, 404))
-        if resposta == 404:
-            return _erro(f"{slug} nunca foi declarada", 1)
+        situacao = _retirar_ficha(slug, autor)
+        if situacao == "nunca_declarada":
+            return _erro(f"{slug} nunca foi declarada", 1, ato="retirar")
         print(f"{slug}: já desligada")
         return 0
-    _chama("DELETE", caminho, params={"autor": autor}, aceita=(204, 404))
+    _retirar_ficha(slug, autor)
     print(f"desligada: {slug}" + (f" (units removidas: {', '.join(removidas)})" if removidas else ""))
     return 0
 
@@ -1126,8 +1064,8 @@ def _olha_caidas() -> tuple[dict, list[str], int]:
             informativas.append(f"fora de rotina: {u} failed (FragmentPath {extra or 'vazio, transiente'}: "
                                 "nem unit de rotina nem unit solta na pasta do usuário)")
     for slug, f in fichas.items():
-        if f.get("estado") == "caida":                          # rotina lê o estado, não o recalcula
-            achados.setdefault(f"{slug}: caída", (f.get("dono") or "ti", "estado caida no acervo (último fim != 0 ou SLO vencido)"))
+        if f.get("estado") == "caida":                          # rotina lê o estado derivado no registro local
+            achados.setdefault(f"{slug}: caída", (f.get("dono") or "ti", "estado caida no registro local (último fim != 0 ou SLO vencido)"))
     return achados, informativas, len(fichas)
 
 
@@ -1287,7 +1225,7 @@ def main(argv: list[str] | None = None) -> int:
     except Falha as f:
         if f.codigo == 2 and ato in ATOS_DE_DECLARACAO:
             return _recusar_declaracao(f.msg, ato)
-        return _erro(f.msg, f.codigo)
+        return _erro(f.msg, f.codigo, ato=_ATO_NO_VERBO.get(ato, ato))
 
 
 if __name__ == "__main__":

@@ -512,17 +512,23 @@ def _verificar_rotina(
     motor: str,
     parciais: Sequence[VereditoItem] = (),
 ) -> VereditoItem:
+    mod: Any = None
     try:
         mod = _carregar_rotina_cli()
         achados, informativas, n_fichas = mod.inspecionar_caidas()
-    except (OSError, RuntimeError, ValueError, ImportError, Recusa) as exc:
+    except Exception as exc:
+        falha_cls = getattr(mod, "Falha", ()) if mod is not None else ()
+        if not isinstance(exc, (OSError, RuntimeError, ValueError, ImportError, Recusa)) and not (
+            isinstance(falha_cls, type) and isinstance(exc, falha_cls)
+        ):
+            raise
         msg = getattr(exc, "msg", str(exc))
         raise _falha_parcial(
             chave,
             "rotina",
             f"não foi possível inspecionar rotinas no host: {msg}",
             motor,
-            "confira systemctl --user e a API do acervo e repita",
+            "confira systemctl --user e o registro local de rotinas e repita",
             parciais=parciais,
         ) from exc
 
