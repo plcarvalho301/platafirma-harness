@@ -306,10 +306,28 @@ def executar_laudo_motor_frases(
         raise _recusa_motor_indisponivel(alvos, f"resposta inesperada do motor de frases (HTTP {status})")
 
     # o motor que não conhece o gabarito devolveria o laudo da ontologia no lugar do pedido
-    if gabarito is not None and corpo.get("gabarito") != gabarito:
+    if gabarito is not None and _gabaritos_do_retorno(corpo) != set(gabarito.split(",")):
         raise _recusa_motor_indisponivel(alvos, f"o motor de frases não disse que usou o {gabarito}")
 
     return separar_voltas(corpo)
+
+
+def _gabaritos_do_retorno(corpo: Mapping[str, Any]) -> set[str]:
+    """Os gabaritos dos vereditos; o retorno em andamento, que ainda não os tem, diz o pedido em `gabarito`."""
+    julgados = {str(v.get("quesito")) for campo in ("vereditos", "nao_julgados") for v in _mapas(corpo.get(campo))}
+    return julgados or {g.strip() for g in str(corpo.get("gabarito") or "").split(",")}
+
+
+def _dono_do_detalhe(laudo: dict[str, Any], campo: str) -> dict[str, Any]:
+    """Onde o detalhe mora: no material do laudo comum ou, no laudo guardado antes dele, no topo."""
+    material = laudo.get("material")
+    return material if isinstance(material, dict) and campo in material else laudo
+
+
+def _com_o_detalhe(laudo: Mapping[str, Any]) -> dict[str, Any]:
+    """O laudo com os campos do material no topo, para a leitura não depender de onde o detalhe mora."""
+    material = laudo.get("material")
+    return {**laudo, **material} if isinstance(material, Mapping) else dict(laudo)
 
 
 def _bytes_utf8(texto: str) -> int:
@@ -669,6 +687,36 @@ def _formatar_nivel(nivel: Mapping[str, Any], *, verboso: bool) -> list[str]:
     return linhas
 
 
+_RESPOSTA_POR_EXTENSO = {
+    "sim": "sim",
+    "nao": "não",
+    "nao-sei": "não sei",
+    "nao-se-aplica": "não se aplica",
+}
+_PREFIXO_DO_NIVEL = "gabarito:ontologia-"
+
+
+def _por_extenso(resposta: object) -> str:
+    return _RESPOSTA_POR_EXTENSO.get(str(resposta), str(resposta))
+
+
+def _formatar_vereditos(laudo: Mapping[str, Any]) -> list[str]:
+    """O resultado geral com o motivo do fecho e uma linha por nível e lado; vazio sem o laudo comum."""
+    comum = laudo.get("laudo")
+    if not isinstance(comum, Mapping):
+        return []
+    linhas = [f"laudo: {_por_extenso(comum.get('resultado'))} · fechou por: {comum.get('fechou_por')}"]
+    respostas = [(v, v.get("resultado")) for v in _mapas(laudo.get("vereditos"))]
+    respostas += [(n, n.get("motivo")) for n in _mapas(laudo.get("nao_julgados"))]
+    for item, resposta in respostas:
+        onde = str(item.get("quesito") or "").removeprefix(_PREFIXO_DO_NIVEL)
+        if item.get("lado"):
+            onde += f", {item['lado']}"
+        apontamentos = " ".join(_lista_str(item.get("apontamentos")))
+        linhas.append(f"  {onde}: {_por_extenso(resposta)}" + (f" · {apontamentos}" if apontamentos else ""))
+    return linhas
+
+
 def formatar_laudo_texto(
     laudo: Mapping[str, Any],
     *,
@@ -701,22 +749,27 @@ def formatar_laudo_texto(
             linhas_em.append("nota: pedido repetido — mesma chave mantida sem abrir outro laudo")
         return "\n".join(linhas_em)
 
+    cabecalho_comum = _formatar_vereditos(laudo)
+    laudo = _com_o_detalhe(laudo)
     niveis = _mapas(laudo.get("niveis"))
-    # o laudo por nível não tem veredito único: cada lado de cada nível traz o seu
-    veredito = "concluído" if niveis else str(laudo.get("veredito") or "nao-sei")
     versao = str(laudo.get("versao_catalogo") or laudo.get("versao") or "-")
     fechamento = str(laudo.get("motivo_fechamento") or "-")
     duracao = laudo.get("duracao_s")
     dur_txt = f" · duração: {duracao}s" if duracao is not None else ""
-
-    cabecalho = [
-        f"laudo: {veredito} · recorte: {alvos} · versão: {versao} · fechamento: {fechamento}{dur_txt}",
-    ]
+    if cabecalho_comum:
+        primeira, *vereditos = cabecalho_comum
+        cabecalho = [f"{primeira} · recorte: {alvos} · versão: {versao}{dur_txt}", *vereditos]
+    else:
+        # O laudo por nível guardado antes do laudo comum não tem resultado geral.
+        veredito = "concluído" if niveis else str(laudo.get("veredito") or "nao-sei")
+        cabecalho = [f"laudo: {veredito} · recorte: {alvos} · versão: {versao} · fechamento: {fechamento}{dur_txt}"]
     if laudo.get("chave"):
         cabecalho.append(f"chave: {laudo['chave']}")
     if niveis:
         blocos = [linha for nivel in niveis for linha in _formatar_nivel(nivel, verboso=verboso)]
         return "\n".join([*cabecalho, *blocos, *_formatar_textos_do_estrato(laudo)])
+    if cabecalho_comum:
+        return "\n".join([*cabecalho, *_formatar_laudo_dos_processos(laudo)])
     if laudo.get("gabarito"):
         cabecalho.append(f"gabarito: {laudo['gabarito']}")
         return "\n".join([*cabecalho, *_formatar_laudo_dos_processos(laudo)])
@@ -746,7 +799,8 @@ def formatar_laudo_texto(
 
 def _enxugar_niveis(copia: dict[str, Any], teto_bytes: int) -> None:
     """Tira do laudo por nível as listas mais longas primeiro, dizendo quantos itens saíram de cada uma."""
-    lados = [lado for nivel in copia.get("niveis") or [] for lado in nivel["lados"].values()]
+    niveis = _dono_do_detalhe(copia, "niveis").get("niveis") or []
+    lados = [lado for nivel in niveis for lado in nivel["lados"].values()]
     listas = [(lado["conferido"], "pecas") for lado in lados]
     listas += [(ponto, "pecas") for lado in lados for ponto in lado["pontos_em_aberto"]]
     listas += [(lado, campo) for campo in ("avisos", "erros") for lado in lados]
@@ -769,7 +823,7 @@ def formatar_laudo_json(
     copia = json.loads(texto)
     copia["cortado_no_teto"] = True
     copia["bytes_originais"] = _bytes_utf8(texto)
-    if copia.get("niveis"):
+    if _dono_do_detalhe(copia, "niveis").get("niveis"):
         _enxugar_niveis(copia, teto_bytes)
         return json.dumps(copia, ensure_ascii=False)
     for caminho in (

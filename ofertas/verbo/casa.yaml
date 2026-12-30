@@ -1,5 +1,5 @@
 verbo: casa
-versao: "1.2.0"
+versao: "1.3.0"
 resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
 atendente: servico:verbos:casa
 capacidades:
@@ -283,7 +283,7 @@ operacoes:
       volta:
         - nome: resultado
           tipo: string
-          significado: Veredito da conferência ou laudo do motor de frases com as duas listas, o veredito do raciocinador, os pontos em aberto para julgamento à mão e os seis grupos.
+          significado: Veredito da conferência ou, com --laudo, o laudo comum da casa: o resultado geral com o motivo do fecho, um veredito por nível e lado e, no material, o detalhe de cada um.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
