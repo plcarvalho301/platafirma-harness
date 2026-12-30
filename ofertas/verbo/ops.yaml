@@ -1,5 +1,5 @@
 verbo: ops
-versao: "1.3.0"
+versao: "1.4.0"
 resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
 atendente: servico:verbos:ops
 capacidades:
@@ -35,6 +35,12 @@ operacoes:
           tipo: string
           significado: Identificador da execução e saída dos passos rodados.
           pode_faltar: false
+        - nome: laudo
+          tipo: object
+          significado: O laudo comum da casa, com o resultado, a resposta das duas perguntas do contrato e a entrega no material. Só na delegação que fechou na saída 0.
+          pode_faltar: true
+          se_faltar: O alvo é pipeline ou rotina, a delegação segue em andamento ou saiu com erro.
+          esquema: platafirma-porta@esquemas/motor/delegacao/laudo.v1.schema.json
       muda: "Executa os passos do pipeline, podendo mesclar e promover release em produção."
       repeticao: repete-com-a-mesma-chave
     recusas:

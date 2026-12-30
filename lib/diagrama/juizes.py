@@ -216,7 +216,7 @@ def despachar_juiz(slug: str, tarefa: str, anexos: list[str] | None = None) -> t
         return 5, "", f"juiz {slug} estourou o teto de {TETO_JUIZ_S} s"
     retorno = r.stdout
     try:
-        retorno = json.loads(r.stdout)["conteudo"]
+        retorno = json.loads(r.stdout)["material"]["entrega"]
     except (ValueError, KeyError, TypeError):
         pass
     return r.returncode, retorno, r.stderr

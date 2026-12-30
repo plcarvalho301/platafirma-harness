@@ -191,9 +191,17 @@ def _extrair_conta_pagadora(dados: Mapping[str, Any]) -> str:
     return str(conta or "")
 
 
+def _material(dados: Mapping[str, Any]) -> Mapping[str, Any]:
+    """O material do laudo da delegação; vazio no retorno de erro ou em andamento."""
+    material = dados.get("material")
+    return material if isinstance(material, Mapping) else {}
+
+
 def _extrair_tokens_e_custo(dados: Mapping[str, Any]) -> tuple[dict[str, Any], float | None]:
-    bloco = dados.get("uso") if isinstance(dados.get("uso"), Mapping) else dados.get("gasto")
-    if not isinstance(bloco, Mapping):
+    # Sem laudo (erro, ou execução anterior a ele), o gasto vem no topo do retorno.
+    candidatos = (_material(dados).get("gasto"), dados.get("uso"), dados.get("gasto"))
+    bloco = next((c for c in candidatos if isinstance(c, Mapping)), None)
+    if bloco is None:
         return {}, None
     tokens: dict[str, Any] = {}
     for chave in (
@@ -230,7 +238,8 @@ def construir_registro_de_payload(
 ) -> RegistroExecucao:
     """Converte o JSON devolvido por `ops despachar` ou `ops ler execucao` em RegistroExecucao."""
     execucao_id = str(dados.get("execucao_id") or "")
-    desfecho = str(dados.get("desfecho") or "")
+    material = _material(dados)
+    desfecho = str(material.get("desfecho") or dados.get("desfecho") or "")
     estado_bruto = str(dados.get("estado") or "")
     if estado_forcado:
         estado = estado_forcado
@@ -259,8 +268,10 @@ def construir_registro_de_payload(
         tokens=tokens,
         custo_usd=custo_usd,
         dur_ms=int(dados.get("dur_ms") or 0),
-        entrega=str(dados.get("conteudo") or ""),
-        erro=str(dados.get("erro") or dados.get("motivo_parada") or ""),
+        entrega=str(material.get("entrega") or ""),
+        erro=str(
+            dados.get("erro") or material.get("motivo_parada") or dados.get("motivo_parada") or ""
+        ),
         registrada_em=agora_utc_iso(),
     )
 

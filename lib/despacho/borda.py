@@ -713,6 +713,46 @@ def _ler_stdin_seguro(amb: AmbienteBordaDespachar) -> str:
     return sys.stdin.read()
 
 
+_RESPOSTA_POR_EXTENSO = {"sim": "sim", "nao": "não", "nao-sei": "não sei"}
+_PERGUNTAS_DO_CONTRATO = (
+    ("quesito:delegacao-desfecho-declarado", "declarou desfecho"),
+    ("quesito:delegacao-entrega-concluida", "concluiu a entrega"),
+)
+
+
+def _material_do_laudo(dados: Mapping[str, Any]) -> Mapping[str, Any]:
+    material = dados.get("material")
+    return material if isinstance(material, Mapping) else {}
+
+
+def _fecho_do_laudo(dados: Mapping[str, Any]) -> list[str]:
+    """Resultado e motivo do fecho para o cabeçalho; vazio no retorno sem laudo."""
+    laudo = dados.get("laudo")
+    if not isinstance(laudo, Mapping):
+        return []
+    resultado = str(laudo.get("resultado") or "")
+    return [
+        f"resultado={_RESPOSTA_POR_EXTENSO.get(resultado, resultado)}",
+        f"fechou por={laudo.get('fechou_por')}",
+    ]
+
+
+def _respostas_do_contrato(dados: Mapping[str, Any]) -> list[str]:
+    """A resposta das duas perguntas do contrato da delegação, numa linha só."""
+    if not isinstance(dados.get("laudo"), Mapping):
+        return []
+    respostas = {
+        v.get("quesito"): str(v.get("resultado") or "")
+        for v in dados.get("vereditos") or ()
+        if isinstance(v, Mapping)
+    }
+    ditas = [
+        f"{pergunta}: {_RESPOSTA_POR_EXTENSO.get(respostas.get(quesito, ''), 'não julgado')}"
+        for quesito, pergunta in _PERGUNTAS_DO_CONTRATO
+    ]
+    return [" · ".join(ditas)]
+
+
 def _formatar_texto_resposta_core(pedido: PedidoBordaDespachar, resp: RespostaClienteDespacho) -> str:
     if resp.em_andamento:
         proximo = resp.proximo or f"{pedido.verbo} ler execucao {resp.execucao_id}"
@@ -732,15 +772,19 @@ def _formatar_texto_resposta_core(pedido: PedidoBordaDespachar, resp: RespostaCl
         return ""
 
     linhas: list[str] = []
-    desfecho = str(dados.get("desfecho") or "").strip()
-    if resp.execucao_id:
-        linhas.append(f"{resp.execucao_id}\tdesfecho={desfecho}" if desfecho else resp.execucao_id)
-    elif desfecho:
-        linhas.append(f"desfecho={desfecho}")
+    material = _material_do_laudo(dados)
+    desfecho = str(material.get("desfecho") or dados.get("desfecho") or "").strip()
+    cabecalho = [resp.execucao_id] if resp.execucao_id else []
+    if desfecho:
+        cabecalho.append(f"desfecho={desfecho}")
+    cabecalho.extend(_fecho_do_laudo(dados))
+    if cabecalho:
+        linhas.append("\t".join(cabecalho))
+    linhas.extend(_respostas_do_contrato(dados))
     for p in dados.get("passos") or ():
         if isinstance(p, Mapping):
             linhas.append(f"{p.get('id', '')}\texit={p.get('exit', 0)}\t{p.get('linha', '')}")
-    conteudo = str(dados.get("conteudo") or "")
+    conteudo = str((material.get("entrega") if material else dados.get("conteudo")) or "")
     if conteudo:
         linhas.append(conteudo.rstrip("\n"))
     return ("\n".join(linhas) + "\n") if linhas else ""
@@ -1154,11 +1198,13 @@ def _linhas_de_limites(limites: Mapping[str, Any]) -> list[str]:
 
 
 def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
-    desfecho = str(dados.get("desfecho") or "").strip().replace("sem-desfecho-declarado", "sem desfecho declarado")
-    cabecalho = f"{dados['execucao_id']}\testado={dados['estado']}\texit={dados.get('exit_code')}"
+    material = _material_do_laudo(dados)
+    desfecho = str(material.get("desfecho") or dados.get("desfecho") or "").strip()
+    cabecalho = [str(dados["execucao_id"]), f"estado={dados['estado']}", f"exit={dados.get('exit_code')}"]
     if desfecho:
-        cabecalho += f"\tdesfecho={desfecho}"
-    linhas = [cabecalho]
+        cabecalho.append(f"desfecho={desfecho.replace('sem-desfecho-declarado', 'sem desfecho declarado')}")
+    cabecalho.extend(_fecho_do_laudo(dados))
+    linhas = ["\t".join(cabecalho), *_respostas_do_contrato(dados)]
     linhas.extend(_linhas_de_delegacao(dados))
     for f in dados.get("fases") or ():
         if isinstance(f, Mapping):
@@ -1168,7 +1214,9 @@ def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
     log_resultado = str(dados.get("log_resultado") or "").strip()
     if log_resultado:
         linhas.append(f"log: {log_resultado}")
-    corpo = str(dados.get("conteudo") or dados.get("erro") or "").rstrip("\n")
+    corpo = str(
+        material.get("entrega") or dados.get("conteudo") or dados.get("erro") or ""
+    ).rstrip("\n")
     if corpo:
         linhas.append("")
         linhas.append(corpo)

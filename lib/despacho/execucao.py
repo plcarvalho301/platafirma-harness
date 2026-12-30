@@ -38,6 +38,16 @@ CAMPOS_DELEGACAO = (
     "instrucao_digest",
     "limites",
 )
+# O laudo comum da casa, que o motor de delegação põe no topo do resultado guardado.
+CAMPOS_DO_LAUDO = (
+    "versao_contrato",
+    "laudo",
+    "vereditos",
+    "nao_julgados",
+    "material",
+    "ajustes",
+    "execucao",
+)
 PAPEIS = ("ler", "escrever", "julgar")
 SENIORIDADE_SENIOR = "senior"
 SENIORIDADES = ("junior", "pleno", SENIORIDADE_SENIOR)
@@ -349,6 +359,24 @@ def ler_desfechos_delegacao(
     }
 
 
+def _laudo_publicado(publicado: Mapping[str, Any]) -> dict[str, Any]:
+    """O laudo comum que a delegação guardou, ou só o material da execução anterior a ele.
+
+    A execução antiga não tem vereditos, e a leitura não os inventa. Erro e execução interrompida
+    não têm laudo nem material.
+    """
+    if isinstance(publicado.get("laudo"), Mapping):
+        return {campo: publicado[campo] for campo in CAMPOS_DO_LAUDO if campo in publicado}
+    if publicado.get("exit_code") == 0 and publicado.get("desfecho"):
+        return {
+            "material": {
+                "desfecho": str(publicado["desfecho"]),
+                "entrega": str(publicado.get("conteudo") or ""),
+            }
+        }
+    return {}
+
+
 def _anexar_conteudo_publicado(
     resultado: dict[str, Any],
     reg: Mapping[str, Any],
@@ -365,9 +393,14 @@ def _anexar_conteudo_publicado(
             resultado_dir=resultado_dir,
         )
         if isinstance(publicado, Mapping):
+            if resultado["alvo_classe"] == "delegacao":
+                resultado.update(_laudo_publicado(publicado))
             for campo in ("conteudo", "erro"):
                 if publicado.get(campo):
                     resultado[campo] = str(publicado[campo])
     for campo in ("conteudo", "erro"):
         if campo not in resultado and reg.get(campo):
             resultado[campo] = str(reg[campo])
+    if "material" in resultado:
+        # A entrega já está no material: repetida, quem lê num modelo paga por ela duas vezes.
+        resultado.pop("conteudo", None)
