@@ -93,7 +93,7 @@ REGRAS_DENY_AGY: tuple[str, ...] = (
 )
 
 SEGREDO_GOOGLE = "ANTIGRAVITY_OAUTH_TOKEN"
-ARQ_TOKEN_GOOGLE = "home/.gemini/antigravity-cli/antigravity-oauth-token"
+ARQ_TOKEN_GOOGLE = "home/.gemini/antigravity-cli/antigravity-oauth-token-unified"
 
 
 @dataclass(frozen=True, slots=True)
