@@ -37,6 +37,11 @@ _RETORNOS_LONGOS = ("steps/", "tool-results/")
 PRAZO_DA_PARADA = timedelta(days=1)
 # A cópia de resgate tem conta própria, separada da conversa que segue em uso com o mesmo número.
 _RE_COPIA = re.compile(r"resgate-[a-z]+/")
+# O gancho juntou os pedaços com uma quebra no meio da linha cortada, e a linha se perdia. O histórico e o
+# inventário esperam, porque se comparam com as conversas. Sai quando o gancho corrigido estiver no posto.
+_RE_A_ESPERA = re.compile(
+    r"antigravity/[^/]+/resgate-[a-z]+/logs/chunks/.*|fonte-antiga/(antigravity|codex|openclaw)-[a-z]+/.*"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +181,8 @@ class Carga:
     """Uma chamada da porta: consulta a posição ou recebe uma parte."""
 
     def __init__(self, arquivo: Arquivo) -> None:
+        if _RE_A_ESPERA.fullmatch(arquivo.endereco):
+            raise Falha(2, "cópia à espera do gancho corrigido")
         self._arquivo = arquivo
         self._cfg = carregar_config()
         self._release = oplog_extracao.versao_do_extrator()
