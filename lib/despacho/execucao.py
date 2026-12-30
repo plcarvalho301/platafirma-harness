@@ -19,7 +19,6 @@ import oplog
 from cliente_io.recusa import Recusa
 
 SAIDA_INEXISTENTE = 1
-
 SAIDA_NEGADA = 4
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
 _RE_LOG_PORTA = re.compile(r"^log:porta/([A-Za-z0-9][A-Za-z0-9._@-]*\.json)$")
