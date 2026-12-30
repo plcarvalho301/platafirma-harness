@@ -183,9 +183,10 @@ def ler_credencial_google(origem: Path | None = None) -> _ambiente.ArquivoDoAgen
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "credencial-google-ausente",
-            "a assinatura Google não tem credencial no cofre; entre no agy com "
-            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 e grave o arquivo antigravity-oauth-token com "
-            f"`seg segredo gravar harness/{SEGREDO_GOOGLE}`",
+            "a assinatura Google não tem credencial no cofre; o dono entra com "
+            "`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy` e grava o arquivo com "
+            f"`pf --stdin seg segredo gravar harness/{SEGREDO_GOOGLE} < "
+            f"~/{ARQ_TOKEN_GOOGLE.removeprefix('home/')}`",
         )
     return _ambiente.ArquivoDoAgente(ARQ_TOKEN_GOOGLE, token)
 
