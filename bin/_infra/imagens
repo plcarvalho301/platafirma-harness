@@ -6,14 +6,15 @@
 # Critério positivo de produção:
 #   - Imagem referenciada por qualquer contêiner existente (`docker ps -a --format {{.Image}}`),
 #     resolvendo tanto o nome/tag da imagem quanto o seu ImageID (`sha256:...`).
-#   - Imagem protegida de release (atual e anterior), biblioteca, stack sob demanda, promoção
-#     em curso ou sonda do Docker (`bin/_infra/sinal`).
+#   - Imagem de serviço declarado no compose de uma stack no ar, mesmo sem contêiner.
+#   - Imagem protegida de release (atual e anterior), biblioteca, promoção em curso ou sonda do
+#     Docker (`bin/_infra/sinal`).
 #   - Tudo o que não entra nesses critérios é candidato à poda.
 #
 # `infra limpeza imagens`:
 #   - `--ver`: lista o que sairia e o espaço recuperável, sem apagar nada e sem gravar marca.
 #   - sem `--ver`: remove apenas as inativas coletadas, grava a linha de marca em `var/log/poda.log`
-#     e imprime o resumo e o espaço liberado.
+#     e imprime o resumo e o espaço liberado. Com uma stack subindo, não apaga nada.
 #
 # saída: 0 ok · 2 uso · 3 dependência ausente (docker) · 5 fonte muda (docker não respondeu)
 from __future__ import annotations
@@ -314,38 +315,57 @@ def _imagens_biblioteca_protegidas() -> dict[str, str]:
     return protegidas
 
 
-def _imagens_sob_demanda_protegidas() -> dict[str, str]:
-    """Protege imagens declaradas nos composes sob demanda (x-platafirma.sob_demanda: true) do current."""
+_RE_IMAGE = re.compile(r"^\s*image\s*:\s*[\"']?([^\s\"'#]+)[\"']?", re.MULTILINE)
+_RE_SERVICES = re.compile(r"^services:[^\n]*\n(.*?)(?=^[^\s#]|\Z)", re.MULTILINE | re.DOTALL)
+_RE_SERVICO = re.compile(r"^  ([A-Za-z0-9._-]+):", re.MULTILINE)
+_RE_NOME_DO_COMPOSE = re.compile(r"^name:\s*[\"']?([A-Za-z0-9_-]+)", re.MULTILINE)
+_RE_SHA_DA_RELEASE = re.compile(r"\$PF_RELEASE_SHA\b|\$\{PF_RELEASE_SHA(?::?[-?][^}]*)?\}")
+
+
+def _stacks_declaradas() -> list[dict]:
+    """As stacks da projeção em vigor. Sem lê-la não se sabe o que está declarado, e nada se poda."""
     raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
-    if not raiz.is_dir():
-        return {}
-    protegidas: dict[str, str] = {}
+    arq = Path(os.environ.get("PF_PROJECOES_DIR") or raiz / "projecoes") / "current" / "stacks.json"
     try:
-        familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name.startswith("platafirma-"))
-    except OSError:
-        return {}
-    for fam in familias:
-        cur = fam / "current"
-        if not cur.is_dir():
+        stacks = json.loads(arq.read_text(encoding="utf-8"))["stacks"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise LookupError(f"projeção de stacks ilegível em {arq}: {exc}") from exc
+    return [st for st in stacks if isinstance(st, dict) and st.get("slug")]
+
+
+def _refs_do_compose(texto: str, projeto: str, sha: str) -> list[str]:
+    """As imagens que o compose declara e o nome que ele dá à do serviço construído sem `image:`."""
+    nome = _RE_NOME_DO_COMPOSE.search(texto)
+    projeto = projeto or (nome.group(1) if nome else "")
+    bloco = _RE_SERVICES.search(texto)
+    servicos = _RE_SERVICO.findall(bloco.group(1)) if bloco else []
+    refs = [f"{projeto}-{servico}:latest" for servico in servicos] if projeto else []
+    for img in _RE_IMAGE.findall(texto):
+        ref, _, digest = _RE_SHA_DA_RELEASE.sub(sha, img).partition("@")
+        if "$" in ref:
             continue
-        try:
-            sha = cur.resolve().name
-        except OSError:
-            continue
-        for pat in ("deploy/*/docker-compose*.y*ml", "deploy/*/compose*.y*ml", "*/docker-compose*.y*ml"):
-            for comp in cur.glob(pat):
-                try:
-                    txt = comp.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if "sob_demanda" not in txt or not re.search(r"sob_demanda\s*:\s*true", txt, re.IGNORECASE):
-                    continue
-                for m in re.finditer(r"^\s*image\s*:\s*[\"']?([^\s\"'#]+)[\"']?", txt, re.MULTILINE):
-                    img = m.group(1)
-                    img = img.replace("${PF_RELEASE_SHA}", sha).replace("$PF_RELEASE_SHA", sha)
-                    img = re.sub(r"\$\{PF_RELEASE_SHA:-[^}]*\}", sha, img)
-                    if img and "$" not in img:
-                        protegidas.setdefault(img, f"sob-demanda:{comp.parent.name}")
+        refs.append(ref if ":" in ref.rpartition("/")[2] else f"{ref}:latest")
+        if digest:
+            refs.append(digest)
+    return refs
+
+
+def _imagens_declaradas_protegidas(shas_por_familia: dict[str, str]) -> dict[str, str]:
+    """Protege a imagem de todo serviço declarado nas stacks no ar, com ou sem contêiner.
+
+    A recém-construída ainda não tem contêiner, e a da stack parada ou sob demanda pode não ter nenhum.
+    """
+    protegidas: dict[str, str] = {}
+    for st in _stacks_declaradas():
+        composes = st.get("compose") or []
+        for caminho in [composes] if isinstance(composes, str) else composes:
+            try:
+                texto = Path(caminho).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            sha = shas_por_familia.get(str(st.get("repo") or ""), "")
+            for ref in _refs_do_compose(texto, str(st.get("projeto") or ""), sha):
+                protegidas.setdefault(ref, f"declarada:{st['slug']}")
     return protegidas
 
 
@@ -417,14 +437,15 @@ def _carregar_ops_promocao_reservas():
 
 
 @contextlib.contextmanager
-def trava_da_limpeza(instancia: Path | None = None) -> Iterator[None]:
-    """Impede promoção de reservar imagem entre a leitura das reservas e a remoção."""
+def trava_da_limpeza(instancia: Path | None = None) -> Iterator[bool]:
+    """Separa a limpeza das reservas novas e das subidas de stack; falso quando uma stack está subindo."""
     mod = _carregar_ops_promocao_reservas()
     if mod is None:
-        yield
+        yield True
         return
-    with mod.travar_imagens((instancia or _instancia()) / "var" / "release"):
-        yield
+    pontos = (instancia or _instancia()) / "var" / "release"
+    with mod.travar_imagens(pontos), mod.travar_subidas(pontos) as livre:
+        yield livre
 
 
 def _protecoes_em_promocao(
@@ -481,13 +502,13 @@ def _motivo_release(tag: str, shas: dict[str, str]) -> str | None:
 def _coletar(instancia: Path | None = None) -> tuple[list[dict], list[dict]]:
     refs = _refs_conteineres()
     refs_promo, shas_promo, familias_seguras = _protecoes_em_promocao(instancia)
+    shas_fam = _shas_por_familia()
     protegidas = {
         **_imagens_sonda_protegidas(),
-        **_imagens_sob_demanda_protegidas(),
+        **_imagens_declaradas_protegidas(shas_fam),
         **_imagens_biblioteca_protegidas(),
         **refs_promo,
     }
-    shas_fam = _shas_por_familia()
     shas_current = {sha: "current" for sha in shas_fam.values()}
     shas_anteriores = _shas_anteriores_release(instancia, shas_fam)
     shas = {**shas_anteriores, **shas_promo, **shas_current}
@@ -657,7 +678,10 @@ def cmd_limpar(argv: list[str]) -> int:
 
     if ver:
         return _limpar(ver=True)
-    with trava_da_limpeza():
+    with trava_da_limpeza() as livre:
+        if not livre:
+            print("limpeza-imagens: nada saiu, porque uma stack está subindo; a próxima limpeza confere")
+            return SAIDA_OK
         return _limpar(ver=False)
 
 

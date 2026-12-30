@@ -18,7 +18,7 @@ Regra de layout declarado:
   - terceiros/sha256/:
       apenas os sha256 declarados em fichas de dependência externa na Olaria.
   - imagens Docker:
-      apenas imagens em uso pela release no ar (bin/_infra/imagens).
+      apenas imagens em uso ou declaradas pela release no ar (bin/_infra/imagens).
 
 Em uso (nunca apagado; fica no disco e sai divergente em `release conferir fossil`):
   - a árvore current da família;
@@ -652,8 +652,10 @@ def executar_expurgo(
         mod = _carregar_modulo_imagens()
         if mod is not None:
             try:
-                with mod.trava_da_limpeza(inst):
-                    em_uso_img, inativas = mod._coletar(instancia=inst)
+                with mod.trava_da_limpeza(inst) as livre:
+                    if not livre:
+                        print("expurgo:   imagens ficam: uma stack está subindo, e a próxima limpeza confere")
+                    em_uso_img, inativas = mod._coletar(instancia=inst) if livre else ([], [])
                     rc_img = mod._executar_prune(inativas, em_uso_img) if inativas else 0
                 if inativas and rc_img == 0:
                     for img in inativas:

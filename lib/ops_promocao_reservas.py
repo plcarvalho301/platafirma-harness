@@ -39,6 +39,8 @@ from typing import Any
 
 DIR_RESERVAS = ".em-promocao"
 TRAVA_IMAGENS = ".imagens.lock"
+# Quem sobe uma stack (`bin/_release/stack`) a segura compartilhada até acabar.
+TRAVA_SUBIDA = ".subida.lock"
 PAPEL_PROGRAMAS = "programas"
 ESTADOS_DA_MONTAGEM = ("venvs_prontos", "projecao_pendente")
 PRAZO_DA_MONTAGEM_S = 3600
@@ -332,6 +334,27 @@ def travar_imagens(pontos_dir: Path) -> Iterator[None]:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def travar_subidas(pontos_dir: Path) -> Iterator[bool]:
+    """Diz se nenhuma stack está subindo e, nesse caso, segura as subidas novas até o fim do bloco.
+
+    Não espera: com uma subida em curso devolve falso, e a limpeza de imagens fica para a próxima vez.
+    """
+    pontos_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(pontos_dir / TRAVA_SUBIDA, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            livre = True
+        except OSError as exc:
+            if exc.errno not in _ERRNOS_TRAVADO:
+                raise
+            livre = False
+        yield livre
     finally:
         os.close(fd)
 

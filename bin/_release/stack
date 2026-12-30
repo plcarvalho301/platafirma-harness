@@ -562,6 +562,17 @@ reservar_imagens_dev() {
     || echo "aviso: subida de ${STACK}-dev sem reserva das imagens; a limpeza de outra promoção pode apagá-las" >&2
 }
 
+# Avisa a limpeza de imagens que há stack subindo, até este processo acabar: entre a construção e o
+# contêiner, a imagem nova não tem quem a use. A trava é compartilhada, e uma subida não espera outra.
+segurar_subida() {
+  local pontos="$PLATAFIRMA_INSTANCIA/var/release"
+  command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "$pontos" || return 0
+  exec 6>>"$pontos/.subida.lock"
+  flock -s -w 300 6 \
+    || echo "aviso: limpeza de imagens em curso há mais de 300s; $STACK sobe sem esperar por ela" >&2
+}
+
 # Garante que toda imagem `platafirma/ui:<versao>` referenciada em COPY --from dos Dockerfiles
 # da stack existe no daemon Docker local antes de `compose build` (DTs 1471 e 1488). Se faltar,
 # reconstroi via bin/_release/biblioteca a partir de platafirma-ui/current quando a versao bater.
@@ -987,6 +998,7 @@ case "$ATO" in
     if [ -r "$PONTOS/$STACK.atual" ]; then ANTES="$(cat "$PONTOS/$STACK.atual")"; fi
     mkdir -p "$PONTOS"
     printf 'release: %s (projeto %s)\n  %s -> %s\n' "$ARVORE" "$PROJETO" "${ANTES:-(nenhum up gravado)}" "$SHA"
+    segurar_subida
     cd "$(dirname "$COMPOSE")"
     # Stack parada (sob demanda ou desligada, #4404): a promocao nao a liga e deixa pronta a imagem do current.
     if [ -z "$(compose ps -q --status running 2>/dev/null)" ]; then
@@ -1164,6 +1176,7 @@ case "$ATO" in
     materializar_env
     export PF_RELEASE_SHA="$(basename "$ARVORE")"
     cd "$(dirname "$COMPOSE")"
+    case "$ACAO" in up|pull|build) segurar_subida ;; esac
     rc=0
     extra_up=()
     if [ "$ACAO" = "up" ]; then
