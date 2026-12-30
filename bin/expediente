@@ -4,7 +4,7 @@
 # dono: produto
 # classe: A
 # forma: objeto (abrir, ler, anotar, riscar, descansar)
-# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta ou um item da lousa (ler), anotar ponteiros e notas do dono na lousa (anotar), encerrar item da lousa (riscar) e encerrar o expediente na despedida do dono (descansar)
+# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta, a leitura da fala que a abriu ou um item da lousa (ler), anotar ponteiros e notas do dono na lousa (anotar), encerrar item da lousa (riscar) e encerrar o expediente na despedida do dono (descansar)
 # atos: abrir (escrita, sessao), ler (leitura, sessao), anotar (escrita, lousa), riscar (escrita, lousa), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · anotar -> expediente/lousa · riscar -> expediente/lousa · descansar -> expediente/encerramento
 # escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga essas chaves, o registro de chamadas sessao:{<id>}:giros, o de entregas sessao:{<id>}:entregas e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
@@ -15,7 +15,7 @@
 
 Expõe cinco atos na borda de linha de comando:
   - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio, grava roteiro, sessao e sessao:{<id>}:chapeu (48 h)
-  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com `pauta`, devolve só a pauta; com a chave de um item, devolve o item com ponteiros e notas; com --giro, devolve em JSON o registro de controle daquela chamada
+  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com `pauta`, devolve só a pauta; com `fala`, só a leitura que o meta-motor fez da fala que abriu a conversa; com a chave de um item, devolve o item com ponteiros e notas; com --giro, devolve em JSON o registro de controle daquela chamada
   - anotar: grava ponteiros e notas do dono na lousa da cadeira da sessão, sem tocar o ciclo da sessão
   - riscar: encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão
   - descansar: valida observacoes JSON em stdin, apaga estado da sessão (inclusive sessao:{<id>}:chapeu) e rascunhos da fita preservando trabalho
@@ -654,6 +654,21 @@ def ato_ler_pauta(*, sessao_arg: str | None, como_json: bool) -> int:
     return _emitir_saida({"pauta": conteudo}, [conteudo], como_json=como_json)
 
 
+def ato_ler_fala(*, sessao_arg: str | None, como_json: bool) -> int:
+    """Devolve o laudo que o meta-motor deu à fala que abriu a conversa, como a porta o guardou."""
+    sessao = _registro_da_sessao(sessao_arg)
+    if isinstance(sessao, int):
+        return sessao
+    _, reg = sessao
+    laudo = reg.get("laudo_fala")
+    texto = (
+        json.dumps(laudo, ensure_ascii=False, indent=2)
+        if laudo
+        else "A sessão não guarda leitura da fala que abriu a conversa."
+    )
+    return _emitir_saida({"laudo_fala": laudo}, [texto], como_json=como_json)
+
+
 def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -> int:
     """Lê e remonta roteiro e pauta de uma sessão já aberta sem alterar a lousa."""
     sessao = _registro_da_sessao(sessao_arg)
@@ -1046,7 +1061,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if primeiro == "ler":
         if ns.giro is not None:
             return ato_ler_giro(sessao_arg=ns.sessao_id, giro=ns.giro)
-        if ns.alvo == "pauta":
+        if ns.alvo in ("pauta", "fala"):
             excedente = ns.item_alvo or ns.card or ns.turno or ns.chave
             if excedente:
                 return recusar_uso(
@@ -1058,7 +1073,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         fatos={"excedente": excedente},
                     ),
                 )
-            return ato_ler_pauta(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
+            ler_so_isso = ato_ler_pauta if ns.alvo == "pauta" else ato_ler_fala
+            return ler_so_isso(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
         if ns.alvo == "lousa" or ns.cadeira:
             return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
         if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):

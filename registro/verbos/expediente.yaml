@@ -86,7 +86,7 @@ esquema_entrada:
         - riscar
       opcional_em:
         - ler
-      descricao: 'na primeira vez que usar um ato na sessão, mande ["--help"] (sem ato, volta a lista de atos). Na lousa: a chave do trabalho (card:<n>, turno:<id> ou a chave da pauta) e, em anotar, ponteiros (--ponteiro) e notas do dono (--nota, --corpo ou --stdin); em ler, pauta (devolve só a pauta da sessão, para retomar depois da compactação) ou a chave do item a abrir'
+      descricao: 'na primeira vez que usar um ato na sessão, mande ["--help"] (sem ato, volta a lista de atos). Na lousa: a chave do trabalho (card:<n>, turno:<id> ou a chave da pauta) e, em anotar, ponteiros (--ponteiro) e notas do dono (--nota, --corpo ou --stdin); em ler, pauta (devolve só a pauta da sessão, para retomar depois da compactação), fala (devolve só a leitura que o meta-motor fez da fala que abriu a conversa) ou a chave do item a abrir'
     stdin:
       tipo: string
       opcional_em:
@@ -131,11 +131,13 @@ operacoes:
     subcomandos:
       - lousa
       - pauta
+      - fala
     operacao: a leitura da sessão ou da mesa de trabalho
-    resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `pauta`, devolve só a pauta, com a missão do expediente e o processo engatado; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
+    resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `pauta`, devolve só a pauta, com a missão do expediente e o processo engatado; com `fala`, só a leitura que o meta-motor fez da fala que abriu a conversa; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
     uso:
       - "expediente ler [--sessao-id <uuid>] [--inteiro] [--json]"
       - "expediente ler pauta [--sessao-id <uuid>] [--json]"
+      - "expediente ler fala [--sessao-id <uuid>] [--json]"
       - "expediente ler lousa --cadeira <slug> [--json]"
       - "expediente ler <chave> [--cadeira <slug>] [--sessao-id <uuid>] [--json]"
       - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"

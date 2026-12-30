@@ -1,9 +1,10 @@
 # registro/porta.yaml — o que a porta (o servidor MCP de operação) executa e o que ela mostra ao modelo.
 #
-# Estar em `verbos` quer dizer que a porta executa o verbo, pelo malote e pelo canal das telas. O atributo
-# `modelo` diz se o modelo vê o verbo na lista de tools da sessão (`tools/list`): `modelo: false` deixa o verbo
-# registrado e executável por `tools/call` e pelo malote, e fora da lista. Decisão do dono no comentário 4402
-# do card 4117. As tools de transporte (as que não são verbo de bin/) entram em `transporte`.
+# Estar em `verbos` quer dizer que a porta executa o verbo, por `tools/call` e pelo canal das telas. O atributo
+# `modelo` diz se o modelo vê o verbo na lista de tools da sessão (`tools/list`). Com `modelo: false`, o verbo
+# segue registrado e fora da lista, e a cadeira não o alcança, porque o cliente dela só chama o que a lista
+# traz. Decisão do dono no comentário 4402 do card 4117. As tools de transporte (as que não são verbo de
+# bin/) entram em `transporte`.
 #
 # Regra 2026.4748.r3: as descrições (toolstrings) dos nove verbos finais vêm das fichas canônicas
 # gatilho:* (compiladas em projecoes/current/porta.json e lidas de gatilhos.json ou

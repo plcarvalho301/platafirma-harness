@@ -1163,6 +1163,8 @@ def _consolidar_sessao(
     sec = SecaoSessao.de_dict(sec_mapa)
     # O empate do engate é escrito só pela porta; aqui ele apenas segue para quem lê a pauta.
     empate = sec_mapa.get("empate")
+    # A leitura da fala também é da porta, e fica fora de `sessao` para não ir junto na remontagem.
+    laudo_fala = sec_mapa.get("laudo_fala")
 
     return {
         "sessao_id": sessao_id,
@@ -1174,6 +1176,7 @@ def _consolidar_sessao(
             **sec.como_dict(),
             **({"empate": dict(empate)} if isinstance(empate, Mapping) else {}),
         },
+        "laudo_fala": dict(laudo_fala) if isinstance(laudo_fala, Mapping) else None,
     }
 
 
