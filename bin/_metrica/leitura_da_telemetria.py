@@ -123,6 +123,14 @@ _SQL_GIROS_SEM_TURNO = """
 """
 
 
+_SQL_ORIGINAIS = """
+    SELECT DISTINCT ON (posicao) posicao, conteudo
+      FROM vista.original
+     WHERE endereco = %s AND papel = 'linha' AND ts >= %s AND ts < %s
+     ORDER BY posicao
+"""
+
+
 class Consulta(Protocol):
     """O que estas leituras usam da conexão com o banco da telemetria."""
 
@@ -158,6 +166,18 @@ def cargas_dos_dias(banco: Consulta, dias: list[str]) -> dict[str, dict[str, Any
         else:
             cargas.setdefault(dia, {"cobertura": "ausente", "motivo": "extracao_falhou", "carregada_em": None})
     return cargas
+
+
+def linhas_originais(banco: Consulta, dia: str, hora: str | None = None) -> list[tuple[int, str]]:
+    """(número da linha, texto com as senhas mascaradas) do arquivo do dia, em ordem.
+
+    `hora` é a faixa local `HH:MM-HH:MM`, com os dois minutos dentro.
+    """
+    inicio, fim = _janela([dia])
+    if hora:
+        de, ate = (datetime.combine(inicio.date(), time.fromisoformat(h), FUSO) for h in hora.split("-"))
+        inicio, fim = de, ate + timedelta(minutes=1)
+    return [(n, texto) for n, texto in banco.consultar(_SQL_ORIGINAIS, [endereco_da_fonte(dia), inicio, fim])]
 
 
 def medir_giros(banco: Consulta, dias: list[str], por: list[str], medida: str = "contagem") -> list[dict[str, Any]]:

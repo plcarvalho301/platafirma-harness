@@ -14,7 +14,7 @@ as quatro responsabilidades do log bruto:
               timer `corte-bruto` apaga o dia que passou no portao; nada mais apaga o bruto.
   investigar  a unica porta que devolve a linha INTEIRA do bruto: exige o
               numero do incidente e grava o evento `leitura_bruto` antes de entregar; quem confere que o
-              incidente esta aberto e o verbo `metrica investigar`. Leitura que nao devolve conteudo a quem
+              card e de incidente e o verbo `metrica investigar`. Leitura que nao devolve conteudo a quem
               chamou (extrator, corte, repo commitar) segue sem incidente.
   CLI         `python3 -m oplog ler <dia> | --desde <d> [--ate <d>] [--sessao <id>] [--tool <t>]`,
               uma linha JSON por evento, para quem e bash (bin/repo). Sai 3 quando nenhum dia da
@@ -584,12 +584,35 @@ class Inteiras:
         self.cortou_por: str | None = None
         self.registrada = False
 
+    def escolher(self, numeradas, casa, limite: int, max_bytes: int) -> None:
+        """Guarda as linhas de `numeradas`, na forma de `linhas_do_dia`, que casam, ate o teto de linhas ou de bytes.
+        Depois do primeiro corte nada mais entra: o que sai e o comeco do recorte sem buraco, e o resto conta em
+        `omitidas`."""
+        usados = 0
+        for n, bruta, reg in numeradas:
+            if reg is None:
+                self.ilegiveis += 1
+                continue
+            if casa is not None and not casa(reg):
+                continue
+            custo = len(bruta) + SOBRA_POR_LINHA
+            if self.cortou_por is None:
+                if len(self.linhas) >= limite:
+                    self.cortou_por = "limite"
+                elif self.linhas and usados + custo > max_bytes:
+                    self.cortou_por = "tamanho"
+            if self.cortou_por is not None:
+                self.omitidas += 1
+                continue
+            self.linhas.append((n, bruta, reg))
+            usados += custo
+
 
 def ler_inteiras(dia, *, incidente, casa=None, filtros: dict | None = None, limite: int = 50, max_bytes: int = 36000,
                  ambiente=None, diretorio_=None) -> Inteiras:
     """A unica leitura do bruto que devolve a LINHA INTEIRA (argumento, erro, identidade, texto do turno) a quem
     chamou. Exige o numero do incidente e grava o `leitura_bruto` antes de entregar: sem rastro
-    gravado, `registrada` volta False e quem chamou nao devolve nada. Quem confere que o incidente esta ABERTO e o
+    gravado, `registrada` volta False e quem chamou nao devolve nada. Quem confere que o card e de incidente e o
     verbo (`metrica investigar`); o modulo so nao deixa ler sem dizer por quem.
 
     `casa(reg)` escolhe as linhas; `limite` e `max_bytes` (a linha e a sobra de `SOBRA_POR_LINHA` por linha) cortam
@@ -602,24 +625,7 @@ def ler_inteiras(dia, *, incidente, casa=None, filtros: dict | None = None, limi
     achado = Inteiras(nome, dados is None)
     if dados is None:
         return achado
-    usados = 0
-    for n, bruta, reg in linhas_do_dia(dados):
-        if reg is None:
-            achado.ilegiveis += 1
-            continue
-        if casa is not None and not casa(reg):
-            continue
-        custo = len(bruta) + SOBRA_POR_LINHA
-        if achado.cortou_por is None:
-            if len(achado.linhas) >= limite:
-                achado.cortou_por = "limite"
-            elif achado.linhas and usados + custo > max_bytes:
-                achado.cortou_por = "tamanho"
-        if achado.cortou_por is not None:
-            achado.omitidas += 1
-            continue
-        achado.linhas.append((n, bruta, reg))
-        usados += custo
+    achado.escolher(linhas_do_dia(dados), casa, limite, max_bytes)
     achado.registrada = registrar_leitura(nome, incidente=numero, origem="bruto", filtros=filtros,
                                           devolvidas=len(achado.linhas), omitidas=achado.omitidas,
                                           ambiente=ambiente, diretorio_=diretorio_)

@@ -30,7 +30,7 @@
 # Saida JSON por default — rota de maquina, nao `--json` opcional. `--resumo` e a rota
 # humana, e so ela.
 #
-# exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a particao ou o rastreador nao respondeu · 4 fonte do dia inexistente (so no bruto; gracioso, nunca stack) ou, em investigar, incidente nao aberto · 5 a particao respondeu fora do contrato ou, em investigar, o rastro da leitura nao gravou
+# exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido, dia sem registro no disco ou, em investigar, card que nao e de incidente · 3 o banco da telemetria, o rastreador ou o rastro da leitura nao respondeu
 #
 # FONTE. O bruto de var/log/ops e cortado em 35 dias, e o que cada linha dele diz fica no banco da telemetria. `dia` e
 # `verbos` leem o BANCO para todo dia fechado (`--fonte particao`) e dizem `fonte: telemetria`, a hora da carga e a
@@ -40,8 +40,8 @@
 # `comportamento` leem argumento, erro e a ordem das chamadas: seguem no bruto, pelo modulo, com `fonte: bruto`.
 # `--fonte bruto` da a `dia` e a `verbos` a leitura de antes, com as mesmas chaves de giros por tool e classe.
 # CONTEUDO. O argumento, o texto de erro, a identidade e o texto do turno ficam no bruto, e
-# so `investigar` os devolve, com incidente ABERTO (bin/_metrica/investigar.py; lib/oplog.ler_inteiras grava o rastro
-# `leitura_bruto`, e as linhas devolvidas ficam citadas na particao). `casos` e `eventos` dao o giro e o turno SEM
+# so `investigar` os devolve, com um card de incidente (bin/_metrica/investigar.py; lib/oplog.ler_inteiras grava o
+# rastro `leitura_bruto`). `casos` e `eventos` dao o giro e o turno SEM
 # conteudo, com a linha «argumentos: metrica investigar <dia> --incidente <n>».
 # O cabecalho de verbo (as 40 primeiras linhas) tem de guardar a linha `# exit:`: a porta a le para dar a classe.
 import argparse
@@ -65,6 +65,8 @@ from ajuda.servir import (  # noqa: E402
     construir_recusa_uso,
     recusar_flag,
 )
+from cliente_io.recusa import Recusa as _RecusaDoVerbo  # noqa: E402
+from cliente_io.recusa import escrever as _escrever_recusa  # noqa: E402
 from cliente_io.recusa import escrever_lista as _escrever_recusa_lista  # noqa: E402
 
 # `abertura` mora em bin/_metrica/ (auxiliar interno,
@@ -75,7 +77,7 @@ if _BIN_DIR not in sys.path:
 from _metrica import abertura as _abertura  # noqa: E402
 from _metrica.abertura import main as _abertura_main  # noqa: E402
 from _metrica import particao  # noqa: E402
-from _metrica import investigar as _investigar  # noqa: E402  (a linha inteira, so com incidente aberto)
+from _metrica import investigar as _investigar  # noqa: E402  (a linha inteira, so com um card de incidente)
 from _metrica import tokens_main as _tokens_main  # noqa: E402
 
 # Onde o ops log mora e como se le e do lib/oplog; aqui so se guarda o
@@ -1379,11 +1381,10 @@ comportamento  sinais de ato por cadeira, taxa por fita: <dia> (default ontem) c
 
 turnos      sessao > turno > giro, do banco da telemetria, sempre com `turno_fonte` na chave de cada serie: series
             de fontes diferentes nao se somam. Sem <dia>, ontem (o dia aberto nao esta inteiro no banco)
-investigar  a linha INTEIRA do bruto (argumento, erro, identidade, texto do turno), so com incidente ABERTO
-            (--incidente <n>: detectado, em-mitigacao ou mitigado; o verbo nao abre incidente). Casa por
-            --sessao (pega o turno), --tool, --classe e --hora (faixa local). Grava o rastro (`leitura_bruto`) e cita as linhas
-            devolvidas na particao por um ano (D5.10). O dia que ja saiu do bruto devolve so a amostra e a linha
-            ja citada (D5.11). `casos` e `eventos` dao o giro e o turno sem conteudo e apontam para ele
+investigar  a linha INTEIRA do bruto (argumento, erro, identidade, texto do turno), so com um card de incidente, em
+            qualquer estado (--incidente <n>, ou a chave com o ano). Casa por --sessao (pega o turno), --tool,
+            --classe e --hora (faixa local). Grava o rastro (`leitura_bruto`). O dia que ja saiu do disco vem do
+            banco da telemetria. `casos` e `eventos` dao o giro e o turno sem conteudo e apontam para ele
 
 FONTE (#3353). `dia` e `verbos` leem o banco da telemetria para todo dia fechado, e dizem `fonte`,
 a hora da carga e a `cobertura` de cada dia: completo, parcial ou ausente com o motivo (sem_arquivo,
@@ -1403,9 +1404,8 @@ e `comportamento` leem argumento, erro e a ordem das chamadas: seguem no bruto, 
             pelos servidos, --csv da uma linha por verbo:ato. Byte nao e token (#3751)
 --origem    so com --bytes: cadeira ou agente (a chave origem do giro)
 
-exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a particao ou o rastreador nao respondeu ·
-      4 nao ha log desse dia (so no bruto) ou, em investigar, o incidente nao esta aberto · 5 fora do contrato ou, em
-      investigar, o rastro da leitura nao gravou
+exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido, dia sem registro no disco ou, em investigar,
+      card que nao e de incidente · 3 o banco da telemetria, o rastreador ou o rastro da leitura nao respondeu
 """)
     return codigo
 
@@ -1450,13 +1450,13 @@ def _erro_combinacao(oque: str, opcoes: str, motivo: str, correcoes: list[str]) 
 
 
 def erro_gracioso(oque: str, correcoes: list[str], codigo: int, *, ato: str = "") -> int:
+    """Recusa com o motivo na resposta: `codigo` 2 e o pedido que nao serve, e 3, a parte da casa que nao respondeu."""
+    fatos = {"motivo": _investigar.motivo_da_recusa(oque, correcoes)}
     if codigo == 2:
-        return _emitir_recusa_uso(oque, correcoes, ato=ato, codigo_recusa="recorte-recusado",
-                                  fatos={"motivo": _investigar.motivo_da_recusa(oque, correcoes)})
-    sys.stderr.write(f"erro: {oque}\ncorrija:\n")
-    for linha in correcoes:
-        sys.stderr.write(f"  {linha}\n")
-    return codigo
+        return _emitir_recusa_uso(oque, correcoes, ato=ato, codigo_recusa="recorte-recusado", fatos=fatos)
+    return _escrever_recusa(_RecusaDoVerbo(saida=codigo, codigo="dependencia-sem-resposta",
+                                           onde=f"ops ler telemetria {ato or _ATO_ATUAL}", recebido=oque, fatos=fatos),
+                            verbo=VERBO_AJUDA, ato=ATO_AJUDA)
 
 
 def texto(ato, r):
@@ -1580,7 +1580,7 @@ def _da_particao(ato, args, dias, rotulo, dia, hoje):
     except telemetria_porta.Falha as f:
         caminho = (f"o bruto responde enquanto o dia estiver no disco: {VERBO} {ato} ... --fonte bruto"
                    if ato != "turnos" else "a medida de turnos so existe no banco da telemetria")
-        return erro_gracioso(f"{VERBO} {ato}: o banco da telemetria nao respondeu: {f}", [caminho], 3)
+        return erro_gracioso(f"{VERBO} {ato}: o banco da telemetria não respondeu: {f}", [caminho], 3)
     if ato == "verbos" and args.csv:
         csv_ = (particao.latencia_csv if args.latencia and "latencia" in r else
                 particao.bytes_csv if args.bytes and "bytes" in r else particao.verbos_csv)
@@ -1836,8 +1836,8 @@ def main(argv):
         janela = _carrega(dias_janela)
         base = _carrega(dias_base)
         if not janela and not base:
-            return erro_gracioso(f"{VERBO}: nao ha ops log na janela nem na base",
-                                 [f"esperado em {fonte.diretorio}"], 4)
+            return erro_gracioso(f"{VERBO}: não há registro da porta no disco na janela nem na base",
+                                 ["o arquivo do dia fica 35 dias no disco"], 2)
         rotulo_janela = dias_janela[0] if len(dias_janela) == 1 \
             else f"{dias_janela[0]}..{dias_janela[-1]}"
         r = comportamento(janela, base, rotulo_janela, dias_base, sem_log)
@@ -1902,17 +1902,15 @@ def main(argv):
         except FonteAusente as e:
             if len(dias) == 1:
                 return erro_gracioso(
-                    f"{VERBO}: nao ha ops log de {e.dia}",
-                    [f"esperado em {e.alvo}",
-                     "o log e escrito por dia, e dia sem chamada nao gera arquivo",
-                     f"para outro dia: {VERBO} {ato} AAAA-MM-DD"], 4)
+                    f"{VERBO} {ato}: não há registro da porta de {e.dia} no disco",
+                    ["o arquivo do dia fica 35 dias no disco, e dia sem chamada não gera arquivo"], 2)
             sem_log.append(d)      # janela: dia sem log se declara, nao derruba
             continue
         giros.extend(g)
         cadeias.extend(c)
     if not giros and sem_log:
-        return erro_gracioso(f"{VERBO}: nao ha ops log em {rotulo}",
-                             [f"esperado em {fonte.diretorio}"], 4)
+        return erro_gracioso(f"{VERBO} {ato}: não há registro da porta de {rotulo} no disco",
+                             ["o arquivo do dia fica 35 dias no disco"], 2)
     par = _por_par(giros)
 
     if ato == "eventos":

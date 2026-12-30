@@ -52,7 +52,7 @@ operacoes:
       - flag: "--origem <nome>"
         resumo: filtra --bytes por origem
       - flag: "--incidente <id>"
-        resumo: incidente aberto em investigar
+        resumo: card do incidente em investigar
       - flag: "--sessao <id>"
         resumo: filtra por sessão
       - flag: "--tool <verbo>"
@@ -114,7 +114,7 @@ operacoes:
           - flag: "--origem <nome>"
             resumo: filtra --bytes por origem
           - flag: "--incidente <id>"
-            resumo: incidente aberto em investigar
+            resumo: card do incidente em investigar
           - flag: "--sessao <id>"
             resumo: filtra por sessão (ou prefixo)
           - flag: "--tool <verbo>"
