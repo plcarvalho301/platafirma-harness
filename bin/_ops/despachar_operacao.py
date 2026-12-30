@@ -410,8 +410,12 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     if args_peca:
         cmd.append("--")
         cmd.extend(args_peca)
-    if slug != "rodador-de-bateria":
+    if slug not in {"rodador-de-bateria", "sintonia"}:
         return _rodar_subprocesso(cmd)
+    return _executar_peca_estruturada(slug, cmd)
+
+
+def _executar_peca_estruturada(slug: str, cmd: list[str]) -> int:
     try:
         proc = subprocess.run(
             cmd,
@@ -444,36 +448,45 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     ]
     detalhe = " | ".join(linhas_err[-6:]) if linhas_err else (proc.stdout or "").strip()[:400]
     detalhe = detalhe or f"peça {slug} saiu {proc.returncode}"
-    if proc.returncode == 2:
+    return _recusar_falha_peca(slug, proc.returncode, detalhe)
+
+
+def _recusar_falha_peca(slug: str, returncode: int, detalhe: str) -> int:
+    onde = f"ops despachar pipeline {slug}"
+    if returncode == 1:
+        return _recusar(
+            _ErroLocal(1, "nao-encontrado", onde, detalhe[:200], detalhe, detalhe)
+        )
+    if returncode == 2:
         return _recusar(
             _ErroLocal(
                 2,
                 "parametro-invalido",
-                f"ops despachar pipeline {slug}",
+                onde,
                 detalhe[:200],
                 detalhe,
-                "corrija os argumentos ou o bloco de casos e repita",
+                f"{detalhe} — corrija os argumentos e repita",
             )
         )
-    if proc.returncode == 3:
+    if returncode == 3:
         return _recusar(
             _ErroLocal(
                 3,
                 "dependencia-sem-resposta",
-                f"ops despachar pipeline {slug}",
+                onde,
                 detalhe[:200],
                 detalhe,
-                "verifique a dependência ou cota e repita para retomar a rodada",
+                f"{detalhe} — verifique a dependência ou cota e repita",
             )
         )
     return _recusar(
         _ErroLocal(
             5,
             "indeterminavel",
-            f"ops despachar pipeline {slug}",
+            onde,
             detalhe[:200],
             detalhe,
-            "verifique a execução do rodador e tente novamente",
+            f"{detalhe} — verifique a execução da peça e tente novamente",
         )
     )
 
