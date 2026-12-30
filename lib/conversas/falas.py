@@ -1,0 +1,128 @@
+"""Entrada da fala do dono no balde `falas-do-dono`, único lugar em que o texto dela fica."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import raizes
+from conversas.comum import Fala, Sinal
+from telemetria_porta import Falha
+
+API_PADRAO = "http://127.0.0.1:8111"
+ROTA = "/eventos/baldes/falas-do-dono"
+TIPO = "mensageria.transicao.servico:eventos:eventos-api"
+QUEM = "componente:carga-de-conversas"
+TIMEOUT_S = 20.0
+TEXTO_MAX = 200_000
+SCHEMA_V = 2
+_FUSO = timezone(timedelta(hours=-3))
+_RECUSADA = 422
+
+
+class _Recusada(Exception):
+    """O balde leu a fala e não a aceitou na forma mandada."""
+
+
+class BaldeDeFalas:
+    """Cliente da rota do balde; a fala já admitida devolve a chave que tem."""
+
+    def __init__(self) -> None:
+        self._url = (os.environ.get("EVENTOS_API_URL") or API_PADRAO).strip().rstrip("/")
+        self._token = self._ler_token()
+
+    @staticmethod
+    def _ler_token() -> str:
+        token = os.environ.get("EVENTOS_NEGOCIO_TOKEN", "").strip()
+        if token:
+            return token
+        caminho = raizes.instancia() / "segredos" / "eventos" / "EVENTOS_NEGOCIO_TOKEN"
+        try:
+            return caminho.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise Falha(3, f"credencial do balde ilegível: {exc.strerror}") from None
+
+    def _chamar(self, caminho: str, corpo: dict[str, Any] | None) -> dict[str, Any]:
+        req = urllib.request.Request(
+            f"{self._url}{caminho}",
+            data=b"" if corpo is None else json.dumps(corpo, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                obj = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            if exc.code == _RECUSADA:
+                raise _Recusada from None
+            raise Falha(3 if exc.code >= 500 else 5, f"balde das falas respondeu {exc.code}") from None
+        except (OSError, ValueError) as exc:
+            raise Falha(3, f"balde das falas fora ({type(exc).__name__})") from None
+        return obj if isinstance(obj, dict) else {}
+
+    def _admitir(self, sinal: Sinal, texto: str, lugar: str, dados: dict[str, Any]) -> str:
+        chave = str(self._chamar(f"{ROTA}/proxima-chave", None).get("chave") or "")
+        if not chave:
+            raise Falha(5, "balde das falas não deu chave")
+        ms = int(sinal.ts.timestamp() * 1000)
+        evento_id = str(uuid.UUID(
+            int=((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (secrets.randbits(12) << 64)
+            | (0x2 << 62) | secrets.randbits(62)
+        ))
+        dita_em = sinal.ts.astimezone(_FUSO)
+        evento = {
+            "evento_id": evento_id,
+            "ts": sinal.ts.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "tipo": TIPO,
+            "classe": "transicao",
+            "schema_v": SCHEMA_V,
+            "origem": f"balde:falas-do-dono:admitir:{chave}:{evento_id}",
+            "quem": QUEM,
+            "sobre": f"balde:falas-do-dono:{chave}",
+            "correlacao": sinal.sessao or sinal.conversa,
+            "payload": {
+                "ato": "admitir", "balde": "falas-do-dono", "chave": chave, "de": None, "para": "aberta",
+                "texto": texto.replace("\x00", "\ufffd")[:TEXTO_MAX],
+                "medido_em": dita_em.date().isoformat(), "onde": lugar,
+                "esperado": "fala guardada como foi dita",
+                "dados": {k: v for k, v in dados.items() if v is not None},
+            },
+        }
+        itens = self._chamar(ROTA, {"eventos": [evento]}).get("itens") or []
+        recibo = next((r for r in itens if r.get("ato") == "admitir"), {})
+        return str(recibo.get("chave") or chave)
+
+    def guardar(self, sinal: Sinal, fala: Fala) -> str | None:
+        """Admite a fala e cada texto colado nela; devolve a chave da fala."""
+        dados: dict[str, Any] = {
+            "parte": "fala", "cliente": fala.cliente, "sessao": fala.conversa, "envio": fala.envio,
+            "dita_em": sinal.ts.astimezone(_FUSO).isoformat(timespec="seconds"),
+            "sessao_da_casa": sinal.sessao, "turno": sinal.turno,
+            "ligacao": "escrita" if sinal.sessao else None,
+            "cadeira": f"cadeira:{sinal.quem}" if sinal.quem else None,
+            "lugares": [fala.lugar],
+        }
+        chave = self._admitir_com_ou_sem_cadeira(sinal, fala.texto, fala.lugar, dados)
+        for ordem, colagem in enumerate(fala.colagens, 1):
+            da_colagem = {**dados, "parte": "colagem", "colada_em": chave, "ordem_da_colagem": str(ordem)}
+            self._admitir_com_ou_sem_cadeira(sinal, colagem, f"{fala.lugar}#{ordem}", da_colagem)
+        return chave
+
+    def _admitir_com_ou_sem_cadeira(self, sinal: Sinal, texto: str, lugar: str, dados: dict[str, Any]) -> str | None:
+        try:
+            return self._admitir(sinal, texto, lugar, dados)
+        except _Recusada:
+            pass
+        # A cadeira que saiu do fichário não pode custar a fala.
+        try:
+            return self._admitir(sinal, texto, lugar, {**dados, "cadeira": None})
+        except _Recusada:
+            # Uma fala fora da forma não para a conversa: o envio entra sem a chave, e o lugar fica no registro.
+            sys.stderr.write(f"carga-de-conversas: balde recusou a fala de {lugar}\n")
+            return None

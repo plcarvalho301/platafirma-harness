@@ -1,45 +1,55 @@
 #!/usr/bin/env python3
-# carga-de-conversas — recebe as partes das conversas dos programas clientes que a porta entrega.
+# carga-de-conversas — traduz e grava na telemetria as conversas que a porta entrega em partes.
 #
 # Fora do PATH e do golden record, como bin/_infra/linhagem-ops. Quem chama é a porta, nas rotas
 # `/conversas/posicao` e `/conversas/parte` (platafirma-porta@porta/conversas.py). Os bytes da parte
 # vêm pela entrada padrão, e a resposta é uma linha de JSON na saída padrão. A saída de erro vai ao
-# registro da porta e leva só contagem e lugar, nunca o texto da conversa.
+# registro da porta e leva só contagem e lugar, nunca o texto da conversa. O ato `carregar` lê a
+# exportação já juntada e é chamado por esta mesma entrada, em processo separado. A lógica mora em
+# lib/conversas/.
 #
-# Por ora a casa recebe e conta, sem gravar: a posição confirmada é sempre zero.
-#
-# exit: 0 ok · 2 uso
+# exit: 0 ok · 1 conta não fechou · 2 uso · 3 API, banco ou balde fora · 4 token recusado · 5 indeterminável
 import argparse
 import json
+import os
 import sys
+
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.join(_RAIZ, "lib"))
+
+from conversas.carga import Arquivo, Carga
+from telemetria_porta import Falha
 
 
 def _ler_argumentos(argv: list[str]) -> argparse.Namespace:
     leitor = argparse.ArgumentParser(prog="carga-de-conversas")
     atos = leitor.add_subparsers(dest="ato", required=True)
-    for nome in ("posicao", "parte"):
+    for nome in ("posicao", "parte", "carregar"):
         ato = atos.add_parser(nome)
         ato.add_argument("--programa", required=True)
         ato.add_argument("--conversa", required=True)
         ato.add_argument("--arquivo", required=True)
+        ato.add_argument("--tamanho", type=int)
         if nome == "parte":
             ato.add_argument("--inicio", type=int, required=True)
     return leitor.parse_args(argv)
 
 
 def main(argv: list[str]) -> int:
-    """Responde à porta a posição confirmada e, na parte, quantos bytes chegaram."""
+    """Responde à porta a posição confirmada ou o que fez da parte recebida."""
     args = _ler_argumentos(argv)
-    if args.ato == "posicao":
-        sys.stdout.write(json.dumps({"posicao": 0}) + "\n")
-        return 0
-    dados = sys.stdin.buffer.read()
-    linhas = dados.count(b"\n")
-    sys.stderr.write(
-        f"carga-de-conversas: recebida programa={args.programa} conversa={args.conversa} "
-        f"arquivo={args.arquivo} inicio={args.inicio} bytes={len(dados)} linhas={linhas}\n"
-    )
-    resposta = {"posicao": 0, "recebidos": len(dados), "pede_parte_maior": True}
+    try:
+        carga = Carga(Arquivo(args.programa, args.conversa, args.arquivo))
+        if args.ato == "carregar":
+            carga.carregar_exportacao()
+            return 0
+        if args.ato == "posicao":
+            resposta = {"posicao": carga.posicao(args.tamanho)}
+        else:
+            resposta = carga.receber(args.inicio, sys.stdin.buffer.read(), args.tamanho)
+    except Falha as falha:
+        sys.stderr.write(f"carga-de-conversas: {args.programa}/{args.conversa}/{args.arquivo}: {falha}\n")
+        return falha.codigo
     sys.stdout.write(json.dumps(resposta) + "\n")
     return 0
 

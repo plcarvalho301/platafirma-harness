@@ -27,6 +27,8 @@ _RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file_
 sys.path.insert(0, os.path.join(_RAIZ, "lib"))
 
 import telemetria_porta
+from conversas import pares
+from conversas.banco import abrir_banco
 
 
 def _argv() -> list[str]:
@@ -34,5 +36,23 @@ def _argv() -> list[str]:
     return sys.argv[1:] + [a for a in extra.split(",") if a]
 
 
+def _ligar_pares() -> None:
+    """Junta às chamadas do dia as que as conversas já trouxeram; falha aqui não desfaz a carga."""
+    try:
+        cfg = telemetria_porta.carregar_config()
+        with abrir_banco(cfg) as banco:
+            sessoes = pares.sessoes_por_ligar(banco)
+            ligadas = pares.ligar(telemetria_porta.ClienteTelemetria(cfg), banco, sessoes)
+    except telemetria_porta.Falha as falha:
+        sys.stderr.write(f"linhagem-ops: pares por ligar: {falha}\n")
+    else:
+        sys.stdout.write(f"linhagem-ops: pares sessoes={len(sessoes)} ligacoes={ligadas}\n")
+
+
 if __name__ == "__main__":
-    sys.exit(telemetria_porta.main(_argv()))
+    argumentos = _argv()
+    saida = telemetria_porta.main(argumentos)
+    # Ensaio, sessões e conferência não carregam chamada nenhuma.
+    if not {"--seco", "--sessoes", "--conferir-porta", "--help", "--ajuda", "-h"} & set(argumentos):
+        _ligar_pares()
+    sys.exit(saida)
