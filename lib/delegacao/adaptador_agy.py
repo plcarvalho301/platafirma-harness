@@ -2,9 +2,8 @@
 
 Executa o programa travado de `agy` (`lib/agy_cli.py`) na conta `claudinho`, pelo lançador, e em
 ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
-- credencial Google lida na conta do motor e entregue como arquivo do pedido ao lançador: só
-  `antigravity-oauth-token` (e `credential-user-scope`, se existir), nunca o resto de
-  `~/.gemini/` nem o `mcp_oauth_tokens.json` humano;
+- credencial Google lida no cofre do harness, na conta do motor, e entregue como arquivo do
+  pedido ao lançador;
 - bloqueio de chaveiro/D-Bus (`DBUS_SESSION_BUS_ADDRESS=disabled:` e
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`) e `AGY_CLI_DISABLE_AUTO_UPDATE=1`;
 - `~/.gemini/config/mcp_config.json` `0600` no formato `serverUrl` + `eager: true`
@@ -34,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import agy_cli
+import raizes
 from isolacao.exec_conta import erro_de_conta
 
 from . import (
@@ -92,8 +92,8 @@ REGRAS_DENY_AGY: tuple[str, ...] = (
     "execute_url(*)",
 )
 
-_TOKEN_GOOGLE_REL = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
-_USER_SCOPE_REL = Path(".config") / "antigravity" / "credential-user-scope"
+SEGREDO_GOOGLE = "ANTIGRAVITY_OAUTH_TOKEN"
+ARQ_TOKEN_GOOGLE = "home/.gemini/antigravity-cli/antigravity-oauth-token"
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +102,7 @@ class ConfigAdaptadorAgy:
 
     binario_agy: str | None = None
     manifesto_agy: Path | str | None = None
-    origem_home: Path | None = None
+    credencial_google: Path | None = None
     python_gancho: str = "python3"
     popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen
     nome_servidor_mcp: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO
@@ -172,34 +172,22 @@ def _arquivo_json(caminho: str, payload: Mapping[str, Any]) -> _ambiente.Arquivo
     return _ambiente.ArquivoDoAgente(caminho, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
-def ler_credenciais_google(origem_home: Path) -> list[_ambiente.ArquivoDoAgente]:
-    """Lê só `antigravity-oauth-token` e, se existir, `credential-user-scope`."""
-    origem_token = Path(origem_home) / _TOKEN_GOOGLE_REL
+def ler_credencial_google(origem: Path | None = None) -> _ambiente.ArquivoDoAgente:
+    """Lê do cofre do harness o arquivo de login que o `agy` gera para a assinatura Google."""
+    arquivo = origem or raizes.instancia() / "segredos" / "harness" / SEGREDO_GOOGLE
     try:
-        token = origem_token.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ErroDelegacao(
-            SAIDA_DEPENDENCIA,
-            "credencial-google-ausente",
-            _ambiente.mascarar_segredos(
-                f"credencial Google ausente ou ilegível em {origem_token}: {exc}"
-            ),
-        ) from exc
-
+        token = arquivo.read_text(encoding="utf-8")
+    except OSError:
+        token = ""
     if not token.strip():
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "credencial-google-ausente",
-            f"credencial Google vazia em {origem_token}",
+            "a assinatura Google não tem credencial no cofre; entre no agy com "
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 e grave o arquivo antigravity-oauth-token com "
+            f"`seg segredo gravar harness/{SEGREDO_GOOGLE}`",
         )
-
-    arquivos = [_ambiente.ArquivoDoAgente(f"home/{_TOKEN_GOOGLE_REL}", token)]
-    # O escopo é opcional: há conta que não o tem.
-    with contextlib.suppress(OSError):
-        escopo = (Path(origem_home) / _USER_SCOPE_REL).read_text(encoding="utf-8")
-        if escopo:
-            arquivos.append(_ambiente.ArquivoDoAgente(f"home/{_USER_SCOPE_REL}", escopo))
-    return arquivos
+    return _ambiente.ArquivoDoAgente(ARQ_TOKEN_GOOGLE, token)
 
 
 def montar_mcp_config_agy(cfg_mcp: ConfigMcpAgy) -> _ambiente.ArquivoDoAgente:
@@ -734,7 +722,7 @@ def _cota_do_modelo(texto: str, modelo_execucao: str) -> tuple[str, dict[str, fl
 def _ler_cota_agy(
     binario: str,
     env: Mapping[str, str],
-    credenciais: Sequence[_ambiente.ArquivoDoAgente],
+    credencial: _ambiente.ArquivoDoAgente,
     cfg: ConfigAdaptadorAgy,
     *,
     espera_s: float,
@@ -747,7 +735,7 @@ def _ler_cota_agy(
     pedido = _ambiente.PedidoAoLancador(
         argv=[binario, "usage", "--json"],
         env=env,
-        arquivos=credenciais,
+        arquivos=[credencial],
         tarefa="",
         prazo_s=prazo_s,
     )
@@ -939,10 +927,9 @@ def executar_agy(
         f"{conta_info.get('regime') or 'plano'}:{conta_info.get('id') or 'conta-google'}"
     )
 
-    origem_home = Path(cfg.origem_home) if cfg.origem_home is not None else Path.home()
-    credenciais = ler_credenciais_google(origem_home)
+    credencial = ler_credencial_google(cfg.credencial_google)
     arquivos = [
-        *credenciais,
+        credencial,
         montar_mcp_config_agy(
             ConfigMcpAgy(
                 url_porta=pedido.url_porta,
@@ -972,7 +959,7 @@ def executar_agy(
     cota_antes = _ler_cota_agy(
         binario,
         env_limpo,
-        credenciais,
+        credencial,
         cfg,
         espera_s=tempo_maximo * FRACAO_PRAZO_COTA,
     )
@@ -1012,7 +999,7 @@ def executar_agy(
     cota_depois = _ler_cota_agy(
         binario,
         env_limpo,
-        credenciais,
+        credencial,
         cfg,
         espera_s=tempo_maximo - RESERVA_SAIDA_S - (cfg.relogio() - inicio),
     )
