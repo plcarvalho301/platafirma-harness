@@ -5,7 +5,7 @@ import hashlib
 import time
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import IO, Protocol
@@ -228,22 +228,20 @@ class _MedidorDeCarga:
         return self._kib_anterior
 
 
+@dataclass(slots=True)
 class _EstadoPacote:
     """Acumula conta, posição de originais, sessões vistas e falas de canais durante a leitura."""
 
-    def __init__(
-        self, endereco: str, release: str, fonte_id: str, gravador: Gravador, dedup: _Deduplicador, medidor: _MedidorDeCarga
-    ) -> None:
-        self.endereco = endereco
-        self.release = release
-        self.fonte_id = fonte_id
-        self.gravador = gravador
-        self.dedup = dedup
-        self.medidor = medidor
-        self.total = Conta()
-        self.posicao = 0
-        self.sessoes: set[str] = set()
-        self.envios_canal: list[tuple[datetime, str]] = []
+    endereco: str
+    release: str
+    fonte_id: str
+    gravador: Gravador
+    dedup: _Deduplicador
+    medidor: _MedidorDeCarga
+    total: Conta = field(default_factory=Conta)
+    posicao: int = 0
+    sessoes: set[str] = field(default_factory=set)
+    envios_canal: list[tuple[datetime, str]] = field(default_factory=list)
 
     def gravar_bloco(
         self, sinais: list[Sinal], lidas: int, *, deduplicar: bool = True, repetidas_extras: set[int] | None = None
@@ -323,14 +321,14 @@ def _carregar_membro_pequeno(
         estado.gravar_bloco(sinais, lidas, deduplicar=False)
         estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
         return True
-    if len(p.parts) >= 5 and p.parts[1] == "NotebookLM" and p.parts[3] == "Chat History" and p.suffix.lower() == ".html":
+    if exportacoes_outras.eh_chat_notebooklm(p):
         caderno = p.parts[2]
         info_cad = cadernos_meta.get(caderno) or (
             hashlib.sha256(caderno.encode()).hexdigest()[:16],
             datetime(*info.date_time, tzinfo=UTC),
         )
         sinais, lidas, estado.posicao = exportacoes_outras.traduzir_notebooklm_chat(
-            pacote.read(info), p, info_cad, estado.endereco, estado.release, estado.posicao
+            pacote.read(info), p, info_cad, (estado.endereco, estado.release, estado.posicao)
         )
         estado.gravar_bloco(sinais, lidas, deduplicar=False)
         estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)

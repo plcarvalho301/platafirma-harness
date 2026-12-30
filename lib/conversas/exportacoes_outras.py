@@ -17,7 +17,6 @@ from conversas.comum import (
     SOBRE_GEMINI,
     SOBRE_POSTO,
     Fala,
-    Original,
     Sinal,
     desdobrar_chamada,
     ler_instante,
@@ -34,14 +33,29 @@ _RE_MARCA_HTML = re.compile(r"<[^>]+>")
 _RE_BLOCO_HTML = re.compile(r"</(?:p|li|h\d|pre|tr|div|hr)>|<br\s*/?>|<hr\s*/?>", re.IGNORECASE)
 _RE_FALA_NOTEBOOKLM = re.compile(r"(?:^|\n)\s*(USER|MODEL)\s*:\s*")
 _LIMITE_LUGAR = 1000
+_PARTES_GEMINI = 2
+_PARTES_CADERNO = 3
+_PARTES_META_CADERNO = 4
+_PARTES_CHAT_CADERNO = 5
+
+
+def eh_chat_notebooklm(caminho: PurePosixPath) -> bool:
+    """Se o caminho interno do pacote é um histórico de conversa de caderno do NotebookLM."""
+    partes = caminho.parts
+    return (
+        len(partes) >= _PARTES_CHAT_CADERNO
+        and partes[1] == "NotebookLM"
+        and partes[3] == "Chat History"
+        and caminho.suffix.lower() == ".html"
+    )
 
 
 def eh_caderno_pendente(caminho: PurePosixPath) -> bool:
     """Arquivos de fontes, notas, artefatos e buscas dos cadernos do NotebookLM aguardam decisão do dono."""
     partes = caminho.parts
-    if len(partes) < 3 or partes[1] != "NotebookLM":
+    if len(partes) < _PARTES_CADERNO or partes[1] != "NotebookLM":
         return False
-    return not (len(partes) >= 5 and partes[3] == "Chat History" and caminho.suffix.lower() == ".html")
+    return not eh_chat_notebooklm(caminho)
 
 
 def motivo_sem_interesse(caminho: PurePosixPath) -> str | None:
@@ -60,9 +74,12 @@ def motivo_sem_interesse(caminho: PurePosixPath) -> str | None:
         return "memoria"
     if raiz == "projects":
         return "projeto"
-    if len(partes) >= 3 and partes[1] == "My Activity" and partes[2] == "Gemini Apps":
+    if len(partes) >= _PARTES_CADERNO and partes[1] == "My Activity" and partes[2] == "Gemini Apps":
         return "anexo"
-    if raiz == "Takeout" and (caminho.name == "archive_browser.html" or (len(partes) >= 2 and partes[1] == "Gemini")):
+    if raiz == "Takeout" and (
+        caminho.name == "archive_browser.html"
+        or (len(partes) >= _PARTES_GEMINI and partes[1] == "Gemini")
+    ):
         return "indice"
     return "indice"
 
@@ -158,11 +175,9 @@ def _somar_chamada_transcricao(
     conv: exportacoes._Conversa,
     bloco: dict[str, Any],
     retorno: tuple[int, datetime, dict[str, Any]] | None,
-    ts: datetime,
-    chave: str,
-    sessao_nuvem: str,
-    idx: int,
+    meta: tuple[datetime, str, str, int],
 ) -> None:
+    ts, chave, sessao_nuvem, idx = meta
     nome = str(bloco.get("name") or "")
     entrada = _entrada_dict(bloco.get("input"))
     ferramenta, itens = desdobrar_chamada(nome, entrada)
@@ -248,7 +263,7 @@ def traduzir_transcricao_canais(
                 chave_c = f"{chave_c}:{idx}"
             chaves_vistas.add(chave_c)
             tid = str(bloco.get("tool_use_id") or bloco.get("id") or "")
-            _somar_chamada_transcricao(conv, bloco, retornos.get(tid), ts, chave_c, sessao_nuvem, idx)
+            _somar_chamada_transcricao(conv, bloco, retornos.get(tid), (ts, chave_c, sessao_nuvem, idx))
 
     return conv.sinais, conv.lidas, conv.posicao, linhas_repetidas
 
@@ -349,7 +364,7 @@ def metadados_cadernos(pacote: zipfile.ZipFile) -> dict[str, tuple[str, datetime
         if info.is_dir():
             continue
         p = PurePosixPath(info.filename)
-        if len(p.parts) == 4 and p.parts[1] == "NotebookLM" and p.name.endswith(" metadata.json"):
+        if len(p.parts) == _PARTES_META_CADERNO and p.parts[1] == "NotebookLM" and p.name.endswith(" metadata.json"):
             caderno = p.parts[2]
             try:
                 dados = json.loads(pacote.read(info))
@@ -368,11 +383,10 @@ def traduzir_notebooklm_chat(
     bruto: bytes,
     caminho: PurePosixPath,
     info_caderno: tuple[str, datetime],
-    lugar: str,
-    release: str,
-    primeira_posicao: int,
+    origem_leitura: tuple[str, str, int],
 ) -> tuple[list[Sinal], int, int]:
     """Traduz `Takeout/NotebookLM/<caderno>/Chat History/Chat Session - <id>.html`."""
+    lugar, release, primeira_posicao = origem_leitura
     caderno = caminho.parts[2]
     caderno_id, ts = info_caderno
     sessao_id = caminho.stem.removeprefix("Chat Session - ").strip() or caminho.stem
