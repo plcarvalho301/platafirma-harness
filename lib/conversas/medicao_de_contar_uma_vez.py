@@ -10,10 +10,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from telemetria_porta import Falha
+
 from conversas import contar_uma_vez
 from conversas.banco import Banco
 from conversas.contar_uma_vez import EnvioGravado, LerFala, sem_espacos
-from telemetria_porta import Falha
 
 # Quanto do começo da resposta da telemetria se procura na resposta da exportação, sem contar espaços.
 _COMECO = 80
@@ -54,6 +55,26 @@ def _distancia(ts: datetime, gravados: list[EnvioGravado]) -> str:
             if perto <= teto:
                 return nome
     return "a mais de 2 min"
+
+
+def _comparar_chamadas(a_mais: int, turnos: Counter[str]) -> None:
+    if a_mais > 0:
+        turnos["com mais chamadas na exportação"] += 1
+        turnos["com mais chamadas na exportação, soma das chamadas a mais"] += a_mais
+    elif a_mais < 0:
+        turnos["com menos chamadas na exportação"] += 1
+    else:
+        turnos["com as mesmas chamadas"] += 1
+
+
+def _comparar_resposta(da_telemetria: str | None, da_exportacao: str) -> str:
+    """Se o começo da resposta que fechou o turno na telemetria está na resposta da exportação."""
+    comeco = sem_espacos(da_telemetria or "")[:_COMECO]
+    if not comeco:
+        return "de texto igual sem resposta que feche o turno na telemetria"
+    if comeco in da_exportacao:
+        return "de texto igual com a mesma resposta"
+    return "de texto igual com outra resposta"
 
 
 class MedicaoDeContarUmaVez:
@@ -120,23 +141,9 @@ class MedicaoDeContarUmaVez:
         turnos: Counter[str] = Counter()
         for turno in self._casados:
             chave = (turno.conversa, turno.turno)
-            a_mais = turno.chamadas - chamadas.get(chave, 0)
             turnos["casados"] += 1
-            if a_mais > 0:
-                turnos["com mais chamadas na exportação"] += 1
-                turnos["com mais chamadas na exportação, soma das chamadas a mais"] += a_mais
-            elif a_mais < 0:
-                turnos["com menos chamadas na exportação"] += 1
-            else:
-                turnos["com as mesmas chamadas"] += 1
-            if turno.modo != contar_uma_vez.TEXTO_IGUAL:
-                continue
-            comeco = sem_espacos(comecos.get(chave) or "")[:_COMECO]
-            if not comeco:
-                turnos["de texto igual sem resposta que feche o turno na telemetria"] += 1
-            elif comeco in turno.resposta:
-                turnos["de texto igual com a mesma resposta"] += 1
-            else:
-                turnos["de texto igual com outra resposta"] += 1
+            _comparar_chamadas(turno.chamadas - chamadas.get(chave, 0), turnos)
+            if turno.modo == contar_uma_vez.TEXTO_IGUAL:
+                turnos[_comparar_resposta(comecos.get(chave), turno.resposta)] += 1
         for nome, n in sorted(turnos.items()):
             yield f"turnos {nome}={n}"

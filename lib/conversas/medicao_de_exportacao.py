@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any, NamedTuple
 
 import raizes
+
 from conversas import exportacoes
 from conversas.banco import Banco
 from conversas.comum import Sinal, ler_instante
@@ -84,11 +85,11 @@ def _contagens(conta: Counter[str], formas: Counter[str] | None = None) -> Itera
 
 
 def _registros(fluxo: IO[bytes]) -> list[dict[str, Any]]:
-    """Os registros de um arquivo pequeno: a lista, ou a lista única dentro de um objeto."""
-    try:
-        lido = json.load(fluxo)
-    except ValueError:
-        return []
+    """Os registros de um arquivo pequeno: a lista, ou a lista única dentro de um objeto.
+
+    O arquivo que não é JSON levanta `ValueError`, e quem mede o conta como não lido.
+    """
+    lido = json.load(fluxo)
     if isinstance(lido, dict):
         listas = [v for v in lido.values() if isinstance(v, list)]
         lido = listas[0] if len(listas) == 1 else [lido]
@@ -209,9 +210,8 @@ def _medir_conversa_do_workspace(fluxo: IO[bytes], _: _Casa) -> Iterator[str]:
     """Uma conversa do Gemini no Workspace: os turnos por tipo e a forma de cada um."""
     conta: Counter[str] = Counter()
     formas: Counter[str] = Counter()
-    turnos = _registros(fluxo)
-    conta["conversas" if turnos else "conversas que não se leram"] += 1
-    for turno in turnos:
+    conta["conversas"] += 1
+    for turno in _registros(fluxo):
         for tipo, corpo in turno.items():
             conta[f"turnos do tipo {_rotulo(tipo)}"] += 1
             _forma(corpo, f"turno<{_rotulo(tipo)}>", formas)
@@ -239,15 +239,23 @@ def _lugar(caminho: PurePosixPath, cadernos: dict[str, int]) -> tuple[str, str]:
     return pasta or ".", extensao if _RE_EXTENSAO.fullmatch(extensao) else "sem-extensao"
 
 
-def _somar_linhas(somas: dict[str, Counter[str]], formato: str, linhas: Iterator[str]) -> None:
-    """Junta a medição de vários arquivos do mesmo formato numa conta só."""
+def _medir_arquivo(
+    pacote: zipfile.ZipFile, membro: zipfile.ZipInfo, soma: Counter[str], medir: Medidor, casa: _Casa
+) -> None:
+    """Junta a medição do arquivo à conta do formato dele, que pode ter vários arquivos no pacote."""
+    try:
+        with pacote.open(membro) as fluxo:
+            linhas = list(medir(fluxo, casa))
+    except ValueError:
+        soma["arquivos que não se leram"] += 1
+        return
     for linha in linhas:
         nome, _, n = linha.rpartition("=")
         if n.isdecimal():
-            somas[formato][nome] += int(n)
+            soma[nome] += int(n)
         else:
             # A linha que não é contagem diz por que a medição parou, e sai como veio.
-            somas[formato][linha] += 1
+            soma[linha] += 1
 
 
 def _medir_pacote(caminho: Path, casa: _Casa) -> Iterator[str]:
@@ -268,8 +276,7 @@ def _medir_pacote(caminho: Path, casa: _Casa) -> Iterator[str]:
         for membro, interno in zip(membros, caminhos, strict=True):
             for formato, serve, medir in _MEDIDORES:
                 if serve(interno):
-                    with pacote.open(membro) as fluxo:
-                        _somar_linhas(somas, formato, medir(fluxo, casa))
+                    _medir_arquivo(pacote, membro, somas[formato], medir, casa)
         for formato, conta in somas.items():
             for nome, n in conta.items():
                 yield f"{formato}: {nome}={n}"

@@ -10,12 +10,16 @@ import json
 import re
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import PurePosixPath
 
 _PASTA = "NotebookLM"
+# O arquivo do caderno fica em Takeout/NotebookLM/<caderno>/<parte>/<arquivo>.
+_NIVEL_DO_CADERNO = 2
+_NIVEL_DA_PARTE = 3
+_FONTES, _ARTEFATOS, _HISTORICOS = "Sources", "Artifacts", "Chat History"
 _PARTES = {
-    "Sources": "fontes", "Notes": "notas", "Artifacts": "artefatos", "Chat History": "históricos de conversa",
+    _FONTES: "fontes", "Notes": "notas", _ARTEFATOS: "artefatos", _HISTORICOS: "históricos de conversa",
     "Discovered Sources": "buscas de fontes",
 }
 _DADOS = " metadata.json"
@@ -38,19 +42,29 @@ _RE_CLASSE = re.compile(r'\sclass="([^"]{1,200})"')
 _MOSTRADOS = 15
 
 
+def _no_caderno(caminho: PurePosixPath) -> tuple[str, str | None] | None:
+    """O nome do caderno e a parte dele em que o arquivo está, ou None no arquivo que não é de caderno."""
+    partes = caminho.parts
+    if len(partes) <= _NIVEL_DA_PARTE or partes[1] != _PASTA:
+        return None
+    parte = partes[_NIVEL_DA_PARTE] if len(partes) > _NIVEL_DA_PARTE + 1 else None
+    return partes[_NIVEL_DO_CADERNO], parte if parte in _PARTES else None
+
+
 def numerar_cadernos(caminhos: list[PurePosixPath]) -> dict[str, int]:
     """O número de ordem de cada caderno do pacote, pelo nome da pasta dele."""
-    nomes = {c.parts[2] for c in caminhos if len(c.parts) > 3 and c.parts[1] == _PASTA}
+    nomes = {achado[0] for caminho in caminhos if (achado := _no_caderno(caminho))}
     return {nome: n for n, nome in enumerate(sorted(nomes), 1)}
 
 
 def pasta_do_caderno(caminho: PurePosixPath, cadernos: dict[str, int]) -> str | None:
     """A pasta do arquivo com o caderno pelo número, ou None no arquivo que não é de caderno."""
-    partes = caminho.parts
-    if len(partes) < 4 or partes[1] != _PASTA:
+    achado = _no_caderno(caminho)
+    if achado is None:
         return None
-    pasta = f"{_PASTA}/caderno-{cadernos[partes[2]]:02d}"
-    return f"{pasta}/{partes[3]}" if len(partes) > 4 and partes[3] in _PARTES else pasta
+    nome, parte = achado
+    pasta = f"{_PASTA}/caderno-{cadernos[nome]:02d}"
+    return f"{pasta}/{parte}" if parte else pasta
 
 
 def _rotulo(valor: object) -> str:
@@ -58,7 +72,7 @@ def _rotulo(valor: object) -> str:
 
 
 def _dado(pacote: zipfile.ZipFile, membro: zipfile.ZipInfo, *campos: str) -> object:
-    """O campo de vocabulário fechado que o arquivo de dados traz, descendo pelos nomes dados."""
+    """O campo de vocabulário fechado do arquivo de dados, descendo pelos nomes; o que não se lê conta em `outro`."""
     try:
         valor = json.loads(pacote.read(membro))
     except ValueError:
@@ -99,29 +113,42 @@ def _medir_historico(dados: bytes) -> Iterator[str]:
     yield from _mais_comuns("classes", classes)
 
 
+def _contar_fonte(pacote: zipfile.ZipFile, membro: zipfile.ZipInfo, conta: Counter[str]) -> None:
+    if membro.filename.endswith(_DADOS):
+        origem = _dado(pacote, membro, "metadata", "originalSourceContentType")
+        conta[f"fontes de origem {_rotulo(origem)}"] += 1
+    else:
+        conta["fontes"] += 1
+        conta[f"fontes de tamanho {_faixa(membro.file_size)}"] += 1
+
+
+def _contar_artefato(pacote: zipfile.ZipFile, membro: zipfile.ZipInfo, conta: Counter[str]) -> None:
+    # O arquivo de dados do artefato fica direto na pasta; o que ele gerou, numa pasta com o nome dele.
+    direto = len(PurePosixPath(membro.filename).parts) == _NIVEL_DA_PARTE + 2
+    if direto and membro.filename.endswith(_DADOS):
+        conta["artefatos"] += 1
+        conta[f"artefatos do tipo {_rotulo(_dado(pacote, membro, 'type'))}"] += 1
+    else:
+        conta["arquivos de artefato"] += 1
+
+
+_CONTADORES: dict[str, Callable[[zipfile.ZipFile, zipfile.ZipInfo, Counter[str]], None]] = {
+    _FONTES: _contar_fonte, _ARTEFATOS: _contar_artefato,
+}
+
+
 def _medir_caderno(pacote: zipfile.ZipFile, membros: list[zipfile.ZipInfo]) -> Iterator[str]:
     conta: Counter[str] = Counter()
     historicos: list[zipfile.ZipInfo] = []
     for membro in membros:
-        partes = PurePosixPath(membro.filename).parts
-        parte = _PARTES.get(partes[3]) if len(partes) > 4 else None
-        de_dados = membro.filename.endswith(_DADOS)
-        if parte == "fontes" and de_dados:
-            origem = _dado(pacote, membro, "metadata", "originalSourceContentType")
-            conta[f"fontes de origem {_rotulo(origem)}"] += 1
-        elif parte == "fontes":
-            conta["fontes"] += 1
-            conta[f"fontes de tamanho {_faixa(membro.file_size)}"] += 1
-        elif parte == "artefatos" and de_dados and len(partes) == 5:
-            conta["artefatos"] += 1
-            conta[f"artefatos do tipo {_rotulo(_dado(pacote, membro, 'type'))}"] += 1
-        elif parte == "artefatos":
-            conta["arquivos de artefato"] += 1
-        elif parte == "históricos de conversa":
-            conta[parte] += 1
-            historicos.append(membro)
+        achado = _no_caderno(PurePosixPath(membro.filename))
+        parte = achado[1] if achado else None
+        if parte in _CONTADORES:
+            _CONTADORES[parte](pacote, membro, conta)
         elif parte is not None:
-            conta[parte] += 1
+            conta[_PARTES[parte]] += 1
+        if parte == _HISTORICOS:
+            historicos.append(membro)
     for nome, n in sorted(conta.items()):
         yield f"{nome}={n}"
     for ordem, membro in enumerate(historicos, 1):
@@ -135,9 +162,9 @@ def medir_cadernos(
     """As contagens de cada caderno do pacote, na ordem dos números."""
     por_caderno: defaultdict[int, list[zipfile.ZipInfo]] = defaultdict(list)
     for membro in membros:
-        partes = PurePosixPath(membro.filename).parts
-        if len(partes) > 3 and partes[1] == _PASTA:
-            por_caderno[cadernos[partes[2]]].append(membro)
+        achado = _no_caderno(PurePosixPath(membro.filename))
+        if achado is not None:
+            por_caderno[cadernos[achado[0]]].append(membro)
     for numero, dele in sorted(por_caderno.items()):
         for linha in _medir_caderno(pacote, dele):
             yield f"caderno-{numero:02d}: {linha}"
