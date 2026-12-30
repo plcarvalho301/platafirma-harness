@@ -42,6 +42,7 @@ from .bancada import (
     resolver_raiz_bancada,
 )
 from .forge import ConfigForge, Forge
+from .item import nome_do_item
 from .pasta_solta import ATOS_COM_PASTA, PastasSoltas, recusar_ato_de_git
 from .pastas_declaradas import eh_pasta
 from .portas import (
@@ -334,7 +335,7 @@ def _extrair_bancada(
                 ),
             )
         return repositorio, None, []
-    return repositorio, resto[0], resto[1:]
+    return repositorio, nome_do_item(resto[0]), resto[1:]
 
 
 def _inteiro_opcao(opts: Mapping[str, Any], flag: str, *, padrao: int | None = None) -> int | None:
@@ -426,7 +427,7 @@ def _ato_abrir(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
                 proximo="dev abrir --help",
             ),
         )
-    card = pos[_MIN_POS_BANCADA] if len(pos) == _MAX_POS_ABRIR else None
+    card = nome_do_item(pos[_MIN_POS_BANCADA]) if len(pos) == _MAX_POS_ABRIR else None
     return srv.bancada.abrir(
         pos[1],
         card,
@@ -532,9 +533,9 @@ def _listar_bancada(pos: Sequence[str], srv: _ServicosDespacho) -> ResultadoOper
     if len(pos) == _POS_LISTAR_REPO:
         return srv.bancada.listar(pos[1])
     if len(pos) == _POS_LISTAR_CARD:
-        return srv.bancada.listar(pos[1], pos[2])
+        return srv.bancada.listar(pos[1], nome_do_item(pos[2]))
     if len(pos) == _POS_LISTAR_CAMINHO:
-        return srv.bancada.listar(pos[1], pos[2], pos[3])
+        return srv.bancada.listar(pos[1], nome_do_item(pos[2]), pos[3])
     return None
 
 

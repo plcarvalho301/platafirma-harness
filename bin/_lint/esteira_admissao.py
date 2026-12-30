@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rastreador.estagio import padrao_de_citacao, referencia_de_card
+
 from .esteira import (
     AchadoEsteira,
     ContextoGuarda,
@@ -196,6 +198,9 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
             rf"|^\s*item\s*:\s*(?:card:)?#?(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b)"
         )
         return padrao, f"#{num}"
+    com_sigla = padrao_de_citacao(num)
+    if com_sigla is not None:
+        return com_sigla, num
     # Item da lousa: o commit cita a chave com ou sem `#`, com dois-pontos ou com o hífen do ramo.
     partes = re.split(r"[:-]", num)
     corpo = r"[:-]".join(re.escape(p) for p in partes)
@@ -204,10 +209,7 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
 
 def _eh_chave_do_rastreador(card: str) -> bool:
     """Diz se a chave nomeia card ou entrega pequena no rastreador, e não item da lousa."""
-    if extrair_dts_da_chave(card):
-        return True
-    num = _normalizar_numero_card(card)
-    return num.isdigit() or _RE_ANO_NUMERO_CARD.match(num) is not None
+    return bool(extrair_dts_da_chave(card)) or referencia_de_card(card) is not None
 
 
 def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:

@@ -70,8 +70,9 @@ _PASSAGENS: Mapping[EstadoMudanca | None, tuple[EstadoMudanca, ...]] = {
     "descartada": ("escrita",),
     "fechada": (),
 }
-# O card, com o ano na frente ou o sufixo da bancada atrás: `4381`, `2026.4381`, `4381-fix` e `inc-1`.
-_RE_CARD = re.compile(r"^(?:(?:\d{2}|\d{4})\.)?((?:(?:pe|inc|ideia)-)?\d{1,6})(?:-.*)?$")
+# O card, com o ano na frente ou o sufixo da bancada atrás: `4381`, `2026.4381`, `4381-fix` e `inc-27.0001`.
+# Só o ano de 2026 cai, porque as fichas daquele ano nasceram sem ele.
+_RE_CARD = re.compile(r"^(?:(?:20)?26\.)?((?:(?:pe|inc|ideia)-)?(?:\d{2}\.)?\d{1,6})(?:-.*)?$")
 _SQL_ESTADO = """
 SELECT e.payload->>'para' AS estado
   FROM casa.ficha f

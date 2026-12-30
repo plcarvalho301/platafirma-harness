@@ -41,6 +41,7 @@ from cliente_io.escritor_tipos import (
 from cliente_io.fatiar import ler_conteudo_verbo
 from cliente_io.vedacao import eh_segredo
 from raizes import BancadaProibida, validar_bancada
+from rastreador.estagio import padrao_de_citacao
 
 from .forge import Forge, eh_ref_main
 from .pastas_declaradas import ler_declaradas, pasta_que_toca
@@ -286,6 +287,9 @@ def _mensagem_cita_card(mensagem: str, limpo: str) -> bool:
                 mensagem,
             )
         )
+    com_sigla = padrao_de_citacao(limpo)
+    if com_sigla is not None:
+        return com_sigla.search(mensagem) is not None
     return f"#{limpo}" in mensagem or limpo in mensagem
 
 
