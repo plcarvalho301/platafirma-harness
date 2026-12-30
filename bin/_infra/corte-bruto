@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-# corte-bruto — apaga do disco o dia do bruto da porta que passou de 35 dias E passou no portão
-# regras 10 e 12).
+# corte-bruto — apaga do disco o dia do bruto da porta que passou de 35 dias E passou no portão da telemetria.
 #
 # Fora do PATH e do golden record, como bin/_infra/limpeza-logs: roda pelo timer `corte-bruto.timer`
 # às 01:20, uma hora depois do `linhagem-ops`, e nunca pela porta. Nenhum verbo servido apaga o bruto,
-# nem para ensaiar em produção: o ensaio é `--seco`, que confere e diz o que faria sem apagar, sem gravar poda.log e
-# sem abrir incidente. O portão e a rodada moram em lib/oplog_corte.py; a remoção, em lib/oplog.py.
+# nem para ensaiar em produção: o ensaio é `--seco`, que confere e diz o que faria sem apagar, sem gravar
+# poda.log e sem abrir incidente. O portão e a rodada moram em lib/oplog_corte.py; a remoção, em lib/oplog.py.
 #
-# Rodar o ensaio à mão pela porta, sem argumento de linha de comando: `infra unit-env corte-bruto
-# CORTE_ARGS=--seco,--mais-velhos-que,20`, `infra restart corte-bruto`, ler a saída com `infra logs corte-bruto 200`, e
-# LIMPAR com `infra unit-env corte-bruto CORTE_ARGS=` — drop-in esquecido repetiria o ensaio todas as noites. Vírgula,
+# Rodar o ensaio à mão pela porta, sem argumento de linha de comando: `ops trocar instancia
+# configuracao:corte-bruto CORTE_ARGS=--seco,--mais-velhos-que,0`, `ops reiniciar corte-bruto`, ler a saída
+# com `ops ler telemetria corte-bruto --linhas 200`, e LIMPAR com `ops trocar instancia
+# configuracao:corte-bruto CORTE_ARGS=` — drop-in esquecido repetiria o ensaio todas as noites. Vírgula,
 # e não espaço, porque o drop-in não aspa.
 #
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · OPS_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/ops] ·
-#   MOTOR_ACERVO_URL | RAG_API_URL | RAG_API_BASE[=enderecos.api_acervo do registro das instancias] · RAG_API_TOKEN (Bearer; sem ele, o do cofre
-#   da instância por lib/acervo_token; nunca impresso) · LINHAGEM_TIMEOUT_S[=180] · CORTE_MAX_DIAS[=3] · CORTE_ARGS · PF_TAREFAS_BIN[=<dir>/../tarefas] ·
+#   TELEMETRIA_API_URL[=http://127.0.0.1:8114] · TELEMETRIA_TOKEN (Bearer; ou cofre da instância; nunca
+#   impresso) · TELEMETRIA_DB_HOST[=127.0.0.1] · TELEMETRIA_DB_PORT[=5441] · TELEMETRIA_DB_NAME[=telemetria] ·
+#   TELEMETRIA_DB_USER[=leitura] · LEITURA_PASSWORD (ou cofre da instância) · LINHAGEM_TIMEOUT_S[=180] ·
+#   CORTE_MAX_DIAS[=3] · CORTE_ORCAMENTO_S[=1500] · CORTE_ARGS · PF_TAREFAS_BIN[=<dir>/../tarefas] ·
 #   PF_CADEIRA[=ti]
 #
 # exit: 0 ok · 1 dia reprovado no portão (retido; incidente aberto) · 2 uso · 3 API ou banco fora (o dia fica) ·

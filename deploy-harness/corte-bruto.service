@@ -1,7 +1,7 @@
 [Unit]
-Description=Corte do bruto da porta: o dia com mais de 35 dias sai do disco so se passa no portao (#3354)
+Description=Corte do bruto da porta: o dia com mais de 35 dias sai do disco so se passa no portao da telemetria (#5464)
 Documentation=https://wiki.platafirma.org/index.php/Spec:log-de-negocio
-# Uma hora depois do linhagem-ops: o corte so apaga o dia que a linhagem ja conferiu.
+# Uma hora depois do linhagem-ops: o corte so apaga o dia que a telemetria ja conferiu e fechou conta.
 After=linhagem-ops.service
 
 [Service]
@@ -9,19 +9,22 @@ Type=oneshot
 # Da release, nunca de clone: a unit sobrevive a bancada apagada.
 WorkingDirectory=/opt/platafirma/current/harness
 Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
-# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
-# A URL do acervo sai do registro das instancias, e o token, do cofre da instancia (lib/acervo_token).
+# As variaveis da conta de operacao (%h a pasta, %t a de execucao).
+# O token da API e a senha da conta leitura saem do cofre da instancia em segredos/telemetria/.
 Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
 Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
 Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=TELEMETRIA_API_URL=http://127.0.0.1:8114
+Environment=TELEMETRIA_DB_HOST=127.0.0.1
+Environment=TELEMETRIA_DB_PORT=5441
+Environment=TELEMETRIA_DB_NAME=telemetria
+Environment=TELEMETRIA_DB_USER=leitura
 # Quem assina o incidente aberto pelo portao: a cadeira da esteira.
 Environment=PF_CADEIRA=ti
-# Python da release, nunca o do sistema (testes/test_fechamento_3010_harness.sh). Sem modelo: so a biblioteca
-# padrao, o bruto por lib/oplog e a API do acervo. Sem argumento, corta o dia que passou de 35 dias e passou no
-# portao; um drop-in com CORTE_ARGS (por `infra unit-env`) roda o ensaio `--seco`, que nao apaga nada.
+# Python da release, nunca o do sistema. Sem argumento, corta o dia que passou de 35 dias e passou no
+# portao da telemetria; um drop-in com CORTE_ARGS roda o ensaio `--seco`, que nao apaga nada.
 ExecStart=/opt/platafirma/current/venv/harness/bin/python /opt/platafirma/current/harness/bin/_infra/corte-bruto
-# 0 e tudo certo (inclui o dia retido por falta de linhagem, que e silencioso de proposito). 1 (dia reprovado no
-# portao), 3 (API ou banco fora), 4 (token recusado) e 5 (indeterminavel) FALHAM a unit: `release conferir jobs`
-# mostra a ultima execucao.
+# 0 e tudo certo (inclui o dia retido por fonte ainda aberta). 1 (dia reprovado no portao),
+# 3 (API ou banco fora), 4 (token recusado) e 5 (indeterminavel) FALHAM a unit.
 SuccessExitStatus=0
 TimeoutStartSec=1800
