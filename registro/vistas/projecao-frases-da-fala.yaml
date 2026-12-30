@@ -1,0 +1,73 @@
+nome: projecao-frases-da-fala
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as frases e os moldes com que o meta-motor lê a fala, por parte do laudo.
+lugar: "projecoes/current/frases-da-fala.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/frases_da_fala.py"
+deriva_de:
+  - "distribuicao:casa-fichario"
+leitor:
+  - "motor:meta-motor:meta-motor"
+  - "verbo:busca"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa e na do harness.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/frases-da-fala.json."
+  - "busca ler projecao:frases-da-fala [--json]"
+exemplo: "busca ler projecao:frases-da-fala --json"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/frases-da-fala.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de ler uma fala com a lista.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: documento
+      tipo: object
+      significado: O documento de que a lista saiu, com endereco e versao, que é a mesma que busca ler mostra para ajuste:meta-motor:lista-de-frases.
+      pode_faltar: false
+    - nome: entradas
+      tipo: array
+      significado: >-
+        As entradas da lista, em ordem de nome, que não tem sentido na leitura. Cada uma traz nome,
+        parte do laudo, valor, onde pode casar (qualquer, sozinha ou comeco-da-fala), frases, que
+        casam por palavra inteira, e moldes, na escrita de biblioteca:comparador-de-frases. O valor
+        pode citar um pedaço variável do molde, como em card:<alvo>.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em frases-da-fala.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/frases-da-fala.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato frases-da-fala.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

@@ -166,6 +166,18 @@ def _pasta_dos_baldes(arvore_core: Path | str | None, env: Mapping[str, str] | N
     return pasta if pasta.is_dir() else None
 
 
+def _documento_das_frases(arvore_casa: Path | str | None, env: Mapping[str, str] | None) -> Path | None:
+    """Documento da lista de frases na árvore pedida ou, sem ela, na release corrente de platafirma-casa."""
+    from .frases_da_fala import CAMINHO_DO_DOCUMENTO
+
+    if arvore_casa is not None:
+        arvore = Path(arvore_casa)
+    else:
+        arvore = _raiz_producao(os.environ if env is None else env) / "platafirma-casa" / "current"
+    documento = arvore.resolve() / CAMINHO_DO_DOCUMENTO
+    return documento if documento.is_file() else None
+
+
 def dir_current(
     raiz: Path | str | None = None,
     env: Mapping[str, str] | None = None,
@@ -1114,7 +1126,14 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         pasta = arvore_harness / sub
         if pasta.is_dir():
             candidatos.extend(sorted(pasta.glob("*.yaml")))
-    for pkg in ("lib/projecoes", "lib/vista_alcance", "lib/pipelines", "lib/ajuda", "lib/delegacao"):
+    for pkg in (
+        "lib/projecoes",
+        "lib/vista_alcance",
+        "lib/pipelines",
+        "lib/ajuda",
+        "lib/delegacao",
+        "lib/comparador_de_frases",
+    ):
         pasta = arvore_harness / pkg
         if pasta.is_dir():
             candidatos.extend(sorted(p for p in pasta.rglob("*.py") if "__pycache__" not in p.parts))
@@ -1392,6 +1411,11 @@ def _digest_dos_baldes(pasta: Path | None) -> str:
     return digest_dos_baldes(pasta)
 
 
+def _digest_do_documento(documento: Path | None) -> str:
+    """Digest da lista de frases, que muda na promoção da casa sem trocar a fornada nem as fontes do harness."""
+    return "" if documento is None else hashlib.sha256(documento.read_bytes()).hexdigest()
+
+
 def _indexar_por_slug(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     indice: dict[str, dict[str, Any]] = {}
     for item in fichas:
@@ -1410,6 +1434,7 @@ class _ContextoCompostos:
     compilado_em: str
     base_projecoes: Path | None = None
     pasta_baldes: Path | None = None
+    documento_frases: Path | None = None
 
 
 def _compilar_artefatos_compostos(
@@ -1516,6 +1541,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_porta_composto(ctx, por_classe))
     extras.update(_compilar_vistas_canal_composto(ctx, por_classe))
     extras.update(_compilar_rastreador_composto(ctx, por_classe))
+    extras.update(_compilar_frases_da_fala_composto(ctx))
     return extras
 
 
@@ -1749,6 +1775,36 @@ def _compilar_rastreador_composto(
             "ficha": fichas_rast,
             "digest": proc_rast["digest"],
         },
+    }
+
+
+def _compilar_frases_da_fala_composto(ctx: _ContextoCompostos) -> dict[str, dict[str, Any]]:
+    if ctx.documento_frases is None:
+        return {}
+    from .frases_da_fala import FICHA_DA_LISTA, ErroCompilacaoFrases, compilar_frases_da_fala
+
+    try:
+        conteudo = compilar_frases_da_fala(ctx.documento_frases)
+    except ErroCompilacaoFrases as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+    proc = _construir_procedencia(
+        fichas=[FICHA_DA_LISTA],
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    _gravar_json_canonico(
+        ctx.estagio / "frases-da-fala.json",
+        {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo},
+    )
+    return {
+        "frases_da_fala": {
+            "arquivo": "frases-da-fala.json",
+            "ficha": [FICHA_DA_LISTA],
+            "digest": proc["digest"],
+        }
     }
 
 
@@ -2048,6 +2104,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     raiz: Path | str | None = None,
     arvore_harness: Path | str | None = None,
     arvore_core: Path | str | None = None,
+    arvore_casa: Path | str | None = None,
     revisao: str = "local",
     leitor: Any = None,
     ativar: bool = False,
@@ -2064,6 +2121,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     digest_fontes = _digest_fontes_harness(arvore_path) if incluir_compostos else ""
     digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
     pasta_baldes = _pasta_dos_baldes(arvore_core, env)
+    documento_frases = _documento_das_frases(arvore_casa, env) if incluir_compostos else None
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
@@ -2071,7 +2129,14 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
         if digest_fontes:
             digest_textos = _anexar_textos_instrucao(por_classe)
-            digest_fontes = _digest_canonico([digest_fontes, digest_textos, _digest_dos_baldes(pasta_baldes)])
+            digest_fontes = _digest_canonico(
+                [
+                    digest_fontes,
+                    digest_textos,
+                    _digest_dos_baldes(pasta_baldes),
+                    _digest_do_documento(documento_frases),
+                ]
+            )
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc, digest_fluxos_atual=digest_fluxos)
 
@@ -2104,6 +2169,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
             revisao=revisao,
             compilado_em=ts,
             pasta_baldes=pasta_baldes,
+            documento_frases=documento_frases,
         )
         if incluir_compostos and arvore_path is not None
         else None
@@ -2141,6 +2207,7 @@ def _cmd_compilar(ns: argparse.Namespace) -> int:
             raiz=ns.raiz,
             arvore_harness=ns.arvore,
             arvore_core=ns.arvore_core,
+            arvore_casa=ns.arvore_casa,
             revisao=ns.revisao,
             ativar=ns.ativar,
             ensaio=ns.ensaio,
@@ -2248,6 +2315,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_comp.add_argument("--raiz", default=None)
     p_comp.add_argument("--arvore", default=None)
     p_comp.add_argument("--arvore-core", default=None)
+    p_comp.add_argument("--arvore-casa", default=None)
     p_comp.add_argument("--revisao", default="local")
     p_comp.add_argument("--ativar", action="store_true")
     p_comp.add_argument("--ensaio", action="store_true")
