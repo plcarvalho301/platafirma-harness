@@ -2,9 +2,21 @@
 #
 # Estar em `verbos` quer dizer que a porta executa o verbo, por `tools/call` e pelo canal das telas. O atributo
 # `modelo` diz se o modelo vê o verbo na lista de tools da sessão (`tools/list`). Com `modelo: false`, o verbo
-# segue registrado e fora da lista, e a cadeira não o alcança, porque o cliente dela só chama o que a lista
-# traz. Decisão do dono no comentário 4402 do card 4117. As tools de transporte (as que não são verbo de
+# segue registrado e fora da lista, e a cadeira não o chama direto, porque o cliente dela só chama o que a
+# lista traz. Decisão do dono no comentário 4402 do card 4117. As tools de transporte (as que não são verbo de
 # bin/) entram em `transporte`.
+#
+# Quem está fora da lista se alcança por outro caminho, e verbo novo com `modelo: false` entra aqui com o dele:
+#   acesso       seg, nos atos de concessão, vocabulário e sujeito
+#   analise      acervo, nos atos de banco, base e receita; o resultado publicado, por busca ler-analise
+#   canal        as telas, pela porta das telas; não é chamada de cadeira
+#   motor        ops despachar motor --param args='<ato> <particao>', com o texto de entrada em --param entrada;
+#                a busca pelo sentido sai por busca buscar, e a leitura da fala que abriu a conversa, por
+#                expediente ler fala
+#   persona      expediente, na abertura da sessão
+#   pesquisar    busca coletar
+#   preferencia  as telas, pelo canal; é preferência da pessoa, e não da cadeira
+#   sessao       expediente, na abertura e no descanso
 #
 # Regra 2026.4748.r3: as descrições (toolstrings) dos nove verbos finais vêm das fichas canônicas
 # gatilho:* (compiladas em projecoes/current/porta.json e lidas de gatilhos.json ou

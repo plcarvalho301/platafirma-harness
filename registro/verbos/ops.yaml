@@ -210,7 +210,7 @@ operacoes:
     ato_catalogo: despachar
     escrita: true
     operacao: o disparo da rotina
-    resumo: despacha cadeirinha júnior, pleno ou sênior, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou rotina
+    resumo: despacha cadeirinha júnior, pleno ou sênior, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, motor, peças) ou rotina
     uso:
       - "ops despachar delegacao [<cadeirinha>] --param <chave>=<valor>... [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
@@ -249,10 +249,11 @@ operacoes:
       - nome: pipeline
         resumo: >-
           despacha pipeline compilado ou operacional (backup, restaurar-backup, copiar-lousas,
-          dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) pelo slug; a palavra
+          dependencias-coleta, compilar-projecoes, reverter-projecoes, motor, peças) pelo slug; a palavra
           pipeline é opcional, e o andamento se lê em ops ler execucao <chave>
         uso:
           - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
+          - "ops despachar motor --param args='<ato> <particao> [opções]' [--param entrada='<texto>'] [--json]"
         flags:
           - flag: "--param <chave>=<valor>"
             resumo: passa parâmetro nomeado ao pipeline (repetível)

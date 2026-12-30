@@ -1,7 +1,7 @@
 """Executor local de pipelines operacionais sem artefato compilado em `ops despachar pipeline`.
 
-Cobre backup, restaurar-backup, copiar-lousas, diagrama, despejo-caderno e posto-gerador na forma
-canônica `ops despachar pipeline <slug> [--param chave=valor ...] [--json] [-- <args>...]`.
+Cobre os slugs de `SLUGS_OPERACIONAIS` na forma canônica
+`ops despachar pipeline <slug> [--param chave=valor ...] [--json] [-- <args>...]`.
 """
 from __future__ import annotations
 
@@ -36,9 +36,12 @@ SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
 SLUGS_PECA = frozenset(
     {"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador", "rodador-de-bateria", "sintonia"}
 )
+# O verbo motor fica fora da lista de tools da porta, e é por aqui que a cadeira o chama.
+SLUGS_MOTOR = frozenset({"motor"})
 SLUGS_OPERACIONAIS = (
-    SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PROJECOES | SLUGS_PECA
+    SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PROJECOES | SLUGS_PECA | SLUGS_MOTOR
 )
+_PARAMS_MOTOR = frozenset({"args", "entrada"})
 _PARAMS_COMPILAR_PROJECOES = frozenset({"forcar", "ensaio", "bancada", "arvore", "raiz", "revisao"})
 _PARAMS_REVERTER_PROJECOES = frozenset({"raiz"})
 _ESPERA_TRAVA_PADRAO_S = 900
@@ -374,6 +377,35 @@ def _executar_backup(slug: str, params: dict[str, Any], *, como_json: bool) -> i
     return _rodar_backup(slug, cmd, env=env)
 
 
+def _separar_args(valor: Any) -> list[str]:
+    if isinstance(valor, list):
+        return [str(x) for x in valor]
+    return shlex.split(valor) if isinstance(valor, str) else []
+
+
+def _executar_motor(params: dict[str, Any], extra_pos: list[str], *, como_json: bool) -> int:
+    desconhecidos = sorted(set(params) - _PARAMS_MOTOR)
+    if desconhecidos:
+        return _recusar(
+            _ErroLocal(
+                2,
+                "parametro-invalido",
+                "ops despachar pipeline motor",
+                ", ".join(desconhecidos),
+                f"parâmetro(s) não aceito(s) em motor: {', '.join(desconhecidos)}",
+                "passe a chamada do motor em --param args='<ato> <particao>' e o texto de entrada em --param entrada",
+                "ops despachar motor --param args=--help",
+            )
+        )
+    args = _separar_args(params.get("args")) + extra_pos
+    if como_json and "--json" not in args:
+        args.append("--json")
+    entrada = params.get("entrada")
+    if entrada is not None and not isinstance(entrada, str):
+        entrada = json.dumps(entrada, ensure_ascii=False)
+    return _executar_peca_estruturada("motor", [sys.executable, str(_BIN_DIR / "motor"), *args], entrada)
+
+
 def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> int:
     if not os.environ.get("PF_SUJEITO"):
         return _recusar(
@@ -402,13 +434,7 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     bancada = str(params.get("bancada") or "").strip()
     if bancada:
         cmd.extend(["--bancada", bancada])
-    args_peca: list[str] = []
-    args_param = params.get("args")
-    if isinstance(args_param, list):
-        args_peca.extend(str(x) for x in args_param)
-    elif isinstance(args_param, str) and args_param.strip():
-        args_peca.extend(shlex.split(args_param))
-    args_peca.extend(extra_pos)
+    args_peca = _separar_args(params.get("args")) + extra_pos
     if args_peca:
         cmd.append("--")
         cmd.extend(args_peca)
@@ -417,10 +443,11 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     return _executar_peca_estruturada(slug, cmd)
 
 
-def _executar_peca_estruturada(slug: str, cmd: list[str]) -> int:
+def _executar_peca_estruturada(slug: str, cmd: list[str], entrada: str | None = None) -> int:
     try:
         proc = subprocess.run(
             cmd,
+            input=entrada,
             capture_output=True,
             text=True,
             check=False,
@@ -810,7 +837,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ops despachar pipeline",
                 "(ausente)",
                 "ops despachar pipeline exige o slug do pipeline operacional",
-                "informe backup, restaurar-backup, copiar-lousas, diagrama, despejo-caderno ou posto-gerador",
+                f"informe um destes: {', '.join(sorted(SLUGS_OPERACIONAIS))}",
             )
         )
     slug, resto = tokens[0], tokens[1:]
@@ -822,7 +849,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ops despachar pipeline",
                 slug,
                 f"slug '{slug}' não é pipeline operacional local",
-                "use um pipeline compilado ou um dos seis slugs operacionais",
+                f"use um pipeline compilado ou um destes: {', '.join(sorted(SLUGS_OPERACIONAIS))}",
             )
         )
     params, como_json, extra_pos, err = _parsear_args(resto)
@@ -846,6 +873,8 @@ def main(argv: list[str] | None = None) -> int:
         if extra_pos:
             return _recusar_extra_pos(slug, extra_pos[0], "passe parâmetros com --param chave=valor")
         return _executar_projecoes(slug, params, como_json=como_json)
+    if slug in SLUGS_MOTOR:
+        return _executar_motor(params, extra_pos, como_json=como_json)
     return _executar_peca(slug, params, extra_pos)
 
 
