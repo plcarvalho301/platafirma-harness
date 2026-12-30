@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -46,8 +46,16 @@ def _hex_curto(digest: str) -> str:
     return digest.removeprefix("sha256:")[:_HEX_NA_CHAVE]
 
 
-def _nome_na_chave(chave: str) -> str:
-    return chave.removeprefix(f"{CLASSE_IMAGEM}:").rpartition("-")[0]
+def _chaves_sobrando(chaves: Iterable[str], digests_no_ar: Iterable[str], sem_digest: Iterable[str]) -> list[str]:
+    """As fichas de imagem fora do ar, menos as de nome igual ao de uma imagem que não se mediu."""
+    no_ar = {_hex_curto(d) for d in digests_no_ar}
+    nomes_sem_digest = {alvo.rpartition("/")[2] for alvo in sem_digest}
+    sobrando = []
+    for chave in sorted(chaves):
+        nome, _, hexa = chave.removeprefix(f"{CLASSE_IMAGEM}:").rpartition("-")
+        if hexa not in no_ar and nome not in nomes_sem_digest:
+            sobrando.append(chave)
+    return sobrando
 
 
 def _stacks_por_digest(imagens_por_stack: Mapping[str, Sequence[Imagem]]) -> dict[str, list[str]]:
@@ -182,13 +190,7 @@ def acertar_fichas_de_imagem(
             _trocar_ficha(cli, ficha, digest, stacks)
             trocadas.append(str(ficha["chave"]))
 
-    no_ar = {_hex_curto(d) for d in desejadas}
-    nomes_sem_digest = {alvo.rpartition("/")[2] for alvo in sem_digest}
-    sobrando = sorted(
-        str(ficha["chave"])
-        for hex_, ficha in por_hex.items()
-        if hex_ not in no_ar and _nome_na_chave(str(ficha["chave"])) not in nomes_sem_digest
-    )
+    sobrando = _chaves_sobrando(existentes, desejadas, sem_digest)
     if sobrando:
         demais = [{"classe": CLASSE_IMAGEM, "chave": chave} for chave in sobrando[1:]]
         corpo = {"classe": CLASSE_IMAGEM, "chave": sobrando[0], "motivo": _MOTIVO_RETIRADA, "com": demais}

@@ -52,8 +52,13 @@ def _repositorio(referencia: str) -> str:
     return f"{caminho}{barra}{ultimo.split(':', 1)[0]}"
 
 
-def _com_etiqueta(referencia: str) -> str:
-    return referencia if ":" in referencia.rpartition("/")[2] else f"{referencia}:latest"
+def _digest_da_referencia(referencia: str, host: EstadoHost) -> str:
+    """O digest que a referência fixa ou o da imagem que o host tem com a etiqueta dela; vazio sem nenhum."""
+    _, marca, hexa = referencia.partition(_MARCA_DIGEST)
+    if marca:
+        return f"sha256:{hexa}"
+    com_etiqueta = referencia if ":" in referencia.rpartition("/")[2] else f"{referencia}:latest"
+    return host.digest_por_etiqueta.get(com_etiqueta, "")
 
 
 def _nome_curto(repositorio: str) -> str:
@@ -134,12 +139,7 @@ def imagens_da_stack(
                 digest = host.digest_por_etiqueta.get(f"{repositorio}:{revisao}") or digest
             pares.append((repositorio, digest))
     else:
-        for ref in referencias_trazidas:
-            if _MARCA_DIGEST in ref:
-                digest = f"sha256:{ref.split(_MARCA_DIGEST, 1)[1]}"
-            else:
-                digest = host.digest_por_etiqueta.get(_com_etiqueta(ref), "")
-            pares.append((_repositorio(ref), digest))
+        pares = [(_repositorio(ref), _digest_da_referencia(ref, host)) for ref in referencias_trazidas]
     slug = str(st.get("slug") or "").strip()
     trazidos = {_repositorio(ref) for ref in referencias_trazidas}
     por_digest: dict[str, Imagem] = {}
