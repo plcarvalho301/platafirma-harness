@@ -68,7 +68,7 @@ _CANDIDATOS_BUNDLE_RASTREADOR = ("dist-tela", "app/rastreador/dist", "dist/rastr
 # A pasta de app/ de cada tela do servidor das telas; a da Casa guarda o nome da primeira aba dela.
 _PASTA_DA_TELA: Mapping[str, str] = {"lousa": "lousa", "casa": "fichario", "figuras": "figuras"}
 _REGRA_SUJEITO_VISUAL = "politica:0004 · 2026.5180.r3"
-# O número do card com o ano na frente (2026.5512); a chave de entrega pequena guarda o ano no nome.
+# Só o card numérico perde o ano: a chave de entrega pequena (AAAA.N.dt) o guarda no nome da pasta.
 _RE_ANO_DO_CARD = re.compile(r"^(?:\d{4}|\d{2})\.(?=\d+$)")
 
 
