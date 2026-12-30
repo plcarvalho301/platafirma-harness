@@ -1,5 +1,5 @@
 verbo: motor
-resumo: acha pelo sentido o trecho do acervo e opera gerações, índices e medições do motor
+resumo: acha pelo sentido o trecho do acervo, opera gerações, índices e medições do motor e lê uma fala com o meta-motor
 
 operacoes:
   - nome: listar
@@ -200,6 +200,17 @@ operacoes:
       - flag: "--apply"
         resumo: executa a limpeza de fato (sem ela, apenas mostra o plano)
     exemplo: "motor rag limpar"
+
+  - nome: ler-fala
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê uma fala com o meta-motor e devolve o laudo dela
+    uso:
+      - "motor meta-motor ler-fala [--json] < entrada.json"
+    flags:
+      - flag: "--json"
+        resumo: aceita por simetria; o laudo sai sempre em JSON
+    exemplo: "motor meta-motor ler-fala --json < entrada.json"
 
 exemplos:
   - "motor listar"

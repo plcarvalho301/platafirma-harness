@@ -31,7 +31,7 @@
       ],
       "properties": {
         "chave": {
-          "description": "Chave do laudo gravado pelo escritor. Por ela o laudo se lê de novo. Ausente no laudo que só se emite, que vive no retorno da chamada.",
+          "description": "Chave do laudo. No laudo gravado pelo escritor, por ela o laudo se lê de novo. O laudo que só se emite vive no retorno da chamada e sai sem chave, ou com o resumo do que entrou, que só serve para dizer se dois laudos são o mesmo.",
           "type": "string",
           "minLength": 1
         },
@@ -108,9 +108,9 @@
             "minimum": 1
           },
           "servico": {
-            "description": "O serviço que julgou.",
+            "description": "O serviço ou o motor que julgou.",
             "type": "string",
-            "pattern": "^servico:[a-z0-9]+([:-][a-z0-9]+)*$"
+            "pattern": "^(servico|motor):[a-z0-9]+([:-][a-z0-9]+)*$"
           },
           "resultado": {
             "type": "string",

@@ -6,12 +6,12 @@
 # componente: verbo-motor
 # classe: B
 # use para: SEMPRE ANTES de responder de cabeça e ANTES de abrir o acervo, consultar a biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; parametrizar ou ajustar as consultas do motor · forma na tool: ato="rag", args=["buscar", "biblioteca", "<frase>"] (ou ato="buscar", args=["biblioteca", "<frase>"])
-# atos: listar (leitura, texto), ajuste (leitura|escrita, config), buscar (leitura, busca), medir (leitura, medida), indexar (escrita, indice), trocar (escrita, geracao), sortear (escrita, bateria), lintar (leitura, medida), parear (escrita, medida), eleger (leitura, medida), consultas (leitura, medida), trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar (escrita, medida)
+# atos: listar (leitura, texto), ajuste (leitura|escrita, config), buscar (leitura, busca), medir (leitura, medida), indexar (escrita, indice), trocar (escrita, geracao), sortear (escrita, bateria), lintar (leitura, medida), parear (escrita, medida), eleger (leitura, medida), consultas (leitura, medida), trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar (escrita, medida), ler-fala (leitura, laudo)
 # (buscar/medir/indexar/trocar/sortear/parear exigem particao; eleger e lintar leem o log inteiro e nao: motor <inst> <ato> <particao> ...)
 # forma: json
 # cauda: nao
 # poda: cosmetica@casa,buscar
-# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia na ficha do motor, pelo leitor unico)
+# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia na ficha do motor, pelo leitor unico); api:meta-motor@platafirma-motor/ofertas/api/meta-motor.yaml >=1.0 (ler-fala, por soquete de arquivo)
 # ambiente: PLATAFIRMA_RELEASE origem-shell [=/opt/platafirma/current] (bateria); PLATAFIRMA_INSTANCIA origem-shell [=/srv/platafirma/casa] (segredos, log, medicoes, sobreposicao do compose); OPS_LOG_DIR origem-shell [=$PLATAFIRMA_INSTANCIA/var/log/ops]; PF_BIN origem-shell (teste; ausente e o bin/ da propria arvore); PF_SESSAO porta; PF_ORDEM_ID porta; PF_CADEIRA porta; PF_CHAPEU porta; MEM_REDIS_HOST origem-shell [=127.0.0.1]; MEM_REDIS_PORT origem-shell [=6380]; OPS_NAME porta; USER shell
 # le: listar=arquivo-local
 # le: ajuste=motor,arquivo-local,release
@@ -28,6 +28,7 @@
 # le: estado=motor,arquivo-local
 # le: parar=motor
 # le: limpar=motor,arquivo-local
+# le: ler-fala=motor
 # escreve: listar=nada
 # escreve: ajuste=motor,arquivo-local
 # escreve: buscar=arquivo-local
@@ -43,6 +44,7 @@
 # escreve: estado=nada
 # escreve: parar=motor
 # escreve: limpar=arquivo-local
+# escreve: ler-fala=nada
 # rotulo: buscar=Buscar no acervo
 # rotulo: medir=Medir o acerto da busca
 # rotulo: listar=Listar instancias do motor
@@ -56,6 +58,7 @@
 # rotulo: parar=Parar a sombra de bench
 # rotulo: limpar=Limpar sobras do bench de embedder
 # rotulo: trocar --descartar=Descartar a geracao em sombra
+# rotulo: ler-fala=Ler uma fala com o meta-motor
 # volta: buscar=sim — so le o indice; a busca entra no log de consultas
 # volta: medir=sim — a medicao entra no historico e nao muda o servido
 # volta: listar=sim — so le
@@ -69,6 +72,7 @@
 # volta: parar=nao
 # volta: limpar=nao
 # volta: trocar --descartar=nao
+# volta: ler-fala=sim — so le
 # (parar e descartar nao voltam: a sombra de bench parada nao retoma, e `medir --sombra` abre outra do zero; a
 #  geracao em sombra descartada se apaga, e montar de novo e outra troca. #3518, buracos #2553 e #2554: o estado
 #  da troca sai por um ato de leitura proprio, `estado`, e parar a sombra por um ato de escrita proprio, `parar`.)
@@ -109,6 +113,7 @@ import trabalhos as trabalhosmod  # noqa: E402  (os lotes do rag e as sombras de
 import historico as historicomod  # noqa: E402  (o historico de medida com o marco das geracoes e dos ajustes, #3513)
 import pendencias as pendenciasmod  # noqa: E402  (a decisao pendente do estado da troca, forma da R23, #3513)
 import limpeza as limpezamod  # noqa: E402  (limpeza de sombras encerradas e pesos de embedder sem geracao, DT-787)
+import fala as falamod  # noqa: E402  (a chamada ao meta-motor, por soquete de arquivo)
 
 BIN = os.environ.get("PF_BIN") or str(_ARVORE / "bin")
 DOCKER = {"DOCKER_HOST": "unix:///run/user/1001/docker.sock"}
@@ -256,6 +261,9 @@ def uso(cod=2):
     print("""motor — o que cada motor serve e mede
 
   motor listar                          instancias declaradas e estado
+  motor meta-motor ler-fala [--json] < entrada.json
+                                        le uma fala por frase e por molde e devolve o laudo dela em JSON; a
+                                        entrada e a EntradaDaFala da api:meta-motor
   motor <inst> ajuste [--json]           todos os ajustes, com o valor de hoje (o da geracao servindo para os
                                         tres que ela carrega; o do compose so como divergente)
   motor <inst> ajuste <slug> [--json]    o que esse ajuste troca por que
@@ -402,6 +410,24 @@ def cmd_listar(d):
         print(f"{nome:12} {(i.get('estado') or '-'):10} {i.get('container') or '-'}")
         for chave, url in (i.get("enderecos") or {}).items():
             print(f"  {chave:12} {url}")
+
+
+def cmd_ler_fala(ajuda, argv):
+    """Leva a entrada padrao ao meta-motor e escreve o laudo como a API o devolveu."""
+    for arg in argv:
+        if arg != "--json":
+            sys.exit(ajuda.recusar_flag("motor", "ler-fala", arg))
+    try:
+        laudo = falamod.pedir_laudo(sys.stdin.buffer.read())
+    except falamod.FalaRecusada as e:
+        for ponteiro, texto in e.erros or [("", str(e))]:
+            sys.stderr.write(f"motor: forma-invalida: {ponteiro} {texto}\n")
+        campos = ", ".join(ponteiro for ponteiro, _ in e.erros)
+        sys.exit(ajuda.recusar_uso("motor", "ler-fala", ajuda.DetalheRecusaUso(onde=campos)))
+    except falamod.SemLaudo as e:
+        sys.stderr.write(f"motor: sem-laudo: {e}. Siga sem o laudo e avise que a leitura da fala nao rodou.\n")
+        sys.exit(fichas_operacionais.SAIDA_DEPENDENCIA_INDISPONIVEL)
+    sys.stdout.buffer.write(laudo + b"\n")
 
 
 def caminho_env(inst):
@@ -3671,6 +3697,10 @@ def main():
         print("motor raciocinador: saiu (#4313). O raciocinio da ontologia da casa e da Olaria: "
               "conferir ontologia <estrato:slug|capacidade:slug|classe>.", file=sys.stderr)
         sys.exit(2)
+    if a[0] == "meta-motor":  # le a fala e nao serve indice: nao passa pelas instancias da busca
+        if a[1:2] != ["ler-fala"]:
+            sys.exit(_aj.recusar_ato("motor", a[1] if len(a) > 1 else None))
+        return cmd_ler_fala(_aj, a[2:])
     ato = a[1] if len(a) >= 2 else ""
     inst = _instancia(a[0], com_ajustes=(ato == "ajuste"))
     if inst is None:

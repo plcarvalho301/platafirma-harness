@@ -1,6 +1,6 @@
 verbo: motor
-versao: "1.0.0"
-resumo: Interface de linha de comando para operar instâncias, gerações, índices vetoriais e medições de qualidade do motor de busca.
+versao: "1.1.0"
+resumo: Interface de linha de comando dos motores da casa, para operar o motor de busca e ler uma fala com o meta-motor.
 atendente: servico:verbos:motor
 capacidades:
   - capacidade:motores
@@ -57,7 +57,42 @@ operacoes:
     recusas:
       - forma-invalida
       - dependencia-indisponivel
+  - nome: ler-fala
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê uma fala com o meta-motor e devolve o laudo dela.
+    forma:
+      - "motor meta-motor ler-fala [--json]"
+    exemplo: "motor meta-motor ler-fala --json < entrada.json"
+    obrigacao:
+      manda:
+        - nome: entrada
+          tipo: object
+          significado: A fala, o remetente, os fatos e as respostas, no esquema EntradaDaFala da API.
+          pode_faltar: false
+          esquema: platafirma-motor@ofertas/api/meta-motor.yaml
+      credencial: "Concessão de leitura sobre motor."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: laudo
+          tipo: object
+          significado: O laudo da fala, no esquema LaudoDaFala da API, sem mudança do verbo.
+          pode_faltar: false
+          esquema: platafirma-motor@ofertas/api/meta-motor.yaml
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - sem-laudo
 codigos:
+  - codigo: sem-laudo
+    classe_saida: quebra
+    saida: 3
+    regra: "verbo:motor"
+    diagnostico: "O meta-motor não devolveu o laudo da fala."
+    cura: "Siga sem o laudo e avise que a leitura da fala não rodou."
+    proximo: "ops verificar instancia stack:meta-motor --regua declarado"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     saida: 3
