@@ -88,5 +88,16 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5286: motor:harness:rodador-de-bateria — dispara casos de bateria por delegação, guarda execuções em var/bateria e devolve placar e erros"
+  },
+  "sintonia": {
+    "dono": "ia",
+    "origem": "release",
+    "dir": "motor",
+    "cwd": ".",
+    "modulo": "sintonia.operacao",
+    "pythonpath": ["."],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5447: instala pesos dos embedders no volume sintonia_pesos, vetoriza por serviço ou contêiner descartável e lê a saúde da stack sintonia"
   }
 }
