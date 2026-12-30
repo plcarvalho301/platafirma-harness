@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from conversas.comum import Contexto, Sinal
+from conversas.contar_uma_vez import EnvioGravado
 from conversas.historico_curto import Envio
 from telemetria_porta import ConfigTelemetria, Falha
 
@@ -76,6 +77,39 @@ class Banco:
             [instrumento, de, ate],
         )
         return [Envio(*linha) for linha in linhas]
+
+    def envios_de_outras_conversas(self, instrumento: str, de: datetime, ate: datetime) -> list[EnvioGravado]:
+        """Os envios que outro instrumento de conversa gravou no período, os dois extremos incluídos.
+
+        Fica de fora o envio visto pela porta, que já é o outro lado do par de uma conversa.
+        """
+        linhas = self.consultar(
+            "SELECT instrumento, conversa, sessao::text, turno, ts, origem, chave_da_fala FROM vista.envio "
+            "WHERE esfera = 'negocio' AND instrumento <> %s "
+            "AND NOT starts_with(instrumento, 'instrumento:porta-') AND ts BETWEEN %s AND %s",
+            [instrumento, de, ate],
+        )
+        return [EnvioGravado(*linha) for linha in linhas]
+
+    def chamadas_por_turno(self, conversas: list[str]) -> dict[tuple[str, str], int]:
+        """Quantas chamadas a conversa fez em cada turno, sem as dos agentes que ela chamou."""
+        linhas = self.consultar(
+            "SELECT conversa, turno, count(*) FROM vista.chamada WHERE esfera = 'negocio' "
+            "AND conversa = ANY(%s) AND turno IS NOT NULL AND execucao IS NULL "
+            "AND sinal_conversa IS NOT NULL GROUP BY conversa, turno",
+            [conversas],
+        )
+        return {(conversa, turno): int(n) for conversa, turno, n in linhas}
+
+    def comecos_das_respostas(self, conversas: list[str], letras: int) -> dict[tuple[str, str], str]:
+        """O começo da resposta que fechou cada turno da conversa, cortado em `letras`."""
+        linhas = self.consultar(
+            "SELECT DISTINCT ON (conversa, turno) conversa, turno, left(resposta, %s::int) FROM vista.inferencia "
+            "WHERE esfera = 'negocio' AND conversa = ANY(%s) AND turno IS NOT NULL AND execucao IS NULL "
+            "AND fechou_o_turno AND resposta IS NOT NULL ORDER BY conversa, turno, ts DESC",
+            [letras, conversas],
+        )
+        return {(conversa, turno): comeco for conversa, turno, comeco in linhas}
 
     def chaves_das_falas(self, sinais: list[Sinal]) -> dict[str, str]:
         """Chave da fala de cada envio já gravado, pela origem do envio."""

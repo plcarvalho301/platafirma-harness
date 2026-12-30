@@ -253,7 +253,8 @@ class Carga:
         guardado = _tamanho(self._arquivo.guardado)
         if guardado < tamanho:
             guardado = _escrever(self._arquivo.guardado, inicio, dados)
-        if guardado == tamanho:
+        # O pacote antigo só se guarda: quem o carrega é a carga das fontes antigas, depois de medir.
+        if guardado == tamanho and not exportacoes.pacote_antigo(self._arquivo.nome):
             exportacoes.soltar(self._arquivo.conversa, self._arquivo.nome)
         return exportacoes.posicao_guardada(guardado, tamanho)
 

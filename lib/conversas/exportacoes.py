@@ -47,6 +47,13 @@ _RE_CONVERSA_GEMINI = re.compile(r"gemini\.google\.com/app/([0-9a-f]+)")
 _RE_MARCA = re.compile(r"<[^>]+>")
 _RE_BLOCO = re.compile(r"</(?:p|li|h\d|pre|tr)>|<br\s*/?>")
 _PEDIDO_GEMINI = "Prompted"
+# Pasta, no nome do arquivo, do pacote de fonte antiga: a casa o guarda e não o carrega ao chegar.
+PASTA_DO_PACOTE_ANTIGO = "antiga/"
+
+
+def pacote_antigo(nome: str) -> bool:
+    """Se o arquivo chegou com a marca de fonte antiga."""
+    return nome.startswith(PASTA_DO_PACOTE_ANTIGO)
 
 
 def posicao_guardada(guardado: int, tamanho: int | None) -> int:
@@ -81,7 +88,7 @@ def sem_outra_carga(guardado: Path) -> Iterator[bool]:
         os.close(fd)
 
 
-def _itens(fluxo: IO[bytes]) -> Iterator[dict[str, Any]]:
+def itens_da_lista(fluxo: IO[bytes]) -> Iterator[dict[str, Any]]:
     """Os objetos de uma lista JSON, um de cada vez."""
     leitor = io.TextIOWrapper(fluxo, encoding="utf-8-sig", errors="replace")
     decodificador = json.JSONDecoder()
@@ -233,6 +240,13 @@ class _Anthropic(_Conversa):
             )
 
 
+def sinais_da_conversa(item: dict[str, Any], lugar: str, release: str) -> list[Sinal]:
+    """Os sinais de uma conversa do claude.ai, para quem mede sem gravar."""
+    conversa = _Anthropic("anthropic", lugar, release, 0)
+    conversa.ler(item)
+    return conversa.sinais
+
+
 class _Google(_Conversa):
     def ler(self, item: dict[str, Any]) -> None:
         """Um registro da atividade do Gemini: o pedido e a resposta vêm juntos."""
@@ -290,7 +304,7 @@ def carregar(arquivo: Path, endereco: str, gravador: Gravador, release: str) -> 
             if nome not in _FORMATOS:
                 continue
             fonte, leitor = _FORMATOS[nome]
-            for item in _itens(fluxo):
+            for item in itens_da_lista(fluxo):
                 conversa = leitor(fonte, endereco, release, posicao)
                 conversa.ler(item)
                 posicao = conversa.posicao
