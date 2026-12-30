@@ -1,5 +1,5 @@
 [Unit]
-Description=Linhagem do bruto da porta: o dia fechado vai a particao log do acervo, com o sha256 do arquivo (#3353)
+Description=Linhagem do bruto da porta: carrega o dia fechado na telemetria (#5464)
 Documentation=https://wiki.platafirma.org/index.php/Spec:log-de-negocio
 
 [Service]
@@ -7,20 +7,21 @@ Type=oneshot
 # Da release, nunca de clone: a unit sobrevive a bancada apagada.
 WorkingDirectory=/opt/platafirma/current/harness
 Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
-# As variaveis que a porta declara na unit dela, pela conta que roda (%h a pasta, %t a de execucao).
-# A URL do acervo sai do registro das instancias, e o token, do cofre da instancia (lib/acervo_token).
+# As variaveis da conta de operacao (%h a pasta, %t a de execucao).
+# O token da API e a senha da conta leitura saem do cofre da instancia em segredos/telemetria/.
 Environment=PDP_DIR=/opt/platafirma/current/politica-acesso
 Environment=GIT_CONFIG_GLOBAL=%h/.gitconfig
 Environment=DOCKER_HOST=unix://%t/docker.sock
-# Quem assina a passada (o `autor` de D5.1 a D5.4): a cadeira da esteira.
+Environment=TELEMETRIA_API_URL=http://127.0.0.1:8114
+Environment=TELEMETRIA_DB_HOST=127.0.0.1
+Environment=TELEMETRIA_DB_PORT=5441
+Environment=TELEMETRIA_DB_NAME=telemetria
+Environment=TELEMETRIA_DB_USER=leitura
 Environment=PF_CADEIRA=ti
-# Python da release, nunca o do sistema (testes/test_fechamento_3010_harness.sh). Sem modelo: so a biblioteca
-# padrao, o bruto por lib/oplog e a API do acervo. Sem argumento, todo dia fechado desde 15/09/2026 sem passada
-# concluida; um drop-in com LINHAGEM_ARGS (por `infra unit-env`) roda um dia, ou o ensaio `--seco`.
+# Python da release, nunca o do sistema. Sem argumento, carrega todo dia fechado desde 2026-12-28
+# sem conta fechada em vista.fonte; um drop-in com LINHAGEM_ARGS roda dia especifico ou ensaio `--seco`.
 ExecStart=/opt/platafirma/current/venv/harness/bin/python /opt/platafirma/current/harness/bin/_infra/linhagem-ops
-# 0 e tudo feito. 1 (passada reprovada), 3 (API ou banco fora), 4 (alarme de integridade ou token) e 5
-# (indeterminavel) FALHAM a unit de proposito: o dia fica sem linhagem, o corte do bruto (#3354) nao corta, e
-# `release conferir jobs` mostra a ultima execucao.
+# 0 e tudo feito. 1 (conta nao fechou), 3 (API ou banco fora), 4 (token recusado) e 5 (indeterminavel)
+# falham a unit de proposito para o corte do bruto nao apagar o dia e o erro aparecer no monitoramento.
 SuccessExitStatus=0
-# A primeira rodada cobre 23 dias, um por vez; depois e um dia por noite.
 TimeoutStartSec=3600

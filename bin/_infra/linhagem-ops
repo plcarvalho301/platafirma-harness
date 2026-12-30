@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
-# linhagem-ops — extrai o dia fechado do bruto da porta para a partição `log`.
+# linhagem-ops — carrega o dia fechado do registro bruto da porta na telemetria.
 #
 # Fora do PATH e do golden record, como bin/_infra/limpeza-logs: roda pelo timer
 # `linhagem-ops.timer` às 00:20, depois da meia-noite, e nunca pela porta. Para todo dia FECHADO desde
-# 15/09/2026 sem passada concluída: o sha256 do arquivo inteiro (D5.1), a passada (D5.2), os eventos sem
-# conteúdo em lotes de 1.000 (D5.3) e o fecho com a conferência de contagem e de amostra (D5.4). Um dia por
-# vez, em ordem. Sem modelo. A lógica mora em lib/oplog_extracao.py.
+# 28/12/2026 sem conta fechada em `vista.fonte`, traduz o arquivo bruto para o esquema de coleta,
+# envia os sinais com a linha original em lotes de até 1.000 à `api:telemetria-api` e fecha a conta da
+# fonte. A lógica mora em lib/telemetria_porta.py; `--conferir-porta` segue em lib/oplog_extracao.py.
 #
 # Rodar à mão pela porta, sem argumento de linha de comando: `ops trocar instancia configuracao:linhagem-ops
-# LINHAGEM_ARGS=--seco,2026-09-23` (ou `--recarregar,2026-12-07..2026-12-25`), `ops reiniciar linhagem-ops`, ler a
-# saída com `ops ler telemetria linhagem-ops --linhas 200`, e LIMPAR com `ops trocar instancia
-# configuracao:linhagem-ops LINHAGEM_ARGS=` — drop-in esquecido faria o timer repetir o mesmo pedido todas as
-# noites. Vírgula, e não espaço, porque o drop-in não aspa.
+# LINHAGEM_ARGS=--seco,2026-12-29` (ou `--dia,2026-12-29`), `ops reiniciar linhagem-ops`, ler a saída com
+# `ops ler telemetria linhagem-ops --linhas 200`, e LIMPAR com `ops trocar instancia
+# configuracao:linhagem-ops LINHAGEM_ARGS=` — drop-in esquecido faria o timer repetir o mesmo pedido todas
+# as noites. Vírgula, e não espaço, porque o drop-in não aspa.
 #
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · OPS_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/ops] ·
-#   MOTOR_ACERVO_URL | RAG_API_URL | RAG_API_BASE[=enderecos.api_acervo do registro das instancias] · RAG_API_TOKEN (Bearer; sem
-#   ele, o do cofre da instância por lib/acervo_token; nunca impresso) · LINHAGEM_TIMEOUT_S[=180] · LINHAGEM_ARGS · PF_CADEIRA[=ti]
+#   TELEMETRIA_API_URL[=http://127.0.0.1:8114] · TELEMETRIA_TOKEN (Bearer; ou cofre da instância; nunca
+#   impresso) · TELEMETRIA_DB_HOST[=127.0.0.1] · TELEMETRIA_DB_PORT[=5441] · TELEMETRIA_DB_NAME[=telemetria] ·
+#   TELEMETRIA_DB_USER[=leitura] · LEITURA_PASSWORD (ou cofre da instância) · LINHAGEM_TIMEOUT_S[=180] ·
+#   LINHAGEM_ARGS
 #
-# exit: 0 ok · 1 passada reprovada (a conferência de D5.4, ou linha sem tradução) · 2 uso · 3 API ou banco fora ·
-#   4 alarme de integridade (sha256 divergente) ou token recusado · 5 indeterminável
+# exit: 0 ok · 1 conta não fechou · 2 uso · 3 API ou banco fora · 4 token recusado · 5 indeterminável
 import os
 import sys
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(_RAIZ, "lib"))
 
-import oplog_extracao  # noqa: E402
+import telemetria_porta  # noqa: E402
 
 
 def _argv() -> list[str]:
@@ -34,4 +35,4 @@ def _argv() -> list[str]:
 
 
 if __name__ == "__main__":
-    sys.exit(oplog_extracao.main(_argv()))
+    sys.exit(telemetria_porta.main(_argv()))
