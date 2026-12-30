@@ -581,7 +581,7 @@ codigos:
     classe_saida: engano
     saida: 1
     regra: "api:rastreador-v2"
-    diagnostico: "Criar filho sob solução ou feature não apostada, ou mover story para execução sob pai fora da aposta, exige pai apostado."
+    diagnostico: "A filha ia nascer, trocar de pai ou entrar em execução sob solução que ainda não está em execução ou feature que ainda não foi apostada."
     cura: "Leve o card pai à execução antes de criar ou executar a filha; na feature, depois que o dono a apostar."
     proximo: "tarefas ler <pai>"
   - codigo: insumos-em-escrita-impedem
