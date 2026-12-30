@@ -22,9 +22,9 @@ A peca que o dono decidiu manter fora esta em registro/fora-por-decisao.yaml: el
 `fora`, com `fora_por_decisao` e o motivo, e nao abre incidente. Lida no ar em leituras seguidas, a decisao dela
 se encerra sozinha (`decisoes_encerradas` do arquivo) e a queda seguinte volta a abrir incidente.
 
-Depois da saude, a passada grava a SERIE dos quatro eixos do host no banco de eventos de plataforma: le
-os eixos que a cadencia do registro diz que vencem, uma coleta so por eixo, e leva o evento pela fila local, que repoe o
-que o banco mudo nao aceitou. Erro dessa passada nunca muda o exit do sinal.
+Depois da saude, a passada leva as MEDIDAS ao banco da telemetria: a saude que acabou de ler e os quatro eixos do host que a
+cadencia do registro diz que vencem, uma coleta so por eixo. A morte por limite de memoria vai ao banco de eventos. As duas
+saem por fila local, que repoe o que o banco mudo nao aceitou. Erro dessa passada nunca muda o exit do sinal.
 """
 
 import http.client
@@ -59,6 +59,7 @@ import topologia
 sys.path.insert(0, str(BIN_DIR / "_metrica"))
 import cadencia  # noqa: E402  (o que vence a cada passada)
 import eventos  # noqa: E402  (o cliente da rota de escrita do banco de eventos de plataforma)
+import medidas  # noqa: E402  (as medidas da maquina no banco da telemetria)
 
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] (grava var/sinal/servicos.json; override so para teste)
 SAIDA = str(raizes.instancia() / "var" / "sinal" / "servicos.json")
@@ -1071,13 +1072,13 @@ def _texto_da_medida(m: dict) -> str:
 
 # --- a serie dos eixos -----------------------------------------------------------------------------------------------
 #
-# Depois da coleta de saude e do arquivo de sinal, a passada grava a serie dos quatro eixos do host. O registro de cadencia
+# Depois da coleta de saude e do arquivo de sinal, a passada mede os quatro eixos do host. O registro de cadencia
 # (as fichas de instrumento, lidas pelo leitor unico) diz o que vence neste minuto. Cada eixo vencido e lido UMA vez, pelo ato
 # `ops ler telemetria <eixo> --json`, e o total do host e a parte de cada stack e servico saem dessa mesma leitura (dono,
-# 21/10/2026: uma coleta so por evento). O JSON vira o evento da ficha (bin/_metrica/eventos.py), entra na fila local e a
-# fila sai pela rota de escrita; com o banco mudo ela guarda, e a passada seguinte repoe (R8). A morte por limite vem do
-# detector, fora da cadencia, com cursor. A passada chama a porta uma vez, por `ops ler telemetria rede`, porque a juncao do R13
-# depende disso. Erro da passada de eventos vai a stderr e NUNCA muda o exit do sinal: a unit aceita 0 e 1.
+# 21/10/2026: uma coleta so por evento). O JSON e a saude viram sinais (bin/_metrica/medidas.py), entram na fila
+# local e saem pela API da telemetria; com o banco mudo a fila guarda, e a passada seguinte repoe (R8). A morte por limite vem
+# do detector, fora da cadencia, com cursor, e vai ao banco de eventos (bin/_metrica/eventos.py). A passada chama a porta uma
+# vez, por `ops ler telemetria rede`, porque a juncao do R13 depende disso. Erro da passada de eventos vai a stderr e NUNCA muda o exit do sinal: a unit aceita 0 e 1.
 # ambiente: SINAL_OPS[=bin/ops] · SINAL_DETECTOR[=bin/_infra/detector-morte] ·
 #   SINAL_EVENTOS_URL[=http://127.0.0.1:8111] · SINAL_EVENTOS_TIMEOUT[=10] · SINAL_INSTANCIA[=nome do host]
 ATO_TIMEOUT_S = 45
@@ -1085,8 +1086,7 @@ DETECTOR_TIMEOUT_S = 40
 ESPERA_DO_GRUPO_MORTO_S = 5
 PASSADA_ORCAMENTO_S = 90                    # os atos em paralelo (45 s no maximo cada) e o envio cabem nele
 SAIDAS_COM_JSON = (0, 5)                    # lido e nao consegui olhar: as duas trazem o JSON
-HORA_S = 3600
-LIMITE_DA_AMOSTRA_S = 86400                 # a API serve a amostra crua ate um dia; acima, o agregado por hora
+MINUTOS_DA_HORA = 60
 EXIT_REGISTRO_RECUSADO = 4
 
 
@@ -1161,21 +1161,24 @@ def _enviar_filas(filas: dict, prazo: float) -> dict:
     return saida
 
 
-def _amostras_da_passada(registro: dict, planos: dict, leituras: dict, estado: dict, minuto: datetime) -> list[dict]:
-    """O evento de cada eixo lido, com os consumidores que a cadencia deixou entrar e a conta dos que ficaram de fora."""
-    instancia = eventos.nome_da_instancia()
-    amostras = []
+def _medidas_dos_eixos(registro: dict, planos: dict, leituras: dict, estado: dict, minuto: datetime) -> list[dict]:
+    """As medidas de cada eixo lido, com os consumidores que a cadencia deixou entrar e a soma dos que ficaram de fora."""
+    sinais = []
     for eixo, j in leituras.items():
-        plano, entram, fora = planos[eixo], [], []
+        plano = planos[eixo]
+        if eixo == "rede":
+            sinais += medidas.da_rede(j, minuto, plano.janela_s, eventos.diferenciar_reconexoes(j, estado))
+            continue
+        entram, fora = [], []
         for consumidor in j.get("consumidores") or []:
             (entram if cadencia.entra(registro, plano, consumidor) else fora).append(consumidor)
-        reconexoes = eventos.diferenciar_reconexoes(j, estado) if eixo == "rede" else {}
-        amostras.append(eventos.evento_do_eixo(j, minuto=minuto, janela_s=plano.janela_s, instancia=instancia,
-                                               escolhidos=entram, fora=fora, reconexoes=reconexoes))
-    return amostras
+        sinais += medidas.do_host(j, minuto, plano.janela_s, entram, fora)
+    return sinais
 
 
-def _passada_com_trava(agora: datetime, minuto: datetime, pasta: Path, registro: dict, *, ver: bool) -> dict:
+def _passada_com_trava(  # noqa: PLR0913 (o relogio, a pasta e o registro vem prontos de `passada_de_eventos`)
+    agora: datetime, minuto: datetime, pasta: Path, registro: dict, *, ver: bool, saude: dict | None,
+) -> dict:
     prazo = time.monotonic() + PASSADA_ORCAMENTO_S
     estado = cadencia.ler_estado(pasta)
     planos = cadencia.planejar(registro, estado, minuto)
@@ -1187,35 +1190,45 @@ def _passada_com_trava(agora: datetime, minuto: datetime, pasta: Path, registro:
         lendo_morte = pool.submit(ler_morte, desde, ate)
         leituras = {eixo: futuro.result() for eixo, futuro in lendo.items()}
         morte = lendo_morte.result()
-    amostras = _amostras_da_passada(registro, planos, leituras, estado, minuto)
+    sinais = _medidas_dos_eixos(registro, planos, leituras, estado, minuto)
+    if saude is not None:
+        sinais += medidas.da_saude(saude, minuto)
     resumo = {"eixos": {eixo: (j["estado_leitura"], j.get("causa")) for eixo, j in leituras.items()},
-              "amostras": len(amostras), "mortes": len(morte["mortes"]), "morte": morte, "descartados": 0}
+              "mortes": len(morte["mortes"]), "morte": morte, "descartados": 0}
     if ver:
-        return {**resumo, "ver": {"eixo_host": amostras, "morte_limite": morte["mortes"]}}
+        return {**resumo, "ver": {"medida": sinais, "morte_limite": morte["mortes"]}}
+    # `eixo_host` nao recebe mais nada: a fila dela so termina de esvaziar no banco de eventos
     filas = {familia: eventos.Fila(pasta, familia) for familia in eventos.FAMILIAS}
-    # primeiro a fila (o evento nunca fica so na memoria), depois o estado, depois o envio
-    resumo["descartados"] = filas["eixo_host"].anexar(amostras) + filas["morte_limite"].anexar(morte["mortes"])
+    fila_de_medidas = medidas.Fila(pasta)
+    # primeiro a fila (nada fica so na memoria), depois o estado, depois o envio
+    fila_de_medidas.anexar(minuto, estado.pop("conta_da_coleta", []) + sinais)
+    descartadas = filas["morte_limite"].anexar(morte["mortes"])
     for eixo in leituras:
         cadencia.registrar(estado, planos[eixo], minuto)
     if morte["estado_leitura"] == "lida":
         estado["detector"] = {"ate": ate}
     cadencia.gravar_estado(pasta, estado)
-    return {**resumo, "envio": _enviar_filas(filas, prazo)}
+    envio = _enviar_filas(filas, prazo)
+    envio["medida"], estado["conta_da_coleta"] = medidas.enviar(
+        fila_de_medidas, sinais, minuto, prazo, com_saude=saude is not None)
+    cadencia.gravar_estado(pasta, estado)
+    return {**resumo, "descartados": descartadas + envio["medida"]["descartados"], "envio": envio}
 
 
-def passada_de_eventos(agora: datetime | None = None, *, ver: bool = False) -> dict:
-    """A passada da serie: le o que vence, grava na fila, grava o estado e envia. Com `ver`, mostra o que gravaria e nao
-    toca a fila, o estado nem a rota. Outra passada em curso (a trava da pasta) deixa esta de lado."""
+def passada_de_eventos(agora: datetime | None = None, *, ver: bool = False, saude: dict | None = None) -> dict:
+    """A passada das medidas: le o que vence, junta a `saude` ja coletada, grava na fila, grava o estado e envia. Com `ver`,
+    mostra o que gravaria e nao toca a fila, o estado nem a rota. Outra passada em curso (a trava da pasta) deixa esta de
+    lado."""
     agora = agora or datetime.now(timezone.utc)
     pasta = eventos.pasta_de_estado()
     registro = cadencia.carregar()
     minuto = cadencia.minuto_de(agora)
     if ver:
-        return _passada_com_trava(agora, minuto, pasta, registro, ver=True)
+        return _passada_com_trava(agora, minuto, pasta, registro, ver=True, saude=saude)
     with eventos.trava(pasta) as livre:
         if not livre:
             return {"pulada": "outra passada de eventos em curso"}
-        return _passada_com_trava(agora, minuto, pasta, registro, ver=False)
+        return _passada_com_trava(agora, minuto, pasta, registro, ver=False, saude=saude)
 
 
 def _frase_da_morte(m: dict) -> str:
@@ -1252,12 +1265,12 @@ def _linha_dos_eventos(r: dict) -> str:
     return " · ".join(partes)
 
 
-def passada_de_eventos_sem_derrubar(inicio: datetime) -> None:
+def passada_de_eventos_sem_derrubar(inicio: datetime, saude: dict) -> None:
     """A passada de eventos dentro do `sinal`: o que der errado vai a stderr e nunca muda o exit. O minuto da amostra sai de
     `inicio`, o instante em que o processo comecou, e nao de quando a coleta de saude terminou (~8 s depois): com o timer
     a menos de dez segundos do minuto cheio, o fim da coleta cruzava a virada e deixava minuto sem amostra e minuto com duas."""
     try:
-        print(_linha_dos_eventos(passada_de_eventos(inicio)))
+        print(_linha_dos_eventos(passada_de_eventos(inicio, saude=saude)))
     except Exception as e:  # noqa: BLE001  (a passada de eventos nunca derruba a de saude)
         sys.stderr.write(f"sinal: eventos: {type(e).__name__}: {e}\n")
 
@@ -1283,26 +1296,17 @@ def _eventos_a_mao(*, ver: bool) -> int:
 
 
 def serie(eixo: str, horas: int, agora: datetime | None = None) -> int:
-    """Le a serie do eixo pela API de leitura (R11) e diz quantas amostras, quantas lidas e a cobertura: a prova do Aceite
-    no host. Sai 0 com a cobertura completa, 1 com ela parcial ou ausente, 5 quando a API nao respondeu."""
-    ate = cadencia.minuto_de(agora or datetime.now(timezone.utc))
-    granularidade = "amostra" if horas * HORA_S <= LIMITE_DA_AMOSTRA_S else "hora"
-    url = os.environ.get("SINAL_EVENTOS_URL", eventos.URL_PADRAO)
+    """Conta em `vista.medida` os minutos do eixo na janela, que fecha um minuto atras porque o corrente ainda nao chegou.
+    Sai 0 com todos os minutos lidos, 1 quando falta algum, 5 quando o banco da telemetria nao respondeu."""
+    ate = cadencia.minuto_de(agora or datetime.now(timezone.utc)) - timedelta(minutes=1)
     try:
-        status, corpo = eventos.ler_serie(eixo, de=ate - timedelta(hours=horas), ate=ate, granularidade=granularidade,
-                                          url=url, timeout=float(os.environ.get("SINAL_EVENTOS_TIMEOUT", "10")))
-    except eventos.RedeFora:
-        print(f"serie: a API do banco de eventos nao respondeu ({url})")
+        com_medida, lidos = medidas.minutos_lidos(eixo, ate - timedelta(hours=horas), ate)
+    except medidas.Falha as e:
+        print(f"serie: {e}")
         return 5
-    if status != HTTP_OK or corpo is None:
-        print(f"serie: a API respondeu {status}" + (f" {corpo.get('tipo')}: {corpo.get('detalhe')}" if corpo else ""))
-        return 5
-    itens = corpo.get("amostras" if granularidade == "amostra" else "horas") or []
-    lidas = sum(1 for i in itens if i.get("estado_leitura", "lida") == "lida" and i.get("lidas", 1))
-    cobertura = corpo["cobertura"]
-    print(f"{eixo}: {len(itens)} {'amostras' if granularidade == 'amostra' else 'horas'} ({lidas} lidas) em {horas} h, "
-          f"cobertura {cobertura['estado']} ({cobertura['coberto_s']:.0f} de {cobertura['esperado_s']:.0f} s)")
-    return 0 if cobertura["estado"] == "completa" else 1
+    esperados = horas * MINUTOS_DA_HORA
+    print(f"{eixo}: {com_medida} minutos com medida ({lidos} lidos) de {esperados} em {horas} h")
+    return 0 if lidos >= esperados else 1
 
 
 def _serie_a_mao(args: list[str]) -> int:
@@ -1331,8 +1335,8 @@ def main():
         print("                  de sinal); --json devolve a medida; sai 5 quando nao consegui olhar")
         print("  --eventos     : so a passada da serie dos eixos (fichas de instrumento); com --ver mostra o que")
         print("                  gravaria, sem fila, sem estado e sem enviar")
-        print("  --serie       : le a serie do eixo pela API do banco de eventos e diz amostras e cobertura; sai 1 com")
-        print("                  a cobertura incompleta, 5 quando a API nao respondeu")
+        print("  --serie       : conta no banco da telemetria os minutos lidos do eixo; sai 1 quando falta minuto na")
+        print("                  janela, 5 quando o banco nao respondeu")
         return 0
     if argv and argv[0] == "--porta":
         medida = medir_porta()
@@ -1408,7 +1412,7 @@ def main():
         extra_r.append(f"incidente #{r['incidente_id']}")
     sufixo_r = f"  — {'; '.join(extra_r)}" if extra_r else ""
     print(f"{r['estado']:10} (runtime){sufixo_r}")
-    passada_de_eventos_sem_derrubar(inicio)
+    passada_de_eventos_sem_derrubar(inicio, dados)
     if erro_interno:
         return 3
     return 1 if fora else 0

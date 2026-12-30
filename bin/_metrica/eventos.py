@@ -1,13 +1,13 @@
 """eventos — o cliente da rota de escrita do banco de eventos de plataforma.
 
-MODULO IMPORTAVEL (como `cadencia` e `abertura`): `bin/sinal` o carrega e conduz a passada. Aqui moram quatro coisas:
+MODULO IMPORTAVEL (como `cadencia` e `abertura`): `bin/sinal` o carrega e conduz a passada. As medidas da máquina vão ao
+banco da telemetria por `medidas`, que usa daqui a escolha dos consumidores e a diferença das reconexões. A família
+`eixo_host` só termina de esvaziar a fila que já tinha. Aqui moram quatro coisas:
 
-  - a identidade: o `evento_id` é o uuid v5 do que a ficha declara (a amostra, de (eixo, minuto); a morte, de (boot,
-    pid, instante do kernel)), no namespace da ficha, para o produtor e a rota calcularem igual;
-  - o evento: o JSON do eixo (o retorno de `infra medir <eixo> --json`) vira o evento da ficha por LISTA FECHADA de
-    campos. O que a ficha não nomeia fica no JSON e na frase do ato, e a rota o recusaria (422 ConteudoNoEvento,
-    lote inteiro de volta). `executavel` e `conteiner` saem na forma que a rota aceita, sem espaço; chave fora da forma
-    da rota vira desvio, e nunca recusa de lote;
+  - a identidade: o `evento_id` da morte é o uuid v5 de (boot, pid, instante do kernel), no namespace da ficha, para o
+    produtor e a rota calcularem igual;
+  - o consumidor: `executavel` e `conteiner` saem na forma que a rota aceita, sem espaço; chave fora da forma da rota
+    vira desvio, e nunca recusa de lote;
   - a fila: o JSONL local de cada família (R8). Todo evento entra nela antes do envio e só sai dela quando a rota o
     aceitou (ou o recusou por nome, e então já está na quarentena). Banco mudo não perde amostra: a passada seguinte
     repõe;
@@ -27,7 +27,6 @@ import socket
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
@@ -64,11 +63,7 @@ RE_CHAVE = re.compile(r"[a-z0-9][a-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 RE_NOME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}")
 _FORA_DO_BINARIO = re.compile(r"[^A-Za-z0-9_.+@:-]")
 _FORA_DO_NOME = re.compile(r"[^A-Za-z0-9_.@:-]")
-_RE_SLUG = re.compile(r"[a-z][a-z0-9_]*")
 TAMANHO_DO_NOME = 128
-
-CAMPOS_DO_TOPO = ("causa", "fonte", "valor", "unidade", "teto", "teto_fonte", "limiar", "limiar_por",
-                  "pressao_avg10", "pressao_avg60", "pressao_avg300", "cache_bytes")
 
 
 class RedeFora(Exception):
@@ -78,12 +73,8 @@ class RedeFora(Exception):
 # --- a identidade ---------------------------------------------------------------------------------
 
 def minuto_iso(minuto: datetime) -> str:
-    """O `ts` da amostra: o minuto cheio, UTC, segundos zero."""
+    """O `ts` da medida: o minuto cheio, UTC, segundos zero."""
     return minuto.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:00Z")
-
-
-def id_da_amostra(eixo: str, minuto: datetime) -> str:
-    return str(uuid.uuid5(NAMESPACE, f"eixo_host|{eixo}|{minuto.astimezone(UTC):%Y-%m-%dT%H:%MZ}"))
 
 
 def id_da_morte(boot_id: str, pid: int, instante: datetime) -> str:
@@ -188,50 +179,12 @@ def diferenciar_reconexoes(j: dict, estado: dict) -> dict[str, int | None]:
     return saida
 
 
-def _tunel(t: dict, reconexoes: dict[str, int | None]) -> dict:
-    saida = {"tunel": t["tunel"], "estado_leitura": t["estado_leitura"]}
-    if t["estado_leitura"] != "lida":
-        causa = t.get("causa")
-        saida["causa"] = causa if isinstance(causa, str) and _RE_SLUG.fullmatch(causa) else "leitura_sem_causa"
-        return saida
-    for campo in ("conexoes_borda", "erros_transporte"):
-        if isinstance(t.get(campo), int) and not isinstance(t[campo], bool) and t[campo] >= 0:
-            saida[campo] = t[campo]
-    if reconexoes.get(t["tunel"]) is not None:
-        saida["reconexoes"] = reconexoes[t["tunel"]]
-    if t["tunel"] == "ops" and _numero(t.get("latencia_externa_ms")) and t["latencia_externa_ms"] >= 0:
-        saida["latencia_externa_ms"] = t["latencia_externa_ms"]
-    return saida
-
-
 def leitura_sem_resposta(eixo: str) -> dict:
     """O JSON de um eixo cujo ato não respondeu (timeout, exit fora de 0 e 5, saída que não é JSON): `nao_consegui_olhar`
     com a causa e a fonte, nunca um zero e nunca um minuto calado."""
     return {"schema_v": eixos.SCHEMA_V, "eixo": eixo, "instrumento": f"infra-medir-{eixo}",
             "estado_leitura": "nao_consegui_olhar", "causa": CAUSA_SEM_RESPOSTA, "fonte": f"infra medir {eixo}",
             "consumidores": []}
-
-
-def evento_do_eixo(  # noqa: PLR0913 — por nome, nunca por posição: são os campos do envelope da amostra
-    j: dict, *, minuto: datetime, janela_s: float, instancia: str, escolhidos: list[dict] | None = None,
-    fora: list[dict] | None = None, reconexoes: dict[str, int | None] | None = None,
-) -> dict:
-    """O evento da família `eixo_host` do JSON do eixo `j`, só com campo da ficha. `escolhidos` são os consumidores que a
-    cadência deixou entrar (todos, sem ela) e `fora` os que ela deixou de fora; `reconexoes`, a diferença por túnel."""
-    eixo = j["eixo"]
-    evento = {"evento_id": id_da_amostra(eixo, minuto), "ts": minuto_iso(minuto), "instancia": instancia,
-              "instrumento": j["instrumento"], "schema_v": j["schema_v"], "estado_leitura": j["estado_leitura"],
-              "eixo": eixo, "janela": janela_s}
-    for campo in CAMPOS_DO_TOPO:
-        if j.get(campo) is not None:
-            evento[campo] = j[campo]
-    lista, extras = consumidores_do_evento(j.get("consumidores") or [] if escolhidos is None else escolhidos,
-                                           fora or [], j)
-    evento["consumidores"] = lista
-    evento.update(extras)
-    if eixo == "rede" and j.get("tuneis"):
-        evento["tuneis"] = [_tunel(t, reconexoes or {}) for t in j["tuneis"]]
-    return evento
 
 
 # --- a fila ---------------------------------------------------------------------------------------
@@ -389,12 +342,3 @@ def enviar_fila(  # noqa: PLR0913 — por nome, nunca por posição
         break
     resumo["pendentes"] = len(fila.ler())
     return resumo
-
-
-def ler_serie(  # noqa: PLR0913 — por nome, nunca por posição
-    eixo: str, *, de: datetime, ate: datetime, granularidade: str, url: str, timeout: float = TIMEOUT_PADRAO_S,
-) -> tuple[int, dict | None]:
-    """A API de leitura da família `eixo_host` (a leitura é só por ela, R11). Não pede token."""
-    consulta = urllib.parse.urlencode({"eixo": eixo, "de": minuto_iso(de), "ate": minuto_iso(ate),
-                                       "granularidade": granularidade})
-    return _pedir(urllib.request.Request(f"{url}/eventos/eixo_host?{consulta}"), timeout)
