@@ -6,15 +6,15 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
 from typing import IO, Protocol
 
 import oplog_extracao
 import raizes
 from telemetria_porta import ClienteTelemetria, Falha
 
-from conversas import contar_uma_vez, exportacoes, pares
+from conversas import contar_uma_vez, exportacoes, exportacoes_outras, pares
 from conversas.banco import Banco, ChamadaDoTurno
 from conversas.comum import Sinal
 from conversas.contar_uma_vez import EnvioGravado
@@ -134,9 +134,7 @@ class _Deduplicador:
                 casados_por_turno[envio.turno] = casado
         return casados_por_turno, envios_casados, linhas_repetidas
 
-    def _manter_sinal(
-        self, sinal: Sinal, casado: EnvioGravado, linhas_repetidas: set[int]
-    ) -> bool:
+    def _manter_sinal(self, sinal: Sinal, casado: EnvioGravado, linhas_repetidas: set[int]) -> bool:
         if sinal.tipo == "inferencia":
             linhas_repetidas.update(sinal.linhas)
             return False
@@ -187,11 +185,7 @@ def _total_kib(arquivo: Path) -> int:
     if not zipfile.is_zipfile(arquivo):
         return max(1, arquivo.stat().st_size // _KIB)
     with zipfile.ZipFile(arquivo) as pacote:
-        bytes_lidos = sum(
-            m.file_size
-            for m in pacote.infolist()
-            if not m.is_dir() and m.filename.rsplit("/", 1)[-1] in exportacoes._FORMATOS
-        )
+        bytes_lidos = sum(m.file_size for m in pacote.infolist() if not m.is_dir())
     return max(1, bytes_lidos // _KIB)
 
 
@@ -200,28 +194,30 @@ class _MedidorDeCarga:
 
     def __init__(self, arquivo: Path, opcoes: OpcoesCarga) -> None:
         total_meta = opcoes.amostra if opcoes.amostra is not None else _total_kib(arquivo)
-        self._progresso = opcoes.criar_progresso(arquivo.name, total_meta, opcoes.amostra) if opcoes.criar_progresso else None
+        self._progresso = (
+            opcoes.criar_progresso(arquivo.name, total_meta, opcoes.amostra) if opcoes.criar_progresso else None
+        )
         self._emitir = opcoes.emitir
         self._amostra = opcoes.amostra
         self._ultimo_log = time.monotonic()
         self._kib_anterior = 0
         self.itens = 0
 
-    def avancar(self, sinais_n: int, fluxo: IO[bytes], kib_base: int) -> None:
+    def avancar(self, sinais_n: int, kib_extra: int) -> None:
         self.itens += 1
         if self._progresso is None:
             return
-        if self._amostra is not None:
-            delta_proc = 1
-        else:
-            atual_kib = kib_base + _posicao_fluxo(fluxo) // _KIB
-            delta_proc = max(0, atual_kib - self._kib_anterior)
-            self._kib_anterior = max(self._kib_anterior, atual_kib)
+        delta_proc = 1 if self._amostra is not None else max(0, kib_extra - self._kib_anterior)
+        if self._amostra is None:
+            self._kib_anterior = max(self._kib_anterior, kib_extra)
         self._progresso.registrar(sinais_n, delta_proc, enviados=sinais_n)
         agora = time.monotonic()
         if self._emitir is not None and agora - self._ultimo_log >= _INTERVALO_PROGRESSO_S:
             self._ultimo_log = agora
             self._emitir(self._progresso.linha())
+
+    def atingir_amostra(self) -> bool:
+        return self._amostra is not None and self.itens >= self._amostra
 
     def concluir(self) -> None:
         if self._progresso is not None and self._emitir is not None:
@@ -230,6 +226,126 @@ class _MedidorDeCarga:
     @property
     def kib_atual(self) -> int:
         return self._kib_anterior
+
+
+class _EstadoPacote:
+    """Acumula conta, posição de originais, sessões vistas e falas de canais durante a leitura."""
+
+    def __init__(
+        self, endereco: str, release: str, fonte_id: str, gravador: Gravador, dedup: _Deduplicador, medidor: _MedidorDeCarga
+    ) -> None:
+        self.endereco = endereco
+        self.release = release
+        self.fonte_id = fonte_id
+        self.gravador = gravador
+        self.dedup = dedup
+        self.medidor = medidor
+        self.total = Conta()
+        self.posicao = 0
+        self.sessoes: set[str] = set()
+        self.envios_canal: list[tuple[datetime, str]] = []
+
+    def gravar_bloco(
+        self, sinais: list[Sinal], lidas: int, *, deduplicar: bool = True, repetidas_extras: set[int] | None = None
+    ) -> None:
+        repetidas = set(repetidas_extras or ())
+        if deduplicar:
+            sinais, rep_dedup = self.dedup.filtrar(sinais)
+            repetidas |= rep_dedup
+        self.sessoes.update(s.sessao for s in sinais if s.sessao)
+        self.total.somar(self.gravador.gravar(self.fonte_id, sinais, lidas, 0, linhas_repetidas=repetidas))
+
+
+def _carregar_fluxo_lista(nome: str, fluxo: IO[bytes], estado: _EstadoPacote) -> None:
+    fonte, leitor = exportacoes._FORMATOS[nome]
+    kib_base = estado.medidor.kib_atual
+    for item in exportacoes.itens_da_lista(fluxo):
+        conversa = leitor(fonte, estado.endereco, estado.release, estado.posicao)
+        conversa.ler(item)
+        estado.posicao = conversa.posicao
+        estado.gravar_bloco(conversa.sinais, conversa.lidas)
+        estado.medidor.avancar(len(conversa.sinais), kib_base + _posicao_fluxo(fluxo) // _KIB)
+        if estado.medidor.atingir_amostra():
+            break
+
+
+def _carregar_membro_zip(
+    pacote: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    estado: _EstadoPacote,
+    cadernos_meta: dict[str, tuple[str, datetime]],
+) -> bool:
+    p = PurePosixPath(info.filename)
+    if p.name in exportacoes._FORMATOS:
+        with pacote.open(info) as fluxo:
+            _carregar_fluxo_lista(p.name, fluxo, estado)
+        return True
+    if p.parts[-2:] == ("channels", "messages.json"):
+        with pacote.open(info) as fluxo:
+            sinais, lidas, estado.posicao, envios = exportacoes_outras.traduzir_mensagens_canais(
+                fluxo, estado.endereco, estado.release, estado.posicao
+            )
+        estado.envios_canal.extend(envios)
+        estado.gravar_bloco(sinais, lidas)
+        estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
+        return True
+    if p.name == "channel_session_transcripts.json":
+        with pacote.open(info) as fluxo:
+            sinais, lidas, estado.posicao, rep = exportacoes_outras.traduzir_transcricao_canais(
+                fluxo, estado.endereco, estado.release, estado.posicao, estado.envios_canal
+            )
+        estado.gravar_bloco(sinais, lidas, deduplicar=False, repetidas_extras=rep)
+        estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
+        return True
+    return _carregar_membro_pequeno(pacote, info, p, estado, cadernos_meta)
+
+
+def _carregar_membro_pequeno(
+    pacote: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    p: PurePosixPath,
+    estado: _EstadoPacote,
+    cadernos_meta: dict[str, tuple[str, datetime]],
+) -> bool:
+    if p.parent.name == "design_chats" and p.suffix == ".json":
+        with pacote.open(info) as fluxo:
+            sinais, lidas, estado.posicao = exportacoes_outras.traduzir_design_chat(
+                fluxo, p.stem, estado.endereco, estado.release, estado.posicao
+            )
+        estado.gravar_bloco(sinais, lidas)
+        estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
+        return True
+    if p.parent.name == "Conversation History" and p.suffix == ".txt":
+        with pacote.open(info) as fluxo:
+            sinais, lidas, estado.posicao = exportacoes_outras.traduzir_gemini_workspace(
+                fluxo, p.stem, estado.endereco, estado.release, estado.posicao
+            )
+        estado.gravar_bloco(sinais, lidas, deduplicar=False)
+        estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
+        return True
+    if len(p.parts) >= 5 and p.parts[1] == "NotebookLM" and p.parts[3] == "Chat History" and p.suffix.lower() == ".html":
+        caderno = p.parts[2]
+        info_cad = cadernos_meta.get(caderno) or (
+            hashlib.sha256(caderno.encode()).hexdigest()[:16],
+            datetime(*info.date_time, tzinfo=UTC),
+        )
+        sinais, lidas, estado.posicao = exportacoes_outras.traduzir_notebooklm_chat(
+            pacote.read(info), p, info_cad, estado.endereco, estado.release, estado.posicao
+        )
+        estado.gravar_bloco(sinais, lidas, deduplicar=False)
+        estado.medidor.avancar(len(sinais), estado.medidor.kib_atual + info.file_size // _KIB)
+        return True
+    return False
+
+
+def _ordem_membro(info: zipfile.ZipInfo) -> tuple[int, str]:
+    p = PurePosixPath(info.filename)
+    # `messages.json` entra antes da transcrição dos canais para deduplicar falas repetidas.
+    if p.parts[-2:] == ("channels", "messages.json"):
+        return (0, info.filename)
+    if p.name == "channel_session_transcripts.json":
+        return (1, info.filename)
+    return (2, info.filename)
 
 
 def carregar_arquivo(
@@ -253,34 +369,39 @@ def carregar_arquivo(
     fonte_id = gravador.abrir_fonte(endereco, sha256)
     dedup = _Deduplicador(banco, gravador)
     medidor = _MedidorDeCarga(arquivo, cfg)
-    total = Conta()
-    posicao = 0
-    sessoes: set[str] = set()
+    estado = _EstadoPacote(endereco, release, fonte_id, gravador, dedup, medidor)
+    n_sem_interesse = 0
 
-    with exportacoes._abrir_membros(arquivo) as membros:
-        for nome, fluxo in membros:
-            if nome not in exportacoes._FORMATOS:
-                continue
-            fonte, leitor = exportacoes._FORMATOS[nome]
-            kib_base = medidor.kib_atual
-            for item in exportacoes.itens_da_lista(fluxo):
-                conversa = leitor(fonte, endereco, release, posicao)
-                conversa.ler(item)
-                posicao = conversa.posicao
-                sinais, repetidas = dedup.filtrar(conversa.sinais)
-                sessoes.update(s.sessao for s in sinais if s.sessao)
-                total.somar(gravador.gravar(fonte_id, sinais, conversa.lidas, 0, linhas_repetidas=repetidas))
-                medidor.avancar(len(sinais), fluxo, kib_base)
-                if cfg.amostra is not None and medidor.itens >= cfg.amostra:
+    if zipfile.is_zipfile(arquivo):
+        with zipfile.ZipFile(arquivo) as pacote:
+            membros = sorted((m for m in pacote.infolist() if not m.is_dir()), key=_ordem_membro)
+            cadernos_meta = exportacoes_outras.metadados_cadernos(pacote)
+            lidos: set[str] = set()
+            for info in membros:
+                if _carregar_membro_zip(pacote, info, estado, cadernos_meta):
+                    lidos.add(PurePosixPath(info.filename).as_posix())
+                if medidor.atingir_amostra():
                     break
-            if cfg.amostra is not None and medidor.itens >= cfg.amostra:
-                break
+            if cfg.amostra is None:
+                por_motivo = exportacoes_outras.agrupar_sem_interesse(
+                    [PurePosixPath(m.filename) for m in membros], lidos
+                )
+                n_sem_interesse = exportacoes_outras.fechar_sem_interesse(
+                    gravador, endereco.split("#", 1)[0], por_motivo
+                )
+    elif arquivo.name in exportacoes._FORMATOS:
+        with arquivo.open("rb") as fluxo:
+            _carregar_fluxo_lista(arquivo.name, fluxo, estado)
 
     medidor.concluir()
-    pares_ligados = pares.ligar(api, banco, sorted(sessoes)) if sessoes else 0
+    pares_ligados = pares.ligar(api, banco, sorted(estado.sessoes)) if estado.sessoes else 0
     if cfg.amostra is None:
-        gravador.fechar_conta(fonte_id, total)
-    return total, dedup.em_duvida, pares_ligados
+        conta_final = estado.total
+        if conta_final.lidas == 0 and n_sem_interesse > 0:
+            conta_final = Conta(lidas=n_sem_interesse, sem_interesse=n_sem_interesse)
+        gravador.fechar_conta(fonte_id, conta_final)
+        estado.total = conta_final
+    return estado.total, dedup.em_duvida, pares_ligados
 
 
 def carregar_guardados(

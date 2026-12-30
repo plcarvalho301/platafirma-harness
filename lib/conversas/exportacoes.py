@@ -48,6 +48,8 @@ _RE_MARCA = re.compile(r"<[^>]+>")
 _RE_BLOCO = re.compile(r"</(?:p|li|h\d|pre|tr)>|<br\s*/?>")
 _PEDIDO_GEMINI = "Prompted"
 _MOTIVO_SEM_SESSAO_CLAUDE = "a conversa não chamou a casa"
+_MOTIVO_SEM_SESSAO_GEMINI = "o Gemini não chama a casa"
+_RE_ABRE_OBJETO_LISTA = re.compile(r'^\{\s*"[^"]+"\s*:\s*\[')
 # Pasta, no nome do arquivo, do pacote de fonte antiga: a casa o guarda e não o carrega ao chegar.
 PASTA_DO_PACOTE_ANTIGO = "antiga/"
 
@@ -90,13 +92,16 @@ def sem_outra_carga(guardado: Path) -> Iterator[bool]:
 
 
 def itens_da_lista(fluxo: IO[bytes]) -> Iterator[dict[str, Any]]:
-    """Os objetos de uma lista JSON, um de cada vez."""
+    """Os objetos de uma lista JSON (ou da lista única de um objeto JSON), um de cada vez."""
     leitor = io.TextIOWrapper(fluxo, encoding="utf-8-sig", errors="replace")
     decodificador = json.JSONDecoder()
     texto = leitor.read(_PEDACO).lstrip()
-    if not texto.startswith("["):
+    if texto.startswith("["):
+        texto = texto[1:]
+    elif casou := _RE_ABRE_OBJETO_LISTA.match(texto):
+        texto = texto[casou.end() :]
+    else:
         return
-    texto = texto[1:]
     pedaco = _PEDACO
     while True:
         texto = texto.lstrip(" \t\r\n,")
@@ -278,7 +283,7 @@ class _Google(_Conversa):
         fala = Fala(
             cliente="gemini", conversa=conversa, envio=str(item.get("time")),
             texto=titulo.removeprefix(_PEDIDO_GEMINI).strip() or "[anexo]", colagens=(),
-            lugar=f"{self._lugar}@{chave}",
+            lugar=f"{self._lugar}@{chave}", motivo_da_falta=_MOTIVO_SEM_SESSAO_GEMINI,
         )
         self._somar("envio", ts, chave, SOBRE_POSTO, {}, fala=fala, conversa=conversa)
         partes = [str(p.get("html") or "") for p in item.get("safeHtmlItem") or [] if isinstance(p, dict)]
