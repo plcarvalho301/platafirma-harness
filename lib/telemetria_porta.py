@@ -822,21 +822,31 @@ def _parse_args(argv: list[str]) -> dict[str, Any]:
     }
 
 
-def _carregar_lista(
+def _filtrar_dias_fechados(
     alvos: list[str],
-    cliente: ClienteTelemetria,
     data_hoje: date,
     *,
     permitir_aberto: bool,
-    diretorio_: str | os.PathLike[str] | None,
-    saida: Callable[[str], object],
-) -> int:
+) -> tuple[list[str], int]:
+    validos: list[str] = []
     pior = 0
     for dia in alvos:
         if date.fromisoformat(dia) >= data_hoje and not permitir_aberto:
             _erro_stderr(f"linhagem-ops {dia}: dia ainda aberto, não se extrai")
             pior = max(pior, 2)
-            continue
+        else:
+            validos.append(dia)
+    return validos, pior
+
+
+def _carregar_lista(
+    alvos: list[str],
+    cliente: ClienteTelemetria,
+    diretorio_: str | os.PathLike[str] | None,
+    saida: Callable[[str], object],
+) -> int:
+    pior = 0
+    for dia in alvos:
         leitura = ler_dia(dia, diretorio_)
         res, falha = _tentar_operacao(lambda leitura=leitura: carregar_dia(cliente, leitura))
         if falha is not None:
@@ -895,14 +905,9 @@ def main(
     if not alvos:
         saida("linhagem-ops: nenhum dia pendente")
         return 0
-    return _carregar_lista(
-        alvos,
-        api or ClienteTelemetria(cfg),
-        data_hoje,
-        permitir_aberto=permitir_aberto,
-        diretorio_=diretorio_,
-        saida=saida,
-    )
+    validos, pior_filtro = _filtrar_dias_fechados(alvos, data_hoje, permitir_aberto=permitir_aberto)
+    pior_carga = _carregar_lista(validos, api or ClienteTelemetria(cfg), diretorio_, saida)
+    return max(pior_filtro, pior_carga)
 
 
 if __name__ == "__main__":  # pragma: no cover
