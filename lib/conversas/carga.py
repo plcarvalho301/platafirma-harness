@@ -53,18 +53,19 @@ class Arquivo:
         return f"{self.programa}/{self.conversa}/{self.nome}"
 
     @property
-    def _copia(self) -> str:
+    def copia(self) -> str:
+        """A pasta da cópia de resgate, vazia na conversa em uso."""
         casou = _RE_COPIA.match(self.nome)
         return casou.group() if casou else ""
 
     @property
     def na_conversa(self) -> str:
         """O nome dentro da pasta da conversa, seja ela a em uso ou uma cópia."""
-        return self.nome.removeprefix(self._copia)
+        return self.nome.removeprefix(self.copia)
 
     def vizinho(self, na_conversa: str) -> Arquivo:
         """Outro arquivo da mesma pasta de conversa."""
-        return replace(self, nome=self._copia + na_conversa)
+        return replace(self, nome=self.copia + na_conversa)
 
     @property
     def ao_lado(self) -> bool:
@@ -290,7 +291,11 @@ class Carga:
         gravador.fechar_conta(fonte_id, conta, traducao.sinais)
         _apagar_copias(self._arquivo, traducao.ao_lado)
         self._registrar(endereco, conta)
-        self._ligar_pares(api, banco, traducao)
+        # A procura do par relê todas as chamadas da telemetria: roda só na parte que alcança o fim do
+        # arquivo. A da cópia de resgate fica para a passada da madrugada, porque a porta daquele tempo ainda
+        # não foi carregada.
+        if not self._arquivo.copia and inicio + len(dados) == tamanho:
+            self._ligar_pares(api, banco, traducao)
         return fim, False
 
     @staticmethod
