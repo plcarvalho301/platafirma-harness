@@ -1,21 +1,17 @@
-"""metrica com fonte: a leitura da partição `log` do acervo, que `dia`, `verbos` e `turnos` usam.
+"""metrica com fonte: o que `dia`, `verbos` e `turnos` respondem pelo banco da telemetria.
 
-    D5.5  GET /acervo/log/dias               a linhagem: cobertura, motivo e versão do extrator por dia
-    D5.7  GET /acervo/log/giros/medida       giros por tool, ato, classe, origem e cadeira (contagem ou latência)
-    D5.8  GET /acervo/log/turnos/medida      sessão > turno > giro, sempre por `turno_fonte`
+MODULO IMPORTAVEL (como `abertura`): `_metrica.cli` o carrega e passa a conexão, a data de hoje e a pergunta «o
+bruto desse dia não existe?». As consultas moram em `leitura_da_telemetria`; aqui se monta a resposta. Não se abre
+arquivo de log: quem lê o bruto é só `lib/oplog`.
 
-MODULO IMPORTAVEL (como `abertura`): `bin/metrica` o carrega e passa a API, a data de hoje e a pergunta «o
-bruto desse dia não existe?». Aqui não se abre arquivo de log: quem lê o bruto é só `lib/oplog`.
+DIA SEM CARGA NÃO É ZERO. O dia fechado que o banco não tem sai `ausente` com o motivo, e nunca com
+contagem: `sem_arquivo` (o bruto do dia não existe), `nao_extraido` (existe e a carga não rodou),
+`extracao_falhou` (a carga parou no meio). O dia ABERTO (hoje) sai `ausente` com `dia_aberto`, porque o banco só o
+recebe inteiro depois da meia-noite. Quem quer o número de hoje lê o bruto (`--fonte bruto`).
 
-DIA SEM PASSADA NÃO É ZERO. O dia fechado que a partição não tem sai `ausente` com o motivo, e nunca com
-contagem: `sem_arquivo` (o bruto do dia não existe), `nao_extraido` (existe e a passada não rodou),
-`extracao_falhou` (a passada reprovou). O dia ABERTO (hoje) sai `ausente` com `dia_aberto`: D5.1 recusa dia
-aberto, e a partição só o recebe depois da meia-noite. Quem quer o número de hoje lê o bruto (`--fonte bruto`).
-
-O QUE A PARTIÇÃO NÃO RESPONDE, e sai declarado em `so_no_bruto` em vez de sumir: D5.7 agrega por dia, hora,
+O QUE ESTAS LEITURAS NÃO RESPONDEM, e sai declarado em `so_no_bruto` em vez de sumir: a conta agrega por dia, hora,
 tool, ato, classe, origem e cadeira, então a fita (`ordem_id`), a cadeia de erro, o pedido de ajuda e a
-deduplicação por lote só existem no bruto. A partição não leva argumento, e é por isso que `casos`, `tateio` e
-`comportamento` ficam no bruto (D5.9).
+deduplicação por lote ficam no bruto, com `casos`, `tateio` e `comportamento`.
 
 A CONTA DE ERRO é a da classe do giro: erro é `gramatica`, `negada`, `execucao` ou `interrompida`;
 `ok` e `negativa` (o veredito exit 1) não são. O bruto de antes de 15/09 contava `exit != 0` fora de predicado;
@@ -29,7 +25,9 @@ from datetime import date, timedelta
 
 import oplog_extracao as extracao
 
-FONTE = "partição"
+from _metrica import leitura_da_telemetria as telemetria
+
+FONTE = "telemetria"
 BRUTO = "bruto"
 MOTIVO_ABERTO = "dia_aberto"
 
@@ -61,35 +59,21 @@ def dias_entre(desde: str, ate: str) -> list[str]:
     return [(a + timedelta(days=n)).isoformat() for n in range((b - a).days + 1)]
 
 
-# --- a cobertura (D5.5) -----------------------------------------------------------------------------
+# --- a cobertura ------------------------------------------------------------------------------------
 
-def cobertura(api, dias: list[str], hoje: date, bruto_ausente, detalhe: bool = False) -> list[dict]:
-    """Uma linha por dia pedido, todos, em ordem: `{dia, cobertura, motivo, versao_extrator}`. `ausente` leva o
-    motivo; `completo` e `parcial` não. Com `detalhe`, também o sha256 e a passada (as contagens que fecham a
-    conta do dia). `bruto_ausente(dia)` diz se o arquivo do bruto não existe: separa `sem_arquivo` de
-    `nao_extraido`, que a API não sabe (ela só conhece o dia que alguém declarou)."""
+def cobertura(banco: telemetria.Consulta, dias: list[str], hoje: date, bruto_ausente) -> list[dict]:
+    """Uma linha por dia pedido, todos, em ordem: `{dia, cobertura, motivo, carregada_em}`. `ausente` leva o
+    motivo; `completo` e `parcial` não. `bruto_ausente(dia)` diz se o arquivo do bruto não existe: separa
+    `sem_arquivo` de `nao_extraido`, que o banco não sabe."""
     fechados = [d for d in dias if date.fromisoformat(d) < hoje]
-    achados: dict[str, dict] = {}
-    if fechados:
-        _, corpo = api.chamar("GET", "/acervo/log/dias", params={"desde": fechados[0], "ate": fechados[-1]})
-        achados = {linha["dia"]: linha for linha in (corpo or {}).get("itens", [])}
+    cargas = telemetria.cargas_dos_dias(banco, fechados)
     saida = []
     for d in dias:
-        if d not in fechados:
-            saida.append({"dia": d, "cobertura": "ausente", "motivo": MOTIVO_ABERTO, "versao_extrator": None})
+        if d in cargas:
+            saida.append({"dia": d, **cargas[d]})
             continue
-        linha = achados.get(d) or {}
-        cob = linha.get("cobertura") or "ausente"
-        motivo = None
-        if cob == "ausente":
-            motivo = linha.get("motivo") or "nao_extraido"
-            if motivo == "nao_extraido" and bruto_ausente(d):
-                motivo = "sem_arquivo"
-        item = {"dia": d, "cobertura": cob, "motivo": motivo, "versao_extrator": linha.get("versao_extrator")}
-        if detalhe and cob != "ausente":
-            item["sha256"] = linha.get("sha256")
-            item["passada"] = linha.get("passada")
-        saida.append(item)
+        motivo = MOTIVO_ABERTO if d not in fechados else "sem_arquivo" if bruto_ausente(d) else "nao_extraido"
+        saida.append({"dia": d, "cobertura": "ausente", "motivo": motivo, "carregada_em": None})
     return saida
 
 
@@ -97,24 +81,8 @@ def _ausentes(cob: list[dict]) -> list[str]:
     return [c["dia"] for c in cob if c["cobertura"] == "ausente"]
 
 
-def _versoes(cob: list[dict]) -> list[str]:
-    return sorted({c["versao_extrator"] for c in cob if c.get("versao_extrator")})
-
-
-# --- as medidas (D5.7, D5.8) --------------------------------------------------------------------------
-
-def medir_giros(api, desde: str, ate: str, por: list[str], medida: str = "contagem") -> dict:
-    _, corpo = api.chamar("GET", "/acervo/log/giros/medida",
-                          params={"desde": desde, "ate": ate, "por": ",".join(por), "medida": medida})
-    return corpo or {}
-
-
-def medir_turnos(api, desde: str, ate: str, por: list[str]) -> dict:
-    params = {"desde": desde, "ate": ate}
-    if por:
-        params["por"] = ",".join(por)
-    _, corpo = api.chamar("GET", "/acervo/log/turnos/medida", params=params)
-    return corpo or {}
+def _presentes(cob: list[dict]) -> list[str]:
+    return [c["dia"] for c in cob if c["cobertura"] != "ausente"]
 
 
 # --- a conta dos giros: uma só, para as duas fontes ---------------------------------------------------
@@ -170,78 +138,15 @@ def _regra_de_erro() -> dict:
     return {"erro": list(CLASSES_DE_ERRO), "fora_do_erro": [c for c in CLASSES if c not in CLASSES_DE_ERRO]}
 
 
-def _aberturas_do_dia(api, dia: str) -> list[dict]:
-    """Lê os eventos de tipo `abertura` do dia (D5.6) para recuperar hora, cadeira e origem."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    fuso = ZoneInfo("America/Sao_Paulo")
-    series = Counter()
-    cursor = None
-    for _ in range(20):
-        params = {"tipo": "abertura", "limite": 1000}
-        if cursor:
-            params["cursor"] = cursor
-        _, corpo = api.chamar("GET", f"/acervo/log/dias/{dia}/eventos", params=params)
-        itens = (corpo or {}).get("itens") or []
-        for it in itens:
-            ts = it.get("ts")
-            hora = None
-            if isinstance(ts, str) and ts:
-                try:
-                    hora = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(fuso).hour
-                except ValueError:
-                    hora = None
-            series[(dia, hora, it.get("cadeira"), it.get("origem") or "cadeira")] += 1
-        cursor = (corpo or {}).get("proximo")
-        if not cursor:
-            break
-    return [{"chave": {"tool": "monta_sessao", "ato": None, "classe": "ok",
-                       "dia": d, "hora": h, "cadeira": c, "origem": o}, "n": n}
-            for (d, h, c, o), n in sorted(series.items(), key=lambda kv: str(kv[0]))]
-
-
-def _series_abertura(api, cob_detalhe: list[dict], series_giros: list[dict],
-                     precisa_detalhe: bool = False) -> list[dict]:
-    """A abertura que deu certo entra na partição como `tipo = 'abertura'`, fora de `log_giro`. Soma as aberturas de
-    cada dia concluído como `monta_sessao` `ok` (pelo `por_tipo.abertura` de D5.5, ou por D5.6 quando o recorte pede
-    cadeira, origem ou hora) para que a partição conte cada chamada de `monta_sessao` como o bruto."""
-    por_dia = {}
-    for c in cob_detalhe:
-        if c.get("cobertura") == "ausente":
-            continue
-        n_ab = int(((c.get("passada") or {}).get("por_tipo") or {}).get("abertura") or 0)
-        if n_ab > 0:
-            por_dia[c["dia"]] = n_ab
-    if not por_dia:
-        return []
-    ja_ok = sum(int(s.get("n") or 0) for s in series_giros
-                if (s.get("chave") or {}).get("tool") == "monta_sessao"
-                and (s.get("chave") or {}).get("classe") == "ok")
-    if ja_ok >= sum(por_dia.values()):
-        return []
-    if not precisa_detalhe:
-        return [{"chave": {"tool": "monta_sessao", "ato": None, "classe": "ok", "dia": d}, "n": n}
-                for d, n in sorted(por_dia.items())]
-    out = []
-    for d, n_ab in sorted(por_dia.items()):
-        det = _aberturas_do_dia(api, d)
-        if det:
-            out.extend(det)
-        else:
-            out.append({"chave": {"tool": "monta_sessao", "ato": None, "classe": "ok",
-                                  "dia": d, "origem": "cadeira"}, "n": n_ab})
-    return out
-
-
-def dia_da_particao(api, dia: str, hoje: date, bruto_ausente, cadeira: str | None = None) -> dict:
-    """`metrica dia` pela partição. O dia sem passada sai `ausente` com o motivo e sem uma única contagem."""
-    cob = cobertura(api, [dia], hoje, bruto_ausente, detalhe=True)
-    base = {"dia": dia, "fonte": FONTE, "versao_extrator": cob[0].get("versao_extrator"), "cobertura": cob}
+def dia_da_particao(banco: telemetria.Consulta, dia: str, hoje: date, bruto_ausente,
+                    cadeira: str | None = None) -> dict:
+    """`metrica dia` pelo banco da telemetria. O dia sem carga sai `ausente` com o motivo e sem uma única contagem."""
+    cob = cobertura(banco, [dia], hoje, bruto_ausente)
+    base = {"dia": dia, "fonte": FONTE, "cobertura": cob}
     if cob[0]["cobertura"] == "ausente":
         return {**base, "resultado": "ausente", "motivo": cob[0]["motivo"], "so_no_bruto": list(SO_NO_BRUTO_DIA)}
     por = ["tool", "ato", "classe", "origem"] + (["cadeira"] if cadeira else [])
-    series = medir_giros(api, dia, dia, por).get("series", [])
-    series = list(series) + _series_abertura(api, cob, series, precisa_detalhe=True)
+    series = telemetria.medir_giros(banco, [dia], por)
     if cadeira:
         series = [s for s in series if (s.get("chave") or {}).get("cadeira") == cadeira]
     por_tc, por_origem, erros_ato = Counter(), Counter(), defaultdict(Counter)
@@ -299,17 +204,16 @@ def _processar_contagens(series: list[dict], transporte: tuple) -> tuple[dict, d
     return ordenado, dict(sorted(transp.items(), key=lambda kv: -kv[1]["giros"])), tot
 
 
-def verbos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ausente, transporte: tuple,
-                       cadeira: str | None = None, latencia: bool = False, bytes_: bool = False,
+def verbos_da_particao(banco: telemetria.Consulta, dias: list[str], rotulo: str, hoje: date, bruto_ausente,
+                       transporte: tuple, cadeira: str | None = None, latencia: bool = False, bytes_: bool = False,
                        origem: str | None = None, por: list[str] | None = None) -> dict:
-    """`metrica verbos` pela partição, numa janela de dias. Dia sem passada fica fora da conta e dentro de
-    `cobertura` (e de `dias_sem_log`) com o motivo: a taxa da janela é a dos dias que a partição tem. Com
+    """`metrica verbos` pelo banco da telemetria, numa janela de dias. Dia sem carga fica fora da conta e dentro de
+    `cobertura` (e de `dias_sem_log`) com o motivo: a taxa da janela é a dos dias que o banco tem. Com
     `latencia`, também o tempo por verbo e por verbo:ato (`latencia_da_particao`, #3414)."""
-    cob_det = cobertura(api, dias, hoje, bruto_ausente, detalhe=True)
-    cob = [{k: v for k, v in c.items() if k not in ("sha256", "passada")} for c in cob_det]
-    base = {"dia": rotulo, "dias": dias, "dias_sem_log": _ausentes(cob), "fonte": FONTE,
-            "versoes_extrator": _versoes(cob), "cobertura": cob}
-    if len(_ausentes(cob)) == len(dias):
+    cob = cobertura(banco, dias, hoje, bruto_ausente)
+    base = {"dia": rotulo, "dias": dias, "dias_sem_log": _ausentes(cob), "fonte": FONTE, "cobertura": cob}
+    presentes = _presentes(cob)
+    if not presentes:
         return {**base, "resultado": "ausente", "so_no_bruto": list(SO_NO_BRUTO_VERBOS)}
     dims = ["tool", "ato", "classe"]
     if cadeira and "cadeira" not in dims:
@@ -319,9 +223,7 @@ def verbos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ause
     for p in (por or []):
         if p not in dims:
             dims.append(p)
-    series = medir_giros(api, dias[0], dias[-1], dims).get("series", [])
-    precisa_det = bool(cadeira or origem or (set(por or ()) - {"dia"}))
-    series = list(series) + _series_abertura(api, cob_det, series, precisa_detalhe=precisa_det)
+    series = telemetria.medir_giros(banco, presentes, dims)
     if cadeira:
         series = [s for s in series if (s.get("chave") or {}).get("cadeira") == cadeira]
     if origem:
@@ -346,9 +248,9 @@ def verbos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ause
         particoes.sort(key=lambda p: (-p["total"]["giros"], -p["total"]["erros"], tuple(str(p["chave"].get(x)) for x in por)))
         r["particoes"] = particoes
     if latencia:
-        r["latencia"] = latencia_da_particao(api, dias[0], dias[-1], transporte, cadeira)
+        r["latencia"] = latencia_da_particao(banco, presentes, transporte, cadeira)
     if bytes_:
-        r["bytes"] = bytes_da_particao(api, dias[0], dias[-1], transporte, cadeira, origem, por=por)
+        r["bytes"] = bytes_da_particao(banco, presentes, transporte, cadeira, origem, por=por)
     if cadeira:
         r["cadeira"] = cadeira
     return r
@@ -358,13 +260,13 @@ def verbos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ause
 
 REGRA_BYTES = ("servidos = o que a porta entregou (bytes_servidos); podados = produzidos menos servidos, onde os dois "
                "existem; cortados = giros com produzidos maior que servidos; p50 e p90 = percentil discreto de "
-               "bytes_servidos, por linha, medido pela partição (não se soma); % = fração dos servidos do recorte. "
+               "bytes_servidos, por linha, medido pelo banco (não se soma); % = fração dos servidos do recorte. "
                "Byte não é token, e o byte conta uma vez: não pesa os giros que a fita dá depois do retorno")
 SOMAS_BYTES = ("n", "com_bytes", "servidos", "produzidos", "podados", "cortados")
 
 
-def _series_bytes(api, desde: str, ate: str, por: list[str], cadeira: str | None, origem: str | None,
-                  por_dims: list[str] | None = None) -> list[dict]:
+def _series_bytes(banco: telemetria.Consulta, dias: list[str], por: list[str], cadeira: str | None,
+                  origem: str | None, por_dims: list[str] | None = None) -> list[dict]:
     dims = list(por)
     for p in (por_dims or []):
         if p not in dims:
@@ -373,7 +275,7 @@ def _series_bytes(api, desde: str, ate: str, por: list[str], cadeira: str | None
         dims.append("origem")
     if cadeira and "cadeira" not in dims:
         dims.append("cadeira")
-    series = medir_giros(api, desde, ate, dims, medida="bytes").get("series", [])
+    series = telemetria.medir_giros(banco, dias, dims, medida="bytes")
     if origem:
         series = [s for s in series if (s.get("chave") or {}).get("origem") == origem]
     if cadeira:
@@ -397,12 +299,12 @@ def _juntar_bytes(series: list[dict], chave_de) -> dict:
     return saida
 
 
-def bytes_da_particao(api, desde: str, ate: str, transporte: tuple, cadeira: str | None = None,
+def bytes_da_particao(banco: telemetria.Consulta, dias: list[str], transporte: tuple, cadeira: str | None = None,
                       origem: str | None = None, por: list[str] | None = None) -> dict:
-    """D5.7 com medida=bytes, por verbo e por verbo:ato, numa ordem só (servidos desc). O transporte (ler_arquivo,
+    """Os bytes por verbo e por verbo:ato, numa ordem só (servidos desc). O transporte (ler_arquivo,
     malote...) entra na mesma ordem, porque o custo é de quem entrega bytes, e sai marcado em `transporte`."""
-    s_tools = _series_bytes(api, desde, ate, ["tool"], cadeira, origem, por_dims=por)
-    s_atos = _series_bytes(api, desde, ate, ["tool", "ato"], cadeira, origem, por_dims=por)
+    s_tools = _series_bytes(banco, dias, ["tool"], cadeira, origem, por_dims=por)
+    s_atos = _series_bytes(banco, dias, ["tool", "ato"], cadeira, origem, por_dims=por)
     tools = _juntar_bytes(s_tools, lambda c: c.get("tool") or "-")
     atos = _juntar_bytes(s_atos, lambda c: f"{c.get('tool') or '-'}:{c.get('ato') or '-'}")
     total = sum(d["servidos"] for d in tools.values())
@@ -473,7 +375,7 @@ def bytes_csv(r: dict) -> list[str]:
 def bytes_texto(r: dict, top_atos: int = 20) -> list[str]:
     linhas = [_cabecalho("verbos --bytes", r), *_cobertura_texto(r["cobertura"])]
     if r.get("resultado") == "ausente":
-        linhas.append("ausente: nenhum dia da janela está na partição")
+        linhas.append("ausente: nenhum dia da janela está no banco da telemetria")
         return linhas
     b = r["bytes"]
     recorte = f" · origem {b['origem']}" if b.get("origem") else ""
@@ -511,7 +413,7 @@ def bytes_texto(r: dict, top_atos: int = 20) -> list[str]:
 
 # --- metrica verbos --latencia --------------------------------------------------------------------------
 
-# Os baldes de D5.7 em ms, na ordem: o nome do balde é o teto dele (`250` = até 250 ms), e `acima` passa de 120000.
+# Os baldes da latência em ms, na ordem: o nome do balde é o teto dele (`250` = até 250 ms), e `acima` passa de 120000.
 BALDES_MS = (250, 500, 1000, 2500, 5000, 10000, 30000, 120000)
 REGRA_LATENCIA = ("faixa do percentil = o balde onde ele cai (de, ate] em ms; `ate` nulo = acima de 120000. "
                   "tempo estimado = soma de n x meio do balde, com `acima` contado a 120000 (piso). "
@@ -519,7 +421,7 @@ REGRA_LATENCIA = ("faixa do percentil = o balde onde ele cai (de, ate] em ms; `a
 
 
 def _limites() -> list[tuple[int, int | None, str]]:
-    """(de, ate, nome do balde), na ordem de D5.7."""
+    """(de, ate, nome do balde), na ordem."""
     saida, de = [], 0
     for teto in BALDES_MS:
         saida.append((de, teto, str(teto)))
@@ -554,12 +456,13 @@ def _linha_latencia(baldes: dict, sem_duracao: int) -> dict:
             "baldes": {nome: int(baldes.get(nome) or 0) for _, _, nome in _limites()}}
 
 
-def latencia_da_particao(api, desde: str, ate: str, transporte: tuple, cadeira: str | None = None) -> dict:
-    """D5.7 com medida=latência, por verbo e por verbo:ato, cada linha com os baldes, `sem_duracao`, a faixa do p50
+def latencia_da_particao(banco: telemetria.Consulta, dias: list[str], transporte: tuple,
+                         cadeira: str | None = None) -> dict:
+    """A latência por verbo e por verbo:ato, cada linha com os baldes, `sem_duracao`, a faixa do p50
     e do p90 e o tempo total estimado; ordem: tempo estimado desc. O transporte (malote, ler_arquivo...) sai à parte,
     como na contagem."""
     por = ["tool", "ato"] + (["cadeira"] if cadeira else [])
-    series = medir_giros(api, desde, ate, por, medida="latencia").get("series", [])
+    series = telemetria.medir_giros(banco, dias, por, medida="latencia")
     if cadeira:
         series = [s for s in series if (s.get("chave") or {}).get("cadeira") == cadeira]
     soma_tool: dict = defaultdict(Counter)
@@ -592,7 +495,7 @@ def _balde_de_ms(dur_ms: float) -> str:
 
 
 def latencia_do_bruto(giros: list[dict], transporte: tuple) -> dict:
-    """Calcula a tabela de latência (mesmos baldes de D5.7) sobre os giros do bruto."""
+    """Calcula a tabela de latência (os mesmos baldes) sobre os giros do bruto."""
     soma_tool: dict = defaultdict(Counter)
     soma_ato: dict = defaultdict(Counter)
     sem_tool, sem_ato = Counter(), Counter()
@@ -659,7 +562,7 @@ def latencia_csv(r: dict) -> list[str]:
 def latencia_texto(r: dict, top_atos: int = 20) -> list[str]:
     linhas = [_cabecalho("verbos --latencia", r), *_cobertura_texto(r.get("cobertura") or [])]
     if r.get("resultado") == "ausente":
-        linhas.append("ausente: nenhum dia da janela está na partição")
+        linhas.append("ausente: nenhum dia da janela está no banco da telemetria")
         return linhas
     lat = r["latencia"]
     total = sum(d["tempo_estimado_ms"] for d in lat["por_verbo"].values()) or 1
@@ -695,26 +598,22 @@ def verbos_csv(r: dict) -> list[str]:
 
 # --- metrica turnos ------------------------------------------------------------------------------------
 
-POR_TURNOS = ("dia", "superficie", "cadeira", "origem")
+POR_TURNOS = telemetria.DIMENSOES_DO_TURNO
 
 
-def turnos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ausente, por: list[str]) -> dict:
-    """`metrica turnos` pela partição (D5.8). `turno_fonte` está na chave de toda série, e nada aqui soma séries
-    de fontes diferentes. Série sem `turno_fonte` é contrato violado: levanta, não completa."""
-    cob = cobertura(api, dias, hoje, bruto_ausente)
-    base = {"dia": rotulo, "dias": dias, "dias_sem_log": _ausentes(cob), "fonte": FONTE,
-            "versoes_extrator": _versoes(cob), "cobertura": cob, "por": por}
-    if len(_ausentes(cob)) == len(dias):
+def turnos_da_particao(banco: telemetria.Consulta, dias: list[str], rotulo: str, hoje: date, bruto_ausente,
+                       por: list[str]) -> dict:
+    """`metrica turnos` pelo banco da telemetria. `turno_fonte` está na chave de toda série, e nada aqui soma
+    séries de fontes diferentes."""
+    cob = cobertura(banco, dias, hoje, bruto_ausente)
+    base = {"dia": rotulo, "dias": dias, "dias_sem_log": _ausentes(cob), "fonte": FONTE, "cobertura": cob, "por": por}
+    presentes = _presentes(cob)
+    if not presentes:
         return {**base, "resultado": "ausente"}
-    r = medir_turnos(api, dias[0], dias[-1], por)
-    series = r.get("series", [])
-    for s in series:
-        if "turno_fonte" not in (s.get("chave") or {}):
-            raise extracao.Falha(5, "D5.8 devolveu uma série sem `turno_fonte` na chave: o contrato foi violado "
-                                    "e as séries de fontes diferentes não podem ser lidas separadas")
-    return {**base, "giros_sem_turno": r.get("giros_sem_turno", 0),
-            "turno_fontes": sorted({s["chave"]["turno_fonte"] for s in series}),
-            "soma_entre_fontes": "nunca", "series": series}
+    r = telemetria.medir_turnos(banco, presentes, por)
+    return {**base, "giros_sem_turno": r["giros_sem_turno"],
+            "turno_fontes": sorted({s["chave"]["turno_fonte"] for s in r["series"]}),
+            "soma_entre_fontes": "nunca", "series": r["series"]}
 
 
 # --- o texto (--resumo) --------------------------------------------------------------------------------
@@ -722,8 +621,8 @@ def turnos_da_particao(api, dias: list[str], rotulo: str, hoje: date, bruto_ause
 def _cabecalho(ato: str, r: dict) -> str:
     if r.get("fonte") == BRUTO:
         return f"== metrica {ato} — {r['dia']} · fonte: {r['fonte']} =="
-    versao = r.get("versao_extrator") or ", ".join(r.get("versoes_extrator") or []) or "-"
-    return f"== metrica {ato} — {r['dia']} · fonte: {r['fonte']} · extrator {versao} =="
+    ultima = max((c["carregada_em"] for c in r["cobertura"] if c["carregada_em"]), default="-")
+    return f"== metrica {ato} — {r['dia']} · fonte: {r['fonte']} · carga de {ultima} =="
 
 
 def _cobertura_texto(cob: list[dict]) -> list[str]:
@@ -743,7 +642,7 @@ def _cobertura_texto(cob: list[dict]) -> list[str]:
 def dia_texto(r: dict) -> list[str]:
     linhas = [_cabecalho("dia", r), *_cobertura_texto(r["cobertura"])]
     if r.get("resultado") == "ausente":
-        linhas.append(f"ausente: {r['motivo']} — a partição não tem esse dia, e dia sem passada não é zero")
+        linhas.append(f"ausente: {r['motivo']} — o banco da telemetria não tem esse dia, e dia sem carga não é zero")
         return linhas
     t = r["total"]
     linhas.append(f"{t['giros']} giros · {t['erros']} erros · {t['negativas']} negativas")
@@ -766,7 +665,7 @@ def dia_texto(r: dict) -> list[str]:
 def verbos_texto(r: dict) -> list[str]:
     linhas = [_cabecalho("verbos", r), *_cobertura_texto(r["cobertura"])]
     if r.get("resultado") == "ausente":
-        linhas.append("ausente: nenhum dia da janela está na partição")
+        linhas.append("ausente: nenhum dia da janela está no banco da telemetria")
         return linhas
     t = r["total"]
     linhas.append(f"{t['giros']} giros · {t['erros']} erros · taxa {t['taxa']:.1%} · {t['verbos']} verbos")
@@ -802,9 +701,9 @@ def verbos_texto(r: dict) -> list[str]:
 def turnos_texto(r: dict) -> list[str]:
     linhas = [_cabecalho("turnos", r), *_cobertura_texto(r["cobertura"])]
     if r.get("resultado") == "ausente":
-        linhas.append("ausente: nenhum dia da janela está na partição")
+        linhas.append("ausente: nenhum dia da janela está no banco da telemetria")
         return linhas
-    linhas.append(f"{len(r['series'])} séries · {r['giros_sem_turno']} giros sem turno (anteriores à #3345) · "
+    linhas.append(f"{len(r['series'])} séries · {r['giros_sem_turno']} giros sem turno · "
                   f"séries de turno_fonte diferentes não se somam")
     for s in r["series"]:
         chave = " ".join(f"{k}={v}" for k, v in s["chave"].items())

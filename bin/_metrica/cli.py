@@ -32,15 +32,13 @@
 #
 # exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a particao ou o rastreador nao respondeu · 4 fonte do dia inexistente (so no bruto; gracioso, nunca stack) ou, em investigar, incidente nao aberto · 5 a particao respondeu fora do contrato ou, em investigar, o rastro da leitura nao gravou
 #
-# FONTE. O bruto de var/log/ops e cortado em 35 dias; o evento de cada
-# giro, sem conteudo, mora por um ano na particao `log` do acervo. `dia` e `verbos` leem a PARTICAO para todo dia
-# fechado (D5.7 a contagem, D5.5 a cobertura) e dizem `fonte: particao`, a versao do extrator e a cobertura por
-# dia; `turnos` le D5.8, sempre com `turno_fonte` na chave. Dia sem passada concluida sai `ausente` com o motivo
-# (sem_arquivo, nao_extraido, extracao_falhou, dia_aberto), nunca zero. O dia ABERTO (hoje) e o que a particao ainda
-# nao tem: sem `--fonte`, e o bruto que responde. `eventos`, `ate-acerto`, `tateio`, `casos` e `comportamento`
-# leem argumento, erro e a ordem das chamadas, que a particao nao leva (D5.9): seguem no bruto, pelo modulo, com
-# `fonte: bruto`. `--fonte bruto` da a `dia` e a `verbos` a leitura de antes, e a mesma conta de giros por tool e
-# classe da particao, para a conferencia ser a diferenca de dois JSON.
+# FONTE. O bruto de var/log/ops e cortado em 35 dias, e o que cada linha dele diz fica no banco da telemetria. `dia` e
+# `verbos` leem o BANCO para todo dia fechado (`--fonte particao`) e dizem `fonte: telemetria`, a hora da carga e a
+# cobertura por dia; `turnos` so le de la, sempre com `turno_fonte` na chave. Dia sem carga concluida sai `ausente` com
+# o motivo (sem_arquivo, nao_extraido, extracao_falhou, dia_aberto), nunca zero. O dia ABERTO (hoje) e o que o banco
+# ainda nao tem inteiro: sem `--fonte`, e o bruto que responde. `eventos`, `ate-acerto`, `tateio`, `casos` e
+# `comportamento` leem argumento, erro e a ordem das chamadas: seguem no bruto, pelo modulo, com `fonte: bruto`.
+# `--fonte bruto` da a `dia` e a `verbos` a leitura de antes, com as mesmas chaves de giros por tool e classe.
 # CONTEUDO. O argumento, o texto de erro, a identidade e o texto do turno ficam no bruto, e
 # so `investigar` os devolve, com incidente ABERTO (bin/_metrica/investigar.py; lib/oplog.ler_inteiras grava o rastro
 # `leitura_bruto`, e as linhas devolvidas ficam citadas na particao). `casos` e `eventos` dao o giro e o turno SEM
@@ -59,7 +57,8 @@ _BIN_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 _RAIZ_REPO = os.path.dirname(_BIN_DIR)
 sys.path.insert(0, os.path.join(_RAIZ_REPO, "lib"))
 import oplog  # noqa: E402  (o unico que le o bruto da porta)
-import oplog_extracao as extracao  # noqa: E402  (o cliente da particao e a regra de classe e origem)
+import oplog_extracao as extracao  # noqa: E402  (a regra de classe e origem)
+import telemetria_porta  # noqa: E402  (o endereco e a credencial do banco da telemetria)
 from ajuda.servir import (  # noqa: E402
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
@@ -248,10 +247,6 @@ CAMPOS_GIRO = ("ts", "cadeira", "ordem_id", "sessao_id", "tool", "ato",
 def _hoje():
     """O dia local da porta (America/Sao_Paulo): o dia de hoje esta aberto e a particao ainda nao o tem."""
     return extracao.hoje_local()
-
-
-def _api():
-    return extracao.Api()
 
 
 def _bruto_ausente(dia):
@@ -1382,29 +1377,28 @@ comportamento  sinais de ato por cadeira, taxa por fita: <dia> (default ontem) c
             nos 7 dias antes de --desde; marca o que piorou e melhorou (#3090). --resumo e o
             texto que o timer manda a ia pela fila
 
-turnos      sessao > turno > giro, da particao (D5.8), sempre com `turno_fonte` na chave de cada serie: series
-            de fontes diferentes nao se somam. Sem <dia>, ontem (o dia aberto nao esta na particao)
+turnos      sessao > turno > giro, do banco da telemetria, sempre com `turno_fonte` na chave de cada serie: series
+            de fontes diferentes nao se somam. Sem <dia>, ontem (o dia aberto nao esta inteiro no banco)
 investigar  a linha INTEIRA do bruto (argumento, erro, identidade, texto do turno), so com incidente ABERTO
             (--incidente <n>: detectado, em-mitigacao ou mitigado; o verbo nao abre incidente). Casa por
             --sessao (pega o turno), --tool, --classe e --hora (faixa local). Grava o rastro (`leitura_bruto`) e cita as linhas
             devolvidas na particao por um ano (D5.10). O dia que ja saiu do bruto devolve so a amostra e a linha
             ja citada (D5.11). `casos` e `eventos` dao o giro e o turno sem conteudo e apontam para ele
 
-FONTE (#3353). `dia` e `verbos` leem a particao `log` do acervo para todo dia fechado, e dizem `fonte`,
-a versao do extrator e a `cobertura` de cada dia: completo, parcial ou ausente com o motivo (sem_arquivo,
+FONTE (#3353). `dia` e `verbos` leem o banco da telemetria para todo dia fechado, e dizem `fonte`,
+a hora da carga e a `cobertura` de cada dia: completo, parcial ou ausente com o motivo (sem_arquivo,
 nao_extraido, extracao_falhou, dia_aberto). Dia ausente nao sai zero: sai `resultado: ausente`, exit 0.
 O dia aberto (hoje) so existe no bruto: sem --fonte, o bruto responde. `eventos`, `ate-acerto`, `tateio`, `casos`
-e `comportamento` leem argumento, erro e a ordem das chamadas, que a particao nao leva: seguem no bruto,
-com `fonte: bruto`.
---fonte     particao ou bruto, em `dia` e `verbos`. `--fonte bruto` da a leitura de antes (fita, cadeia de erro,
+e `comportamento` leem argumento, erro e a ordem das chamadas: seguem no bruto, com `fonte: bruto`.
+--fonte     particao (o banco da telemetria) ou bruto, em `dia` e `verbos`. `--fonte bruto` da a leitura de antes (fita, cadeia de erro,
             deduplicacao por lote, ajuda); `dia` traz nas duas fontes as mesmas chaves `giros_por_tool_e_classe`,
             `giros_por_classe`, `giros_por_tool` e `giros_por_origem`, para conferir uma contra a outra
 --por       so em `turnos` e `verbos`: em `turnos`: dia, superficie (default), cadeira, origem; em `verbos`: dia, hora, cadeira, origem
---latencia  so em `verbos`, da particao (D5.7, medida=latencia) ou, no dia de hoje e com --fonte bruto, do bruto
+--latencia  so em `verbos`, do banco da telemetria ou, no dia de hoje e com --fonte bruto, do bruto
             com os mesmos baldes: por verbo e por verbo:ato, os baldes de dur_ms,
             `sem_duracao`, a faixa do p50 e do p90 e o tempo total estimado; --resumo ordena pelo tempo, --csv da
             uma linha por verbo:ato (#3414)
---bytes     so em `verbos`, da particao (D5.7, medida=bytes): por verbo e por verbo:ato, numa ordem so (o
+--bytes     so em `verbos`, do banco da telemetria: por verbo e por verbo:ato, numa ordem so (o
             transporte entra marcado), giros, bytes servidos, %, p50 e p90, podados e cortados; --resumo ordena
             pelos servidos, --csv da uma linha por verbo:ato. Byte nao e token (#3751)
 --origem    so com --bytes: cadeira ou agente (a chave origem do giro)
@@ -1552,8 +1546,8 @@ def texto(ato, r):
 
 
 def _da_particao(ato, args, dias, rotulo, dia, hoje):
-    """`dia`, `verbos` e `turnos` pela particao. Dia sem passada sai `ausente` com o motivo e exit 0: e uma resposta
-    inteira (a cobertura diz por que), nao uma falha. A particao fora do ar e exit 3, com o caminho do bruto."""
+    """`dia`, `verbos` e `turnos` pelo banco da telemetria. Dia sem carga sai `ausente` com o motivo e exit 0: e uma
+    resposta inteira (a cobertura diz por que), nao uma falha. O banco fora do ar e exit 3, com o caminho do bruto."""
     if ato == "turnos":
         por = [x.strip() for x in args.por.split(",") if x.strip()] or ["superficie"]
         fora = [x for x in por if x not in particao.POR_TURNOS]
@@ -1568,25 +1562,25 @@ def _da_particao(ato, args, dias, rotulo, dia, hoje):
                                  [f"as chaves: {', '.join(particao.POR_VERBOS)}"], 2)
     else:
         por = None
+    from conversas.banco import abrir_banco  # aqui, e nao no topo: traz o driver, de que o bruto nao precisa
     try:
-        api = _api()
-        if ato == "dia":
-            r = particao.dia_da_particao(api, dia, hoje, _bruto_ausente, args.cadeira or None)
-            texto_ = particao.dia_texto
-        elif ato == "verbos":
-            r = particao.verbos_da_particao(api, dias, rotulo, hoje, _bruto_ausente, TRANSPORTE,
-                                            args.cadeira or None, latencia=args.latencia, bytes_=args.bytes,
-                                            origem=args.origem or None, por=por)
-            texto_ = (particao.latencia_texto if args.latencia else
-                      particao.bytes_texto if args.bytes else particao.verbos_texto)
-        else:
-            r = particao.turnos_da_particao(api, dias, rotulo, hoje, _bruto_ausente, por)
-            texto_ = particao.turnos_texto
-    except extracao.Falha as f:
-        caminho = ([f"o bruto responde enquanto o dia estiver no disco: {VERBO} {ato} ... --fonte bruto"]
-                   if ato != "turnos" else ["a medida de turnos so existe na particao (D5.8)"])
-        return erro_gracioso(f"{VERBO} {ato}: a particao nao respondeu: {f}",
-                             [*caminho, "o acervo e o banco: infra saude"], f.codigo if f.codigo in (1, 2, 3, 4, 5) else 3)
+        with abrir_banco(telemetria_porta.carregar_config()) as banco:
+            if ato == "dia":
+                r = particao.dia_da_particao(banco, dia, hoje, _bruto_ausente, args.cadeira or None)
+                texto_ = particao.dia_texto
+            elif ato == "verbos":
+                r = particao.verbos_da_particao(banco, dias, rotulo, hoje, _bruto_ausente, TRANSPORTE,
+                                                args.cadeira or None, latencia=args.latencia, bytes_=args.bytes,
+                                                origem=args.origem or None, por=por)
+                texto_ = (particao.latencia_texto if args.latencia else
+                          particao.bytes_texto if args.bytes else particao.verbos_texto)
+            else:
+                r = particao.turnos_da_particao(banco, dias, rotulo, hoje, _bruto_ausente, por)
+                texto_ = particao.turnos_texto
+    except telemetria_porta.Falha as f:
+        caminho = (f"o bruto responde enquanto o dia estiver no disco: {VERBO} {ato} ... --fonte bruto"
+                   if ato != "turnos" else "a medida de turnos so existe no banco da telemetria")
+        return erro_gracioso(f"{VERBO} {ato}: o banco da telemetria nao respondeu: {f}", [caminho], 3)
     if ato == "verbos" and args.csv:
         csv_ = (particao.latencia_csv if args.latencia and "latencia" in r else
                 particao.bytes_csv if args.bytes and "bytes" in r else particao.verbos_csv)
@@ -1698,7 +1692,7 @@ def main(argv):
     # Data LOCAL, e nao UTC: o nome do arquivo do dia e escrito pelo lib/oplog com a data
     # local do host (`oplog.emitir`, `caminho_do_dia`).
     # Ler em UTC erraria o arquivo nas tres primeiras horas de cada dia.
-    # `turnos` sem dia le ONTEM: o dia de hoje esta aberto e a particao so o recebe depois da meia-noite.
+    # `turnos` sem dia le ONTEM: o dia de hoje esta aberto e o banco so o recebe inteiro depois da meia-noite.
     padrao = ((_hoje() - timedelta(1)) if ato == "turnos" else datetime.now().astimezone().date()).isoformat()
     dia = args.dia_flag or args.dia or padrao
     try:
@@ -1717,12 +1711,12 @@ def main(argv):
     if fonte_pedida == "particao" and ato in ATOS_DO_BRUTO:
         return erro_gracioso(
             f"{VERBO} {ato}: --fonte particao nao vale em `{ato}`",
-            [f"`{ato}` le argumento, erro ou a ordem das chamadas, que a particao nao leva",
+            [f"`{ato}` le argumento, erro ou a ordem das chamadas",
              f"ele segue no bruto: {VERBO} {ato} (a saida diz `fonte: bruto`)"], 2)
     if ato == "turnos" and fonte_pedida == "bruto":
         return erro_gracioso(
             f"{VERBO} turnos: --fonte bruto nao vale em `turnos`",
-            ["a medida de turnos so existe na particao (D5.8)",
+            ["a medida de turnos so existe no banco da telemetria",
              f"para o dia de hoje, ainda aberto: {VERBO} eventos --sessao <prefixo>"], 2)
     if args.latencia and ato != "verbos":
         return _erro_combinacao(
