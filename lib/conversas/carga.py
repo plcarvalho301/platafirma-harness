@@ -21,7 +21,14 @@ from typing import Any
 
 import oplog_extracao
 import raizes
-from conversas import antigravity, claude_code, exportacoes, historico_curto, outros_programas
+from conversas import (
+    antigravity,
+    carga_de_exportacao,
+    claude_code,
+    exportacoes,
+    historico_curto,
+    outros_programas,
+)
 from conversas.banco import Banco, abrir_banco
 from conversas.comum import Contexto, Sinal, Traducao
 from conversas.falas import BaldeDeFalas
@@ -271,9 +278,9 @@ class Carga:
             if not livre or not guardado.exists():
                 return
             with abrir_banco(self._cfg) as banco:
-                gravador = Gravador(ClienteTelemetria(self._cfg), banco)
+                api = ClienteTelemetria(self._cfg)
                 endereco = f"{self._arquivo.endereco}#0-{_tamanho(guardado)}"
-                conta = exportacoes.carregar(guardado, endereco, gravador, self._release)
+                conta, _, _ = carga_de_exportacao.carregar_arquivo(guardado, endereco, api, banco, self._release)
             guardado.unlink()
         self._registrar(endereco, conta)
 

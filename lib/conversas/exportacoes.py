@@ -47,6 +47,7 @@ _RE_CONVERSA_GEMINI = re.compile(r"gemini\.google\.com/app/([0-9a-f]+)")
 _RE_MARCA = re.compile(r"<[^>]+>")
 _RE_BLOCO = re.compile(r"</(?:p|li|h\d|pre|tr)>|<br\s*/?>")
 _PEDIDO_GEMINI = "Prompted"
+_MOTIVO_SEM_SESSAO_CLAUDE = "a conversa não chamou a casa"
 # Pasta, no nome do arquivo, do pacote de fonte antiga: a casa o guarda e não o carrega ao chegar.
 PASTA_DO_PACOTE_ANTIGO = "antiga/"
 
@@ -147,6 +148,12 @@ class _Anthropic(_Conversa):
         conversa = str(item.get("uuid"))
         mensagens = [m for m in item.get("chat_messages") or [] if isinstance(m, dict)]
         marcos = self._achar_sessoes(mensagens)
+        metadados_conversa = {
+            k: item.get(k)
+            for k in ("name", "summary", "created_at", "updated_at")
+            if item.get(k) is not None
+        }
+        primeira_resposta = True
         turno = 0
         for n, mensagem in enumerate(mensagens):
             self.lidas += 1
@@ -165,7 +172,11 @@ class _Anthropic(_Conversa):
             if do_dono:
                 self._somar_envio(mensagem, ts, chave, texto or str(mensagem.get("text") or "").strip(), campos)
             else:
-                self._somar_resposta(mensagem, blocos, ts, chave, texto, campos)
+                self._somar_resposta(
+                    mensagem, blocos, ts, chave, texto, campos,
+                    metadados=metadados_conversa if primeira_resposta else None,
+                )
+                primeira_resposta = False
 
     @staticmethod
     def _achar_sessoes(mensagens: list[dict[str, Any]]) -> Marcos:
@@ -194,14 +205,20 @@ class _Anthropic(_Conversa):
             cliente="claude-ai", conversa=campos["conversa"], envio=str(mensagem.get("uuid")),
             texto=texto or "[anexo]", colagens=tuple(c for c in colados if c.strip()),
             lugar=f"{self._lugar}@{chave}",
+            motivo_da_falta=None if campos.get("sessao") else _MOTIVO_SEM_SESSAO_CLAUDE,
         )
         self._somar("envio", ts, chave, SOBRE_POSTO, {}, fala=fala, **campos)
 
     def _somar_resposta(
         self, mensagem: dict[str, Any], blocos: list[dict[str, Any]], ts: datetime, chave: str, texto: str,
-        campos: dict[str, Any],
+        campos: dict[str, Any], *, metadados: dict[str, Any] | None = None,
     ) -> None:
-        resumo = {k: mensagem.get(k) for k in ("uuid", "sender", "created_at", "parent_message_uuid", "text")}
+        resumo: dict[str, Any] = {
+            **mensagem,
+            "content": [b for b in blocos if b.get("type") not in ("tool_use", "tool_result")],
+        }
+        if metadados:
+            resumo["conversa"] = metadados
         original = self._original(ts, json.dumps(resumo, ensure_ascii=False))
         self._somar(
             "inferencia", ts, chave, SOBRE_CLAUDE, {"resposta": texto or None, "fechou_o_turno": True},

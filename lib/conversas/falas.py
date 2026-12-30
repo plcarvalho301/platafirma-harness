@@ -8,7 +8,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import raizes
@@ -18,6 +18,7 @@ from telemetria_porta import Falha
 API_PADRAO = "http://127.0.0.1:8111"
 ROTA = "/eventos/baldes/falas-do-dono"
 TIPO = "mensageria.transicao.servico:eventos:eventos-api"
+TIPO_PONTUAL = "mensageria.pontual.servico:eventos:eventos-api"
 QUEM = "componente:carga-de-conversas"
 TIMEOUT_S = 20.0
 TEXTO_MAX = 200_000
@@ -28,6 +29,14 @@ _RECUSADA = 422
 
 class _Recusada(Exception):
     """O balde leu a fala e não a aceitou na forma mandada."""
+
+
+def _uuid_v7(ts: datetime) -> str:
+    ms = int(ts.timestamp() * 1000)
+    return str(uuid.UUID(
+        int=((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (secrets.randbits(12) << 64)
+        | (0x2 << 62) | secrets.randbits(62)
+    ))
 
 
 class BaldeDeFalas:
@@ -71,11 +80,7 @@ class BaldeDeFalas:
         chave = str(self._chamar(f"{ROTA}/proxima-chave", None).get("chave") or "")
         if not chave:
             raise Falha(5, "balde das falas não deu chave")
-        ms = int(sinal.ts.timestamp() * 1000)
-        evento_id = str(uuid.UUID(
-            int=((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (secrets.randbits(12) << 64)
-            | (0x2 << 62) | secrets.randbits(62)
-        ))
+        evento_id = _uuid_v7(sinal.ts)
         dita_em = sinal.ts.astimezone(_FUSO)
         evento = {
             "evento_id": evento_id,
@@ -104,8 +109,39 @@ class BaldeDeFalas:
         texto = self._chamar(f"{ROTA}/{chave}", None, "GET").get("texto")
         return texto if isinstance(texto, str) else None
 
-    def guardar(self, sinal: Sinal, fala: Fala) -> str | None:
-        """Admite a fala e cada texto colado nela; devolve a chave da fala."""
+    def somar_lugar(self, chave: str, sinal: Sinal, lugar: str) -> None:
+        """Acrescenta um novo lugar de origem à fala já guardada, sem repetir o que já consta."""
+        item = self._chamar(f"{ROTA}/{chave}", None, "GET")
+        dados = item.get("dados") if isinstance(item.get("dados"), dict) else {}
+        atuais = [str(v) for v in dados.get("lugares") or [] if isinstance(v, str)]
+        if lugar in atuais:
+            return
+        evento_id = _uuid_v7(sinal.ts)
+        evento = {
+            "evento_id": evento_id,
+            "ts": sinal.ts.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "tipo": TIPO_PONTUAL,
+            "classe": "pontual",
+            "schema_v": SCHEMA_V,
+            "origem": f"balde:falas-do-dono:remedir:{chave}:{evento_id}",
+            "quem": QUEM,
+            "sobre": f"balde:falas-do-dono:{chave}",
+            "correlacao": sinal.sessao or sinal.conversa,
+            "payload": {
+                "ato": "remedir",
+                "balde": "falas-do-dono",
+                "chave": chave,
+                "dados_patch": {"lugares": [*atuais, lugar]},
+            },
+        }
+        self._chamar(ROTA, {"eventos": [evento]})
+
+    def guardar(self, sinal: Sinal, fala: Fala, *, exigir: bool = False) -> str | None:
+        """Admite a fala e cada texto colado nela; devolve a chave da fala.
+
+        Quando `exigir` é verdadeiro, recusa do balde levanta `Falha` em vez de devolver `None`,
+        mantendo aberta a conta da fonte na exportação.
+        """
         dados: dict[str, Any] = {
             "parte": "fala", "cliente": fala.cliente, "sessao": fala.conversa, "envio": fala.envio,
             "dita_em": sinal.ts.astimezone(_FUSO).isoformat(timespec="seconds"),
@@ -115,13 +151,15 @@ class BaldeDeFalas:
             "cadeira": f"cadeira:{sinal.quem}" if sinal.quem else None,
             "lugares": [fala.lugar],
         }
-        chave = self._admitir_com_ou_sem_cadeira(sinal, fala.texto, fala.lugar, dados)
+        chave = self._admitir_com_ou_sem_cadeira(sinal, fala.texto, fala.lugar, dados, exigir=exigir)
         for ordem, colagem in enumerate(fala.colagens, 1):
             da_colagem = {**dados, "parte": "colagem", "colada_em": chave, "ordem_da_colagem": str(ordem)}
-            self._admitir_com_ou_sem_cadeira(sinal, colagem, f"{fala.lugar}#{ordem}", da_colagem)
+            self._admitir_com_ou_sem_cadeira(sinal, colagem, f"{fala.lugar}#{ordem}", da_colagem, exigir=exigir)
         return chave
 
-    def _admitir_com_ou_sem_cadeira(self, sinal: Sinal, texto: str, lugar: str, dados: dict[str, Any]) -> str | None:
+    def _admitir_com_ou_sem_cadeira(
+        self, sinal: Sinal, texto: str, lugar: str, dados: dict[str, Any], *, exigir: bool = False
+    ) -> str | None:
         try:
             return self._admitir(sinal, texto, lugar, dados)
         except _Recusada:
@@ -130,6 +168,8 @@ class BaldeDeFalas:
         try:
             return self._admitir(sinal, texto, lugar, {**dados, "cadeira": None})
         except _Recusada:
+            if exigir:
+                raise Falha(1, f"balde recusou a fala de {lugar}") from None
             # Uma fala fora da forma não para a conversa: o envio entra sem a chave, e o lugar fica no registro.
             sys.stderr.write(f"carga-de-conversas: balde recusou a fala de {lugar}\n")
             return None

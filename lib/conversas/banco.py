@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -16,6 +17,19 @@ _OPCOES = (
     "-c statement_timeout=60000 -c idle_in_transaction_session_timeout=60000 "
     "-c default_transaction_read_only=on"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ChamadaDoTurno:
+    """Uma chamada já gravada na telemetria para um turno da conversa."""
+
+    sinal_id: str
+    ts: datetime
+    ate: datetime
+    sobre: str
+    ato: str
+    argumento: str
+    lote_n: int | None
 
 
 class Banco:
@@ -105,6 +119,32 @@ class Banco:
             [conversas],
         )
         return {(conversa, turno): int(n) for conversa, turno, n in linhas}
+
+    def chamadas_do_turno(self, conversa: str, turno: str) -> list[ChamadaDoTurno]:
+        """Chamadas já gravadas de um turno da conversa, com a hora do retorno quando há."""
+        linhas = self.consultar(
+            "SELECT sinal_id::text, ts, sobre, ato, argumento, lote_n FROM vista.chamada "
+            "WHERE esfera = 'negocio' AND conversa = %s AND turno = %s AND execucao IS NULL "
+            "AND sinal_conversa IS NOT NULL",
+            [conversa, turno],
+        )
+        if not linhas:
+            return []
+        ids = [linha[0] for linha in linhas]
+        retornos = dict(
+            self.consultar(
+                "SELECT sinal_id::text, max(original_ts) FROM vista.original "
+                "WHERE sinal_id = ANY(%s::uuid[]) AND papel = 'retorno' GROUP BY 1",
+                [ids],
+            )
+        )
+        return [
+            ChamadaDoTurno(
+                sinal_id=sid, ts=ts, ate=retornos.get(sid) or ts, sobre=sobre or "",
+                ato=ato or "", argumento=(argumento or "").strip(), lote_n=lote_n,
+            )
+            for sid, ts, sobre, ato, argumento, lote_n in linhas
+        ]
 
     def comecos_das_respostas(self, conversas: list[str], letras: int) -> dict[tuple[str, str], str]:
         """O começo da resposta que fechou cada turno da conversa, cortado em `letras`."""

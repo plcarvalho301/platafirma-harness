@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -58,10 +58,16 @@ def _lotes(corpos: list[dict[str, Any]]) -> Iterator[tuple[int, list[dict[str, A
 class Gravador:
     """Leva sinais traduzidos à API da telemetria, sem repetir o que ela já tem."""
 
-    def __init__(self, api: ClienteTelemetria, banco: Banco) -> None:
+    def __init__(self, api: ClienteTelemetria, banco: Banco, *, exigir_fala: bool = False) -> None:
         self._api = api
         self._banco = banco
         self._balde: BaldeDeFalas | None = None
+        self._exigir_fala = exigir_fala
+
+    def balde(self) -> BaldeDeFalas:
+        """Cliente reutilizado do balde de falas do dono."""
+        self._balde = self._balde or BaldeDeFalas()
+        return self._balde
 
     def abrir_fonte(self, endereco: str, sha256: str) -> str:
         """Identificador da fonte; o mesmo endereço com o mesmo conteúdo devolve o mesmo."""
@@ -89,15 +95,25 @@ class Gravador:
         for sinal in sinais:
             if sinal.fala is None:
                 continue
-            if sinal.origem in conhecidas:
+            if sinal.origem in conhecidas and (conhecidas[sinal.origem] or not self._exigir_fala):
                 sinal.payload["chave_da_fala"] = conhecidas[sinal.origem] or None
                 repetidos.add(sinal.sinal_id)
                 continue
-            self._balde = self._balde or BaldeDeFalas()
-            sinal.payload["chave_da_fala"] = self._balde.guardar(sinal, sinal.fala)
+            chave = self.balde().guardar(sinal, sinal.fala, exigir=self._exigir_fala)
+            if self._exigir_fala and not chave:
+                raise Falha(1, f"envio sem chave da fala em {sinal.fala.lugar}")
+            sinal.payload["chave_da_fala"] = chave
         return repetidos
 
-    def gravar(self, fonte_id: str, sinais: list[Sinal], lidas: int, ilegiveis: int) -> Conta:
+    def gravar(
+        self,
+        fonte_id: str,
+        sinais: list[Sinal],
+        lidas: int,
+        ilegiveis: int,
+        *,
+        linhas_repetidas: Iterable[int] = (),
+    ) -> Conta:
         """Grava os sinais e conta o destino de cada uma das `lidas` linhas."""
         repetidos = self._banco.ja_gravados(sinais) | self._guardar_falas(sinais)
         conta = Conta(lidas=lidas)
@@ -113,6 +129,8 @@ class Gravador:
                 # A linha com vários sinais conta pelo melhor destino deles.
                 atual = destino.get(linha, "perdida")
                 destino[linha] = max(atual, situacao, key=("perdida", "repetida", "nova").index)
+        for linha in linhas_repetidas:
+            destino.setdefault(linha, "repetida")
         contagem = Counter(destino.values())
         conta.entraram, conta.repetidas = contagem["nova"], contagem["repetida"]
         conta.perdidas = contagem["perdida"] + ilegiveis
