@@ -15,6 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
+from descanso.guardados import EventosGuardados
+from descanso.publicar import (
+    PRODUTOR_DA_FILA,
+    RE_CHAVE_DE_FICHA,
+    GravadorEventos,
+    Mensagem,
+    nova_origem_da_fila,
+)
 
 from .tipos import (
     FORMAS_ITENS,
@@ -278,16 +286,6 @@ def fechar_veredito(
     )
 
 
-def _binario_fila() -> str | None:
-    env_bin = (os.environ.get("PF_FILA_BIN") or "").strip()
-    if env_bin:
-        return env_bin
-    local = Path(__file__).resolve().parents[2] / "bin" / "fila"
-    if local.is_file():
-        return str(local)
-    return None
-
-
 def _montar_assunto_veredito(evento: Mapping[str, Any]) -> str:
     resultado = str(evento.get("resultado") or "").strip() or "nao-sei"
     constatacao = str(evento.get("constatacao") or "").strip()
@@ -338,47 +336,41 @@ def _montar_corpo_veredito(evento: Mapping[str, Any], assunto: str) -> str:
     return json.dumps(dado, ensure_ascii=False, separators=(",", ":"))[:limite_corpo]
 
 
-def _montar_comando_fila(bin_fila: str, evento: Mapping[str, Any], assunto: str) -> list[str]:
-    cmd = [
-        bin_fila,
-        "enviar",
-        _DESTINO_EVENTOS,
-        "--tipo",
-        "afirmacao",
-        "--assunto",
-        assunto,
-    ]
-    alvo = str(evento.get("alvo") or "").strip()
-    if alvo and len(alvo) <= _TEXTO_MAX_EVENTO and not alvo.startswith("-"):
-        cmd.extend(["--ref", alvo])
-    for etiqueta in _ETIQUETAS_VEREDITO:
-        cmd.extend(["--etiqueta", etiqueta])
-    for apoio in _montar_apoios_veredito(evento):
-        cmd.extend(["--apoio", apoio])
-    sessao_id = str(evento.get("sessao_id") or "").strip()
-    if sessao_id and sessao_id != "-" and not sessao_id.startswith("-"):
-        cmd.extend(["--sessao-id", sessao_id])
-    return cmd
-
-
-def _publicar_via_cli_fila(evento: Mapping[str, Any], timeout_s: float) -> None:
-    bin_fila = _binario_fila()
-    if not bin_fila:
-        raise RuntimeError("binario verbo:fila nao encontrado")
+def _evento_de_mensagem(evento: Mapping[str, Any], cadeira: str) -> dict[str, Any]:
+    """O veredito na forma da família `mensagem`, igual à que `fila enviar componente:eventos` monta."""
     assunto = _montar_assunto_veredito(evento)
-    corpo = _montar_corpo_veredito(evento, assunto)
-    cmd = _montar_comando_fila(bin_fila, evento, assunto)
-    proc = subprocess.run(
-        cmd,
-        input=corpo,
-        capture_output=True,
-        text=True,
-        timeout=max(0.2, float(timeout_s)),
-        check=False,
+    sessao = (os.environ.get("PF_SESSAO") or "").strip()
+    alvo = str(evento.get("alvo") or "").strip()
+    if len(alvo) > _TEXTO_MAX_EVENTO:
+        alvo = ""
+    alvo_e_ficha = RE_CHAVE_DE_FICHA.fullmatch(alvo) is not None
+    mensagem = Mensagem.de_dict(
+        {
+            "enunciado": f"{assunto}\n\n{_montar_corpo_veredito(evento, assunto)}",
+            "quem": cadeira,
+            "destinatario": [_DESTINO_EVENTOS],
+            "tipo-de-mensagem": "afirmacao",
+            "ocorrido_em": evento["hora"],
+            "sobre": alvo if alvo_e_ficha else _DESTINO_EVENTOS,
+            "etiqueta": list(_ETIQUETAS_VEREDITO),
+            "apoio": _montar_apoios_veredito(evento),
+        },
+        sessao=sessao if sessao != "-" else None,
     )
-    if proc.returncode != 0:
-        detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
-        raise RuntimeError(f"fila recusou publicacao ({detalhe})")
+    return GravadorEventos().evento_de(
+        mensagem,
+        produtor=PRODUTOR_DA_FILA,
+        origem=nova_origem_da_fila(cadeira, datetime.now(timezone.utc)),
+        payload={"ref": alvo} if alvo and not alvo_e_ficha else None,
+    )
+
+
+def _guardar_para_entrega(evento: Mapping[str, Any], _timeout_s: float) -> None:
+    """Guarda o evento em disco, sem esperar o banco de eventos; a passada do `sinal` o entrega."""
+    cadeira = (os.environ.get("PF_CADEIRA") or "").strip()
+    if not cadeira:
+        raise RuntimeError("sem cadeira na sessão (PF_CADEIRA ausente)")
+    EventosGuardados().guardar(_evento_de_mensagem(evento, cadeira))
 
 
 def publicar_evento_veredito(
@@ -387,16 +379,17 @@ def publicar_evento_veredito(
     publicador: PublicadorFila | None = None,
     timeout_s: float = _TIMEOUT_FILA_PADRAO_S,
 ) -> tuple[bool, str | None]:
-    """Tenta publicar o evento do veredito na fila sem nunca derrubar a verificação."""
+    """Guarda o evento do veredito para entrega, ou o passa ao `publicador`, sem nunca derrubar a verificação.
+
+    `timeout_s` só vale para o `publicador` recebido, porque guardar não fala com a rede.
+    """
     desligado = (os.environ.get("PF_VERIFICADOR_SEM_FILA") or "").strip().lower() in {"1", "true", "sim"}
     if desligado and publicador is None:
         return False, "publicacao na fila desabilitada por ambiente"
-    fn = publicador if publicador is not None else _publicar_via_cli_fila
+    fn = publicador if publicador is not None else _guardar_para_entrega
     try:
         fn(evento, timeout_s)
         return True, None
-    except subprocess.TimeoutExpired:
-        return False, f"tempo esgotado ao publicar evento na fila ({timeout_s:.1f}s)"
     except Exception as exc:  # noqa: BLE001 — degradacao explicita exigida pelo contrato (ato:verificar)
         msg = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
         return False, msg[:200]

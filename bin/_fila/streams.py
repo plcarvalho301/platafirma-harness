@@ -13,7 +13,7 @@
 # consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api GET /schemas/baldes*, eventos-api GET/POST /eventos/baldes/*, eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
 # ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_PUBLICA_URL[=https://fila.platafirma.org] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/NTFY_FILA_TOKEN] no armario de chaves) · FILA_BOTAO_TOKEN (ou o segredo FILA_BOTAO_SEGREDO[=ntfy/NTFY_BOTAO_TOKEN] no armario de chaves) · FILA_SELO_CHAVE (ou o segredo FILA_SELO_SEGREDO[=ntfy/NTFY_SELO_CHAVE] no armario de chaves) · FILA_SELO_PRAZO_S[=604800] · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; arvore abertura/<cadeira>/persona.md (fonte de destinatario); rede ao loopback da malha
-# escreve: enviar=malha,eventos.negocio · trocar=eventos.negocio · tratar=malha,eventos.negocio — XADD na caixa do destinatario, POST /eventos/mensagem ou POST /eventos/baldes/<slug> (componente:eventos); entrega no grupo (ler quente: move o ponteiro; informativa leva XACK+XDEL, acionavel fica pendurada); XACK+XDEL (tratar); nada em status/tipos/ler frio/--penduradas
+# escreve: enviar=malha,eventos.negocio · trocar=eventos.negocio · tratar=malha,eventos.negocio — XADD na caixa do destinatario, POST /eventos/mensagem (com o banco mudo, arquivo em var/eventos/guardados, que o sinal entrega) ou POST /eventos/baldes/<slug> (componente:eventos); entrega no grupo (ler quente: move o ponteiro; informativa leva XACK+XDEL, acionavel fica pendurada); XACK+XDEL (tratar); nada em status/tipos/ler frio/--penduradas
 # substitui: redis-cli XADD/XREADGROUP/XRANGE na caixa; o "cola a mensagem aqui" que a conduta do dono proibe
 # conforme: parcial (spec_fila §6)
 #
@@ -46,7 +46,6 @@ import hmac
 import json
 import os
 import re
-import secrets
 import sys
 import threading
 import time
@@ -2061,7 +2060,6 @@ def cmd_enviar(rc, eu: str, args):
 
 # ---------- micropublicacao no servico de eventos (#4463) ----------
 DESTINO_EVENTOS = "componente:eventos"
-PRODUTOR_EVENTOS = "harness:fila"
 EVENTOS_MAX_TENTATIVAS = 3
 EVENTOS_RETRY_ESPERA_S = 0.2
 _MAPA_TIPO_EVENTOS: dict[str, str] = {
@@ -2069,11 +2067,12 @@ _MAPA_TIPO_EVENTOS: dict[str, str] = {
     "minuta": "afirmacao",
     "demanda": "pedido",
 }
-_RE_CHAVE_FICHA = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9][a-z0-9_.:/-]*$")
 
 
 def _eh_chave_ficha(valor: str) -> bool:
-    if _RE_CHAVE_FICHA.fullmatch(valor):
+    from descanso.publicar import RE_CHAVE_DE_FICHA
+
+    if RE_CHAVE_DE_FICHA.fullmatch(valor):
         return True
     validas = personas_validas() or set()
     return valor in validas
@@ -2210,16 +2209,30 @@ def _resolve_destinatarios_eventos(args: argparse.Namespace, limite: int) -> lis
     return limpos
 
 
+def _guardar_para_entregar_depois(evento: dict) -> bool:
+    """Guarda o evento que o banco mudo não recebeu. False quando nem o disco o aceitou."""
+    from descanso.guardados import EventosGuardados
+
+    try:
+        EventosGuardados().guardar(evento)
+    except OSError:
+        return False
+    return True
+
+
 def cmd_enviar_eventos(args):
     from descanso.publicar import (
         ENUNCIADO_MAXIMO,
+        PRODUTOR_DA_FILA,
         RELACOES,
         TEXTO_MAXIMO,
         TIPOS,
+        BancoMudo,
         GravadorEventos,
         Mensagem,
         Recusada,
         SemDestino,
+        nova_origem_da_fila,
         resolver_eventos_api,
     )
 
@@ -2285,9 +2298,8 @@ def cmd_enviar_eventos(args):
             sys.exit(2)
 
     agora = datetime.now(timezone.utc).replace(microsecond=0)
-    carimbo = agora.strftime("%Y%m%dT%H%M%SZ")
     ts_iso = agora.isoformat(timespec="seconds").replace("+00:00", "Z")
-    origem = f"fila:{carimbo}-{cadeira}-{secrets.token_hex(4)}"
+    origem = nova_origem_da_fila(cadeira, agora)
     correlacao = (os.environ.get("PF_SESSAO") or "").strip() or None
     if correlacao == "-":
         correlacao = None
@@ -2324,18 +2336,23 @@ def cmd_enviar_eventos(args):
     gravador = GravadorEventos(url=url, token=token)
     for tentativa in range(1, EVENTOS_MAX_TENTATIVAS + 1):
         try:
-            gravador.gravar(msg, produtor=PRODUTOR_EVENTOS, origem=origem, payload=payload)
+            gravador.gravar(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload)
             print(origem)
             return
         except Recusada as erro:
             sys.stderr.write(f"erro: {erro}\n")
             sys.exit(2)
         except SemDestino as erro:
-            if tentativa >= EVENTOS_MAX_TENTATIVAS:
-                sys.stderr.write(f"erro: {erro} (origem={origem})\n")
-                sys.exit(3)
-            if EVENTOS_RETRY_ESPERA_S > 0:
+            if tentativa < EVENTOS_MAX_TENTATIVAS:
                 time.sleep(EVENTOS_RETRY_ESPERA_S * tentativa)
+                continue
+            evento = gravador.evento_de(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload)
+            if isinstance(erro, BancoMudo) and _guardar_para_entregar_depois(evento):
+                sys.stderr.write(f"aviso: {erro}; o evento ficou guardado e será entregue quando o banco responder\n")
+                print(origem)
+                return
+            sys.stderr.write(f"erro: {erro} (origem={origem})\n")
+            sys.exit(3)
 
 
 # ---------- carta de rotina (#3884) ----------

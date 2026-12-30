@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import unicodedata
 import urllib.error
@@ -47,6 +48,9 @@ from balde_guarda import detectar_mencao_teste_texto, detectar_mencao_teste_valo
 DESTINO = "banco de eventos, esfera de negócio, família mensagem"
 NAMESPACE_NEGOCIO = uuid.UUID("18e2a69a-4215-516c-8ee6-18dd0f185f62")
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
+PRODUTOR_DA_FILA = "harness:fila"
+RE_CHAVE_DE_FICHA = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9][a-z0-9_.:/-]*$")
+HTTP_ERRO_SERVIDOR = 500
 ENUNCIADO_MAXIMO = 32768
 TEXTO_MAXIMO = 512
 # O dicionário tipo-de-mensagem da mensageria (decisão 5274).
@@ -78,6 +82,10 @@ class Recusada(ValueError):
 
 class SemDestino(RuntimeError):
     """Nenhum destino de gravação, ou o fichário não respondeu para conferir as chaves."""
+
+
+class BancoMudo(SemDestino):
+    """O banco de eventos não respondeu ou falhou por dentro: o mesmo evento pode ser entregue depois."""
 
 
 # --- o fichário: etiqueta e destinatário só valem como chave de uma ficha que existe ------------------------------
@@ -236,6 +244,12 @@ def _ts_utc(valor: str) -> str:
     return d.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def nova_origem_da_fila(cadeira: str, agora: datetime) -> str:
+    """A origem de um evento novo do produtor `harness:fila`. O `evento_id` sai dela, e por isso o reenvio não duplica."""
+    carimbo = agora.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"fila:{carimbo}-{cadeira}-{secrets.token_hex(4)}"
+
+
 def _formatar_recusados(recusados) -> str:
     if not isinstance(recusados, list) or not recusados:
         return ""
@@ -340,9 +354,10 @@ class GravadorEventos:
                 elif "destinat" in texto_busca and msg.destinatario:
                     complemento = f" · {_ajuda_chave(msg.destinatario)}"
                 raise Recusada(f"{tipo_erro}: {msg_erro}{complemento}") from None
-            raise SemDestino(f"banco de eventos respondeu {erro.code}: {msg_erro}") from None
+            falha = BancoMudo if erro.code >= HTTP_ERRO_SERVIDOR else SemDestino
+            raise falha(f"banco de eventos respondeu {erro.code}: {msg_erro}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as erro:
-            raise SemDestino(f"banco de eventos mudo ({self.url}): {erro}") from None
+            raise BancoMudo(f"banco de eventos mudo ({self.url}): {erro}") from None
         return ev["evento_id"] in dado.get("inseridos", [])
 
 

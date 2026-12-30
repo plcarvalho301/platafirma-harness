@@ -24,7 +24,8 @@ se encerra sozinha (`decisoes_encerradas` do arquivo) e a queda seguinte volta a
 
 Depois da saude, a passada leva as MEDIDAS ao banco da telemetria: a saude que acabou de ler e os quatro eixos do host que a
 cadencia do registro diz que vencem, uma coleta so por eixo. A morte por limite de memoria vai ao banco de eventos. As duas
-saem por fila local, que repoe o que o banco mudo nao aceitou. Erro dessa passada nunca muda o exit do sinal.
+saem por fila local, que repoe o que o banco mudo nao aceitou. A mesma passada entrega ao banco de eventos o que os
+verbos guardaram em var/eventos/guardados (lib/descanso/guardados.py). Erro dessa passada nunca muda o exit do sinal.
 """
 
 import http.client
@@ -55,6 +56,8 @@ import fora_por_decisao  # noqa: E402  (a lista declarada do que esta fora de pr
 import oplog  # noqa: E402  (so lib/oplog abre o bruto da porta)
 import raizes  # noqa: E402
 import topologia
+from descanso.guardados import EventosGuardados  # noqa: E402  (o que os verbos guardaram para entrega)
+from descanso.publicar import SemDestino, resolver_eventos_api  # noqa: E402
 
 sys.path.insert(0, str(BIN_DIR / "_metrica"))
 import cadencia  # noqa: E402  (o que vence a cada passada)
@@ -1144,18 +1147,28 @@ def ler_morte(desde: int | None, ate: int) -> dict:
     return {**sem_resposta, **j}
 
 
+def _token_de_negocio() -> str | None:
+    try:
+        return resolver_eventos_api()[1]
+    except SemDestino:
+        return None
+
+
 def _enviar_filas(filas: dict, prazo: float) -> dict:
-    token = eventos.ler_token()
+    """Entrega as filas da sonda e os eventos que os verbos guardaram, cada qual com o token da sua esfera."""
+    da_sonda = (eventos.ler_token(), "sem token da sonda (segredos/eventos/EVENTOS_SONDA_TOKEN)")
+    de_negocio = (_token_de_negocio(), "sem token de negocio (segredos/eventos/EVENTOS_NEGOCIO_TOKEN)")
     url = os.environ.get("SINAL_EVENTOS_URL", eventos.URL_PADRAO)
     timeout = float(os.environ.get("SINAL_EVENTOS_TIMEOUT", str(eventos.TIMEOUT_PADRAO_S)))
+    entregas = [(familia, fila, *da_sonda) for familia, fila in filas.items()]
+    entregas.append(("mensagem", EventosGuardados(), *de_negocio))
     saida = {}
-    for familia, fila in filas.items():
+    for familia, fila, token, falta in entregas:
         pendentes = len(fila.ler())
         if not pendentes:
             continue
         if token is None:
-            saida[familia] = {"inseridos": 0, "existentes": 0, "recusados": [], "pendentes": pendentes,
-                              "erro": "sem token da sonda (segredos/eventos/EVENTOS_SONDA_TOKEN)"}
+            saida[familia] = {"inseridos": 0, "existentes": 0, "recusados": [], "pendentes": pendentes, "erro": falta}
         else:
             saida[familia] = eventos.enviar_fila(familia, fila, url=url, token=token, timeout=timeout, prazo=prazo)
     return saida
