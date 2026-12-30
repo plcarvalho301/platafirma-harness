@@ -2961,6 +2961,45 @@ meminfo_kb() {  # $1=campo do /proc/meminfo; imprime o valor em kB, vazio se aus
   done < "$_arq"
 }
 
+# Períodos em que o teto de processamento conteve a conta e períodos contados, em duas palavras; `0 0` sem leitura.
+_contencao_do_slice() {  # $1=pasta do slice
+  local campo valor contidos=0 contados=0
+  if [ -r "$1/cpu.stat" ]; then
+    while read -r campo valor; do
+      case "$campo" in
+        nr_periods) contados="$valor" ;;
+        nr_throttled) contidos="$valor" ;;
+      esac
+    done < "$1/cpu.stat"
+  fi
+  printf '%s %s\n' "$contidos" "$contados"
+}
+
+# O teto de processamento da conta e por quanto tempo ele a conteve. O tempo é de relógio: períodos contidos vezes a
+# duração do período. `throttled_usec` não serve, porque soma a espera de cada processador.
+_limite_de_processamento() {  # $1=pasta do slice $2=nome do slice
+  local quota periodo contidos contados decimos partes segundos
+  if [ ! -r "$1/cpu.max" ]; then
+    printf 'slice %s cpu.max: ilegivel\n' "$2"
+    return 0
+  fi
+  read -r quota periodo < "$1/cpu.max"
+  if [ "$quota" = max ]; then
+    printf 'teto de processamento da conta: sem teto, nas %s threads da máquina (slice %s cpu.max: max)\n' "$(nproc --all)" "$2"
+  else
+    decimos=$((quota * 10 / periodo))
+    printf 'teto de processamento da conta: %s,%s de %s threads (slice %s cpu.max: %s %s)\n' \
+      "$((decimos / 10))" "$((decimos % 10))" "$(nproc --all)" "$2" "$quota" "$periodo"
+  fi
+  read -r contidos contados < <(_contencao_do_slice "$1")
+  [ "$contados" -gt 0 ] || return 0
+  partes=$((contidos * 1000 / contados))
+  segundos=$((contidos * periodo / 1000000))
+  printf 'contida pelo teto: %s h %s min %s s desde que a conta subiu, em %s de %s períodos de %s ms (%s,%s%%)\n' \
+    "$((segundos / 3600))" "$((segundos % 3600 / 60))" "$((segundos % 60))" "$contidos" "$contados" \
+    "$((periodo / 1000))" "$((partes / 10))" "$((partes % 10))"
+}
+
 limites() {
   local uid slice v f amostrar=0
   case "${1:-}" in
@@ -2977,6 +3016,7 @@ limites() {
     if [ -r "$slice/$f" ]; then v="$(cat "$slice/$f")"; else v="ilegivel"; fi
     printf 'slice %s %s: %s\n' "user-${uid}.slice" "$f" "$v"
   done
+  _limite_de_processamento "$slice" "user-${uid}.slice"
   if [ -r "$slice/pids.events" ]; then
     printf 'slice pids.events (max = fork recusado pelo teto de pids): %s\n' "$(tr '\n' ' ' < "$slice/pids.events")"
   fi
@@ -2992,7 +3032,8 @@ limites() {
   done
   [ "$amostrar" -gt 0 ] || return 0
 
-  local fim t pico_t=0 m pico_m=0 a vale_a="" n=0
+  local fim t pico_t=0 m pico_m=0 a vale_a="" n=0 contidos_antes contados_antes contidos contados
+  read -r contidos_antes contados_antes < <(_contencao_do_slice "$slice")
   fim=$(( $(date +%s) + amostrar ))
   while [ "$(date +%s)" -lt "$fim" ]; do
     t="$(ps -L -u "$uid" --no-headers 2>/dev/null | wc -l)"
@@ -3007,6 +3048,9 @@ limites() {
   done
   printf 'amostra (%s s, %s leituras): pico de threads da conta %s · pico de memory.current do slice %s B · vale de MemAvailable %s kB\n' \
     "$amostrar" "$n" "$pico_t" "$pico_m" "${vale_a:-ilegivel}"
+  read -r contidos contados < <(_contencao_do_slice "$slice")
+  printf 'contida pelo teto na amostra: %s de %s períodos\n' \
+    "$((contidos - contidos_antes))" "$((contados - contados_antes))"
   return 0
 }
 
