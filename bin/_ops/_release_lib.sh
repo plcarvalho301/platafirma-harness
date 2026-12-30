@@ -1748,6 +1748,51 @@ apurar_stacks_pendentes() {  # $1=repo $2=sha
 STACKS_DE_PE=()
 STACKS_RECONSTRUIDAS=()   # stacks de outros repositórios com serviço recriado nesta promoção; a ficha da release regrava a linha delas
 
+SERVICOS_FORA_DO_AR=()    # «<stack>/<serviço> — <motivo>» de cada serviço que a subida deixou fora do ar
+
+# Recolhe da saída do ajudante as linhas «fora do ar»: o serviço que a composição manda viver sempre e que a
+# subida deixou de fora (2026.2449.dt).
+colher_servicos_fora_do_ar() {  # $1=arquivo com a saída do ajudante
+  local linha
+  while IFS= read -r linha; do
+    [ -z "$linha" ] || SERVICOS_FORA_DO_AR+=("${linha#fora do ar: }")
+  done < <(grep '^fora do ar: ' "$1" 2>/dev/null || true)
+  return 0
+}
+
+# Abre um incidente para cada serviço que a promoção deixou fora do ar, sem repetir o que já está aberto com o
+# mesmo título. A falha em abrir vira aviso e não muda o desfecho da promoção. PF_TAREFAS_BIN troca o verbo.
+abrir_incidentes_fora_do_ar() {  # $1=repo $2=sha ; usa SERVICOS_FORA_DO_AR
+  local repo="$1" sha="$2" tarefas_bin item servico motivo titulo abertos saida
+  local -a prazo=()
+  [ "${#SERVICOS_FORA_DO_AR[@]}" -gt 0 ] || return 0
+  tarefas_bin="${PF_TAREFAS_BIN:-$(achar_verbo tarefas || true)}"
+  if [ -z "$tarefas_bin" ]; then
+    printf 'aviso:     incidente não aberto para %s: verbo tarefas não encontrado\n' "${SERVICOS_FORA_DO_AR[*]}" >&2
+    return 0
+  fi
+  if command -v timeout >/dev/null 2>&1; then prazo=(timeout 60); fi
+  abertos="$("${prazo[@]}" "$tarefas_bin" listar --selo incidente --json 2>/dev/null \
+    | jq -r '.itens[]?.titulo // empty' 2>/dev/null || true)"
+  for item in "${SERVICOS_FORA_DO_AR[@]}"; do
+    servico="${item%% — *}"
+    motivo="${item#* — }"
+    titulo="Serviço fora do ar depois da promoção — $servico"
+    if grep -qxF -- "$titulo" <<<"$abertos"; then
+      printf 'incidente: já aberto para %s\n' "$servico"
+      continue
+    fi
+    if saida="$(printf -- '---\ntitulo: "%s"\ncadeira: ti\nexecutor: ti\ncapacidades: [capacidade:operacao]\nalvo: stack:%s\n---\n## Problema\n\nO serviço %s está fora do ar desde a promoção de %s na revisão %s, em %s. A composição manda esse serviço viver sempre, e a subida o deixou de fora: %s. Os outros serviços da stack subiram. A última mudança é essa promoção, que abriu este incidente.\n' \
+        "$titulo" "${servico%%/*}" "$servico" "$repo" "${sha:0:7}" "$(date '+%d/%m/%Y %H:%M')" "$motivo" \
+        | "${prazo[@]}" "$tarefas_bin" criar incidente 2>&1)"; then
+      printf 'incidente: aberto para %s — %s\n' "$servico" "$(head -n 1 <<<"$saida")"
+    else
+      printf 'aviso:     incidente não aberto para %s: %s\n' "$servico" "$(head -n 1 <<<"$saida")" >&2
+    fi
+  done
+  return 0
+}
+
 # Diz na tela o que a promoção não fez porque a peça está fora do ar. A revisão sobe mesmo assim.
 anunciar_pendente() {  # $1=peça $2=o que ficou por fazer e por quê
   printf 'pendente:  %s — %s\n' "$1" "$2"
@@ -2189,6 +2234,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   STACK_FALHOU=""
   STACKS_RESTANTES=()
   STACKS_DE_PE=()
+  SERVICOS_FORA_DO_AR=()
   separar_stacks_impedidas "$sha"
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
   if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ]; then
@@ -2210,6 +2256,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     fi
     cat "$outf"
     cat "$errf" >&2
+    colher_servicos_fora_do_ar "$outf"
     if [ "$rc_dep" -ne 0 ]; then
       STACK_FALHOU="$s"
       if [ "$rc_dep" -eq 124 ]; then
@@ -2227,6 +2274,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     idx=$((idx + 1))
   done
   rm -f "$errf" "$outf"
+  abrir_incidentes_fora_do_ar "$repo_alvo" "$sha"
   if [ "$repo_alvo" = "platafirma-ui" ]; then
     publicar_pagina_erro_taipa "$sha" "$ajudante_bin" || return $?
     reconstruir_copias_taipa "$sha" "$ajudante_bin" || return $?
@@ -3022,7 +3070,7 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: |pendente: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: |pendente: |fora do ar: |incidente: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA' | grep -vE '^posto:[[:space:]]*ERRO'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
   { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: |release-ficha:[[:space:]]*AVISO|bibliotecas:[[:space:]]*AVISO)|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
@@ -3276,9 +3324,11 @@ emitir_evento_fim_da_troca() {  # $1=repo $2=stack_ref $3=sha $4=desfecho [$5=st
   for _s_fb in "${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}" "${STACKS_CATALOGO[@]+"${STACKS_CATALOGO[@]}"}" "${STACKS_FORA[@]+"${STACKS_FORA[@]}"}"; do
     [ -n "$_s_fb" ] && stacks_fallback="${stacks_fallback:+${stacks_fallback},}${_s_fb}"
   done
+  local fora_txt=""
+  [ "${#SERVICOS_FORA_DO_AR[@]}" -eq 0 ] || fora_txt="$(printf '%s\n' "${SERVICOS_FORA_DO_AR[@]}")"
   exec_id="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
     "$repo" "$stack_ref" "$sha" "$desfecho" "$stack_falhou" "$atual_ev" \
-    "${RELEASE_FICHA_STACKS_JSON:-[]}" "$stacks_fallback" "${RELEASE_FICHA_MOTIVO:-}" <<'PY' 2>/dev/null || true
+    "${RELEASE_FICHA_STACKS_JSON:-[]}" "$stacks_fallback" "${RELEASE_FICHA_MOTIVO:-}" "$fora_txt" <<'PY' 2>/dev/null || true
 from datetime import datetime, timezone
 import json
 import os
@@ -3288,7 +3338,7 @@ import uuid
 
 import oplog
 
-repo, stack_ref, sha, desfecho, stack_falhou, atual_ev, stacks_js, stacks_fb, motivo_rf = sys.argv[1:10]
+repo, stack_ref, sha, desfecho, stack_falhou, atual_ev, stacks_js, stacks_fb, motivo_rf, fora_txt = sys.argv[1:11]
 release_chave = f"release:{stack_ref}:{sha}"
 exec_id = (os.environ.get("PF_TROCA_EXECUCAO_ID") or "").strip()
 if not exec_id:
@@ -3350,6 +3400,10 @@ if desfecho == "linha-pendente" and (motivo_rf or stack_falhou):
     reg["linha_pendente_motivo"] = motivo_rf or stack_falhou
 elif stack_falhou and desfecho in ("falha-antes-da-troca", "troca-parcial"):
     reg["causa"] = stack_falhou
+# O serviço que a composição manda viver sempre e que a subida deixou de fora, com o motivo.
+fora_do_ar = [linha.strip() for linha in fora_txt.splitlines() if linha.strip()]
+if fora_do_ar:
+    reg["fora_do_ar"] = fora_do_ar
 oplog.emitir(reg)
 print(exec_id)
 PY

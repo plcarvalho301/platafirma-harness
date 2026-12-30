@@ -57,6 +57,10 @@
 # mudou fica de pe na arvore dele, que a limpeza preserva enquanto o conteiner a usar, e o ponto da
 # stack avanca. Na duvida, recria. PF_STACK_RECRIAR=1 recria tudo.
 #
+# O servico parado que monta pasta ausente fica de fora da subida, e os outros sobem. A linha dele sai
+# como «fora do ar» quando a composicao o manda reiniciar sempre, e a promocao abre incidente por ela;
+# sai como «pendente» quando ele so roda a pedido.
+#
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] ·
 #   PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · DEPLOY_PONTOS[=$PLATAFIRMA_INSTANCIA/var/deploy] ·
 #   DEPLOY_ENV_DIR[=$XDG_RUNTIME_DIR/platafirma, /run/user/<uid>/platafirma] ·
@@ -904,7 +908,8 @@ sys.exit(0 if (d.get("x-platafirma") or {}).get("sob_demanda") is True else 1)' 
 }
 
 # Servicos parados que montam uma pasta da maquina que nao existe e que esta conta nao pode criar: o "up" deles
-# falharia e levaria junto os outros da stack. Uma linha por servico: nome, tabulacao e a pasta que falta.
+# falharia e levaria junto os outros da stack. Uma linha por servico, separada por tabulacao: nome, a pasta que
+# falta e `sempre` quando a composicao o manda reiniciar sempre (`a-pedido` nos outros casos).
 servicos_sem_pasta() {
   local de_pe
   de_pe="$(compose ps --services --status running 2>/dev/null)" || return 1
@@ -922,7 +927,8 @@ for nome, s in sorted((json.load(sys.stdin).get("services") or {}).items()):
         while not os.path.lexists(existente):
             existente = os.path.dirname(existente)
         if existente != pasta and not os.access(existente, os.W_OK | os.X_OK):
-            print(f"{nome}\t{pasta}")
+            vive = "sempre" if s.get("restart") in ("always", "unless-stopped") else "a-pedido"
+            print(f"{nome}\t{pasta}\t{vive}")
             break
 '
 }
@@ -1026,8 +1032,12 @@ case "$ATO" in
     # O servico sem a pasta que monta fica de fora, e os outros sobem pelo nome.
     SEM_PASTA="$(servicos_sem_pasta)" || SEM_PASTA=""
     if [ -n "$SEM_PASTA" ]; then
-      while IFS=$'\t' read -r nome pasta; do
-        printf 'pendente:  %s/%s — não subiu na %s: falta na máquina a pasta %s\n' "$STACK" "$nome" "${SHA:0:7}" "$pasta"
+      # O servico que a composicao manda viver sempre sai como «fora do ar»: a promocao recolhe a linha para
+      # o resumo e abre incidente (2026.2449.dt). O que so roda a pedido segue como «pendente».
+      while IFS=$'\t' read -r nome pasta vive; do
+        rotulo='pendente: '
+        [ "$vive" != sempre ] || rotulo='fora do ar:'
+        printf '%s %s/%s — não subiu na %s: falta na máquina a pasta %s\n' "$rotulo" "$STACK" "$nome" "${SHA:0:7}" "$pasta"
       done <<<"$SEM_PASTA"
       mapfile -t SOBEM < <(config_json | jq -r '.services | keys[]' | grep -vxF -f <(cut -f1 <<<"$SEM_PASTA"))
       set -- "$@" "${SOBEM[@]}"
