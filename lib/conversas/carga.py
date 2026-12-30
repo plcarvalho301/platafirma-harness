@@ -280,7 +280,8 @@ class Carga:
             with abrir_banco(self._cfg) as banco:
                 api = ClienteTelemetria(self._cfg)
                 endereco = f"{self._arquivo.endereco}#0-{_tamanho(guardado)}"
-                conta, _, _ = carga_de_exportacao.carregar_arquivo(guardado, endereco, api, banco, self._release)
+                opcoes = carga_de_exportacao.OpcoesCarga(release=self._release)
+                conta, _, _ = carga_de_exportacao.carregar_arquivo(guardado, endereco, api, banco, opcoes=opcoes)
             guardado.unlink()
         self._registrar(endereco, conta)
 

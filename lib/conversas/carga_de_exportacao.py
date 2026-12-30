@@ -12,7 +12,6 @@ from typing import IO, Protocol
 
 import oplog_extracao
 import raizes
-
 from conversas import contar_uma_vez, exportacoes, pares
 from conversas.banco import Banco, ChamadaDoTurno
 from conversas.comum import Sinal
@@ -43,6 +42,7 @@ CriarProgresso = Callable[[str, int, int | None], Progresso]
 class OpcoesCarga:
     """Ajustes opcionais da execução de carga de exportações."""
 
+    release: str = ""
     criar_progresso: CriarProgresso | None = None
     amostra: int | None = None
     emitir: Callable[[str], None] | None = None
@@ -236,7 +236,6 @@ def carregar_arquivo(
     endereco: str,
     api: ClienteTelemetria,
     banco: Banco,
-    release: str,
     *,
     opcoes: OpcoesCarga | None = None,
 ) -> tuple[Conta, int, int]:
@@ -246,6 +245,7 @@ def carregar_arquivo(
     fecha a conta da fonte.
     """
     cfg = opcoes or OpcoesCarga()
+    release = cfg.release or oplog_extracao.versao_do_extrator()
     with arquivo.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     gravador = Gravador(api, banco, exigir_fala=True)
@@ -298,7 +298,7 @@ def carregar_guardados(
     if not selecionados:
         yield "nenhum pacote antigo encontrado para carregar"
         return
-    release = oplog_extracao.versao_do_extrator()
+    cfg_com_release = replace(cfg, release=cfg.release or oplog_extracao.versao_do_extrator())
     for caminho in selecionados:
         with exportacoes.sem_outra_carga(caminho) as livre:
             if not livre or not caminho.exists():
@@ -310,7 +310,7 @@ def carregar_guardados(
             tamanho = caminho.stat().st_size
             endereco = f"{exportacoes.PROGRAMA}/{chave}/{exportacoes.PASTA_DO_PACOTE_ANTIGO}{caminho.name}#0-{tamanho}"
             conta, em_duvida, pares_ligados = carregar_arquivo(
-                caminho, endereco, api, banco, release, opcoes=cfg
+                caminho, endereco, api, banco, opcoes=cfg_com_release
             )
             if cfg.amostra is None:
                 caminho.unlink()
