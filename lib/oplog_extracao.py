@@ -1,30 +1,23 @@
-"""oplog_extracao — o extrator do bruto da porta para a partição `log`.
+"""oplog_extracao — o que cada linha do bruto da porta é: o tipo, a classe, a origem e a execução.
 
-Lê o dia FECHADO do bruto pelo módulo `oplog` (o único que abre `var/log/ops`), traduz cada linha legível
-em UM evento SEM CONTEÚDO e o entrega à API do acervo (acervo-escrita.yaml
-1.8.0, tag `log`). Roda sem modelo e só com a biblioteca padrão.
+A carga da telemetria, o corte do arquivo e as leituras de uso decidem por estas regras, para contarem a mesma coisa.
+Daqui também saem as sessões que o dia mostra, para o registro durável, e a conferência de que todo evento que a porta
+emite tem tradução. Lê o bruto pelo módulo `oplog`, sem modelo e só com a biblioteca padrão.
 
-    D5.1  PUT  /acervo/log/dias/{dia}                   o arquivo do dia e o sha256 dos bytes lidos
-    D5.2  POST /acervo/log/dias/{dia}/extracoes         abre a passada (retoma a aberta)
-    D5.3  POST /acervo/log/extracoes/{id}/eventos       lotes de 1.000, idempotentes por evento_id
-    D5.4  POST /acervo/log/extracoes/{id}/fechar        a passada confere contagem e amostra
-
-O QUE NÃO ATRAVESSA. Argumento, texto de erro, identidade do token (sujeito, sub, username, azp, sid, jti), a
-pergunta e o texto do turno ficam no bruto. Um campo do evento só leva valor que casa com um vocabulário ou
-uma forma curta (`ato`, `ledger`, `capacidade`...): o que não casa vira nulo e conta em `campos_invalidos`,
-porque `ato` de uma linha recusada pode ser texto digitado pelo chamador. O serviço recusa o que sobrar
-(422 ConteudoNoEvento); esta é a primeira trava, a dele é a que vale.
+O VALOR QUE NÃO CABE. Um campo do evento só leva valor que casa com um vocabulário ou uma forma curta (`ato`,
+`ledger`, `capacidade`...): o que não casa vira nulo e conta em `invalidos`, porque `ato` de uma linha recusada pode
+ser texto digitado pelo chamador.
 
 UMA LINHA, UM EVENTO. O tipo da partição sai do que a linha é (`tipo_particao`): a chamada de verbo é giro; a
 abertura de sessão, o fecho, o escopo, o turno, a consulta do motor, o contorno e a queda no padrão são
 tipos próprios; o acesso (http_req, auth_negada, pep_negou) é da extensão `acesso`. Linha que não cabe em
-nenhum dos tipos de `TIPOS` NÃO é adivinhada: levanta `SemTraducao` e a passada não começa, com o nome do valor.
+nenhum dos tipos de `TIPOS` NÃO é adivinhada: levanta `SemTraducao`, com o nome do valor.
 
 QUEM EMITIU. O giro de agente delegado traz no bruto a chave da execução no lugar da sessão, ou só nos campos do
 passe quando a porta recusou a chamada (`execucao_da_linha`): ela atravessa em `execucao_id`. A sessão de quem
 delegou vai em `origem_sessao`.
 
-A SESSÃO DURÁVEL. O dia lido também diz que sessões existiram (`Extracao.sessoes`). Antes da passada, elas vão ao
+A SESSÃO DURÁVEL. O dia lido também diz que sessões existiram (`Extracao.sessoes`), e `--sessoes` as leva ao
 registro durável por `sessao registrar`, para a sessão que a porta não conseguiu gravar na hora não virar órfã.
 
 ORIGEM DA LINHA ANTIGA. A origem (cadeira, agente, sonda) se deduz da identidade ANTES de a identidade ser
@@ -33,18 +26,11 @@ descartada (`oplog.origem_da_linha`). A linha anterior à chave ganha o uuid v5 
 from __future__ import annotations
 
 import ast
-import hashlib
-import http.client
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -66,14 +52,6 @@ ROTEADOR_VIAS = ("casou", "fallback")
 MOTIVOS_NEGACAO = ("sem_token", "nao_jwt", "assinatura", "audience", "emissor", "expirado", "outro")
 MOTIVOS_PARADA = ("concluiu", "teto_giros", "orcamento_erro", "interrompida")
 FONTES_TOKENS = ("provedor", "estimado")
-LEITURA_DELEGACAO = (
-    "delegada",
-    "em_andamento",
-    "sem_pergunta",
-    "texto_inteiro",
-    "fallback",
-    "bancada",
-)
 DESVIOS_DESFECHANTE = (
     "promovido-por-efeito",
     "codigo-fora-da-tabela",
@@ -86,9 +64,6 @@ DESVIOS_DESFECHANTE = (
     "falha-de-molde",
 )
 
-# O bruto começa em 15/09/2026: o primeiro dia que a linhagem cobre.
-INICIO = date(2026, 9, 15)
-LOTE = 1000
 # O dia do arquivo é o dia local da porta, America/Sao_Paulo, UTC-3 fixo desde 2019.
 FUSO = timezone(timedelta(hours=-3))
 
@@ -225,18 +200,6 @@ def _uuid_ou_nulo(valor, campo: str, inv: Invalidos):
             pass
     inv(campo)
     return None
-
-
-def _sem_nul(valor):
-    """A linha da amostra vai a jsonb, que recusa NUL em texto: troca por U+FFFD (a prova de que é a mesma
-    linha é o sha256 dos BYTES, que não muda)."""
-    if isinstance(valor, str):
-        return valor.replace("\x00", "�")
-    if isinstance(valor, dict):
-        return {_sem_nul(k): _sem_nul(v) for k, v in valor.items()}
-    if isinstance(valor, list):
-        return [_sem_nul(v) for v in valor]
-    return valor
 
 
 # --- o tipo da linha ----------------------------------------------------------------------
@@ -554,36 +517,6 @@ def para_item(reg: dict, dia: str, n: int, inv: Invalidos) -> dict:
     return item
 
 
-# --- a linha citada (D5.10) -----------------------------------------------------------------------------
-
-def item_de_citacao(reg: dict, bruta: bytes, dia: str, n: int) -> dict:
-    """O item de D5.10 para uma linha inteira do bruto: o MESMO `evento_id` que o extrator deu a ela (a chave da linha,
-    ou o uuid v5 de (dia, numero)) e o MESMO sha256 dos bytes dela, para a citacao cair no evento que a passada do dia
-    gravou e a linha guardada da amostra bater com a citada. A linha leva o NUL trocado, como na amostra."""
-    evento_id = _uuid_ou_nulo(reg.get("evento_id"), "evento_id", Invalidos()) or oplog.evento_id_da_linha(dia, n)
-    return {"evento_id": evento_id, "linha": _sem_nul(reg), "linha_sha256": hashlib.sha256(bruta).hexdigest()}
-
-
-# --- a amostra (D1) ----------------------------------------------------------------------------
-
-def amostra_esperada(giros) -> set[str]:
-    """Todo giro de classe `execucao` ou `interrompida` e os dez `ok` de menor md5(evento_id::text) por tool
-    (todos, se forem dez ou menos), no dia. `giros` = iterável de (evento_id, tool, classe). É a MESMA regra
-    do serviço (platafirma-conhecimento, motor_acervo/log_evento.amostra_esperada); o teste das duas pontas
-    usa o mesmo vetor, e o fecho da passada confere o conjunto gravado contra a regra do servidor."""
-    escolhidos: set[str] = set()
-    oks: dict[str, list[str]] = {}
-    for evento_id, tool, classe in giros:
-        if classe in ("execucao", "interrompida"):
-            escolhidos.add(evento_id)
-        elif classe == "ok":
-            oks.setdefault(tool, []).append(evento_id)
-    for ids in oks.values():
-        ids.sort(key=lambda e: (hashlib.md5(e.encode("ascii")).hexdigest(), e))  # noqa: S324 — a regra é md5
-        escolhidos.update(ids[:10])
-    return escolhidos
-
-
 # --- o dia lido ---------------------------------------------------------------------------------
 
 class Extracao:
@@ -591,57 +524,23 @@ class Extracao:
 
     def __init__(self, dia: str, dados: bytes | None):
         self.dia = dia
-        self.ausente = dados is None
-        self.arquivo = oplog.nome_do_dia(dia)
-        self.bytes = len(dados) if dados is not None else None
-        self.sha256 = hashlib.sha256(dados).hexdigest() if dados is not None else None
         self.invalidos = Invalidos()
         self.itens: list[dict] = []
-        self.por_tipo: Counter = Counter()
-        self.schema_v: set[int] = set()
-        self.ilegiveis = 0
-        self.ignorados: Counter = Counter()
-        self.sem_traducao: Counter = Counter()
-        self.por_evento: Counter = Counter()        # o valor de `evento` da linha -> quantas (só contagem)
-        self.por_tool_e_tipo: Counter = Counter()   # (tool, tipo da partição) das linhas com `tool`: reconcilia com `metrica`
-        self.por_leitura_delegacao: Counter = Counter()
         self.sessoes: dict[str, dict] = {}          # sessao_id -> o que o registro durável guarda dela
-        self._conteudos: dict[str, dict] = {}
         if dados is not None:
             self._ler(dados)
             self._anular_sessao_sem_cadeira()
-        giros = [(i["evento"]["evento_id"], i["giro"]["tool"], i["giro"]["classe"])
-                 for i in self.itens if i["evento"]["tipo"] == "giro"]
-        self.amostra = amostra_esperada(giros)
 
     def _ler(self, dados: bytes) -> None:
-        for n, bruta, reg in oplog.linhas_do_dia(dados):
-            if reg is None:
-                self.ilegiveis += 1
-                continue
-            self.por_evento[str(reg.get("evento")) if reg.get("evento") not in _VAZIO else "(sem evento)"] += 1
-            if fora_da_particao(reg):
-                self.ignorados[str(reg.get("evento") or reg.get("tipo") or "(sem evento)")] += 1
+        for n, _, reg in oplog.linhas_do_dia(dados):
+            if reg is None or fora_da_particao(reg):
                 continue
             try:
                 item = para_item(reg, self.dia, n, self.invalidos)
-            except SemTraducao as e:
-                self.sem_traducao[e.evento] += 1
+            except SemTraducao:
                 continue
             self.itens.append(item)
             self._anotar_sessao(reg, item)
-            self.por_tipo[item["evento"]["tipo"]] += 1
-            if _e_chamada(reg):
-                self.por_tool_e_tipo[(reg["tool"], item["evento"]["tipo"])] += 1
-            self.schema_v.add(item["evento"]["schema_v"])
-            if item["evento"]["tipo"] == "giro":
-                ind_leitura = _vocab(
-                    reg.get("leitura_delegacao"), LEITURA_DELEGACAO, "leitura_delegacao", self.invalidos
-                )
-                if ind_leitura is not None:
-                    self.por_leitura_delegacao[ind_leitura] += 1
-                self._conteudos[item["evento"]["evento_id"]] = {
-                    "linha": _sem_nul(reg), "linha_sha256": hashlib.sha256(bruta).hexdigest()}
 
     def _anotar_sessao(self, reg: dict, item: dict) -> None:
         """A sessão que o dia mostra: a primeira linha com cadeira a cria, e a abertura completa o chapéu e a
@@ -668,173 +567,12 @@ class Extracao:
                 evento["sessao_id"] = None
                 self.invalidos("sessao_id")
 
-    @property
-    def legiveis(self) -> int:
-        return len(self.itens) + sum(self.sem_traducao.values())
-
-    @property
-    def lidas(self) -> int:
-        return self.legiveis + self.ilegiveis
-
-    def lotes(self, tamanho: int = LOTE):
-        """Os itens em lotes, o conteúdo junto do item que é da amostra."""
-        lote = []
-        for item in self.itens:
-            if item["evento"]["evento_id"] in self.amostra:
-                item = {**item, "conteudo": self._conteudos[item["evento"]["evento_id"]]}
-            lote.append(item)
-            if len(lote) == tamanho:
-                yield lote
-                lote = []
-        if lote:
-            yield lote
-
-    def fecho(self, autor: str) -> dict:
-        return {"autor": autor, "linhas_lidas": self.lidas, "linhas_legiveis": self.legiveis,
-                "linhas_ilegiveis": self.ilegiveis, "campos_invalidos": self.invalidos.total,
-                "schema_v_achadas": sorted(self.schema_v), "por_tipo": dict(sorted(self.por_tipo.items()))}
-
 
 def extrair(dia: str, diretorio_=None) -> Extracao:
     return Extracao(dia, oplog.conteudo_do_dia(dia, diretorio_))
 
 
-def relatorio_seco(ext: Extracao) -> dict:
-    """O que o dia traria, SÓ em contagem: nenhum valor de campo, nenhum argumento, nenhuma identidade. É
-    leitura mecânica pelo módulo que não devolve conteúdo a quem chamou, por isso roda
-    sem incidente. Serve para fechar a tabela de tradução com o dado real antes da primeira passada."""
-    giros = Counter()
-    for i in ext.itens:
-        if i["evento"]["tipo"] == "giro":
-            giros[(i["giro"]["tool"], i["giro"]["classe"])] += 1
-    # A contagem que `metrica` dá do bruto é «toda linha com tool que não é http_req», e a da partição só conta
-    # o que é giro. Por tool, a conta fecha assim: legado = giro + abertura + consulta_motor + fecho + ...
-    por_tool: dict[str, dict] = {}
-    for (tool, tipo), n in sorted(ext.por_tool_e_tipo.items()):
-        por_tool.setdefault(tool, {})[tipo] = n
-    legado = {t: sum(d.values()) for t, d in por_tool.items()}
-    return {
-        "dia": ext.dia, "ausente": ext.ausente, "arquivo": ext.arquivo, "bytes": ext.bytes, "sha256": ext.sha256,
-        "linhas_lidas": ext.lidas, "linhas_legiveis": ext.legiveis, "linhas_ilegiveis": ext.ilegiveis,
-        "por_evento_do_bruto": dict(sorted(ext.por_evento.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "por_tipo_da_particao": dict(sorted(ext.por_tipo.items())),
-        "ignorados": dict(sorted(ext.ignorados.items())),
-        "sem_traducao": dict(sorted(ext.sem_traducao.items())),
-        "campos_invalidos": ext.invalidos.total,
-        "campos_invalidos_por_campo": dict(sorted(ext.invalidos.por_campo.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "schema_v_achadas": sorted(ext.schema_v),
-        "sessoes": len(ext.sessoes),
-        "agente": dict(sorted(Counter(
-            ("com" if i["evento"]["execucao_id"] else "sem") + "_execucao_"
-            + ("com" if i["evento"]["origem_sessao"] else "sem") + "_origem"
-            for i in ext.itens if i["evento"]["tipo"] == "giro" and i["evento"]["origem"] == "agente").items())),
-        "amostra_n": len(ext.amostra),
-        "giros_por_tool_e_classe": {f"{t}:{c}": n for (t, c), n in sorted(giros.items())},
-        "giros_por_tool": dict(sorted(Counter({t: sum(n for (tt, _), n in giros.items() if tt == t)
-                                               for t, _ in giros}).items())),
-        "giros_legado_por_tool": legado,
-        "por_tool_e_tipo": por_tool,
-        "por_leitura_delegacao": dict(sorted(ext.por_leitura_delegacao.items())),
-        "leituras_grandes": {
-            "acima_32kb": sum(ext.por_leitura_delegacao.values()),
-            "com_pergunta": (
-                ext.por_leitura_delegacao["delegada"]
-                + ext.por_leitura_delegacao["em_andamento"]
-                + ext.por_leitura_delegacao["fallback"]
-            ),
-            "delegadas": (
-                ext.por_leitura_delegacao["delegada"]
-                + ext.por_leitura_delegacao["em_andamento"]
-            ),
-            "concluidas": ext.por_leitura_delegacao["delegada"],
-            "em_andamento": ext.por_leitura_delegacao["em_andamento"],
-            "em_recuo": ext.por_leitura_delegacao["fallback"],
-            "sem_pergunta": ext.por_leitura_delegacao["sem_pergunta"],
-            "texto_inteiro": ext.por_leitura_delegacao["texto_inteiro"],
-            "bancada": ext.por_leitura_delegacao["bancada"],
-        },
-    }
-
-
-# --- a API --------------------------------------------------------------------------------------
-
-_SEGREDOS_TOKEN_ACERVO = (
-    "acervo-guarda/RAG_API_TOKEN",
-    "rag/RAG_API_TOKEN",
-    "busca/RAG_API_TOKEN",
-)
-
-
-def _base_url() -> str:
-    import motor_enderecos          # o último degrau é a API do acervo no registro das instâncias (#3843, R28)
-    return (os.environ.get("MOTOR_ACERVO_URL") or os.environ.get("RAG_API_URL")
-            or os.environ.get("RAG_API_BASE") or motor_enderecos.api_acervo()).rstrip("/")
-
-
-def _token_padrao() -> str:
-    """Lê RAG_API_TOKEN do ambiente ou, sem ele (porta sem EnvironmentFile, regra 4406.r2),
-    do armário de chaves da release (`$PLATAFIRMA_RELEASE/core/deploy/armario-de-chaves.yaml`)."""
-    import acervo_token
-    return acervo_token.ler_token_acervo()
-
-
-class Api:
-    """O cliente HTTP do acervo (urllib, como `bin/_ops/rotina_cli.py`). O exit da tabela: 404/405 que não é do
-    negócio e 503 = 3 (contrato fora do ar ou banco fora) · 401/403 = 4 · 409/422/404 de negócio = 1 · outro
-    5xx e conexão que cai = 5 · outro 4xx = 2."""
-
-    NEGOCIO_404 = frozenset({"ExtracaoNaoEncontrada"})
-
-    def __init__(self, base: str | None = None, token: str | None = None, timeout: float | None = None):
-        self.base = (base or _base_url()).rstrip("/")
-        self.token = (_token_padrao() if token is None else token).strip()
-        self.timeout = timeout if timeout is not None else float(os.environ.get("LINHAGEM_TIMEOUT_S", "180"))
-
-    def chamar(self, metodo: str, caminho: str, corpo: dict | None = None, params: dict | None = None,
-               aceita: tuple = (200,), contrato: str = "1.8.0") -> tuple[int, dict | None]:
-        url = self.base + caminho + ("?" + urllib.parse.urlencode(params) if params else "")
-        cab = {"Accept": "application/json"}
-        dados = None
-        if corpo is not None:
-            dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
-            cab["Content-Type"] = "application/json"
-        if self.token:
-            cab["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(url, data=dados, method=metodo, headers=cab)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310 — loopback
-                status, bruto = r.status, r.read()
-        except urllib.error.HTTPError as e:
-            try:
-                status, bruto = e.code, e.read()
-            except (OSError, ValueError, http.client.HTTPException):
-                status, bruto = e.code, b""             # o corpo não veio inteiro: o exit sai pelo status, como sempre
-        except urllib.error.URLError as e:
-            if isinstance(e.reason, (TimeoutError, socket.timeout)):
-                raise Falha(5, f"{metodo} {caminho}: passou de {self.timeout:g}s sem resposta; não se sabe se valeu") from None
-            raise Falha(3, f"{metodo} {caminho}: {self.base} não respondeu ({e.reason})") from None
-        except (OSError, ValueError, http.client.HTTPException) as e:     # IncompleteRead etc. não são OSError
-            raise Falha(5, f"{metodo} {caminho}: a conexão caiu ({type(e).__name__}); não se sabe se valeu") from None
-        obj = None
-        if bruto:
-            try:
-                obj = json.loads(bruto)
-            except ValueError:
-                obj = None
-        titulo = obj.get("title") if isinstance(obj, dict) else None
-        detalhe = obj.get("detail") if isinstance(obj, dict) else None
-        if status in (404, 405) and titulo not in self.NEGOCIO_404:
-            raise Falha(3, f"{metodo} {caminho}: rota ausente em {self.base} (HTTP {status}); "
-                           f"o contrato acervo-escrita >= {contrato} (tag log) não está no ar", titulo, obj)
-        if status in aceita:
-            return status, obj
-        msg = f"{metodo} {caminho}: HTTP {status}" + (f" {titulo}" if titulo else "") + (f": {detalhe}" if detalhe else "")
-        codigo = (3 if status == 503 else 5 if status >= 500 else 4 if status in (401, 403)
-                  else 1 if status in (404, 409, 422) else 2)
-        raise Falha(codigo, msg, titulo, obj if isinstance(obj, dict) else None)
-
-
-# --- a passada de um dia ----------------------------------------------------------------------------
+# --- a versão e as sessões do dia -------------------------------------------------------------------
 
 def versao_do_extrator() -> str:
     """O sha de onde este código roda: a release sob /opt/platafirma, ou `PF_VERSAO_EXTRATOR`, ou `dev`."""
@@ -842,18 +580,6 @@ def versao_do_extrator() -> str:
         return os.environ["PF_VERSAO_EXTRATOR"][:80]
     achado = re.search(r"/([0-9a-f]{40})(?:/|$)", os.path.realpath(__file__))
     return achado.group(1)[:12] if achado else "dev"
-
-
-def _com_retomada(operacao, tentativas: int = 4, espera=time.sleep):
-    """D5.3 e PUT são idempotentes: conexão que cai ou 5xx volta a tentar, com 2, 4, 8 e 16 s."""
-    for k in range(tentativas):
-        try:
-            return operacao()
-        except Falha as f:
-            if f.codigo not in (3, 5) or k == tentativas - 1:
-                raise
-            espera(2 ** (k + 1))
-    raise AssertionError("inalcançável")  # pragma: no cover
 
 
 _VERBO_SESSAO = Path(__file__).resolve().parent.parent / "bin" / "sessao"
@@ -877,67 +603,14 @@ def registrar_sessoes(ext: Extracao, verbo: Path = _VERBO_SESSAO, prazo_s: float
             f"existentes={contas['existentes']}")
 
 
-def passada(api: Api, ext: Extracao, autor: str, versao: str, espera=time.sleep, recarga: bool = False) -> dict:
-    """D5.1 a D5.4 para um dia lido. Devolve a passada fechada (a resposta de D5.4). Com `recarga`, a passada troca
-    os eventos do dia já concluído pelos desta leitura."""
-    if ext.sem_traducao:
-        nomes = ", ".join(f"{e} ({n})" for e, n in sorted(ext.sem_traducao.items()))
-        raise Falha(1, f"{ext.dia}: linha sem tradução para os tipos da partição — {nomes}; a passada não começou",
-                    "SemTraducao")
-    dia = {"autor": autor} if ext.ausente else {"autor": autor, "arquivo": ext.arquivo, "bytes": ext.bytes,
-                                                "sha256": ext.sha256}
-    if ext.ausente:
-        dia["ausente"] = True
-    _com_retomada(lambda: api.chamar("PUT", f"/acervo/log/dias/{ext.dia}", dia, aceita=(200, 201)), espera=espera)
-    abertura = {"autor": autor, "versao_extrator": versao, "sha256_lido": ext.sha256}
-    if recarga:
-        abertura["recarga"] = True
-    try:
-        _, passada_ = api.chamar("POST", f"/acervo/log/dias/{ext.dia}/extracoes", abertura, aceita=(201,))
-        extracao_id = passada_["id"]
-    except Falha as f:
-        if f.titulo != "ExtracaoAberta" or not f.corpo.get("extracao_id"):
-            raise
-        extracao_id = f.corpo["extracao_id"]       # a passada que ficou aberta: retoma, D5.3 é idempotente
-    for lote in ext.lotes():
-        _com_retomada(lambda lote=lote: api.chamar(
-            "POST", f"/acervo/log/extracoes/{extracao_id}/eventos", {"autor": autor, "itens": lote}), espera=espera)
-    try:
-        _, fechada = api.chamar("POST", f"/acervo/log/extracoes/{extracao_id}/fechar", ext.fecho(autor))
-    except Falha as f:
-        if f.codigo == 5:       # a resposta se perdeu: se a passada fechou, vale
-            _, atual = api.chamar("GET", f"/acervo/log/extracoes/{extracao_id}")
-            if atual and atual.get("estado") == "concluida":
-                return atual
-        raise
-    return fechada
-
-
-def dias_pendentes(api: Api, hoje: date, inicio: date = INICIO) -> list[str]:
-    """Todo dia FECHADO desde `inicio` sem passada concluída, em ordem. Um GET só (até 400 dias)."""
-    ate = hoje - timedelta(days=1)
-    if ate < inicio:
-        return []
-    _, corpo = api.chamar("GET", "/acervo/log/dias", params={"desde": inicio.isoformat(), "ate": ate.isoformat()})
-    return [linha["dia"] for linha in (corpo or {}).get("itens", []) if linha.get("passada") is None]
-
-
 def hoje_local() -> date:
     return datetime.now(timezone.utc).astimezone(FUSO).date()
-
-
-def linha_do_dia(ext: Extracao, fechada: dict) -> str:
-    return (f"linhagem-ops {ext.dia}: {fechada.get('estado')} cobertura={fechada.get('cobertura')} "
-            f"lidas={fechada.get('linhas_lidas')} legiveis={fechada.get('linhas_legiveis')} "
-            f"ilegiveis={fechada.get('linhas_ilegiveis')} novos={fechada.get('eventos_novos')} "
-            f"existentes={fechada.get('eventos_existentes')} amostra={fechada.get('amostra_n')} "
-            f"invalidos={fechada.get('campos_invalidos')} sha256={(ext.sha256 or '-')[:12]} "
-            f"passada={fechada.get('id')}")
 
 
 _PASTAS_PORTA_CONTRATO = ("porta", "trilha")
 _PASTAS_IGNORADAS_CONTRATO = frozenset({"__pycache__", "tests", "testes", ".pytest_cache"})
 _ARGC_CONFERIR_PORTA = 2
+_ARGC_MINIMO_SESSOES = 2
 
 
 def _valor_tool_presente(no: ast.AST | None) -> bool:
@@ -1138,19 +811,11 @@ def _executar_conferir_porta(caminho: str, saida) -> int:
     return 0
 
 
-USO = """uso: linhagem-ops [--dia AAAA-MM-DD ...] [--recarregar AAAA-MM-DD ...] [--desde AAAA-MM-DD]
-     linhagem-ops --seco AAAA-MM-DD ... | --sessoes AAAA-MM-DD ...
-     linhagem-ops --conferir-porta <dir>
-sem argumento: todo dia fechado desde 15/09/2026 sem passada concluída, um por vez, em ordem.
-  --dia            roda esse dia (de novo, se já tem passada: é idempotente); pode repetir
-  --recarregar     relê esse dia, já concluído, e troca os eventos dele pelos da leitura nova; pode repetir. Aceita
-                   a janela inteira em `AAAA-MM-DD..AAAA-MM-DD`
-  --desde          muda o primeiro dia da busca dos pendentes
-  --sessoes        não toca a API: leva ao registro durável as sessões que o dia mostra. Aceita janela e o dia aberto
-  --seco           não toca a API: lê o dia e imprime só CONTAGEM (valores de `evento`, tipos, tradução faltando,
-                   campos inválidos, giros por tool e classe). Leitura mecânica, sem conteúdo.
+USO = """uso: oplog_extracao --sessoes AAAA-MM-DD[..AAAA-MM-DD] ...
+     oplog_extracao --conferir-porta <dir>
+  --sessoes        leva ao registro durável as sessões que o dia mostra. Aceita janela e o dia aberto
   --conferir-porta valida por AST que todo evento emitido pela porta está mapeado em oplog_extracao
-exit: 0 ok · 1 passada reprovada · 2 uso · 3 API ou banco fora · 4 alarme de integridade ou token recusado · 5 indeterminável"""
+exit: 0 ok · 1 evento da porta sem mapa · 2 uso · 3 registro das sessões fora · 5 indeterminável"""
 
 
 def _dias_da_janela(texto: str) -> list[str]:
@@ -1173,72 +838,20 @@ def _executar_sessoes(dias: list[str], saida, diretorio_=None) -> int:
     return pior
 
 
-def main(argv: list[str], api: Api | None = None, hoje: date | None = None, saida=print,
-         diretorio_=None, espera=time.sleep) -> int:
+def main(argv: list[str], saida=print, diretorio_=None) -> int:
     if len(argv) == _ARGC_CONFERIR_PORTA and argv[0] == "--conferir-porta":
         return _executar_conferir_porta(argv[1], saida)
-    dias, secos, recargas, sessoes, desde = [], [], [], [], INICIO
-    args = list(argv)
+    if argv and argv[0] in ("-h", "--help", "--ajuda"):
+        saida(USO)
+        return 0
     try:
-        while args:
-            a = args.pop(0)
-            if a == "--dia":
-                dias.append(date.fromisoformat(args.pop(0)).isoformat())
-            elif a == "--seco":
-                secos.append(date.fromisoformat(args.pop(0)).isoformat())
-            elif a == "--recarregar":
-                recargas.extend(_dias_da_janela(args.pop(0)))
-            elif a == "--sessoes":
-                sessoes.extend(_dias_da_janela(args.pop(0)))
-            elif a == "--desde":
-                desde = date.fromisoformat(args.pop(0))
-            elif a in ("-h", "--help", "--ajuda"):
-                saida(USO)
-                return 0
-            else:
-                raise ValueError(a)
-    except (IndexError, ValueError):
+        if len(argv) < _ARGC_MINIMO_SESSOES or argv[0] != "--sessoes":
+            raise ValueError(argv)
+        dias = [dia for janela in argv[1:] for dia in _dias_da_janela(janela)]
+    except ValueError:
         print(USO, file=sys.stderr)
         return 2
-    if secos:
-        for dia in secos:
-            saida(json.dumps(relatorio_seco(extrair(dia, diretorio_)), ensure_ascii=False, indent=2, sort_keys=True))
-        return 0
-    if sessoes:
-        return _executar_sessoes(sessoes, saida, diretorio_)
-    api = api or Api()
-    pior = 0
-    autor = os.environ.get("PF_CADEIRA") or "ti"
-    versao = versao_do_extrator()
-    try:
-        alvo = sorted({*dias, *recargas}) or dias_pendentes(api, hoje or hoje_local(), desde)
-    except Falha as f:
-        print(f"linhagem-ops: {f}", file=sys.stderr)
-        return f.codigo
-    if not alvo:
-        saida("linhagem-ops: nenhum dia pendente")
-        return 0
-    for dia in alvo:
-        if date.fromisoformat(dia) >= (hoje or hoje_local()):
-            print(f"linhagem-ops {dia}: dia ainda aberto, não se extrai", file=sys.stderr)
-            pior = max(pior, 2)
-            continue
-        ext = extrair(dia, diretorio_)
-        try:
-            saida(registrar_sessoes(ext))
-        except Falha as f:      # a sessão que faltou fica para a conferência de órfãs; o dia não espera por ela
-            print(f"linhagem-ops {dia}: {f}", file=sys.stderr)
-        try:
-            fechada = passada(api, ext, autor, versao, espera=espera, recarga=dia in recargas)
-        except Falha as f:
-            print(f"linhagem-ops {dia}: {f}" + (f" [{f.titulo}]" if f.titulo else ""), file=sys.stderr)
-            if f.titulo == "Sha256Divergente":
-                print(f"linhagem-ops {dia}: ALARME DE INTEGRIDADE — o dia fica no disco e o incidente vai à "
-                      "mesa de seguranca", file=sys.stderr)
-            pior = max(pior, f.codigo)
-            continue
-        saida(linha_do_dia(ext, fechada))
-    return pior
+    return _executar_sessoes(dias, saida, diretorio_)
 
 
 if __name__ == "__main__":
