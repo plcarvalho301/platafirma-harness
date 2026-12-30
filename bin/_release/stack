@@ -70,7 +70,7 @@
 #   base do compose  release, arvore imutavel da familia: $PF_RELEASE_RAIZ/<familia>/<sha>/<caminho>
 #   sobreposicao     instancia: $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml
 #   segredo          instancia: $PLATAFIRMA_INSTANCIA/segredos/<stack>/<NOME>, materializado em
-#                    --env-file no tmpfs ($DEPLOY_ENV_DIR/<stack>.env) so enquanto o compose roda
+#                    --env-file no tmpfs ($DEPLOY_ENV_DIR/<stack>.<pid>.env) so enquanto o compose roda
 #   projeto compose  campo `projeto` do registro, senao `name:` do compose base
 set -euo pipefail
 
@@ -209,7 +209,7 @@ REPO="$(campo "$STACK" repo)"
 CURTO="${REPO#platafirma-}"
 OVERRIDE="$PLATAFIRMA_INSTANCIA/deploy/$STACK/compose.override.yaml"
 SEGREDOS_STACK="$PLATAFIRMA_INSTANCIA/segredos/$STACK"
-ENV_FILE=""; ENV_TMP=""; ENV_SUFIXO=""
+ENV_FILE=""; ENV_TMP=""
 # estado do passo de teste por selecao (so `testar` o cria e so ele o apaga; o `estagio`, filho, so o le)
 ESTADO_MEU=""
 
@@ -401,6 +401,16 @@ compose() {
     "${perfis[@]+"${perfis[@]}"}" "${args[@]+"${args[@]}"}"
 }
 
+# O processo morto a forca nao roda o trap e deixa o env-file dele, com segredo, no tmpfs.
+apagar_env_de_processo_morto() {
+  local arq pid
+  for arq in "$ENV_DIR/$STACK".*.env; do
+    pid="${arq%.env}"; pid="${pid##*.}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    if [ ! -d "/proc/$pid" ]; then rm -f "$arq"; fi
+  done
+}
+
 # Segredo para compose: um arquivo por variavel em $SEGREDOS_STACK, escrito num env-file 0600
 # no tmpfs e apagado na saida (trap). Nenhum `.env` em arvore de repo. Nome e presenca, nunca
 # valor: nenhuma linha deste ajudante imprime o conteudo.
@@ -408,6 +418,7 @@ materializar_env() {
   local f nome valor
   ( umask 077; mkdir -p "$ENV_DIR" )
   chmod 700 "$ENV_DIR"
+  apagar_env_de_processo_morto
   ENV_TMP="$(mktemp "$ENV_DIR/.$STACK.env.XXXXXX")"
   if [ -d "$SEGREDOS_STACK" ]; then
     for f in "$SEGREDOS_STACK"/*; do
@@ -422,7 +433,8 @@ materializar_env() {
       printf "%s='%s'\n" "$nome" "$valor" >> "$ENV_TMP"
     done
   fi
-  ENV_FILE="$ENV_DIR/$STACK$ENV_SUFIXO.env"
+  # Nome proprio deste processo: outra operacao na mesma stack nao le nem apaga este arquivo.
+  ENV_FILE="$ENV_DIR/$STACK.$$.env"
   mv -f "$ENV_TMP" "$ENV_FILE"; ENV_TMP=""
   exportar_taipa_lugar_unico
 }
@@ -1213,7 +1225,6 @@ case "$ATO" in
   servicos)
     resolver_arvore ""
     montar_compose "$ARV"; fixar_projeto
-    ENV_SUFIXO=".servicos.$$"   # leitura: nao apaga na saida o env-file de um "up" em curso
     materializar_env
     export PF_RELEASE_SHA="$SHA"
     cd "$(dirname "$COMPOSE")"
@@ -1237,7 +1248,6 @@ for nome, s in sorted((d.get("services") or {}).items()):
     if ! SAIDA="$(exigir_segredos 2>&1)"; then
       FALTAM="$(sed -n 's/^  AUSENTE : //p' <<<"$SAIDA")"
     else
-      ENV_SUFIXO=".impedimento.$$"   # leitura: nao apaga na saida o env-file de um "up" em curso
       materializar_env
       export PF_RELEASE_SHA="$SHA"
       cd "$(dirname "$COMPOSE")"
