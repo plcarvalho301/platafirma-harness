@@ -728,7 +728,7 @@ codigos:
           args: ["--help"]
   - codigo: alvo-inexistente
     situacao: nao-existe
-    atos: [verificar, ler, reiniciar]
+    atos: [verificar, ler, reiniciar, limpar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O alvo {alvo} não existe no fichário nem no estado servido."
     cura: "Confira a chave do alvo antes de repetir."
@@ -947,6 +947,48 @@ codigos:
           verbo: "ops"
           ato: "ler"
           args: ["instancia", "stack:{stack}"]
+  - codigo: volume-em-uso
+    situacao: estado-nao-permite
+    atos: [limpar]
+    frase: "O volume está montado em contêiner; nada foi removido."
+    regra: "interface-de-verbo:ops#obrigacoes"
+    diagnostico: "O volume {volume} está montado em {conteineres}."
+    cura: "Remova antes os contêineres que montam o volume {volume}: {conteineres}."
+    proximo: "ops listar instancia"
+    fatos:
+      volume:
+        obrigatorio: true
+        significado: "Nome do volume pedido."
+      conteineres:
+        obrigatorio: true
+        significado: "Contêineres que montam o volume."
+  - codigo: volume-sem-confirmacao
+    situacao: nao-cumpre-a-regra
+    atos: [limpar]
+    frase: "Volume nomeado guarda dado e só sai com confirmação; nada foi removido."
+    regra: "interface-de-verbo:ops#obrigacoes"
+    diagnostico: "A limpeza do volume nomeado {volume} veio sem --confirmar."
+    cura: "Confira com --ver o que sai e repita com --confirmar para apagar {volume} sem volta."
+    proximo: "ops limpar instancia {volume} --ver"
+    fatos:
+      volume:
+        obrigatorio: true
+        significado: "Nome do volume pedido."
+  - codigo: unidade-fora-da-conta
+    situacao: estado-nao-permite
+    atos: [limpar]
+    frase: "A unidade não é da conta de produção; nada foi removido."
+    regra: "interface-de-verbo:ops#obrigacoes"
+    diagnostico: "A unidade {unidade} não sai por esta conta: {motivo}."
+    cura: "{unidade} não sai por ops limpar: {motivo}. Ela sai por quem a instalou."
+    proximo: "ops ler instancia {unidade}"
+    fatos:
+      unidade:
+        obrigatorio: true
+        significado: "Nome da unidade pedida."
+      motivo:
+        obrigatorio: true
+        significado: "Por que a unidade não é da conta de produção."
   - codigo: caminho-fora-da-raiz
     situacao: nao-cumpre-a-regra
     atos: [ler, listar]

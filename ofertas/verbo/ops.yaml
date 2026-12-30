@@ -223,7 +223,7 @@ operacoes:
         - {nome: removidos, tipo: array, significado: 'Sobras removidas ou, com --ver, as que sairiam.', pode_faltar: false}
       muda: 'Remove as sobras do disco, sem volta. Com --ver, nada.'
       repeticao: repete-sem-efeito-novo
-    recusas: [recurso-declarado, forma-invalida, acesso-negado]
+    recusas: [recurso-declarado, volume-em-uso, volume-sem-confirmacao, unidade-fora-da-conta, alvo-inexistente, forma-invalida, acesso-negado]
   - nome: migrar
     ato_catalogo: escrever
     modo: escrita
@@ -364,6 +364,42 @@ codigos:
     diagnostico: "O contêiner, a rede, o volume ou a unidade pedidos ainda estão declarados na casa; nada foi removido."
     cura: "Tire o recurso da declaração ou derrube a stack dele antes de limpar."
     proximo: "ops limpar --help"
+  - codigo: volume-em-uso
+    classe_saida: engano
+    saida: 1
+    atos:
+      - limpar
+    regra: "verbo:ops"
+    diagnostico: "O volume pedido está montado em contêiner; nada foi removido."
+    cura: "Remova antes os contêineres que montam o volume."
+    proximo: "ops listar instancia"
+  - codigo: volume-sem-confirmacao
+    classe_saida: erro
+    saida: 2
+    atos:
+      - limpar
+    regra: "verbo:ops"
+    diagnostico: "A limpeza de volume nomeado veio sem --confirmar; nada foi removido."
+    cura: "Confira com --ver o que sai e repita com --confirmar."
+    proximo: "ops limpar --help"
+  - codigo: unidade-fora-da-conta
+    classe_saida: engano
+    saida: 1
+    atos:
+      - limpar
+    regra: "verbo:ops"
+    diagnostico: "A unidade pedida é do sistema, de pacote ou de instalador com sudo; nada foi removido."
+    cura: "Retire a unidade por quem a instalou."
+    proximo: "ops limpar --help"
+  - codigo: alvo-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - limpar
+    regra: "verbo:ops"
+    diagnostico: "O alvo pedido não existe entre os contêineres, redes, volumes e unidades da conta."
+    cura: "Confira o nome do alvo antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: linha-inexistente
     classe_saida: engano
     saida: 1

@@ -1720,17 +1720,24 @@ raise SystemExit(0 if chave in declarados or nome in nomes else 10)
   [ "$rc" -ne 10 ]
 }
 
-# Recusa o alvo que a casa ainda declara. A recusa afirma que nada foi tocado, e por isso só vale antes da
-# primeira remoção da chamada (`removidos`, de `remover`); depois dela, a saída fica indeterminada.
-_recusar_declarado() {  # $1=alvo $2=texto curto; resto: fatos do molde (nome=valor)
-  local alvo="$1" texto="$2"
-  shift 2
+# A recusa afirma que nada foi tocado, e por isso só vale antes da primeira remoção da chamada
+# (`removidos`, de `remover`); depois dela, a saída fica indeterminada.
+_recusar_limpeza() {  # $1=saída $2=código $3=alvo $4=texto curto; resto: fatos do molde (nome=valor)
+  local saida="$1" codigo="$2" alvo="$3" texto="$4"
+  shift 4
   if [ "${removidos:-0}" -gt 0 ]; then
     echo "ops: $texto" >&2
     exit 5
   fi
-  ops_recusar 1 "recurso-declarado" "ops limpar" "$alvo" "interface-de-verbo:ops#obrigacoes" \
-    "$texto" "ops limpar --help" "recurso=$alvo" "$@"
+  ops_recusar "$saida" "$codigo" "ops limpar" "$alvo" "interface-de-verbo:ops#obrigacoes" \
+    "$texto" "ops limpar --help" "$@"
+}
+
+# Recusa o alvo que a casa ainda declara.
+_recusar_declarado() {  # $1=alvo $2=texto curto; resto: fatos do molde (nome=valor)
+  local alvo="$1" texto="$2"
+  shift 2
+  _recusar_limpeza 1 "recurso-declarado" "$alvo" "$texto" "recurso=$alvo" "$@"
 }
 
 _remover_conteiner() {  # $1=contêiner $2=ver
@@ -1864,8 +1871,8 @@ _remover_volume() {  # $1=volume $2=ver $3=confirmar
   fi
   em_uso=$(docker ps -a --filter "volume=$v" --format '{{.Names}}' 2>/dev/null | paste -sd ',' -)
   if [ -n "$em_uso" ]; then
-    echo "ops: $v está montado em contêiner ($em_uso); desmonte antes de remover" >&2
-    exit 2
+    _recusar_limpeza 1 "volume-em-uso" "$v" "$v está montado em contêiner ($em_uso); desmonte antes de remover" \
+      "volume=$v" "conteineres=$em_uso"
   fi
   if [ "$anonimo" != "sim" ]; then
     if [ "$ver" = 1 ]; then
@@ -1873,8 +1880,9 @@ _remover_volume() {  # $1=volume $2=ver $3=confirmar
       return 0
     fi
     if [ "$confirmar" != 1 ]; then
-      echo "ops: $v é volume nomeado; volumes nomeados guardam dado e exigem --confirmar para sair por ops limpar instancia" >&2
-      exit 2
+      _recusar_limpeza 2 "volume-sem-confirmacao" "$v" \
+        "$v é volume nomeado; volumes nomeados guardam dado e exigem --confirmar para sair por ops limpar instancia" \
+        "volume=$v"
     fi
   elif [ "$ver" = 1 ]; then
     if [ -n "$proj" ]; then
@@ -1924,14 +1932,16 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   fi
   case "$frag" in
     "$INFRA_UNITS_DIR"/*) ;;
-    *) echo "infra: o arquivo de $u (${frag:-nenhum}) não está em $INFRA_UNITS_DIR — unit do sistema ou de pacote, não da conta; nada removido" >&2
-       exit 4 ;;
+    *) _recusar_limpeza 1 "unidade-fora-da-conta" "$u" \
+         "o arquivo de $u (${frag:-nenhum}) não está em $INFRA_UNITS_DIR; a unidade é do sistema ou de pacote" \
+         "unidade=$u" "motivo=o arquivo dela, ${frag:-que não existe}, é do sistema ou de pacote" ;;
   esac
   dir="$(dirname "$frag")"
   if [ ! -w "$dir" ]; then
     dono=$(stat -c %U -- "$dir" 2>/dev/null || echo "?")
-    echo "infra: $dir é de $dono, sem escrita desta conta — a unit veio de setup com sudo; nada removido" >&2
-    exit 4
+    _recusar_limpeza 1 "unidade-fora-da-conta" "$u" \
+      "$dir é de $dono, sem escrita desta conta; a unidade veio de um instalador rodado com sudo" \
+      "unidade=$u" "motivo=a pasta dela, $dir, é de $dono, e esta conta não escreve lá"
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a unit para, sai do boot (disable) e o arquivo vai para uma leva de $INFRA_QUARENTENA, de onde volta com mv"
@@ -2025,8 +2035,8 @@ _remover_um_alvo() {
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR) — '$alvo' não foi achado nem removido" >&2
     exit 3
   fi
-  echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls), volume (docker volume ls) nem unit --user (systemctl --user cat) — nada removido" >&2
-  exit 1
+  _recusar_limpeza 1 "alvo-inexistente" "$alvo" \
+    "$alvo não é contêiner, rede, volume nem unidade da conta; nada removido" "alvo=$alvo"
 }
 
 remover() {
