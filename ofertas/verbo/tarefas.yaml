@@ -340,7 +340,6 @@ operacoes:
     recusas:
       - passagem-inexistente
       - pai-antes-do-estagio-minimo
-      - aposta-exclusiva-da-tela
       - insumos-em-escrita-impedem
       - filhas-abertas-impedem
       - motivo-fora-da-lista
@@ -583,15 +582,8 @@ codigos:
     saida: 1
     regra: "api:rastreador-v2"
     diagnostico: "Criar filho sob solução ou feature não apostada, ou mover story para execução sob pai fora da aposta, exige pai apostado."
-    cura: "Aposte o card pai na tela antes de criar ou executar a filha."
+    cura: "Leve o card pai à execução antes de criar ou executar a filha; na feature, depois que o dono a apostar."
     proximo: "tarefas ler <pai>"
-  - codigo: aposta-exclusiva-da-tela
-    classe_saida: engano
-    saida: 1
-    regra: "api:rastreador-v2"
-    diagnostico: "Apostar solução ou feature é ato exclusivo do dono na tela autenticada."
-    cura: "Aguarde o dono apostar o card pela tela do rastreador."
-    proximo: "tarefas ler <card>"
   - codigo: insumos-em-escrita-impedem
     classe_saida: engano
     saida: 1

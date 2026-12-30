@@ -303,14 +303,8 @@ codigos:
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"
     diagnostico: "Criar filho sob solução ou feature ainda não apostada ou mover story para execução exige pai apostado."
-    cura: "Aposte o card pai na tela antes de criar ou mover a filha."
+    cura: "Leve o card pai à execução antes de criar ou mover a filha; na feature, depois que o dono a apostar."
     proximo: "tarefas ler <pai>"
-  - codigo: aposta-exclusiva-da-tela
-    situacao: estado-nao-permite
-    regra: "api:rastreador-v2"
-    diagnostico: "Apostar solução ou feature é ato exclusivo do dono na tela autenticada."
-    cura: "Aguarde o dono apostar o card pela tela do rastreador."
-    proximo: "tarefas ler <card>"
   - codigo: insumos-em-escrita-impedem
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"
