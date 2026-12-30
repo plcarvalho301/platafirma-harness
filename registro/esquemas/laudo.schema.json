@@ -36,9 +36,9 @@
           "minLength": 1
         },
         "motor": {
-          "description": "O motor que emitiu o laudo.",
+          "description": "O motor que emitiu o laudo, pela chave da ficha dele. A sintonia é motor e tem classe própria.",
           "type": "string",
-          "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$"
+          "pattern": "^(motor:[a-z0-9]+(-[a-z0-9]+)*|motor-de-sintonia(:[a-z0-9]+(-[a-z0-9]+)*)?):[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "artefato": {
           "description": "Digest da declaração do motor que rodou.",

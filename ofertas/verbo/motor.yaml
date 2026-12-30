@@ -1,6 +1,6 @@
 verbo: motor
-versao: "1.1.0"
-resumo: Interface de linha de comando dos motores da casa, para operar o motor de busca e ler uma fala com o meta-motor.
+versao: "1.2.0"
+resumo: Interface de linha de comando dos motores da casa, para operar o motor de busca, ler uma fala com o meta-motor e comparar textos com uma sintonia.
 atendente: servico:verbos:motor
 capacidades:
   - capacidade:motores
@@ -85,7 +85,50 @@ operacoes:
     recusas:
       - forma-invalida
       - sem-laudo
+  - nome: comparar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Acha numa sintonia os exemplos mais parecidos com cada entrada, em ordem e com a medida, sem concluir.
+    forma:
+      - "motor <sintonia> comparar [--json]"
+    exemplo: "motor frases-de-exemplo comparar --json < pedido.json"
+    obrigacao:
+      manda:
+        - nome: pedido
+          tipo: object
+          significado: As entradas a comparar, o recorte por rótulo e o limite, no esquema PedidoConsulta da API.
+          pode_faltar: false
+          esquema: platafirma-motor@ofertas/api/sintonia.yaml
+      credencial: "Concessão de leitura sobre motor."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: laudo
+          tipo: object
+          significado: O laudo da comparação, no esquema LaudoDaComparacao da API, sem mudança do verbo.
+          pode_faltar: false
+          esquema: platafirma-motor@ofertas/api/sintonia.yaml
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - alvo-inexistente
+      - sem-comparacao
 codigos:
+  - codigo: alvo-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:motor"
+    diagnostico: "A sintonia, ou a unidade que o pedido nomeia, não existe."
+    cura: "Confira o nome da sintonia e a chave da unidade."
+    proximo: "ops despachar sintonia --param args=saude"
+  - codigo: sem-comparacao
+    classe_saida: quebra
+    saida: 3
+    regra: "verbo:motor"
+    diagnostico: "A sintonia não devolveu o laudo da comparação."
+    cura: "Siga sem a comparação e avise que ela não rodou."
+    proximo: "ops despachar sintonia --param args=saude"
   - codigo: sem-laudo
     classe_saida: quebra
     saida: 3

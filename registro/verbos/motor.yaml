@@ -1,5 +1,5 @@
 verbo: motor
-resumo: acha pelo sentido o trecho do acervo, opera gerações, índices e medições do motor e lê uma fala com o meta-motor
+resumo: acha pelo sentido o trecho do acervo, opera gerações, índices e medições do motor, lê uma fala com o meta-motor e compara textos com uma sintonia
 
 operacoes:
   - nome: listar
@@ -211,6 +211,17 @@ operacoes:
       - flag: "--json"
         resumo: aceita por simetria; o laudo sai sempre em JSON
     exemplo: "motor meta-motor ler-fala --json < entrada.json"
+
+  - nome: comparar
+    ato_catalogo: ler
+    escrita: false
+    resumo: acha numa sintonia os exemplos mais parecidos com cada entrada, em ordem e com a medida
+    uso:
+      - "motor <sintonia> comparar [--json] < pedido.json"
+    flags:
+      - flag: "--json"
+        resumo: aceita por simetria; o laudo sai sempre em JSON
+    exemplo: "motor frases-de-exemplo comparar --json < pedido.json"
 
 exemplos:
   - "motor listar"
