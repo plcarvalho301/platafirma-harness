@@ -46,6 +46,10 @@ def _hex_curto(digest: str) -> str:
     return digest.removeprefix("sha256:")[:_HEX_NA_CHAVE]
 
 
+def _nome_na_chave(chave: str) -> str:
+    return chave.removeprefix(f"{CLASSE_IMAGEM}:").rpartition("-")[0]
+
+
 def _stacks_por_digest(imagens_por_stack: Mapping[str, Sequence[Imagem]]) -> dict[str, list[str]]:
     por_digest: dict[str, list[str]] = {}
     for stack in sorted(imagens_por_stack):
@@ -133,10 +137,11 @@ def acertar_fichas_de_imagem(
     """Deixa uma ficha por imagem no ar, ligada por `virtualiza` às stacks que a usam, e retira as demais.
 
     `imagens_por_stack` é o mapa completo da casa, da chave da stack para as imagens dela. Imagens sem
-    digest medido em `sha256:<64 hex>` não nascem como ficha, são relatadas em stderr e impedem a retirada
-    de fichas existentes nesta passagem. Vazio, nada muda, porque a falta de leitura do host não prova que
-    as imagens saíram. Rodar de novo com o mesmo mapa não grava nada. Levanta `ErroFichasDeImagem` quando
-    a Olaria recusa; o que já foi gravado fica, e a próxima chamada completa o resto.
+    digest medido em `sha256:<64 hex>` não nascem como ficha, são relatadas em stderr e seguram as fichas
+    de mesmo nome, porque uma delas pode ser a imagem em uso. Vazio, nada muda, porque a falta de leitura
+    do host não prova que as imagens saíram. Rodar de novo com o mesmo mapa não grava nada. Levanta
+    `ErroFichasDeImagem` quando a Olaria recusa; o que já foi gravado fica, e a próxima chamada completa
+    o resto.
     """
     sem_digest = list(dict.fromkeys(str(item) for item in sem_digest_previos if str(item).strip()))
     validas_por_stack: dict[str, list[Imagem]] = {}
@@ -178,10 +183,11 @@ def acertar_fichas_de_imagem(
             trocadas.append(str(ficha["chave"]))
 
     no_ar = {_hex_curto(d) for d in desejadas}
-    sobrando = (
-        []
-        if sem_digest
-        else sorted(str(ficha["chave"]) for hex_, ficha in por_hex.items() if hex_ not in no_ar)
+    nomes_sem_digest = {alvo.rpartition("/")[2] for alvo in sem_digest}
+    sobrando = sorted(
+        str(ficha["chave"])
+        for hex_, ficha in por_hex.items()
+        if hex_ not in no_ar and _nome_na_chave(str(ficha["chave"])) not in nomes_sem_digest
     )
     if sobrando:
         demais = [{"classe": CLASSE_IMAGEM, "chave": chave} for chave in sobrando[1:]]

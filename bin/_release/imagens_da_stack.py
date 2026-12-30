@@ -52,6 +52,10 @@ def _repositorio(referencia: str) -> str:
     return f"{caminho}{barra}{ultimo.split(':', 1)[0]}"
 
 
+def _com_etiqueta(referencia: str) -> str:
+    return referencia if ":" in referencia.rpartition("/")[2] else f"{referencia}:latest"
+
+
 def _nome_curto(repositorio: str) -> str:
     registro, barra, resto = repositorio.partition("/")
     if barra and ("." in registro or ":" in registro or registro == "localhost"):
@@ -115,7 +119,8 @@ def imagens_da_stack(
 
     Com contêiner ativo, valem as dos ativos. Só com parados, vale a imagem da revisão da release, que
     é a que a próxima subida usa, e a do contêiner quando a da revisão não existe. Sem contêiner neste
-    Docker, como a stack que roda no Docker de outra conta, valem as que o compose fixa por digest.
+    Docker, como a stack parada ou a que roda no Docker de outra conta, valem as que o compose fixa por
+    digest e as que ele cita por etiqueta e o host tem.
     """
     referencias_trazidas = _referencias_trazidas(st)
     da_stack = conteineres_da_stack(st, host, topologia)
@@ -130,9 +135,11 @@ def imagens_da_stack(
             pares.append((repositorio, digest))
     else:
         for ref in referencias_trazidas:
-            repo = _repositorio(ref)
-            digest = f"sha256:{ref.split(_MARCA_DIGEST, 1)[1]}" if _MARCA_DIGEST in ref else ""
-            pares.append((repo, digest))
+            if _MARCA_DIGEST in ref:
+                digest = f"sha256:{ref.split(_MARCA_DIGEST, 1)[1]}"
+            else:
+                digest = host.digest_por_etiqueta.get(_com_etiqueta(ref), "")
+            pares.append((_repositorio(ref), digest))
     slug = str(st.get("slug") or "").strip()
     trazidos = {_repositorio(ref) for ref in referencias_trazidas}
     por_digest: dict[str, Imagem] = {}
