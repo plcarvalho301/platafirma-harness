@@ -1,10 +1,8 @@
 {
   "esquema": "ferramenta-elf/1",
   "ferramenta": "agy",
-  "versao": "1.6.2",
+  "versao": "1.6.5",
   "arquitetura": "x86_64",
-  "sha256": "d44ab3fb5911bb0d5cf11ec64b53c6bb5f53d2958b01431c99ab3c3750052fab",
-  "caminho_instalado": "/opt/platafirma/ferramentas/agy-1.6.2-d44ab3fb5911/agy",
-  "atalho": "/opt/platafirma/current/ferramentas/agy",
-  "medido_em": "2026-12-23"
+  "sha256": "effda63696d55f797d5035dcbb36337b02d74ac627c1d01ea2919feef2007056",
+  "medido_em": "2026-12-30"
 }
