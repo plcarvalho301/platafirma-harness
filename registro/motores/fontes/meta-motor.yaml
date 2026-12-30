@@ -11,4 +11,4 @@ parametros:
   - {nome: remetente, tipo: texto, obrigatorio: true}
   - {nome: fatos, tipo: objeto, obrigatorio: false}
   - {nome: respostas, tipo: lista, obrigatorio: false}
-tempo_maximo: 3
+tempo_maximo: 1

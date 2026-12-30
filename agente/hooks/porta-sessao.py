@@ -32,12 +32,6 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 CADEIRA = re.compile(r'\\?"cadeira\\?"\s*:\s*\\?"([a-z0-9][a-z0-9-]{0,40})\\?"')
 REVISAO_RE = re.compile(r'\\?"(?:revisao_roteiro|revisao)\\?"\s*:\s*(\d+)')
 RE_TUPLA_INICIO = re.compile(r"^\s*\(([^()]+)\)")
-# A pequena entrega vale pela própria chave (pe-<n>); o número solto só vale depois do nível ou de #.
-RE_CARD_FALA = re.compile(
-    r"(?:\b(?:card|story|feature|epico|épico|incidente|debito|débito|dt)\s+#?|(?<![\w/])#|(?<![\w/.-])(?=pe-))"
-    r"((?:pe-(?:\d{2}\.)?)?\d+)\b",
-    re.IGNORECASE,
-)
 
 TETO_CARACTERES_HOOK_CODE = 10_000
 TETO_TOKENS_HOOK_CODE = 2_125  # int((10_000 / 4.0) * 0.85)
@@ -45,8 +39,7 @@ JANELA_DEDUP_S = 30
 PRAZO_CABECALHO_S = 0.5
 PRAZO_LOUSA_S = 0.5
 PRAZO_REMONTAGEM_S = 3.0
-PRAZO_ENGATE_S = 3.0
-PRAZO_ABERTURA_S = 5.0
+PRAZO_ABERTURA_S = 8.0
 _PREFIXOS_MALOTE = ("malote ", "run_command ")
 _TAIL_TRANSCRIPT_BYTES = 65_536
 _CHAVES_USO_DIRETAS = ("total_tokens", "context_tokens")
@@ -675,11 +668,6 @@ def _extrair_tupla_turno(prompt: str) -> tuple[str | None, str | None]:
     return cadeira, chapeu
 
 
-def _detectar_card_fala(prompt: str) -> str | None:
-    m = RE_CARD_FALA.search(prompt or "")
-    return m.group(1) if m else None
-
-
 def _extrair_texto_abertura(resp: Mapping[str, Any]) -> str | None:
     sid = str(resp.get("sessao_id") or "").strip()
     cadeira = str(resp.get("cadeira") or "").strip()
@@ -712,16 +700,6 @@ def _abrir_primeiro_turno(sid_code: str, prompt: str, ev: Mapping[str, Any]) -> 
         cadeira = str(ev.get("cadeira") or os.environ.get("PF_CADEIRA") or "").strip() or None
     if not cadeira:
         return None
-    card = _detectar_card_fala(prompt)
-    sid_engate: str | None = None
-    if card:
-        resp_eng = _post_porta(
-            "/engate",
-            {"cadeira": cadeira, "card": card, "pergunta": prompt},
-            timeout_s=PRAZO_ENGATE_S,
-        )
-        if resp_eng and resp_eng.get("ok") and resp_eng.get("sessao_id"):
-            sid_engate = str(resp_eng["sessao_id"]).strip() or None
     corpo_ab: dict[str, Any] = {
         "cadeira": cadeira,
         "pergunta": prompt,
@@ -729,15 +707,13 @@ def _abrir_primeiro_turno(sid_code: str, prompt: str, ev: Mapping[str, Any]) -> 
     }
     if chapeu:
         corpo_ab["chapeu"] = chapeu
-    if sid_engate:
-        corpo_ab["sessao_id"] = sid_engate
     carimbo = (os.environ.get("PF_CARIMBO") or "").strip()
     if carimbo:
         corpo_ab["carimbo"] = carimbo
     resp_ab = _post_porta("/abertura", corpo_ab, timeout_s=PRAZO_ABERTURA_S)
     if not resp_ab or not resp_ab.get("ok"):
         return None
-    sid = str(resp_ab.get("sessao_id") or sid_engate or "").strip()
+    sid = str(resp_ab.get("sessao_id") or "").strip()
     cadeira_ef = str(resp_ab.get("cadeira") or cadeira).strip()
     rev = _int_nao_negativo(resp_ab.get("revisao_roteiro") or resp_ab.get("revisao")) or 1
     if sid:
