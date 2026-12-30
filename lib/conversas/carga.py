@@ -23,7 +23,7 @@ import oplog_extracao
 import raizes
 from conversas import antigravity, claude_code, exportacoes, historico_curto, outros_programas, pares
 from conversas.banco import Banco, abrir_banco
-from conversas.comum import Contexto, Traducao
+from conversas.comum import Contexto, Sinal, Traducao
 from conversas.falas import BaldeDeFalas
 from conversas.gravacao import Conta, Gravador
 from telemetria_porta import ClienteTelemetria, Falha, carregar_config
@@ -71,6 +71,11 @@ class Arquivo:
     def ao_lado(self) -> bool:
         """O arquivo que não é conversa e só completa a tradução dela."""
         return self.nome.endswith(_DADOS_DO_AGENTE) or self.na_conversa.startswith(_RETORNOS_LONGOS)
+
+    @property
+    def comprimido(self) -> bool:
+        """A conversa que só se lê depois de o arquivo chegar inteiro."""
+        return self.nome.endswith(outros_programas.COMPRIMIDO)
 
     @property
     def guardado(self) -> Path:
@@ -180,8 +185,12 @@ class Carga:
         if self._arquivo.ao_lado:
             return _posicao_ao_lado(self._arquivo)
         with abrir_banco(self._cfg) as banco:
-            confirmada = banco.posicao(self._arquivo.endereco)
-        if self._arquivo.programa != exportacoes.PROGRAMA or confirmada:
+            return self._confirmada(banco, tamanho)
+
+    def _confirmada(self, banco: Banco, tamanho: int | None) -> int:
+        confirmada = banco.posicao(self._arquivo.endereco)
+        so_inteiro = self._arquivo.programa == exportacoes.PROGRAMA or self._arquivo.comprimido
+        if confirmada or not so_inteiro:
             return confirmada
         return exportacoes.posicao_guardada(_tamanho(self._arquivo.guardado), tamanho)
 
@@ -194,11 +203,46 @@ class Carga:
             posicao = self._receber_exportacao(inicio, dados, tamanho)
             return {"posicao": posicao, "recebidos": len(dados), "pede_parte_maior": False}
         with _uma_por_vez(self._arquivo), abrir_banco(self._cfg) as banco:
+            if self._arquivo.comprimido:
+                posicao = self._receber_comprimido(banco, inicio, dados, tamanho)
+                return {"posicao": posicao, "recebidos": len(dados), "pede_parte_maior": False}
             confirmada = banco.posicao(self._arquivo.endereco)
             if inicio > confirmada:
                 return {"posicao": confirmada, "recebidos": len(dados), "pede_parte_maior": False}
             fim, pede = self._gravar_parte(banco, inicio, dados, tamanho)
         return {"posicao": fim, "recebidos": len(dados), "pede_parte_maior": pede}
+
+    def _receber_comprimido(self, banco: Banco, inicio: int, dados: bytes, tamanho: int | None) -> int:
+        """Junta as partes e, com o arquivo inteiro, grava a conversa como uma fonte só."""
+        if tamanho is None:
+            raise Falha(2, "conversa comprimida sem o tamanho do arquivo")
+        confirmada = self._confirmada(banco, tamanho)
+        if inicio != confirmada or confirmada >= tamanho:
+            return confirmada
+        arquivo, guardado = self._arquivo, self._arquivo.guardado
+        if _tamanho(guardado) < tamanho and _escrever(guardado, inicio, dados) < tamanho:
+            return _tamanho(guardado)
+        texto = outros_programas.abrir(guardado)
+        # O arquivo que não abre conta como uma linha perdida.
+        traducao = Traducao([], 0) if texto is None else outros_programas.traduzir(
+            texto, 0, conversa=arquivo.conversa, nome=arquivo.nome, lugar=arquivo.endereco, release=self._release
+        )
+        ilegiveis = sum(linha.obj is None for linha in traducao.linhas) if traducao.linhas else 1
+        sha256 = hashlib.sha256(guardado.read_bytes()).hexdigest()
+        self._gravar_fonte(
+            Gravador(ClienteTelemetria(self._cfg), banco), f"{arquivo.endereco}#0-{tamanho}", sha256, traducao.sinais,
+            len(traducao.linhas) or 1, ilegiveis,
+        )
+        guardado.unlink()
+        return tamanho
+
+    def _gravar_fonte(
+        self, gravador: Gravador, endereco: str, sha256: str, sinais: list[Sinal], lidas: int, ilegiveis: int
+    ) -> None:
+        fonte_id = gravador.abrir_fonte(endereco, sha256)
+        conta = gravador.gravar(fonte_id, sinais, lidas, ilegiveis)
+        gravador.fechar_conta(fonte_id, conta, sinais)
+        self._registrar(endereco, conta)
 
     def _receber_exportacao(self, inicio: int, dados: bytes, tamanho: int | None) -> int:
         if tamanho is None:
@@ -235,8 +279,8 @@ class Carga:
             )
         if arquivo.programa == historico_curto.PROGRAMA:
             return historico_curto.traduzir(
-                dados, inicio, banco.envios_das_conversas, BaldeDeFalas().ler,
-                nome=arquivo.nome, lugar=arquivo.endereco, release=self._release,
+                dados, inicio, banco.envios_entre, BaldeDeFalas().ler,
+                pasta=arquivo.conversa, nome=arquivo.nome, lugar=arquivo.endereco, release=self._release,
             )
         limite = datetime.now(UTC) - PRAZO_DA_PARADA
         comuns: dict[str, Any] = {
@@ -285,12 +329,9 @@ class Carga:
         ilegiveis = sum(linha.obj is None for linha in linhas) if linhas else 1
         endereco = f"{self._arquivo.endereco}#{inicio}-{fim}"
         api = ClienteTelemetria(self._cfg)
-        gravador = Gravador(api, banco)
-        fonte_id = gravador.abrir_fonte(endereco, hashlib.sha256(dados[: fim - inicio]).hexdigest())
-        conta = gravador.gravar(fonte_id, traducao.sinais, lidas, ilegiveis)
-        gravador.fechar_conta(fonte_id, conta, traducao.sinais)
+        sha256 = hashlib.sha256(dados[: fim - inicio]).hexdigest()
+        self._gravar_fonte(Gravador(api, banco), endereco, sha256, traducao.sinais, lidas, ilegiveis)
         _apagar_copias(self._arquivo, traducao.ao_lado)
-        self._registrar(endereco, conta)
         # A procura do par relê todas as chamadas da telemetria: roda só na parte que alcança o fim do
         # arquivo. A da cópia de resgate fica para a passada da madrugada, porque a porta daquele tempo ainda
         # não foi carregada.

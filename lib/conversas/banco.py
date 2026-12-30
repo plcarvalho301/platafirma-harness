@@ -68,14 +68,12 @@ class Banco:
         )
         return linhas[0][0] if linhas else None
 
-    def envios_das_conversas(self, conversas: list[str]) -> list[Envio]:
-        """Os envios do Claude Code já gravados dessas conversas."""
-        if not conversas:
-            return []
+    def envios_entre(self, instrumento: str, de: datetime, ate: datetime) -> list[Envio]:
+        """Os envios do programa já gravados no período, os dois extremos incluídos."""
         linhas = self.consultar(
             "SELECT conversa, ts, origem, chave_da_fala FROM vista.envio "
-            "WHERE instrumento = 'instrumento:claude-code-envio' AND conversa = ANY(%s)",
-            [conversas],
+            "WHERE instrumento = %s AND ts BETWEEN %s AND %s",
+            [instrumento, de, ate],
         )
         return [Envio(*linha) for linha in linhas]
 
