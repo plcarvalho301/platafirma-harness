@@ -2279,6 +2279,10 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     reconstruir_servicos_de_codigo eventos "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
       "deploy/eventos/servico/" "deploy/eventos/docker-compose.yml" \
       "registros/esquemas/" "registros/familias/" "acesso/validacao_de_token/" || return $?
+    # Na stack de telemetria, só a API tem código próprio: sem isto, a promoção que o mudava terminava com
+    # sucesso e o contêiner seguia na revisão anterior (2026.2456.dt).
+    reconstruir_servicos_de_codigo telemetria "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
+      "deploy/telemetria/servico/" "deploy/telemetria/docker-compose.yml" || return $?
   fi
   return 0
 }
