@@ -143,8 +143,9 @@ def _medir_caderno(pacote: zipfile.ZipFile, membros: list[zipfile.ZipInfo]) -> I
     for membro in membros:
         achado = _no_caderno(PurePosixPath(membro.filename))
         parte = achado[1] if achado else None
-        if parte in _CONTADORES:
-            _CONTADORES[parte](pacote, membro, conta)
+        contador = _CONTADORES.get(parte or "")
+        if contador is not None:
+            contador(pacote, membro, conta)
         elif parte is not None:
             conta[_PARTES[parte]] += 1
         if parte == _HISTORICOS:
