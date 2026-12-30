@@ -223,7 +223,7 @@ operacoes:
         - {nome: removidos, tipo: array, significado: 'Sobras removidas ou, com --ver, as que sairiam.', pode_faltar: false}
       muda: 'Remove as sobras do disco, sem volta. Com --ver, nada.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [recurso-declarado, forma-invalida, acesso-negado]
   - nome: migrar
     ato_catalogo: escrever
     modo: escrita
@@ -355,6 +355,15 @@ codigos:
     diagnostico: "Falta no cofre um segredo exigido pela stack; nada subiu."
     cura: "Confira os segredos ausentes em seg segredo exigidos <stack>, gere ou grave os que faltam e repita a subida."
     proximo: "seg segredo exigidos"
+  - codigo: recurso-declarado
+    classe_saida: engano
+    saida: 1
+    atos:
+      - limpar
+    regra: "verbo:ops"
+    diagnostico: "O contêiner, a rede, o volume ou a unidade pedidos ainda estão declarados na casa; nada foi removido."
+    cura: "Tire o recurso da declaração ou derrube a stack dele antes de limpar."
+    proximo: "ops limpar --help"
   - codigo: linha-inexistente
     classe_saida: engano
     saida: 1
