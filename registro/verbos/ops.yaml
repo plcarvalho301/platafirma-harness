@@ -826,6 +826,22 @@ codigos:
       proxima_chamada:
         obrigatorio: true
         significado: "A mesma chamada já corrigida, com marcador no que falta preencher."
+  - codigo: delegacao-parou-por-falha
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [despachar]
+    frase: "A delegação parou porque uma parte da casa falhou."
+    regra: "ato:despachar#como-se-despacha-uma-delegacao"
+    diagnostico: "O agente não abriu ou caiu antes de concluir."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Motivo da falha e o que fazer antes de repetir."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Leitura do registro da execução ou a ajuda do despacho."
   - codigo: rotina-mal-declarada
     situacao: nao-cumpre-a-regra
     atos: [criar, trocar, ensaiar]

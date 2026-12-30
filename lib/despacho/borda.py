@@ -859,6 +859,39 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho, verbo: str) -> Recusa | No
     )
 
 
+def _recusa_da_delegacao(resp: RespostaClienteDespacho) -> Recusa | None:
+    """Falha de uma parte da casa na delegação, com o motivo, ou `None` nos demais retornos.
+
+    O motivo vem em texto quando o agente falha depois de aberta a execução, e no envelope de erro
+    quando a porta para antes. Sem desfecho gravado, a porta troca as duas por resultado incerto.
+    """
+    if resp.exit_code != SAIDA_DEPENDENCIA:
+        return None
+    erro = resp.dados.get("erro")
+    envelope: Mapping[str, Any] = erro if isinstance(erro, Mapping) else {}
+    motivo = envelope.get("recebido") if envelope else erro
+    frases = [_frase_final(cortar(str(motivo or ""), _TETO_RETORNO_DO_PASSO))]
+    proximo = "ops despachar delegacao --help"
+    if envelope:
+        frases += [_frase_final(str(envelope.get("cura") or "")), "Nenhuma execução foi aberta."]
+    else:
+        frases += [
+            "Despache de novo com outro modelo ou outra conta.",
+            "Se a tarefa grava, confira antes o que já foi gravado.",
+        ]
+        if resp.execucao_id:
+            proximo = f"ops ler execucao {resp.execucao_id}"
+    return Recusa(
+        SAIDA_DEPENDENCIA,
+        "delegacao-parou-por-falha",
+        onde=str(envelope.get("onde") or "delegacao"),
+        recebido=str(envelope.get("codigo") or resp.dados.get("codigo") or ""),
+        regra=str(envelope.get("regra") or ""),
+        proximo=proximo,
+        fatos={"orientacao": " ".join(f for f in frases if f), "proxima_chamada": proximo},
+    )
+
+
 def _passos_concluidos(parada: Mapping[str, Any]) -> list[str]:
     """Passos concluídos do pipeline e, quando a parada veio de dentro, os do pipeline interno."""
     efeito = parada.get("efeito_parcial")
@@ -1022,6 +1055,8 @@ def executar_despachar(
     recusa_core = _recusa_do_pre_voo(resp, pedido.verbo)
     if recusa_core is None and pedido.alvo_classe == "pipeline":
         recusa_core = _recusa_da_parada(resp, pedido.verbo)
+    if recusa_core is None and pedido.alvo_classe == "delegacao" and pedido.verbo == "ops":
+        recusa_core = _recusa_da_delegacao(resp)
     if recusa_core is not None:
         escrever(recusa_core, fluxo=err, verbo=pedido.verbo, ato="despachar")
     if resp.stderr:

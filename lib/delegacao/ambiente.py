@@ -1,21 +1,15 @@
 """Ambiente isolado por lista branca e mascaramento de segredos para delegação (2026.4777.r6, r7).
 
-Constrói o ambiente do processo auxiliar exclusivamente a partir de `env = {}`,
-cria `HOME`, `cwd` e `TMPDIR` efêmeros com permissão `0700` fora de git e de
-`platafirma-posto`, monta o `mcp_config.json` apontando apenas para a porta dedicada em
-loopback (`127.0.0.1:8011/mcp`), abre o agente na conta `claudinho` pelo lançador e mascara
-tokens em erros e logs.
+Constrói o ambiente do processo auxiliar exclusivamente a partir de `env = {}`, monta o
+`mcp_config.json` apontando apenas para a porta dedicada em loopback (`127.0.0.1:8011/mcp`), abre o
+agente na conta `claudinho` pelo lançador e mascara tokens em erros e logs.
 """
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -25,7 +19,7 @@ from urllib.parse import urlsplit
 
 from isolacao.exec_conta import argv_sob_conta
 
-from . import SAIDA_DEPENDENCIA, SAIDA_RECUSA, SAIDA_USO, ErroDelegacao
+from . import SAIDA_DEPENDENCIA, SAIDA_RECUSA, ErroDelegacao
 from .lancador import MARCA_PASTA
 
 URL_PORTA_DELEGACAO_PADRAO = "http://127.0.0.1:8011/mcp"
@@ -67,12 +61,10 @@ _MASCARAS_SEGREDOS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)\b(bearer\s+)\S+"), r"\1<token>"),
 )
 
-_RE_ID_SEGURO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-
 
 @dataclass(frozen=True, slots=True)
 class PastaIsolada:
-    """Árvore isolada `0700` criada para uma execução delegada."""
+    """Caminhos da pasta em que o agente roda."""
 
     raiz: Path
     home: Path
@@ -211,63 +203,6 @@ def _validar_chave_env_permitida(chave: str) -> None:
         )
 
 
-def _garantir_dir_0700(caminho: Path) -> Path:
-    caminho.mkdir(parents=True, exist_ok=True)
-    os.chmod(caminho, stat.S_IRWXU)
-    return caminho
-
-
-def preparar_pasta_isolada(
-    execucao_id: str = "",
-    *,
-    raiz_existente: Path | None = None,
-    base_dir: Path | None = None,
-) -> PastaIsolada:
-    """Cria ou prepara a árvore `0700` com `home`, `cwd` e `tmp` isolados."""
-    if raiz_existente is not None:
-        raiz = _garantir_dir_0700(Path(raiz_existente))
-    else:
-        base = base_dir or Path(
-            (os.environ.get("PF_DELEGACAO_TMP_BASE") or "").strip() or tempfile.gettempdir()
-        )
-        base.mkdir(parents=True, exist_ok=True)
-        sufixo = execucao_id.strip()
-        if sufixo and not _RE_ID_SEGURO.fullmatch(sufixo):
-            raise ErroDelegacao(
-                SAIDA_USO,
-                "execucao-id-invalido",
-                f"identificador de execução inválido para pasta isolada: {sufixo!r}",
-            )
-        prefixo = f"pf-del-{sufixo}-" if sufixo else "pf-del-"
-        raiz = Path(tempfile.mkdtemp(prefix=prefixo, dir=str(base)))
-        os.chmod(raiz, stat.S_IRWXU)
-
-    home = _garantir_dir_0700(raiz / "home")
-    cwd = _garantir_dir_0700(raiz / "cwd")
-    tmpdir = _garantir_dir_0700(raiz / "tmp")
-    return PastaIsolada(raiz=raiz, home=home, cwd=cwd, tmpdir=tmpdir)
-
-
-def gravar_arquivo_restrito(destino: Path, conteudo: str, *, modo: int = 0o600) -> Path:
-    """Grava arquivo de credencial ou configuração atomicamente em modo `0600`."""
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_nome = tempfile.mkstemp(dir=str(destino.parent), prefix=f".{destino.name}.")
-    try:
-        os.fchmod(fd, modo)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(conteudo)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_nome, destino)
-    except Exception:
-        try:
-            os.unlink(tmp_nome)
-        except OSError:
-            pass
-        raise
-    return destino
-
-
 def montar_mcp_config(
     *,
     url_porta: str = URL_PORTA_DELEGACAO_PADRAO,
@@ -342,8 +277,3 @@ def construir_env_limpo(
     if credencial_do_plano:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = credencial_do_plano
     return env
-
-
-def limpar_pasta_isolada(raiz: Path) -> None:
-    """Remove recursivamente a árvore isolada da delegação."""
-    shutil.rmtree(raiz, ignore_errors=True)

@@ -120,8 +120,6 @@ class PedidoAgy:
     projecao: Mapping[str, Any]
     sistema: str
     tarefa: str
-    # Sem leitor aqui: a pasta do agente é a que o lançador cria. `execucao.py` ainda a informa.
-    pasta: _ambiente.PastaIsolada
     url_porta: str
     token_bearer: str
     verbos: tuple[str, ...] = ()

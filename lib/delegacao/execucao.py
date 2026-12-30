@@ -34,11 +34,8 @@ from .adaptador_claude import ConfigAdaptadorClaude, PedidoClaude, executar_clau
 from .adaptador_ollama import ConfigAdaptadorOllama, PedidoOllama, executar_ollama
 from .ambiente import (
     URL_PORTA_DELEGACAO_PADRAO,
-    PastaIsolada,
     ler_token_de_arquivo,
-    limpar_pasta_isolada,
     mascarar_segredos,
-    preparar_pasta_isolada,
 )
 from .montador import OpcoesMontador, montar_contexto
 
@@ -48,7 +45,6 @@ class _ContextoExecucao:
     executor: str
     ctx: Any
     tarefa: str
-    pasta: PastaIsolada
     url_porta: str
     token_arq_raw: str
 
@@ -139,7 +135,6 @@ def _despachar_executor(
                 projecao=dados.ctx.projecao,
                 sistema=dados.ctx.sistema,
                 tarefa=dados.tarefa,
-                pasta=dados.pasta,
                 url_porta=dados.url_porta,
                 token_bearer=token_bearer,
                 verbos=verbos,
@@ -180,11 +175,7 @@ def executar_pedido_delegacao(
     delegacao_slug = str(pedido.get("delegacao") or "").strip()
     parametros = pedido.get("parametros") if isinstance(pedido.get("parametros"), Mapping) else {}
     url_porta = str(pedido.get("url_porta") or URL_PORTA_DELEGACAO_PADRAO).strip()
-    home_raw = str(pedido.get("home_isolado") or "").strip()
     token_arq_raw = str(pedido.get("token_arquivo") or "").strip()
-
-    criou_pasta = not bool(home_raw)
-    pasta_raiz_limpar: Path | None = None
 
     abertura_delegada = (
         pedido.get("abertura_delegada")
@@ -201,13 +192,6 @@ def executar_pedido_delegacao(
             abertura_delegada=abertura_delegada,
         )
         tarefa = ctx.instrucao or _tarefa_da_cadeirinha(ctx.projecao, tarefa)
-        pasta = preparar_pasta_isolada(
-            execucao_id,
-            raiz_existente=Path(home_raw) if home_raw else None,
-        )
-        if criou_pasta:
-            pasta_raiz_limpar = pasta.raiz
-
         modelo_info = ctx.projecao.get("modelo") if isinstance(ctx.projecao.get("modelo"), Mapping) else {}
         executor = str(modelo_info.get("executor") or "")
         resultado = _despachar_executor(
@@ -215,7 +199,6 @@ def executar_pedido_delegacao(
                 executor=executor,
                 ctx=ctx,
                 tarefa=tarefa,
-                pasta=pasta,
                 url_porta=url_porta,
                 token_arq_raw=token_arq_raw,
             ),
@@ -271,9 +254,6 @@ def executar_pedido_delegacao(
         if exc.motivo_parada:
             envelope_erro["motivo_parada"] = exc.motivo_parada
         return exc.saida, envelope_erro
-    finally:
-        if pasta_raiz_limpar is not None:
-            limpar_pasta_isolada(pasta_raiz_limpar)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
