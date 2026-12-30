@@ -1,4 +1,8 @@
-"""Ensaio de provas de stack em bancada descartável (`ops ensaiar instancia stack:<slug>`)."""
+"""Ensaio de stack em bancada descartável (`ops ensaiar instancia stack:<slug>`).
+
+Cria um banco vazio com a receita da própria stack, sobe o serviço sobre ele e confere a saúde que ele
+declara. Tudo corre numa rede sem saída, com senhas sorteadas, e some no fim.
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,31 +26,27 @@ if str(_LIB_DIR) not in sys.path:
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
 
-_RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
-_IMAGEM_PG_RASTREADOR = "postgres:18.7-trixie"
-_IMAGEM_API_RASTREADOR = "platafirma/rastreador-api:local"
-_TIMEOUT_PURO_S = 60
-_TIMEOUT_INIT_DB_S = 90
-_TIMEOUT_SELF_CHECK_S = 180
-_TIMEOUT_DOCKER_CMD_S = 30
-_MAX_SAIDA_ERRO = 2000
+FAMILIA = "platafirma-rastreador"
+PROVA_BANCO = "banco vazio (bancada/init-db.sh)"
+PROVA_SERVICO = "serviço no ar (/health)"
 
-MODULOS_PUROS_RASTREADOR: tuple[str, ...] = (
-    "authn.py",
-    "balde.py",
-    "balde_carga.py",
-    "borda.py",
-    "comentario_carga.py",
-    "comentario_reconverte.py",
-    "compromisso.py",
-    "dora.py",
-    "figura.py",
-    "logica.py",
-    "lote.py",
-    "maquina.py",
-    "metrica.py",
-    "numeracao.py",
-    "projecao.py",
+_RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
+_IMAGEM_PG = "postgres:18.7-trixie"
+_PRAZO_BANCO_S = 90
+_PRAZO_SERVICO_S = 60
+_PRAZO_DOCKER_S = 30
+_INTERVALO_S = 0.5
+_MAX_SAIDA = 2000
+_MAX_DETALHE = 600
+# Devolve o corpo também no 503, porque é nele que o serviço diz o que falta.
+_LER_SAUDE = (
+    "import sys, urllib.error, urllib.request\n"
+    "try:\n"
+    "    r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\n"
+    "except urllib.error.HTTPError as e:\n"
+    "    r = e\n"
+    "print(r.read().decode())\n"
+    "sys.exit(0 if r.status == 200 else 1)\n"
 )
 
 
@@ -56,18 +56,8 @@ class ResultadoProva:
 
     nome: str
     ok: bool
-    exit_code: int
     duracao_s: float
     saida: str
-
-    def como_dict(self) -> dict[str, Any]:
-        return {
-            "nome": self.nome,
-            "ok": self.ok,
-            "exit_code": self.exit_code,
-            "duracao_s": round(self.duracao_s, 3),
-            "saida": self.saida,
-        }
 
 
 class ErroEnsaioStack(Exception):
@@ -82,37 +72,70 @@ class ErroEnsaioStack(Exception):
         self.cura = cura
 
 
-def _env_docker(env: Mapping[str, str]) -> dict[str, str]:
-    out = dict(env)
-    if not out.get("DOCKER_HOST"):
-        out["DOCKER_HOST"] = f"unix:///run/user/{os.getuid()}/docker.sock"
-    return out
+@dataclass(frozen=True, slots=True)
+class Docker:
+    """O executável do Docker e o ambiente com que ele fala com o daemon da conta."""
 
+    executavel: str
+    env: Mapping[str, str]
 
-def _env_puro(env: Mapping[str, str]) -> dict[str, str]:
-    limpo = {
-        k: v
-        for k, v in env.items()
-        if not k.startswith(("POSTGRES_", "PF_", "OLARIA_", "CASA_PG_", "FILA_REDIS_"))
-    }
-    limpo["PYTHONDONTWRITEBYTECODE"] = "1"
-    return limpo
-
-
-def _resolver_arvore_rastreador(card: str, env: Mapping[str, str]) -> tuple[Path, str]:
-    release_raiz = Path(env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
-    if not card:
-        arvore = (release_raiz / "current" / "rastreador").resolve()
-        if not (arvore / "api").is_dir():
-            raise ErroEnsaioStack(
-                3,
-                "dependencia-sem-resposta",
-                str(arvore),
-                "release servida de platafirma-rastreador ausente",
-                "confira /opt/platafirma/current/rastreador antes de ensaiar",
+    def rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Roda um comando do Docker e devolve o resultado, sem julgar o código de saída."""
+        try:
+            return subprocess.run(
+                [self.executavel, *args],
+                env=dict(self.env),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=_PRAZO_DOCKER_S,
+                check=False,
             )
-        return arvore, "release"
+        except subprocess.TimeoutExpired as exc:
+            raise _sem_docker(args[0], f"docker {args[0]} passou de {_PRAZO_DOCKER_S}s sem responder") from exc
 
+    def exigir(self, *args: str) -> None:
+        """Roda um comando de que o ensaio depende para existir."""
+        proc = self.rodar(*args)
+        if proc.returncode != 0:
+            raise _sem_docker(args[0], f"docker {args[0]} falhou: {_juntar_saida(proc)}")
+
+    def de_pe(self, conteiner: str) -> bool:
+        """Diz se o contêiner ainda está rodando."""
+        proc = self.rodar("inspect", "-f", "{{.State.Running}}", conteiner)
+        return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def _sem_docker(recebido: str, regra: str) -> ErroEnsaioStack:
+    return ErroEnsaioStack(
+        3, "dependencia-sem-resposta", recebido, regra, "verifique o Docker da conta antes de repetir o ensaio"
+    )
+
+
+def _juntar_saida(proc: subprocess.CompletedProcess[str]) -> str:
+    texto = "\n".join(p.strip() for p in (proc.stdout, proc.stderr) if p and p.strip())
+    return texto[-_MAX_SAIDA:]
+
+
+def _release_raiz(env: Mapping[str, str]) -> Path:
+    return Path(env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+
+
+def _arvore_no_ar(env: Mapping[str, str]) -> Path:
+    arvore = (_release_raiz(env) / FAMILIA / "current").resolve()
+    if not (arvore / "api").is_dir():
+        raise ErroEnsaioStack(
+            3,
+            "dependencia-sem-resposta",
+            str(arvore),
+            f"release servida de {FAMILIA} ausente",
+            "confira a release da família antes de ensaiar",
+        )
+    return arvore
+
+
+def _arvore_da_bancada(card: str, env: Mapping[str, str]) -> Path:
     card_limpo = card.strip().lstrip("#")
     if not card_limpo or not _RE_CARD_SEGURO.match(card_limpo) or ".." in card_limpo:
         raise ErroEnsaioStack(
@@ -123,398 +146,140 @@ def _resolver_arvore_rastreador(card: str, env: Mapping[str, str]) -> tuple[Path
             "informe o identificador do card sem barras nem '..' (ex.: --bancada dt-2075)",
         )
     raiz_bancadas = Path(env.get("PF_BANCADA") or (Path.home() / "AI"))
-    arvore = (raiz_bancadas / "wt" / "platafirma-rastreador" / card_limpo).resolve()
+    arvore = (raiz_bancadas / "wt" / FAMILIA / card_limpo).resolve()
     if not (arvore / "api").is_dir():
         raise ErroEnsaioStack(
             1,
             "alvo-inexistente",
-            f"platafirma-rastreador:{card_limpo}",
-            f"bancada de platafirma-rastreador não encontrada em {arvore}",
-            f"abra a bancada com `dev abrir bancada platafirma-rastreador {card_limpo}`",
+            f"{FAMILIA}:{card_limpo}",
+            f"bancada de {FAMILIA} não encontrada em {arvore}",
+            f"abra a bancada com `dev abrir bancada {FAMILIA} {card_limpo}`",
         )
-    return arvore, f"bancada:{card_limpo}"
+    return arvore
 
 
-def _resolver_python_rastreador(env: Mapping[str, str]) -> str:
-    release_raiz = Path(env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
-    cand = release_raiz / "current" / "venv" / "rastreador" / "bin" / "python"
-    if cand.is_file() and os.access(cand, os.X_OK):
-        return str(cand)
-    return sys.executable
-
-
-def _selecionar_modulos_puros(api_dir: Path, pedidos: Sequence[str]) -> list[str]:
-    if not pedidos:
-        return [m for m in MODULOS_PUROS_RASTREADOR if (api_dir / m).is_file()]
-    escolhidos: list[str] = []
-    for raw in pedidos:
-        nome = raw.strip().removeprefix("api/")
-        if not nome.endswith(".py"):
-            nome = f"{nome}.py"
-        if "/" in nome or ".." in nome or nome == "app.py":
-            raise ErroEnsaioStack(
-                2,
-                "uso-invalido",
-                raw,
-                "módulo puro inválido em --modulo",
-                "informe o nome de um módulo puro de api/ (ex.: --modulo logica)",
-            )
-        if not (api_dir / nome).is_file():
-            raise ErroEnsaioStack(
-                1,
-                "alvo-inexistente",
-                f"api/{nome}",
-                f"módulo api/{nome} não existe na árvore alvo",
-                "confira os arquivos de api/ antes de repetir o ensaio",
-            )
-        if nome not in escolhidos:
-            escolhidos.append(nome)
-    return escolhidos
-
-
-def _resumir_saida(stdout: str, stderr: str) -> str:
-    partes = [p.strip() for p in (stdout, stderr) if p and p.strip()]
-    texto = "\n".join(partes)
-    if len(texto) > _MAX_SAIDA_ERRO:
-        return texto[-_MAX_SAIDA_ERRO:]
-    return texto
-
-
-def _rodar_modulos_puros(
-    arvore: Path,
-    modulos: Sequence[str],
-    env: Mapping[str, str],
-) -> list[ResultadoProva]:
-    py = _resolver_python_rastreador(env)
-    api_dir = arvore / "api"
-    env_exec = _env_puro(env)
-    resultados: list[ResultadoProva] = []
-    for mod in modulos:
-        t0 = time.monotonic()
-        try:
-            proc = subprocess.run(
-                [py, mod],
-                cwd=api_dir,
-                env=env_exec,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_TIMEOUT_PURO_S,
-                check=False,
-            )
-            dur = time.monotonic() - t0
-            resultados.append(
-                ResultadoProva(
-                    nome=f"api/{mod}",
-                    ok=proc.returncode == 0,
-                    exit_code=proc.returncode,
-                    duracao_s=dur,
-                    saida=_resumir_saida(proc.stdout, proc.stderr),
-                )
-            )
-        except subprocess.TimeoutExpired:
-            resultados.append(
-                ResultadoProva(
-                    nome=f"api/{mod}",
-                    ok=False,
-                    exit_code=124,
-                    duracao_s=time.monotonic() - t0,
-                    saida=f"tempo esgotado após {_TIMEOUT_PURO_S}s",
-                )
-            )
-    return resultados
-
-
-def _aguardar_db_bancada(
-    docker_bin: str,
-    db_ctr: str,
-    env_dk: Mapping[str, str],
-    usuario: str = "rastreador",
-    base: str = "rastreador",
-) -> tuple[bool, str]:
-    prazo = time.monotonic() + _TIMEOUT_INIT_DB_S
-    while time.monotonic() < prazo:
-        insp = subprocess.run(
-            [docker_bin, "inspect", "-f", "{{.State.Running}}", db_ctr],
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if insp.returncode != 0 or insp.stdout.strip() != "true":
-            logs = subprocess.run(
-                [docker_bin, "logs", "--tail", "120", db_ctr],
-                env=env_dk,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_TIMEOUT_DOCKER_CMD_S,
-                check=False,
-            )
-            bruto = "\n".join(p.strip() for p in (logs.stdout, logs.stderr) if p and p.strip())
-            erros = [ln for ln in bruto.splitlines() if "ERROR:" in ln or "FATAL:" in ln or "bancada init:" in ln]
-            resumo = "\n".join(erros[-25:]) if erros else _resumir_saida(logs.stdout, logs.stderr)
-            return False, resumo or "bancada-db parou durante initdb"
-        ready = subprocess.run(
-            [docker_bin, "exec", db_ctr, "pg_isready", "-h", "127.0.0.1", "-U", usuario, "-d", base],
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-        if ready.returncode == 0:
-            probe = subprocess.run(
-                [docker_bin, "exec", db_ctr, "psql", "-X", "-U", usuario, "-d", base, "-tAc", "SELECT 1"],
-                env=env_dk,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-                check=False,
-            )
-            if probe.returncode == 0 and probe.stdout.strip() == "1":
-                return True, ""
-        time.sleep(0.5)
-    logs = subprocess.run(
-        [docker_bin, "logs", "--tail", "80", db_ctr],
-        env=env_dk,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=_TIMEOUT_DOCKER_CMD_S,
-        check=False,
-    )
-    return False, _resumir_saida(logs.stdout, logs.stderr) or "tempo esgotado aguardando bancada-db"
-
-
-def _limpar_docker(docker_bin: str, db_ctr: str, rede: str, env_dk: Mapping[str, str]) -> None:
-    subprocess.run(
-        [docker_bin, "rm", "-f", db_ctr],
-        env=env_dk,
-        capture_output=True,
-        timeout=_TIMEOUT_DOCKER_CMD_S,
-        check=False,
-    )
-    subprocess.run(
-        [docker_bin, "network", "rm", rede],
-        env=env_dk,
-        capture_output=True,
-        timeout=_TIMEOUT_DOCKER_CMD_S,
-        check=False,
-    )
-
-
-def _rodar_self_check_integracao(arvore: Path, env: Mapping[str, str]) -> ResultadoProva:
-    docker_bin = shutil.which("docker")
-    if not docker_bin:
+def _exigir_receita(arvore: Path) -> None:
+    faltam = [rel for rel in ("bancada/init-db.sh", "sql", "api/rastreador") if not (arvore / rel).exists()]
+    if faltam:
         raise ErroEnsaioStack(
             3,
             "dependencia-sem-resposta",
-            "docker",
-            "executável docker ausente no PATH",
-            "verifique o ambiente Docker rootless antes de ensaiar stack:rastreador",
-        )
-    init_sh = arvore / "bancada" / "init-db.sh"
-    sql_dir = arvore / "sql"
-    if not init_sh.is_file() or not sql_dir.is_dir():
-        raise ErroEnsaioStack(
-            3,
-            "dependencia-sem-resposta",
-            str(arvore),
-            "bancada/init-db.sh ou sql/ ausentes na árvore de platafirma-rastreador",
+            ", ".join(faltam),
+            f"a árvore {arvore} não traz {', '.join(faltam)}",
             "confira a integridade da árvore alvo antes de repetir o ensaio",
         )
 
-    env_dk = _env_docker(env)
-    rid = secrets.token_hex(6)
-    senha = secrets.token_urlsafe(24)
-    rede = f"pf-ensaio-rastreador-{rid}"
-    db_ctr = f"pf-ensaio-rastreador-db-{rid}"
-    release_raiz = Path(env.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
-    politica_dir = Path(env.get("PF_POLITICA_ACESSO") or (release_raiz / "current" / "politica-acesso"))
-    projecoes_dir = Path(env.get("PF_PROJECOES_DIR") or (release_raiz / "projecoes"))
 
-    t0 = time.monotonic()
-    criou_rede = False
-    criou_db = False
+def _subir_banco(docker: Docker, arvore: Path, conteiner: str, rede: str) -> None:
+    # As senhas vão pelo ambiente do cliente, e não pela linha de comando.
+    docker.exigir(
+        "run", "-d", "--name", conteiner,
+        "--network", rede, "--network-alias", "bancada-db",
+        "--tmpfs", "/var/lib/postgresql",
+        "-e", "POSTGRES_DB=rastreador",
+        "-e", "POSTGRES_USER=postgres",
+        "-e", "POSTGRES_PASSWORD",
+        "-e", "POSTGRES_APP_PASSWORD",
+        "-v", f"{arvore / 'bancada' / 'init-db.sh'}:/docker-entrypoint-initdb.d/00_init.sh:ro",
+        "-v", f"{arvore / 'sql'}:/opt/rastreador-sql:ro",
+        _IMAGEM_PG,
+    )  # fmt: skip
+
+
+def _subir_servico(docker: Docker, arvore: Path, conteiner: str, rede: str, env: Mapping[str, str]) -> None:
+    # A imagem do ar traz as dependências; o código é o da árvore ensaiada.
+    imagem = f"platafirma/rastreador-api:{_arvore_no_ar(env).name}"
+    projecoes = Path(env.get("PF_PROJECOES_DIR") or (_release_raiz(env) / "projecoes"))
+    docker.exigir(
+        "run", "-d", "--name", conteiner,
+        "--network", rede,
+        "--user", "0:0", "--read-only", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
+        "--tmpfs", "/tmp",
+        "-e", "POSTGRES_HOST=bancada-db",
+        "-e", "POSTGRES_DB=rastreador",
+        "-e", "POSTGRES_USER=rastreador_app",
+        "-e", "POSTGRES_PASSWORD",
+        "-v", f"{arvore / 'api' / 'rastreador'}:/app/rastreador:ro",
+        "-v", f"{projecoes}:/run/projecoes:ro",
+        imagem,
+    )  # fmt: skip
+
+
+def _esperar(docker: Docker, conteiner: str, prazo_s: int, sonda: Sequence[str]) -> tuple[bool, str]:
+    """Repete a sonda dentro do contêiner até ela passar, o contêiner cair ou o prazo acabar.
+
+    Devolve se passou e o que mostrar: a resposta da sonda ou, na falha, também o log do contêiner.
+    """
+    fim = time.monotonic() + prazo_s
+    resposta = ""
+    while time.monotonic() < fim and docker.de_pe(conteiner):
+        proc = docker.rodar("exec", conteiner, *sonda)
+        resposta = _juntar_saida(proc)
+        if proc.returncode == 0:
+            return True, resposta
+        time.sleep(_INTERVALO_S)
+    log = _juntar_saida(docker.rodar("logs", "--tail", "60", conteiner))
+    return False, "\n".join(p for p in (resposta, log) if p)[-_MAX_SAIDA:]
+
+
+def _provar(nome: str, inicio: float, passou: tuple[bool, str]) -> ResultadoProva:
+    ok, saida = passou
+    return ResultadoProva(nome, ok, round(time.monotonic() - inicio, 3), saida)
+
+
+def ensaiar_rastreador(arvore: Path, env: Mapping[str, str]) -> list[ResultadoProva]:
+    """Sobe banco e serviço descartáveis da árvore e devolve as provas, parando na primeira que falha."""
+    executavel = shutil.which("docker")
+    if not executavel:
+        raise _sem_docker("docker", "executável docker ausente no PATH")
+    _exigir_receita(arvore)
+
+    env_docker = dict(env)
+    env_docker.setdefault("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
+    senha_app = secrets.token_urlsafe(24)
+    do_banco = Docker(
+        executavel,
+        {**env_docker, "POSTGRES_PASSWORD": secrets.token_urlsafe(24), "POSTGRES_APP_PASSWORD": senha_app},
+    )
+    do_servico = Docker(executavel, {**env_docker, "POSTGRES_PASSWORD": senha_app})
+
+    marca = secrets.token_hex(6)
+    rede = f"pf-ensaio-rastreador-{marca}"
+    banco, servico = f"{rede}-db", f"{rede}-api"
     try:
-        net = subprocess.run(
-            [docker_bin, "network", "create", "--internal", rede],
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if net.returncode != 0:
-            raise ErroEnsaioStack(
-                3,
-                "dependencia-sem-resposta",
-                rede,
-                f"falha ao criar rede isolada de ensaio: {_resumir_saida(net.stdout, net.stderr)}",
-                "verifique o daemon Docker rootless",
-            )
-        criou_rede = True
-
-        db_cmd = [
-            docker_bin,
-            "run",
-            "-d",
-            "--name",
-            db_ctr,
-            "--network",
-            rede,
-            "--network-alias",
-            "bancada-db",
-            "--tmpfs",
-            "/var/lib/postgresql",
-            "-e",
-            "POSTGRES_DB=rastreador",
-            "-e",
-            "POSTGRES_USER=rastreador",
-            "-e",
-            f"POSTGRES_PASSWORD={senha}",
-            "-v",
-            f"{init_sh}:/docker-entrypoint-initdb.d/00_init.sh:ro",
-            "-v",
-            f"{sql_dir}:/opt/rastreador-sql:ro",
-            _IMAGEM_PG_RASTREADOR,
-        ]
-        subiu = subprocess.run(
-            db_cmd,
-            env=env_dk,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT_DOCKER_CMD_S,
-            check=False,
-        )
-        if subiu.returncode != 0:
-            raise ErroEnsaioStack(
-                3,
-                "dependencia-sem-resposta",
-                _IMAGEM_PG_RASTREADOR,
-                f"falha ao subir banco descartável: {_resumir_saida(subiu.stdout, subiu.stderr)}",
-                f"verifique se a imagem {_IMAGEM_PG_RASTREADOR} está disponível no host",
-            )
-        criou_db = True
-
-        pronto, err_db = _aguardar_db_bancada(docker_bin, db_ctr, env_dk)
-        if not pronto:
-            return ResultadoProva(
-                nome="api/app.py --self-check",
-                ok=False,
-                exit_code=1,
-                duracao_s=time.monotonic() - t0,
-                saida=f"falha ao inicializar sql/ na bancada:\n{err_db}",
-            )
-
-        app_cmd = [
-            docker_bin,
-            "run",
-            "--rm",
-            "--network",
-            rede,
-            "-e",
-            "POSTGRES_HOST=bancada-db",
-            "-e",
-            "POSTGRES_PORT=5432",
-            "-e",
-            "POSTGRES_DB=rastreador",
-            "-e",
-            "POSTGRES_USER=rastreador",
-            "-e",
-            f"POSTGRES_PASSWORD={senha}",
-            "-e",
-            "RASTREADOR_IRRESTRITOS=*",
-            "-e",
-            "PF_SUJEITOS=/opt/politica-acesso/sujeitos.yaml",
-            "-e",
-            "PF_CAPACIDADES_ARQUIVO=/opt/projecoes/current/capacidades.json",
-            "-e",
-            "PYTHONDONTWRITEBYTECODE=1",
-            "-v",
-            f"{arvore / 'api'}:/app:ro",
-        ]
-        if politica_dir.is_dir():
-            app_cmd.extend(["-v", f"{politica_dir}:/opt/politica-acesso:ro"])
-        if projecoes_dir.is_dir():
-            app_cmd.extend(["-v", f"{projecoes_dir}:/opt/projecoes:ro"])
-        app_cmd.extend([_IMAGEM_API_RASTREADOR, "python", "app.py", "--self-check"])
-
-        try:
-            proc = subprocess.run(
-                app_cmd,
-                env=env_dk,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_TIMEOUT_SELF_CHECK_S,
-                check=False,
-            )
-            return ResultadoProva(
-                nome="api/app.py --self-check",
-                ok=proc.returncode == 0,
-                exit_code=proc.returncode,
-                duracao_s=time.monotonic() - t0,
-                saida=_resumir_saida(proc.stdout, proc.stderr),
-            )
-        except subprocess.TimeoutExpired:
-            return ResultadoProva(
-                nome="api/app.py --self-check",
-                ok=False,
-                exit_code=124,
-                duracao_s=time.monotonic() - t0,
-                saida=f"tempo esgotado após {_TIMEOUT_SELF_CHECK_S}s",
-            )
+        do_banco.exigir("network", "create", "--internal", rede)
+        inicio = time.monotonic()
+        _subir_banco(do_banco, arvore, banco, rede)
+        # O `-h` espera o fim da criação: durante ela, o servidor só atende pelo soquete.
+        sonda = ("pg_isready", "-h", "127.0.0.1", "-U", "rastreador_app", "-d", "rastreador")
+        provas = [_provar(PROVA_BANCO, inicio, _esperar(do_banco, banco, _PRAZO_BANCO_S, sonda))]
+        if provas[0].ok:
+            inicio = time.monotonic()
+            _subir_servico(do_servico, arvore, servico, rede, env)
+            sonda = ("python", "-c", _LER_SAUDE)
+            provas.append(_provar(PROVA_SERVICO, inicio, _esperar(do_servico, servico, _PRAZO_SERVICO_S, sonda)))
+        return provas
     finally:
-        if criou_db or criou_rede:
-            _limpar_docker(docker_bin, db_ctr, rede, env_dk)
+        do_banco.rodar("rm", "-f", "-v", servico, banco)
+        do_banco.rodar("network", "rm", rede)
 
 
 def _construir_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ops ensaiar instancia stack:<slug>", add_help=False)
     p.add_argument("stack")
     p.add_argument("--bancada", default="")
-    p.add_argument("--so-puro", action="store_true")
-    p.add_argument("--modulo", action="append", default=[])
     p.add_argument("--json", action="store_true", dest="em_json")
     return p
 
 
 def _imprimir_texto(relatorio: Mapping[str, Any]) -> None:
     print(f"ensaio stack:{relatorio['stack']} ({relatorio['origem']})")
-    for item in relatorio["puros"]:
-        marca = "ok" if item["ok"] else f"FALHOU (exit {item['exit_code']})"
-        print(f"  - {item['nome']}: {marca} ({item['duracao_s']:.2f}s)")
-        if not item["ok"] and item["saida"]:
-            for ln in item["saida"].splitlines()[:20]:
-                print(f"      {ln}")
-    integ = relatorio.get("integracao")
-    if integ is not None:
-        marca = "ok" if integ["ok"] else f"FALHOU (exit {integ['exit_code']})"
-        print(f"  - {integ['nome']}: {marca} ({integ['duracao_s']:.2f}s)")
-        if integ["saida"]:
-            linhas = integ["saida"].splitlines()
-            amostra = linhas if not integ["ok"] else linhas[-4:]
-            for ln in amostra[:30]:
-                print(f"      {ln}")
-    estado = "VERDE" if relatorio["ok"] else "VERMELHO"
-    print(f"resultado: {estado} ({relatorio['duracao_s']:.2f}s)")
+    for prova in relatorio["provas"]:
+        print(f"  - {prova['nome']}: {'ok' if prova['ok'] else 'FALHOU'} ({prova['duracao_s']:.2f}s)")
+        for linha in prova["saida"].splitlines()[-30:]:
+            print(f"      {linha}")
+    print(f"resultado: {'VERDE' if relatorio['ok'] else 'VERMELHO'}")
 
 
 def _falhar(
@@ -542,98 +307,72 @@ def _falhar(
     )
 
 
+def _ensaiar_e_relatar(ns: argparse.Namespace) -> int:
+    if ns.bancada:
+        arvore, origem = _arvore_da_bancada(ns.bancada, os.environ), f"bancada:{ns.bancada.strip().lstrip('#')}"
+    else:
+        arvore, origem = _arvore_no_ar(os.environ), "release"
+    provas = ensaiar_rastreador(arvore, os.environ)
+    ok = all(p.ok for p in provas)
+    relatorio: dict[str, Any] = {
+        "ok": ok,
+        "stack": "rastreador",
+        "origem": origem,
+        "arvore": str(arvore),
+        "provas": [asdict(p) for p in provas],
+    }
+    if ns.em_json:
+        if ok:
+            desfecho = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
+            relatorio = {"desfecho": desfecho.como_dict()["sessao"]["desfecho"], **relatorio}
+        print(json.dumps(relatorio, ensure_ascii=False))
+    else:
+        _imprimir_texto(relatorio)
+    if ok:
+        return 0
+    falha = next(p for p in provas if not p.ok)
+    return _falhar(
+        saida=1,
+        codigo="regra-violada",
+        onde="ops ensaiar instancia stack:rastreador",
+        recebido=falha.nome,
+        regra="o banco do rastreador nasce da receita dele, e o serviço responde saudável sobre esse banco",
+        cura="corrija o que a prova que falhou mostra e repita ops ensaiar instancia stack:rastreador",
+        fatos={"alvo": "stack:rastreador", "prova": falha.nome, "detalhe": falha.saida[-_MAX_DETALHE:]},
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = _construir_parser()
+    """Lê a chamada, roda o ensaio e devolve o código de saída do verbo."""
     try:
-        ns, extras = parser.parse_known_args(list(argv) if argv is not None else sys.argv[1:])
+        ns, extras = _construir_parser().parse_known_args(list(argv) if argv is not None else sys.argv[1:])
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
 
+    onde = "ops ensaiar instancia stack"
+    if extras and extras[0].startswith("-"):
+        fatos = {"flag": extras[0], "aceitas": ["--bancada", "--json"]}
+        return _falhar(saida=2, codigo="flag-desconhecida", onde=onde, recebido=extras[0], fatos=fatos)
     if extras:
-        if extras[0].startswith("-"):
-            return _falhar(
-                saida=2,
-                codigo="flag-desconhecida",
-                onde="ops ensaiar instancia stack",
-                recebido=extras[0],
-                fatos={
-                    "flag": extras[0],
-                    "aceitas": ["--bancada", "--so-puro", "--modulo", "--json"],
-                },
-            )
-        return _falhar(
-            saida=2,
-            codigo="argumento-excedente",
-            onde="ops ensaiar instancia stack",
-            recebido=extras[0],
-            fatos={"excedente": extras[0]},
-        )
+        fatos = {"excedente": extras[0]}
+        return _falhar(saida=2, codigo="argumento-excedente", onde=onde, recebido=extras[0], fatos=fatos)
 
-    stack = ns.stack.strip().removeprefix("stack:")
-    if stack != "rastreador":
-        return _falhar(
-            saida=2,
-            codigo="valor-fora-da-lista",
-            onde="ops ensaiar instancia stack",
-            recebido=f"stack:{stack}",
-            fatos={"campo": "stack", "valor": f"stack:{stack}", "validos": ["stack:rastreador"]},
-        )
+    chave = f"stack:{ns.stack.strip().removeprefix('stack:')}"
+    if chave != "stack:rastreador":
+        fatos = {"campo": "stack", "valor": chave, "validos": ["stack:rastreador"]}
+        return _falhar(saida=2, codigo="valor-fora-da-lista", onde=onde, recebido=chave, fatos=fatos)
 
     try:
-        return _rodar_fluxo_padrao(ns, stack)
+        return _ensaiar_e_relatar(ns)
     except ErroEnsaioStack as exc:
         return _falhar(
             saida=exc.saida,
             codigo=exc.codigo,
-            onde="ops ensaiar instancia stack:rastreador",
+            onde=f"{onde}:rastreador",
             recebido=exc.recebido,
             regra=exc.regra,
             cura=exc.cura,
         )
-
-
-def _emitir_saida(relatorio: Mapping[str, Any], *, ok: bool, em_json: bool) -> None:
-    if em_json:
-        if ok:
-            desf_ok = resolver(Fatos("ops", "ensaiar", "nenhum", codigo="ok"))
-            envelope = {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **relatorio}
-            print(json.dumps(envelope, ensure_ascii=False))
-        else:
-            print(json.dumps(relatorio, ensure_ascii=False))
-    else:
-        _imprimir_texto(relatorio)
-
-
-def _rodar_fluxo_padrao(ns: argparse.Namespace, stack: str) -> int:
-    t0 = time.monotonic()
-    arvore, origem = _resolver_arvore_rastreador(ns.bancada, os.environ)
-    modulos = _selecionar_modulos_puros(arvore / "api", ns.modulo)
-    puros = _rodar_modulos_puros(arvore, modulos, os.environ)
-    integracao = None if ns.so_puro else _rodar_self_check_integracao(arvore, os.environ)
-    ok_geral = all(r.ok for r in puros) and (True if integracao is None else integracao.ok)
-    relatorio: dict[str, Any] = {
-        "ok": ok_geral,
-        "stack": stack,
-        "origem": origem,
-        "arvore": str(arvore),
-        "puros": [r.como_dict() for r in puros],
-        "integracao": integracao.como_dict() if integracao is not None else None,
-        "duracao_s": round(time.monotonic() - t0, 3),
-    }
-    _emitir_saida(relatorio, ok=ok_geral, em_json=ns.em_json)
-    if not ok_geral:
-        falhos = [r.nome for r in puros if not r.ok]
-        if integracao is not None and not integracao.ok:
-            falhos.append(integracao.nome)
-        return _falhar(
-            saida=1,
-            codigo="regra-violada",
-            onde="ops ensaiar instancia stack:rastreador",
-            recebido=", ".join(falhos),
-            regra="todas as provas puras e o self-check de integração do rastreador devem sair 0",
-            cura="corrija as provas ou migrações que falharam e repita ops ensaiar instancia stack:rastreador",
-        )
-    return 0
 
 
 if __name__ == "__main__":

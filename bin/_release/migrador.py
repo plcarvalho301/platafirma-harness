@@ -34,6 +34,9 @@ _TIMEOUT_PSQL_S = 600
 _MAX_TOKENS_INSTRUCAO = 3
 _MIN_TOKENS_START_TX = 2
 _COLUNAS_REGISTRO = 4
+_MAX_DETALHE = 600
+_SUPERUSUARIO_PADRAO = "postgres"
+_RE_LINHA_DE_ERRO = re.compile(r"\b(?:ERROR|FATAL|error):")
 
 _RE_PREFIXO_SQL = re.compile(r"^([0-9]+)(?:[_-].*|\.sql)$")
 _RE_DIRETIVA_FORA_TX = re.compile(r"^--\s*migrar:fora-de-transacao\s*$")
@@ -816,6 +819,13 @@ def _rodar_psql(
     )
 
 
+def _mensagem_do_banco(stderr: bytes) -> str:
+    """O que o banco disse, a partir da primeira linha de erro: antes dela só vêm avisos."""
+    linhas = stderr.decode("utf-8", errors="replace").strip().splitlines()
+    inicio = next((i for i, ln in enumerate(linhas) if _RE_LINHA_DE_ERRO.search(ln)), 0)
+    return "\n".join(linhas[inicio:]).strip()
+
+
 def _falhar_psql(
     banco: str,
     arquivo: str,
@@ -824,7 +834,7 @@ def _falhar_psql(
     prefixo_regra: str,
     cura: str,
 ) -> None:
-    detalhe = proc.stderr.decode("utf-8", errors="replace").strip() or "psql retornou erro"
+    detalhe = _mensagem_do_banco(proc.stderr) or "psql retornou erro"
     raise ErroMigracao(
         DetalheErro(
             saida=1,
@@ -832,7 +842,8 @@ def _falhar_psql(
             recebido=arquivo,
             regra=f"{prefixo_regra}: {detalhe}",
             cura=cura,
-            fatos={"banco": banco, "arquivo": arquivo, "detalhe": detalhe[:300]},
+            # A base de rascunho leva `@<base>` no nome, e a próxima chamada pede só o banco.
+            fatos={"banco": banco.partition("@")[0], "arquivo": arquivo, "detalhe": detalhe[:_MAX_DETALHE]},
         )
     )
 
@@ -1513,28 +1524,68 @@ def _rodar_pg_dump(exec_prod: ExecutorPsql, args_extra: Sequence[str], rotulo: s
     return proc.stdout
 
 
+def _executor_superusuario(exec_prod: ExecutorPsql, base: str) -> ExecutorPsql:
+    """Fala com `base` pela conta que criou o banco do contêiner.
+
+    A dona das tabelas pode nascer sem permissão de criar base, como a do rastreador.
+    """
+    alvo = exec_prod.alvo
+    proc = subprocess.run(
+        [exec_prod.docker_bin, "exec", alvo.conteiner, "printenv", "POSTGRES_USER"],
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT_DOCKER_S,
+        check=False,
+    )
+    conta = proc.stdout.strip() or _SUPERUSUARIO_PADRAO
+    return ExecutorPsql(
+        docker_bin=exec_prod.docker_bin,
+        alvo=AlvoBanco(slug=alvo.slug, conteiner=alvo.conteiner, dono=conta, base=base),
+    )
+
+
 def _preparar_base_rascunho(exec_prod: ExecutorPsql, nome_base: str) -> AlvoBanco:
     alvo = exec_prod.alvo
     alvo_rasc = AlvoBanco(slug=f"{alvo.slug}@{nome_base}", conteiner=alvo.conteiner, dono=alvo.dono, base=nome_base)
-    proc_cr = subprocess.run(
-        [exec_prod.docker_bin, "exec", alvo.conteiner, "createdb", "-U", alvo.dono, nome_base],
-        capture_output=True,
-        timeout=_TIMEOUT_PSQL_S,
-        check=False,
-    )
+    sql_criar = f'CREATE DATABASE "{nome_base}" OWNER "{alvo.dono}";\n'
+    exec_criador = _executor_superusuario(exec_prod, "postgres")
+    proc_cr = _rodar_psql(exec_criador, sql_criar.encode("utf-8"), transacao_unica=False)
     if proc_cr.returncode != 0:
         _falhar_psql(
             alvo.slug,
             nome_base,
             proc_cr,
             prefixo_regra=f"Falha ao criar base de rascunho '{nome_base}' em '{alvo.conteiner}'",
-            cura="Verifique se o papel dono tem permissão CREATEDB no contêiner.",
+            cura="Confira a saúde do banco e a conta que o criou no contêiner.",
         )
-    exec_rasc = ExecutorPsql(docker_bin=exec_prod.docker_bin, alvo=alvo_rasc)
+    try:
+        _copiar_esquema(exec_prod, ExecutorPsql(docker_bin=exec_prod.docker_bin, alvo=alvo_rasc))
+    except BaseException:
+        _remover_base_rascunho(exec_prod, nome_base)
+        raise
+    return alvo_rasc
+
+
+def _copiar_esquema(exec_prod: ExecutorPsql, exec_rasc: ExecutorPsql) -> None:
+    """Leva à base de rascunho o esquema do banco e o registro do que já foi aplicado nele, sem os dados."""
+    alvo = exec_prod.alvo
+    nome_base = exec_rasc.alvo.base
+    # A base nova entrega `public` ao dono dela por uma conta de sistema, e no banco de origem a posse é direta.
+    posse = f'ALTER SCHEMA public OWNER TO "{alvo.dono}";\n'
+    proc_posse = _rodar_psql(
+        _executor_superusuario(exec_prod, nome_base), posse.encode("utf-8"), transacao_unica=False
+    )
+    if proc_posse.returncode != 0:
+        _falhar_psql(
+            alvo.slug,
+            nome_base,
+            proc_posse,
+            prefixo_regra=f"Falha ao entregar o schema public de '{nome_base}' a '{alvo.dono}'",
+            cura="Confira a conta que criou o banco no contêiner.",
+        )
     schema_sql = _rodar_pg_dump(exec_prod, ("--schema-only",), "schema-only")
     proc_rest = _rodar_psql(exec_rasc, schema_sql, transacao_unica=False)
     if proc_rest.returncode != 0:
-        _remover_base_rascunho(exec_prod, nome_base)
         _falhar_psql(
             alvo.slug,
             nome_base,
@@ -1542,33 +1593,35 @@ def _preparar_base_rascunho(exec_prod: ExecutorPsql, nome_base: str) -> AlvoBanc
             prefixo_regra=f"Falha ao restaurar schema na base de rascunho '{nome_base}'",
             cura="Confira o schema atual do banco de origem antes de repetir o ensaio.",
         )
-    if _tabela_migracoes_existe(exec_prod):
-        mig_sql = _rodar_pg_dump(exec_prod, ("--data-only", "--table=public.schema_migrations"), "schema_migrations")
-        if mig_sql.strip():
-            proc_mig = _rodar_psql(exec_rasc, mig_sql, transacao_unica=True)
-            if proc_mig.returncode != 0:
-                _remover_base_rascunho(exec_prod, nome_base)
-                _falhar_psql(
-                    alvo.slug,
-                    "public.schema_migrations",
-                    proc_mig,
-                    prefixo_regra=f"Falha ao copiar public.schema_migrations para '{nome_base}'",
-                    cura="Confira public.schema_migrations no banco de origem.",
-                )
-    return alvo_rasc
+    if not _tabela_migracoes_existe(exec_prod):
+        return
+    mig_sql = _rodar_pg_dump(exec_prod, ("--data-only", "--table=public.schema_migrations"), "schema_migrations")
+    if not mig_sql.strip():
+        return
+    proc_mig = _rodar_psql(exec_rasc, mig_sql, transacao_unica=True)
+    if proc_mig.returncode != 0:
+        _falhar_psql(
+            alvo.slug,
+            "public.schema_migrations",
+            proc_mig,
+            prefixo_regra=f"Falha ao copiar public.schema_migrations para '{nome_base}'",
+            cura="Confira public.schema_migrations no banco de origem.",
+        )
 
 
 def _remover_base_rascunho(exec_prod: ExecutorPsql, nome_base: str) -> None:
     if not nome_base.startswith("rascunho_") or not _RE_IDENT_PG_SEGURO.match(nome_base):
         return
-    alvo = exec_prod.alvo
-    exec_admin = ExecutorPsql(
-        docker_bin=exec_prod.docker_bin,
-        alvo=AlvoBanco(slug=alvo.slug, conteiner=alvo.conteiner, dono=alvo.dono, base="postgres"),
-    )
     sql_drop = f'DROP DATABASE IF EXISTS "{nome_base}" WITH (FORCE);\n'
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        _rodar_psql(exec_admin, sql_drop.encode("utf-8"), transacao_unica=False)
+    try:
+        proc = _rodar_psql(
+            _executor_superusuario(exec_prod, "postgres"), sql_drop.encode("utf-8"), transacao_unica=False
+        )
+        falha = _mensagem_do_banco(proc.stderr) if proc.returncode != 0 else ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        falha = str(exc)
+    if falha:
+        sys.stderr.write(f"aviso: a base de rascunho '{nome_base}' ficou no banco: {falha}\n")
 
 
 def _contar_tabelas_usuario(executor: ExecutorPsql) -> int:

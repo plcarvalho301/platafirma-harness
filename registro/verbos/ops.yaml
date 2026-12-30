@@ -493,14 +493,10 @@ operacoes:
       - "ops ensaiar fichario <rotina:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
       - "ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
       - "ops ensaiar instancia configuracao:ingress"
-      - "ops ensaiar instancia stack:rastreador [--bancada <card>] [--so-puro] [--modulo <nome>] [--json]"
+      - "ops ensaiar instancia stack:rastreador [--bancada <card>] [--json]"
     flags:
       - flag: "--bancada <card>"
         resumo: identificador do card cuja bancada fornece código e migrações ao ensaio de stack
-      - flag: "--so-puro"
-        resumo: executa apenas os self-checks puros sem subir banco descartável
-      - flag: "--modulo <nome>"
-        resumo: restringe os self-checks puros aos módulos indicados
       - flag: "--credencial <spec>"
         resumo: valida vínculo de segredo do cofre sem gravar drop-in
       - flag: "--roda <comando>"
@@ -1164,6 +1160,25 @@ codigos:
     diagnostico: "A execução da migração {arquivo} no banco {banco} falhou no psql."
     cura: "Inspecione o erro devolvido pelo psql, ajuste o SQL na bancada e promova nova release."
     proximo: "ops migrar estado {banco}"
+    fatos:
+      banco:
+        obrigatorio: true
+        significado: "Slug do banco em que a migração ou o ensaio parou."
+      arquivo:
+        obrigatorio: false
+        significado: "Arquivo de migração, base de rascunho ou tabela em que o banco recusou."
+      detalhe:
+        obrigatorio: false
+        significado: "Mensagem de erro que o banco devolveu."
+    moldes:
+      - id: migracao-falhou-com-mensagem
+        exige_fatos: [banco, arquivo, detalhe]
+        cura: "O banco respondeu em {arquivo}: {detalhe}. Corrija a causa e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "migrar"
+          args: ["estado", "{banco}"]
   - codigo: subir-major-falhou
     situacao: estado-nao-permite
     frase: "A troca de versão do banco parou antes do fim; o banco anterior segue preservado."
@@ -1201,3 +1216,22 @@ codigos:
     diagnostico: "Uma verificação de {alvo} encerrou fora da condição esperada."
     cura: "Ajuste o código ou a migração apontados na saída e repita o comando."
     proximo: "ops ensaiar --help"
+    fatos:
+      alvo:
+        obrigatorio: true
+        significado: "Stack ensaiada."
+      prova:
+        obrigatorio: false
+        significado: "Prova do ensaio que não passou."
+      detalhe:
+        obrigatorio: false
+        significado: "Fim da saída da prova que não passou."
+    moldes:
+      - id: ensaio-de-stack-com-detalhe
+        exige_fatos: [alvo, prova, detalhe]
+        cura: "A prova «{prova}» não passou: {detalhe}. Ajuste o código ou a migração na bancada e repita o ensaio."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ensaiar"
+          args: ["instancia", "{alvo}"]
