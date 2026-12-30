@@ -19,8 +19,9 @@ no ar perceba.
 ## Instalar
 
 ```
-# uma vez por host, com root (dono): /srv/platafirma/casa com dono claudinho,
-# /etc/profile.d/platafirma.sh (PATH da release) e as units root
+# uma vez por host, com root (dono): /srv/platafirma/casa com dono pf-producao,
+# /etc/profile.d/platafirma.sh (PATH da release) e a regra de sudo que deixa a
+# pf-producao abrir processo na conta das bancadas, claudinho
 sudo bash platafirma-core/deploy/bootstrap-host.sh
 
 # por família: espelha do forge, constrói o venv do lock, troca current/anterior

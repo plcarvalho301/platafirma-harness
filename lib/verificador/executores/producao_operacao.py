@@ -1010,7 +1010,8 @@ def _checar_regras_timer(
         corpo = " ".join([ds.get("ExecStart", ""), ds.get("WorkingDirectory", "")])
         if ctx.raiz and (ctx.raiz.rstrip("/") + "/") in corpo + "/":
             faltou.append(f"{svc} roda da bancada ({ctx.raiz}), não da release")
-    if dt.get("UnitFileState") != "enabled":
+    # `disabled` só olha ~/.config; a unit que um alvo puxa pela outra pasta da conta também sobe no boot.
+    if dt.get("UnitFileState") != "enabled" and not dt.get("WantedBy"):
         faltou.append(f"{timer} {dt.get('UnitFileState') or 'sem estado'}: não sobe no boot")
     if ds.get("Result", "success") != "success":
         faltou.append(f"{svc}: última execução {ds.get('Result')}")
@@ -1018,7 +1019,7 @@ def _checar_regras_timer(
 
 
 def _avaliar_timer_job(timer: str, ctx: _CtxJobs) -> tuple[VereditoItem, bool]:
-    dt, e1 = units.systemctl_show(timer, ["Unit", "FragmentPath", "UnitFileState", "ActiveState"])
+    dt, e1 = units.systemctl_show(timer, ["Unit", "FragmentPath", "UnitFileState", "WantedBy", "ActiveState"])
     svc = (dt or {}).get("Unit", "")
     ds, e2 = (
         units.systemctl_show(

@@ -202,22 +202,33 @@ else
     # configuracao do usuario (~/.config/systemd/user) e root-owned, e o enable
     # via D-Bus quer escrever NA RAIZ dele quando a unit e symlink — sai
     # "Access denied" mesmo com o <target>.wants gravavel. Medido em 15/08.
-    # O ato do enable e um symlink no <target>.wants; fazemos esse symlink, e o
-    # systemd le o estado como `enabled` do mesmo jeito. Onde o .wants tambem e
-    # root-owned (timers.target.wants), nomeamos: exige o dono da maquina.
+    # O ato do enable e um symlink no <target>.wants, e fazemos esse symlink. O
+    # boot puxa o que estiver no .wants de qualquer pasta de units da conta: onde
+    # o de ~/.config nao aceita escrita, vale o de $UNIT_DIR.
     for alvo_t in $(sed -n 's/^WantedBy=//p' "$fonte" | tr ',' ' '); do
-      wants="$HOME/.config/systemd/user/${alvo_t}.wants"
-      link="$wants/$nome"
-      if [ -L "$link" ] && [ "$(readlink -f "$link" 2>/dev/null || true)" = "$(readlink -f "$alvo")" ]; then
+      ligada=""
+      for wants in "$HOME/.config/systemd/user/${alvo_t}.wants" "$UNIT_DIR/${alvo_t}.wants"; do
+        link="$wants/$nome"
+        if [ -L "$link" ] && [ "$(readlink -f "$link" 2>/dev/null || true)" = "$(readlink -f "$alvo")" ]; then
+          ligada=1; break
+        fi
+      done
+      if [ -n "$ligada" ]; then
         conforme "$nome" "habilitada em $alvo_t"
+        continue
       elif [ "$MODO" = check ]; then
+        divergentes=$((divergentes+1))
         relata divergente "$nome" "nao habilitada em $alvo_t — nao sobe no boot"
-      elif mkdir -p "$wants" 2>/dev/null && ln -sfn "$alvo" "$link" 2>/dev/null; then
-        recarregar=1
-        corrigir "$nome" "habilitada em $alvo_t"
-      else
-        impossivel "$nome" "$wants nao aceita escrita (root-owned) — habilitar exige o dono da maquina"
+        continue
       fi
+      for wants in "$HOME/.config/systemd/user/${alvo_t}.wants" "$UNIT_DIR/${alvo_t}.wants"; do
+        if mkdir -p "$wants" 2>/dev/null && ln -sfn "$alvo" "$wants/$nome" 2>/dev/null; then
+          ligada=1; recarregar=1
+          corrigir "$nome" "habilitada em $alvo_t ($wants)"
+          break
+        fi
+      done
+      [ -n "$ligada" ] || impossivel "$nome" "nao sobe no boot: nenhum ${alvo_t}.wants da conta aceita escrita"
     done
 
     if [ "$(systemctl --user is-active "$nome" 2>/dev/null)" = active ]; then

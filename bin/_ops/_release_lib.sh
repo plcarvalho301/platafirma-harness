@@ -2471,7 +2471,9 @@ reiniciar_porta() {
     if [ -x "$inst" ]; then
       saida_i="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" "$inst" 2>&1)" || rc_i=$?
       printf 'instalar:  %s\n' "$(grep -E '^resumo:' <<<"$saida_i" | tail -n 1)"
-      grep -E '^ +(corrigido|divergente) ' <<<"$saida_i" | sed 's/^ */instalar:    /' >&2 || true
+      # `impossivel` so de unit: o de ferramenta e PATH e medicao do ambiente, igual em toda promocao.
+      grep -E '^ +((corrigido|divergente) |impossivel +[^ ]+\.(service|timer|socket|path) )' <<<"$saida_i" \
+        | sed 's/^ */instalar:    /' >&2 || true
     else
       printf 'instalar:  AVISO — %s ausente ou sem execucao; clones e units nao foram convergidos\n' "$inst" >&2
     fi
