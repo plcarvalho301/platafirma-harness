@@ -133,7 +133,7 @@
       "Chamadas ao conector MCP claudinho-mcp (incluindo release promover, repo pr-criar, repo pr-merge, repo sincronizar, malote e write_file): o controle de acesso por cadeira e escopo é aplicado pelo PDP no servidor ops.platafirma.org"
     ]
   },
-  "model": "opus",
+  "model": "claude-opus-5-5",
   "hooks": {
     "SessionStart": [
       {
