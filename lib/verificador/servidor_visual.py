@@ -9,8 +9,9 @@ para as famílias de tela da casa:
   `pacote.dir_taipa` sob `cabecalhos.conf` (com CSP sandbox em `/taipa/icones/*.svg`),
   montagem de `registro/telas/hub.html` para `tela:hub` e bloqueio de qualquer método HTTP
   além de `GET` e `HEAD` com HTTP 405 gravado na trilha.
-- Tela do rastreador (`tela:rastreador`, quatro sub-vistas: `quadros`, `card`, `balde` e
-  `hierarquia`): serve as cascas estáticas e `/taipa/*` com `cabecalhos.conf` e proxy
+- Tela do rastreador (`tela:rastreador`, cinco sub-vistas: `quadros`, `card`, `balde`,
+  `hierarquia`, aberta por um card, e `hierarquia-sem-card`, aberta como o botão do quadro
+  abre): serve as cascas estáticas e `/taipa/*` com `cabecalhos.conf` e proxy
   exclusivamente `GET` sobre as leituras que `ofertas/api/rastreador.yaml` e, nos baldes,
   `eventos-borda.yaml` declaram, no estado `cheio` (com
   `x-auth-request-preferred-username: <sujeito>`) ou envelopes
@@ -1678,6 +1679,8 @@ def abrir_servidor_rastreador(
             return "/quadros"
         if sub == "balde":
             return "/balde"
+        if sub == "hierarquia-sem-card":
+            return "/hierarquia"
         if sub in ("card", "hierarquia"):
             if estado == "cheio":
                 if sub not in refs_cache:

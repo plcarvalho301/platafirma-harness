@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -72,6 +72,9 @@ _MIN_PRAZO_S = 1.0
 _MIN_TIMEOUT_MS = 100
 _TETO_ESPERA_LEITURAS_S = 8.0
 _QUIETUDE_LEITURAS_S = 0.25
+# No celular o quadro do rastreador mostra uma coluna por vez, e as abas trocam a coluna.
+_SELETOR_ABAS_DO_QUADRO = "pf-abas.abas-estado"
+_PRAZO_TROCA_DE_ABA_MS = 3000
 
 _TIPOS_CONTEUDO: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -275,6 +278,36 @@ async (params) => {
     classe_tema: raiz ? (raiz.classList.contains('platafirma-tema-escuro') ? 'escuro' : (raiz.classList.contains('platafirma-tema-claro') ? 'claro' : 'nenhuma')) : 'nenhuma',
     color_scheme: raiz ? getComputedStyle(raiz).colorScheme : '',
   };
+}
+"""
+
+_JS_LER_ABAS = """
+(seletor) => {
+  const barra = document.querySelector(seletor);
+  if (!barra || !barra.getClientRects().length || getComputedStyle(barra).visibility === 'hidden') return [];
+  const nomes = Array.from(barra.querySelectorAll('pf-aba[nome]'), (aba) => aba.getAttribute('nome'));
+  const ativa = barra.getAttribute('ativa') || nomes[0];
+  return [ativa, ...nomes.filter((nome) => nome !== ativa)];
+}
+"""
+
+_JS_ESCOLHER_ABA = """
+async ({ seletor, nome, prazoMs }) => {
+  const barra = document.querySelector(seletor);
+  const gatilho = Array.from(barra?.shadowRoot?.querySelectorAll('[slot="nav"]') || [])
+    .find((aba) => aba.panel === nome);
+  if (!gatilho) return false;
+  barra.scrollIntoView({ block: 'center' });
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  gatilho.click();
+  const inicio = performance.now();
+  // A tela refaz a barra a cada troca: a que vale é a que está na página agora.
+  while (document.querySelector(seletor)?.getAttribute('ativa') !== nome) {
+    if (performance.now() - inicio >= prazoMs) return false;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  window.scrollTo(0, 0);
+  return true;
 }
 """
 
@@ -853,10 +886,14 @@ class CombinacaoVisual:
     rota: str = "/"
     exemplo: str | None = None
     subvista: str | None = None
+    percorre_abas: bool = False
+    aba: str | None = None
 
     @property
     def rotulo(self) -> str:
         base = self.exemplo or self.subvista or self.alvo
+        if self.aba:
+            base = f"{base}, aba {self.aba}"
         return f"{base} [{self.largura}px/{self.tema}/{self.estado}]"
 
     @property
@@ -870,6 +907,8 @@ class CombinacaoVisual:
             partes.append(f"exemplo={self.exemplo}")
         if self.subvista:
             partes.append(f"subvista={self.subvista}")
+        if self.aba:
+            partes.append(f"aba={self.aba}")
         return ";".join(partes)
 
     @property
@@ -879,6 +918,8 @@ class CombinacaoVisual:
             partes.append(self.exemplo)
         if self.subvista:
             partes.append(self.subvista)
+        if self.aba:
+            partes.append(self.aba)
         partes.extend((f"{self.largura}px", self.tema, self.estado))
         return "-".join(partes) + ".png"
 
@@ -1201,6 +1242,7 @@ class ProvedorRastreador:
                                 estado=estado,
                                 rota=f"/{subvista}",
                                 subvista=subvista,
+                                percorre_abas=subvista == "quadros" and largura <= LARGURA_CELULAR,
                             )
                         )
         return tuple(itens)
@@ -1406,6 +1448,91 @@ def _resolver_rota_combinacao(origem: OrigemServida, comb: CombinacaoVisual) -> 
     return rota
 
 
+def _so_o_que_e_novo(medicoes: dict[str, Any], ja_medidas: set[tuple[str, str, str]]) -> dict[str, Any]:
+    """Tira o que outra aba da mesma página já acusou, porque o alto da tela é o mesmo em todas."""
+    novas: dict[str, Any] = {}
+    for criterio, achados in medicoes.items():
+        novas[criterio] = []
+        for achado in achados or ():
+            marca = (criterio, str(achado.get("elemento")), str(achado.get("medida")))
+            if marca not in ja_medidas:
+                ja_medidas.add(marca)
+                novas[criterio].append(achado)
+    return novas
+
+
+def _medir_e_fotografar(
+    pag: Any,
+    comb: CombinacaoVisual,
+    gravador: GravadorManifestoCapturas,
+    ctx: _ContextoExecucaoTelas,
+    ja_medidas: set[tuple[str, str, str]],
+) -> tuple[list[Apontamento], str | None]:
+    """Mede a página como ela está e grava a foto; devolve os apontamentos novos e o nome do arquivo."""
+    medicoes = pag.evaluate(
+        _JS_MEDIR_TELA,
+        {
+            "largura": comb.largura,
+            "tema": comb.tema,
+            "estado": comb.estado,
+            "exemplo": comb.exemplo or "",
+            "subvista": comb.subvista or "",
+        },
+    )
+    apontamentos = _converter_medicoes_em_apontamentos(
+        _so_o_que_e_novo(medicoes, ja_medidas),
+        prefixo=ctx.prefixo,
+        alvo_chave=comb.alvo,
+        tag=comb.rotulo,
+    )
+    png_bytes = pag.screenshot(
+        full_page=True,
+        type="png",
+        timeout=_restante_ms(ctx.limite_mono, comb.alvo),
+    )
+    captura = gravador.registrar_bytes(
+        comb.nome_arquivo,
+        png_bytes,
+        recorte_item=comb.recorte_str,
+        rotulo=comb.rotulo,
+    )
+    return apontamentos, captura.arquivo if captura is not None else None
+
+
+def _percorrer_abas(
+    pag: Any,
+    comb: CombinacaoVisual,
+    gravador: GravadorManifestoCapturas,
+    ctx: _ContextoExecucaoTelas,
+    espera: dict[str, str],
+) -> tuple[list[Apontamento], dict[str, str | None]]:
+    """Mede e fotografa a aba aberta e depois cada uma das outras, na ordem da barra.
+
+    Sem barra à vista, como nos estados em que a região esconde o quadro, devolve uma foto só.
+    """
+    abas = pag.evaluate(_JS_LER_ABAS, _SELETOR_ABAS_DO_QUADRO) if comb.percorre_abas else []
+    ja_medidas: set[tuple[str, str, str]] = set()
+    apontamentos: list[Apontamento] = []
+    capturas: dict[str, str | None] = {}
+    for posicao, aba in enumerate(abas or [None]):
+        comb_aba = replace(comb, aba=aba)
+        if posicao:
+            abriu = pag.evaluate(
+                _JS_ESCOLHER_ABA,
+                {"seletor": _SELETOR_ABAS_DO_QUADRO, "nome": aba, "prazoMs": _PRAZO_TROCA_DE_ABA_MS},
+            )
+            if not abriu:
+                apontamentos.append(
+                    _apontamento_criterio(ctx.prefixo, 1, comb.alvo, comb_aba.rotulo, f"a aba '{aba}' não abriu")
+                )
+                continue
+            pag.evaluate(_JS_AGUARDAR_ESTABILIDADE, espera)
+        novos, arquivo = _medir_e_fotografar(pag, comb_aba, gravador, ctx, ja_medidas)
+        apontamentos.extend(novos)
+        capturas[aba or ""] = arquivo
+    return apontamentos, capturas
+
+
 def _avaliar_combinacao_tela(
     nav: Any,
     origem: OrigemServida,
@@ -1527,10 +1654,8 @@ def _avaliar_combinacao_tela(
         )
         if origem.trilha is not None:
             origem.trilha.verificar_erro_fatal()
-        info = pag.evaluate(
-            _JS_AGUARDAR_ESTABILIDADE,
-            {"tema": comb.tema, "exemplo": comb.exemplo or "", "estado": comb.estado},
-        )
+        espera = {"tema": comb.tema, "exemplo": comb.exemplo or "", "estado": comb.estado}
+        info = pag.evaluate(_JS_AGUARDAR_ESTABILIDADE, espera)
         estados_regioes = pag.evaluate(
             _JS_PREPARAR_ESTADO,
             {
@@ -1540,35 +1665,8 @@ def _avaliar_combinacao_tela(
                 "subvista": comb.subvista or "",
             },
         )
-        medicoes = pag.evaluate(
-            _JS_MEDIR_TELA,
-            {
-                "largura": comb.largura,
-                "tema": comb.tema,
-                "estado": comb.estado,
-                "exemplo": comb.exemplo or "",
-                "subvista": comb.subvista or "",
-            },
-        )
-        apontamentos.extend(
-            _converter_medicoes_em_apontamentos(
-                medicoes,
-                prefixo=prefixo,
-                alvo_chave=comb.alvo,
-                tag=tag,
-            )
-        )
-        png_bytes = pag.screenshot(
-            full_page=True,
-            type="png",
-            timeout=_restante_ms(ctx.limite_mono, comb.alvo),
-        )
-        captura = gravador.registrar_bytes(
-            comb.nome_arquivo,
-            png_bytes,
-            recorte_item=comb.recorte_str,
-            rotulo=tag,
-        )
+        medidos, capturas = _percorrer_abas(pag, comb, gravador, ctx, espera)
+        apontamentos.extend(medidos)
     finally:
         contexto.close()
 
@@ -1608,7 +1706,8 @@ def _avaliar_combinacao_tela(
         "montagem": info,
         "estados_regioes": estados_regioes,
         "chamadas_bloqueadas": chamadas_bloqueadas,
-        "captura": captura.arquivo if captura is not None else None,
+        "captura": next(iter(capturas.values()), None),
+        "capturas_por_aba": {aba: arquivo for aba, arquivo in capturas.items() if aba},
     }
 
 

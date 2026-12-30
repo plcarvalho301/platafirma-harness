@@ -796,6 +796,21 @@ codigos:
     diagnostico: "O estado {estado} não se aplica à tela ou ao exemplo pedido."
     cura: "Informe um dos estados habilitados para a tela ou exemplo no recorte."
     proximo: "ops verificar --help"
+  - codigo: bancada-inexistente
+    situacao: nao-existe
+    atos: [verificar]
+    frase: "A bancada do card não existe; nada foi conferido."
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A bancada do card {card} não existe mais, porque a esteira a fecha na entrega, ou ainda não foi aberta."
+    cura: "A bancada do card {card} não existe mais ou ainda não foi aberta. Para ver {tela} no ar, repita sem --card, com --regua gabarito:conferir-telas-producao e o mesmo --recorte."
+    proximo: "ops verificar {tela} --regua gabarito:conferir-telas-producao --recorte <chave=valor>"
+    fatos:
+      card:
+        obrigatorio: true
+        significado: "Chave do card cuja bancada foi pedida."
+      tela:
+        obrigatorio: true
+        significado: "Tela que a chamada pediu para conferir."
   - codigo: sem-motor-deterministico
     situacao: nao-cumpre-a-regra
     atos: [verificar]

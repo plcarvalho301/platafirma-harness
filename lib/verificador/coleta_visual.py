@@ -25,6 +25,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,8 @@ _CANDIDATOS_BUNDLE_RASTREADOR = ("dist-tela", "app/rastreador/dist", "dist/rastr
 # A pasta de app/ de cada tela do servidor das telas; a da Casa guarda o nome da primeira aba dela.
 _PASTA_DA_TELA: Mapping[str, str] = {"lousa": "lousa", "casa": "fichario", "figuras": "figuras"}
 _REGRA_SUJEITO_VISUAL = "politica:0004 · 2026.5180.r3"
+# O número do card com o ano na frente (2026.5512); a chave de entrega pequena guarda o ano no nome.
+_RE_ANO_DO_CARD = re.compile(r"^(?:\d{4}|\d{2})\.(?=\d+$)")
 
 
 def exigir_sujeito_visual(
@@ -806,6 +809,22 @@ def _montar_servidor_telas_bancada(wt_ui: Path, dir_taipa: Path, destino: Path) 
     return destino
 
 
+def _achar_bancada_do_card(raiz: Path, card: str, tela: str) -> Path:
+    """Acha a bancada pela chave como veio ou sem o ano, porque a pasta costuma levar só o número."""
+    for nome in dict.fromkeys((card, _RE_ANO_DO_CARD.sub("", card))):
+        if (raiz / nome).is_dir():
+            return raiz / nome
+    raise Recusa(
+        saida=1,
+        codigo="bancada-inexistente",
+        onde="flag --card",
+        recebido=sanitizar_recebido(card),
+        regra=_REGRA_COLETA_VISUAL,
+        cura=f"a bancada do card '{card}' não existe; confira a revisão publicada, sem --card",
+        fatos={"card": card, "tela": tela},
+    )
+
+
 def _colher_bancada(
     pedido: PedidoVerificacao,
     alvo: AlvoVerificado,
@@ -830,12 +849,7 @@ def _colher_bancada(
             card,
             "raiz da bancada não configurada ou inacessível (PLATAFIRMA_BANCADA / ~/.config/platafirma/bancada)",
         )
-    wt_ui = bancada_base / "wt" / "platafirma-ui" / card
-    if not wt_ui.is_dir():
-        raise _recusa_coleta(
-            f"platafirma-ui/{card}",
-            f"bancada do card '{card}' ausente em {wt_ui}",
-        )
+    wt_ui = _achar_bancada_do_card(bancada_base / "wt" / "platafirma-ui", card, alvo.chave)
     dir_taipa = _obter_taipa_bancada(wt_ui, card, pilha=pilha, env=env, deadline=deadline)
     _exigir_ativos_taipa(dir_taipa, f"bancada:platafirma-ui/{card}")
     cab_cand = wt_ui / "cabecalhos.conf"

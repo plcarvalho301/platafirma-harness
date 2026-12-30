@@ -80,6 +80,7 @@ operacoes:
       - acesso-negado
       - chave-invalida
       - flag-invalida
+      - bancada-inexistente
   - nome: ler
     ato_catalogo: ler
     modo: leitura
@@ -480,4 +481,13 @@ codigos:
     regra: "verbo:ops"
     diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
     cura: "Confira as opções e o recorte obrigatório na ajuda do ato."
+    proximo: "ops verificar --help"
+  - codigo: bancada-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - verificar
+    regra: "verbo:ops"
+    diagnostico: "A bancada do card pedida para conferir a tela não existe mais ou ainda não foi aberta."
+    cura: "Repita sem --card, com --regua gabarito:conferir-telas-producao e o mesmo --recorte, para conferir a revisão publicada."
     proximo: "ops verificar --help"
