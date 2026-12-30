@@ -5,8 +5,9 @@ na conta `claudinho`, pelo lançador, e em ambiente limpo por lista branca
 (`lib/delegacao/ambiente.py`), com:
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` e `--setting-sources project,local`;
 - `--strict-mcp-config` apontando exclusivamente para a porta dedicada em loopback;
-- `--tools ""` apenas quando `superficie.verbos` está vazio, e `--disallowedTools`
-  bloqueando ferramentas embutidas quando há MCP (evitando ocultar tools MCP);
+- `--tools ""`, que tira todas as ferramentas embutidas, inclusive as que nascerem em versão nova,
+  e não mexe nas da porta; o que não está em `--allowedTools` é negado sem perguntar;
+- a entrega é o texto de todas as mensagens do agente, e não só da última;
 - instrução, configuração e credencial entregues como arquivo ou ambiente do pedido ao lançador,
   nunca em argumento;
 - corte por tempo feito pelo lançador antes de `RuntimeMaxSec`, gravando `parou-no-teto` em vez
@@ -56,23 +57,6 @@ FOLGA_ENCERRAMENTO_S = 5.0
 ARQ_MCP = "home/mcp_config.json"
 ARQ_INSTRUCAO = "home/instrucao.md"
 ARQ_TOKEN_FEDERADO = "home/anthropic-identity-token.jwt"
-
-FERRAMENTAS_EMBUTIDAS_BLOQUEADAS: tuple[str, ...] = (
-    "Bash",
-    "Edit",
-    "Write",
-    "Read",
-    "Glob",
-    "Grep",
-    "NotebookEdit",
-    "WebFetch",
-    "WebSearch",
-    "Agent",
-    "Task",
-    "TodoWrite",
-    "Skill",
-    "Workflow",
-)
 
 _TROCA_RECUSADA: tuple[str, ...] = ("authentication_error", "Authentication failed")
 _CREDITO_ESGOTADO: tuple[str, ...] = ("credit balance is too low", "API usage limits")
@@ -160,35 +144,39 @@ def montar_argv_claude(
         "project,local",
         "--no-session-persistence",
         "--output-format",
-        "json",
-        "--disallowedTools",
-        ",".join(FERRAMENTAS_EMBUTIDAS_BLOQUEADAS),
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "dontAsk",
+        "--tools",
+        "",
     ]
-    if not verbos:
-        argv.extend(["--tools", ""])
-    else:
+    if verbos:
         argv.extend(["--allowedTools", f"mcp__{nome_servidor_mcp}__*"])
     return argv
 
 
-def _decodificar_json_claude(stdout: str) -> dict[str, Any]:
-    texto = (stdout or "").strip()
-    if not texto:
-        return {}
-    try:
-        lido = json.loads(texto)
-        if isinstance(lido, dict):
-            return lido
-    except ValueError:
-        pass
-    for linha in reversed(texto.splitlines()):
+def _ler_eventos_claude(stdout: str) -> tuple[str, dict[str, Any]]:
+    """Entrega (o texto de todas as mensagens do agente, na ordem) e o evento final, se houve.
+
+    No corte por tempo a última linha pode vir pela metade e o evento final pode faltar.
+    """
+    textos: list[str] = []
+    final: dict[str, Any] = {}
+    # Só a quebra de linha separa evento: `splitlines` partiria o JSON em U+2028 dentro de um texto.
+    for linha in stdout.split("\n"):
         try:
-            ev = json.loads(linha)
+            evento = json.loads(linha)
         except ValueError:
             continue
-        if isinstance(ev, dict) and (ev.get("type") == "result" or "result" in ev):
-            return ev
-    return {}
+        if not isinstance(evento, dict):
+            continue
+        if evento.get("type") == "result":
+            final = evento
+        elif evento.get("type") == "assistant" and not evento.get("parent_tool_use_id"):
+            blocos = evento["message"]["content"]
+            textos += [b["text"].strip() for b in blocos if b["type"] == "text" and b["text"].strip()]
+    return "\n\n".join(textos), final
 
 
 def _extrair_uso_claude(obj: Mapping[str, Any]) -> dict[str, Any]:
@@ -303,20 +291,19 @@ def _verificar_falha_renovacao(
 
 def _interpretar_saida_claude(
     returncode: int,
-    stdout: str,
+    entrega: str,
+    obj: Mapping[str, Any],
     stderr: str,
     *,
     turnos: int,
     usa_federacao: bool,
     credencial_rotulo: str,
 ) -> ResultadoExecucaoDelegacao:
-    obj = _decodificar_json_claude(stdout)
     uso = _extrair_uso_claude(obj)
     if str(obj.get("subtype") or "") == "error_max_turns":
-        conteudo_teto = str(obj.get("result") or "").strip()
         return ResultadoExecucaoDelegacao(
             desfecho=DESFECHO_PAROU_NO_TETO,
-            conteudo=conteudo_teto or f"Execução interrompida no teto de {turnos} turno(s).",
+            conteudo=entrega or f"Execução interrompida no teto de {turnos} turno(s).",
             exit_code=SAIDA_OK,
             uso=uso,
             credencial=credencial_rotulo,
@@ -326,7 +313,7 @@ def _interpretar_saida_claude(
         erro = _classificar_falha_claude(returncode, stderr, obj, usa_federacao=usa_federacao)
         erro.uso = uso
         raise erro
-    conteudo = str(obj["result"])
+    conteudo = entrega or obj["result"]
     return ResultadoExecucaoDelegacao(
         desfecho=extrair_desfecho(conteudo),
         conteudo=conteudo,
@@ -374,6 +361,8 @@ def executar_claude(
     env_extras: dict[str, str] = {
         "CLAUDE_CONFIG_DIR": str(PASTA_DO_AGENTE.home),
         "ANTHROPIC_CONFIG_DIR": str(PASTA_DO_AGENTE.home),
+        # O servidor de artefatos vem de fábrica, e `--strict-mcp-config` não o tira.
+        "CLAUDE_CODE_DISABLE_ARTIFACT": "1",
     }
     arquivos = [
         ArquivoDoAgente(ARQ_INSTRUCAO, pedido.sistema),
@@ -433,22 +422,23 @@ def executar_claude(
         # Sem prazo aqui: quem corta no tempo é o lançador, porque daqui não se alcança o agente.
         stdout, stderr = proc.communicate()
         _conferir_abertura(proc.returncode, stderr)
+        entrega, obj = _ler_eventos_claude(stdout)
+        uso = _extrair_uso_claude(obj)
         if AVISO_PRAZO in stderr:
-            obj_parcial = _decodificar_json_claude(stdout)
-            conteudo_parcial = str(obj_parcial.get("result") or "").strip()
             return ResultadoExecucaoDelegacao(
                 desfecho=DESFECHO_PAROU_NO_TETO,
-                conteudo=conteudo_parcial or f"Execução interrompida no teto de tempo ({int(tempo_maximo)}s).",
+                conteudo=entrega or f"Execução interrompida no teto de tempo ({int(tempo_maximo)}s).",
                 exit_code=SAIDA_OK,
-                uso=_extrair_uso_claude(obj_parcial),
+                uso=uso,
                 credencial=credencial_rotulo,
                 motivo_parada=f"tempo_maximo={int(tempo_maximo)}s",
             )
 
-        _verificar_falha_renovacao(cred_obj, uso=_extrair_uso_claude(_decodificar_json_claude(stdout)))
+        _verificar_falha_renovacao(cred_obj, uso=uso)
         return _interpretar_saida_claude(
             proc.returncode,
-            stdout,
+            entrega,
+            obj,
             stderr,
             turnos=turnos,
             usa_federacao=usa_fed,
