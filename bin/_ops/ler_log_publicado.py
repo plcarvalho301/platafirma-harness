@@ -6,6 +6,7 @@ Serve fora e dentro da porta sem depender de `ler_arquivo`:
 - em `seg`, a trilha do verbo de segurança, oculta a senha antes de fatiar e de procurar, e avisa em que linhas o arquivo a guarda em claro;
 - confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 2 (`caminho-fora-da-raiz`) e aviso de depreciação de `fora-de-morada`;
 - fatia por `--linhas`, `--termo`, `--offset` e `--max-bytes` em fronteira UTF-8 segura;
+- lê `--termo` como expressão regular, sempre sem diferenciar maiúscula, e como texto exato com `--literal`;
 - emite texto puro (padrão) ou envelope JSON estruturado (`--json`) e recusa pelo emissor comum `cliente_io.recusa`.
 """
 from __future__ import annotations
@@ -40,6 +41,8 @@ _CONTINUACAO_UTF8 = range(0x80, 0xC0)
 _ONDE = "ops ler telemetria"
 _FORMATO_CHAVE = f"log:<{_ESCOPOS_ALT}>/<arquivo>"
 _FLAGS_COM_VALOR = ("--linhas", "--offset", "--max-bytes", "--termo")
+# `--ignore-case` não muda a leitura do log; aceitá-la deixa a chamada que serve à árvore da release servir aqui.
+_FLAGS_SEM_VALOR = ("--literal", "--ignore-case", "--json")
 _AVISO_DEPRECIACAO_ESCAPE = (
     "ops ler telemetria: aviso — código `fora-de-morada` (saída 4) depreciado; "
     "substituído por `caminho-fora-da-raiz` (saída 2)"
@@ -52,7 +55,7 @@ def _flag_desconhecida(flag: str, recebido: str) -> Recusa:
         "flag-desconhecida",
         onde=flag,
         recebido=recebido,
-        fatos={"flag": flag, "aceitas": [*_FLAGS_COM_VALOR, "--json"]},
+        fatos={"flag": flag, "aceitas": [*_FLAGS_COM_VALOR, *_FLAGS_SEM_VALOR]},
     )
 
 
@@ -114,11 +117,17 @@ def _ocultar_na_trilha(texto: str) -> tuple[str, list[int]]:
     return "\n".join(servidas), em_claro
 
 
-def _filtrar_termo(texto: str, termo: str, *, linha_inicial: int = 1) -> str:
-    alvo = termo.casefold()
+def _padrao_do_termo(termo: str, *, literal: bool) -> re.Pattern[str]:
+    try:
+        return re.compile(re.escape(termo) if literal else termo, re.IGNORECASE)
+    except re.error:
+        raise Recusa(2, "padrao-invalido", onde="--termo", recebido=termo) from None
+
+
+def _filtrar_termo(texto: str, padrao: re.Pattern[str], *, linha_inicial: int = 1) -> str:
     saida: list[str] = []
     for idx, ln in enumerate(texto.splitlines(keepends=True), start=linha_inicial):
-        if alvo in ln.casefold():
+        if padrao.search(ln):
             sufixo = "" if ln.endswith("\n") else "\n"
             saida.append(f"{idx}: {ln}{sufixo}")
     return "".join(saida)
@@ -159,13 +168,14 @@ def _parse_args(argv: list[str]) -> dict[str, Any]:
         "offset": 0,
         "max_bytes": None,
         "termo": None,
+        "literal": False,
         "json": False,
     }
     i = 0
     while i < len(argv):
         tok = argv[i]
-        if tok == "--json":
-            opcoes["json"] = True
+        if tok in _FLAGS_SEM_VALOR:
+            opcoes[tok[2:].replace("-", "_")] = True
             i += 1
         elif tok in _FLAGS_COM_VALOR:
             if i + 1 >= len(argv):
@@ -271,6 +281,7 @@ def ler_log_publicado(
     *,
     linhas: str | None = None,
     termo: str | None = None,
+    literal: bool = False,
     offset: int = 0,
     max_bytes: int | None = None,
     instancia_raiz: Path | None = None,
@@ -281,9 +292,15 @@ def ler_log_publicado(
         chave, instancia_raiz=instancia_raiz, resultado_dir=resultado_dir
     )
     em_claro: list[int] = []
+    avisos: list[str] = []
     if escopo == "seg":
         # Antes da fatia e do termo: a procura no texto cru confirmaria a senha a quem a adivinhasse.
         corpo, em_claro = _ocultar_na_trilha(corpo)
+    if em_claro:
+        avisos.append(
+            "o arquivo guarda em claro o que esta leitura ocultou, nas linhas "
+            f"{', '.join(map(str, em_claro))}"
+        )
     linha_ini = 1
     if linhas:
         try:
@@ -293,7 +310,10 @@ def ler_log_publicado(
                 2, "forma-invalida", onde="--linhas", recebido=str(linhas)
             ) from None
     if termo is not None and str(termo) != "":
-        corpo = _filtrar_termo(corpo, str(termo), linha_inicial=linha_ini)
+        lido = corpo
+        corpo = _filtrar_termo(lido, _padrao_do_termo(str(termo), literal=literal), linha_inicial=linha_ini)
+        if not corpo and not literal and _filtrar_termo(lido, _padrao_do_termo(str(termo), literal=True)):
+            avisos.append("o padrão não casou linha nenhuma, mas o texto exato aparece no log; repita com --literal")
 
     bruto = corpo.encode("utf-8", errors="replace")
     limite = int(max_bytes) if (max_bytes is not None and int(max_bytes) > 0) else _TETO_PADRAO
@@ -312,11 +332,8 @@ def ler_log_publicado(
         "bytes_total": len(bruto),
         "parcial": parcial,
     }
-    if em_claro:
-        payload["aviso"] = (
-            "o arquivo guarda em claro o que esta leitura ocultou, nas linhas "
-            f"{', '.join(map(str, em_claro))}"
-        )
+    if avisos:
+        payload["aviso"] = "; ".join(avisos)
     if termo is not None and str(termo) != "":
         payload["termo"] = str(termo)
     if parcial:
@@ -333,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
             opcoes["chave"],
             linhas=opcoes["linhas"],
             termo=opcoes["termo"],
+            literal=opcoes["literal"],
             offset=opcoes["offset"],
             max_bytes=opcoes["max_bytes"],
         )

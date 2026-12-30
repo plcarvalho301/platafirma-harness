@@ -78,7 +78,7 @@ operacoes:
         resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
         uso:
           - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
-          - "ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--offset <bytes>] [--max-bytes <n>] [--json]"
+          - "ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--ignore-case] [--offset <bytes>] [--max-bytes <n>] [--json]"
           - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
           - "ops ler telemetria abertura [<cadeira>] [--tudo] [--resumo|--json]"
           - "ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]"
@@ -86,7 +86,11 @@ operacoes:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
           - flag: "--termo <padrao>"
-            resumo: só linhas do log com o termo
+            resumo: só linhas do log que casam com o padrão
+          - flag: "--literal"
+            resumo: lê o termo como texto exato
+          - flag: "--ignore-case"
+            resumo: sem efeito no log, que já ignora maiúscula
           - flag: "--offset <bytes>"
             resumo: desloca a leitura do log
           - flag: "--max-bytes <n>"
@@ -758,6 +762,13 @@ codigos:
     diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
     cura: "Informe log:<porta|teste|release-gate|release-promover|seg>/<arquivo>, sem subdiretório; o log da porta termina em .json."
     proximo: "ops ler --help"
+  - codigo: padrao-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O termo pedido não é uma expressão regular válida."
+    cura: "Corrija o padrão ou repita com --literal, que procura o texto exato."
+    proximo: "ops ler telemetria --help"
   - codigo: chave-invalida
     situacao: nao-cumpre-a-regra
     atos: [verificar]
