@@ -15,7 +15,7 @@ invariantes:
   - "O nome do arquivo é o valor de motor."
   - "Cada motor declarado tem a ficha declaracao:motor:<slug>, com implementado-por na ficha do motor."
   - "No envelope comum, material lista os campos do bloco material do laudo; no próprio, os campos do retorno inteiro."
-  - "Todo índice de indices tem ficha no fichário."
+  - "Todo slug de indices tem a ficha indice:<slug> no fichário."
 obrigacao:
   manda:
     - nome: versao_esquema
@@ -60,7 +60,7 @@ obrigacao:
       pode_faltar: false
     - nome: indices
       tipo: array
-      significado: Índices que o motor lê, pela chave da ficha.
+      significado: Índices que o motor usa, pelo slug da ficha.
       pode_faltar: true
   credencial: "Commit aprovado na esteira em platafirma-harness."
   antes:
