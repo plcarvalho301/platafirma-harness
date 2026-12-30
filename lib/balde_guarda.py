@@ -1,10 +1,10 @@
-"""Guarda que proíbe coletar ou atualizar em qualquer balde itens que mencionem testes.
+"""Guarda que proíbe coletar ou atualizar no balde de débito técnico itens que mencionem testes.
 
-Ordem expressa do dono (2026-12-15): nenhum balde admite ou remede item que mencione
-a possibilidade de testes — criar, alterar, subir ou cogitar teste. Os padrões espelham
+Ordem expressa do dono (2026-12-15): o balde de débito técnico não admite nem remede item que
+mencione a possibilidade de testes (criar, alterar, subir ou cogitar teste). Os padrões espelham
 a guarda aplicada na rota de escrita da `servico:eventos:eventos-api`.
 
-A fala do dono não é débito, e o balde dela fica fora da proibição (dono, 2026-12-29).
+A proibição vale só para ele: «Não pode lançar teste em BALDE DE DÉBITO» (dono, 2026-12-30).
 """
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ import re
 import unicodedata
 from typing import Any
 
-BALDES_FORA_DA_GUARDA_DE_TESTE = frozenset({"falas-do-dono"})
+BALDES_COM_GUARDA_DE_TESTE = frozenset({"debito-tecnico"})
 MENSAGEM_PROIBICAO_TESTE_BALDE = (
-    "É proibido registrar ou atualizar em qualquer balde item que mencione "
+    "É proibido registrar ou atualizar no balde de débito técnico item que mencione "
     "a possibilidade de testes: criar, alterar, subir ou cogitar teste."
 )
 CURA_PROIBICAO_TESTE_BALDE = (

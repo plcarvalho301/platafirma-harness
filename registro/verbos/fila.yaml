@@ -213,7 +213,7 @@ operacoes:
       - balde
     subcomandos_detalhe:
       - nome: balde
-        resumo: "admite item em balde declarado (por balde: fila enviar balde <slug> --help; proibido mencionar testes, menos em falas-do-dono)"
+        resumo: "admite item em balde declarado (por balde: fila enviar balde <slug> --help; proibido mencionar testes no debito-tecnico)"
         campos_por_balde:
           frases:
             debito-tecnico: débito em código ou configuração

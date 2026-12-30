@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from balde_guarda import BALDES_FORA_DA_GUARDA_DE_TESTE
+from balde_guarda import BALDES_COM_GUARDA_DE_TESTE
 
 from .degraus import TETO_ATO_BYTES
 
@@ -79,7 +79,7 @@ def montar_ajuda_dos_baldes(
         frase = str(frases_declaradas.get(slug) or registro.get("nome") or slug)
         dona = str(_mapa(registro.get("governanca")).get("cadeira_dona") or "").removeprefix("cadeira:")
         frases[slug] = f"{frase} ({dona})" if dona else frase
-        aviso = "" if slug in BALDES_FORA_DA_GUARDA_DE_TESTE else "; proibido mencionar testes"
+        aviso = "; proibido mencionar testes" if slug in BALDES_COM_GUARDA_DE_TESTE else ""
         textos[slug] = _texto_do_balde(
             f"{comando} {slug}", f"{frases[slug]}{aviso}", registro["dados"], formas
         )

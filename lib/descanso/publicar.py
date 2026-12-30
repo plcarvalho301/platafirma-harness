@@ -43,7 +43,11 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from balde_guarda import detectar_mencao_teste_texto, detectar_mencao_teste_valor  # noqa: E402
+from balde_guarda import (  # noqa: E402
+    BALDES_COM_GUARDA_DE_TESTE,
+    detectar_mencao_teste_texto,
+    detectar_mencao_teste_valor,
+)
 
 DESTINO = "banco de eventos, esfera de negócio, família mensagem"
 NAMESPACE_NEGOCIO = uuid.UUID("18e2a69a-4215-516c-8ee6-18dd0f185f62")
@@ -669,7 +673,7 @@ def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> Observaca
     etiquetas = _campo_lista_texto(dado, "etiquetas", "etiqueta", nome="etiquetas")
     apoios = _campo_lista_texto(dado, "apoios", "apoio", nome="apoios")
 
-    achado_teste = detectar_mencao_teste_valor(
+    achado_teste = None if slug not in BALDES_COM_GUARDA_DE_TESTE else detectar_mencao_teste_valor(
         {
             "texto": texto,
             "onde": onde,
@@ -722,7 +726,8 @@ def normalizar_observacao_balde(
 
     Devolve `None` quando o registro não traz `classe_afetada` (ou `classe-afetada`)
     mapeada na tabela de triagem, deixando a observação seguir no fluxo comum de
-    mensagens. Levanta `Recusada` quando menciona a possibilidade de testes, falta campo
+    mensagens. Levanta `Recusada` quando menciona a possibilidade de testes num balde com a
+    guarda de teste (o de débito técnico), falta campo
     obrigatório, o tipo diverge, `medido_em` não é data `AAAA-MM-DD` real, o raio diverge
     de `<repo>@<caminho>` ou `stack` não cumpre o padrão do contrato do balde.
     """
@@ -731,13 +736,13 @@ def normalizar_observacao_balde(
     classe_bruta = dado.get("classe_afetada")
     if classe_bruta is None or (isinstance(classe_bruta, str) and not classe_bruta.strip()):
         classe_bruta = dado.get("classe-afetada")
-    if isinstance(classe_bruta, str):
+    destino = classificar_classe_afetada(classe_bruta)
+    if destino is None:
+        return None
+    if destino in BALDES_COM_GUARDA_DE_TESTE and isinstance(classe_bruta, str):
         termo_classe = detectar_mencao_teste_texto(classe_bruta)
         if termo_classe is not None:
             raise Recusada(
                 f"coleta em balde proibida: classe_afetada menciona testes (trecho {termo_classe!r})"
             )
-    destino = classificar_classe_afetada(classe_bruta)
-    if destino is None:
-        return None
     return _normalizar_balde_declarado(dado, destino)
