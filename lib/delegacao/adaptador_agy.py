@@ -1,13 +1,13 @@
 """Adaptador isolado para Antigravity CLI (`agy`) em delegações (2026.4777.p1, r4, r6, r7, r8).
 
-Executa o binário ELF travado de `agy` (`lib/agy_cli.py`, modo `0555` sob `root:root`)
-em ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
-- cópia exclusiva em modo `0600` apenas de `antigravity-oauth-token` (e
-  `credential-user-scope`, se existir) para `pasta.home`, sem montar nem copiar
-  `~/.gemini/` nem `mcp_oauth_tokens.json` humano;
+Executa o programa travado de `agy` (`lib/agy_cli.py`) na conta `claudinho`, pelo lançador, e em
+ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
+- credencial Google lida na conta do motor e entregue como arquivo do pedido ao lançador: só
+  `antigravity-oauth-token` (e `credential-user-scope`, se existir), nunca o resto de
+  `~/.gemini/` nem o `mcp_oauth_tokens.json` humano;
 - bloqueio de chaveiro/D-Bus (`DBUS_SESSION_BUS_ADDRESS=disabled:` e
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`) e `AGY_CLI_DISABLE_AUTO_UPDATE=1`;
-- `pasta.home/.gemini/config/mcp_config.json` `0600` no formato `serverUrl` + `eager: true`
+- `~/.gemini/config/mcp_config.json` `0600` no formato `serverUrl` + `eager: true`
   apontando exclusivamente para a porta dedicada em loopback (`127.0.0.1:8011/mcp`);
 - `--settings` `0600` em modo padrão restrito (`agentMode: ""`, `toolPermission: "request-review"`,
   `allowNonWorkspaceAccess: false`, `enableTerminalSandbox: true`, `disableSlashCommands: true`)
@@ -15,21 +15,17 @@ em ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
   e `PreInvocation` no teto de turnos;
 - entrada por `stdin` em NDJSON (`--input-format stream-json --output-format stream-json`),
   sem `--mode plan`, sem `--dangerously-skip-permissions` e sem prompt em `argv`;
-- drenagem dupla de `stdout` e `stderr` em duas threads daemon para fila única,
-  `start_new_session=True` e encerramento por grupo (`os.killpg` SIGTERM + folga 5 s + SIGKILL)
-  devolvendo `parou-no-teto` em qualquer corte de turnos, `teto-atingido`, silêncio ou prazo.
+- a entrega é o texto de todas as respostas do agente, na ordem, e não só da última;
+- corte por turnos, `teto-atingido`, silêncio ou prazo fecha o canal com o lançador, que encerra
+  o agente, e devolve `parou-no-teto`.
 """
 from __future__ import annotations
 
 import contextlib
 import json
-import os
 import queue
 import re
-import signal
-import stat
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -38,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import agy_cli
+from isolacao.exec_conta import erro_de_conta
 
 from . import (
     CODIGO_CREDITO,
@@ -49,10 +46,10 @@ from . import (
     ResultadoExecucaoDelegacao,
 )
 from . import ambiente as _ambiente
+from .lancador import AVISO_NAO_ABRIU, AVISO_PRAZO
 from .montador import extrair_desfecho
 
 FOLGA_ENCERRAMENTO_S = 5.0
-TIMEOUT_ESPERA_KILL_S = 5.0
 SILENCIO_AGY_PADRAO_S = 180.0
 TEMPO_MAXIMO_PADRAO_S = 600.0
 TIMEOUT_GANCHO_S = 5
@@ -76,9 +73,10 @@ _CREDITO_ESGOTADO: tuple[str, ...] = (
     "credit balance is too low",
 )
 
-MODO_DIR_ISOLADO = stat.S_IRWXU
-MODO_ARQ_SEGREDO = stat.S_IRUSR | stat.S_IWUSR
-MODO_SCRIPT_GANCHO = stat.S_IRWXU
+MODO_SCRIPT_GANCHO = 0o700
+ARQ_SETTINGS = "home/agy-settings.json"
+PASTA_CONFIG = ".gemini/config"
+NOME_GANCHO = "pre_tool_use.py"
 
 CHAVE_GANCHO_DELEGACAO = "delegacao"
 MARCA_CORTE_PRE_INVOCATION = "delegacao: teto de turnos atingido"
@@ -107,10 +105,8 @@ class ConfigAdaptadorAgy:
     origem_home: Path | None = None
     python_gancho: str = "python3"
     popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen
-    rodar_cota: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     nome_servidor_mcp: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO
     folga_encerramento_s: float = FOLGA_ENCERRAMENTO_S
-    timeout_espera_kill_s: float = TIMEOUT_ESPERA_KILL_S
     silencio_padrao_s: float = SILENCIO_AGY_PADRAO_S
     relogio: Callable[[], float] = time.monotonic
 
@@ -122,6 +118,7 @@ class PedidoAgy:
     projecao: Mapping[str, Any]
     sistema: str
     tarefa: str
+    # Sem leitor aqui: a pasta do agente é a que o lançador cria. `execucao.py` ainda a informa.
     pasta: _ambiente.PastaIsolada
     url_porta: str
     token_bearer: str
@@ -149,7 +146,9 @@ class _LimitesStreamAgy:
 
 @dataclass(slots=True)
 class _EstadoStreamAgy:
+    # Respostas já fechadas e, em `aberta`, a que ainda está chegando aos pedaços.
     textos: list[str] = field(default_factory=list)
+    aberta: str = ""
     stderr_linhas: list[str] = field(default_factory=list)
     final: dict[str, Any] | None = None
     soma: dict[str, int] = field(
@@ -169,77 +168,16 @@ class _EstadoStreamAgy:
     corte_pre_invocation: bool = False
 
 
-def _garantir_dir_0700(caminho: Path) -> Path:
-    caminho.mkdir(parents=True, exist_ok=True)
-    os.chmod(caminho, MODO_DIR_ISOLADO)
-    return caminho
+def _arquivo_json(caminho: str, payload: Mapping[str, Any]) -> _ambiente.ArquivoDoAgente:
+    return _ambiente.ArquivoDoAgente(caminho, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
-def _garantir_arvore_0700(raiz: Path, rel: Path) -> Path:
-    atual = raiz
-    for parte in rel.parts:
-        atual = _garantir_dir_0700(atual / parte)
-    return atual
-
-
-def _gravar_bytes_restritos(
-    destino: Path,
-    dados: bytes,
-    *,
-    modo: int = MODO_ARQ_SEGREDO,
-) -> Path:
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_nome = tempfile.mkstemp(dir=str(destino.parent), prefix=f".{destino.name}.")
-    try:
-        os.fchmod(fd, modo)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(dados)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_nome, destino)
-    except Exception:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_nome)
-        raise
-    return destino
-
-
-def _copiar_user_scope_opcional(origem_home: Path, home_isolado: Path) -> None:
-    origem_scope = Path(origem_home) / _USER_SCOPE_REL
-    try:
-        dados_scope = origem_scope.read_bytes()
-    except OSError:
-        # credential-user-scope é opcional na conta (ausente na conta claudinho).
-        return
-    if not dados_scope:
-        return
-    dir_scope = _garantir_arvore_0700(home_isolado, _USER_SCOPE_REL.parent)
-    _gravar_bytes_restritos(
-        dir_scope / _USER_SCOPE_REL.name,
-        dados_scope,
-        modo=MODO_ARQ_SEGREDO,
-    )
-
-
-def copiar_credenciais_google(origem_home: Path, home_isolado: Path) -> Path:
-    """Copia exclusivamente `antigravity-oauth-token` (e `credential-user-scope` se existir) em `0600`.
-
-    Nunca monta nem copia `~/.gemini/`, `~/.gemini/antigravity-cli/` nem `mcp_oauth_tokens.json`.
-    """
+def ler_credenciais_google(origem_home: Path) -> list[_ambiente.ArquivoDoAgente]:
+    """Lê só `antigravity-oauth-token` e, se existir, `credential-user-scope`."""
     origem_token = Path(origem_home) / _TOKEN_GOOGLE_REL
     try:
-        with origem_token.open("rb") as fh:
-            st = os.fstat(fh.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                raise ErroDelegacao(
-                    SAIDA_DEPENDENCIA,
-                    "credencial-google-ausente",
-                    f"credencial Google não é arquivo regular: {origem_token}",
-                )
-            dados_token = fh.read()
-    except ErroDelegacao:
-        raise
-    except OSError as exc:
+        token = origem_token.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "credencial-google-ausente",
@@ -248,28 +186,25 @@ def copiar_credenciais_google(origem_home: Path, home_isolado: Path) -> Path:
             ),
         ) from exc
 
-    if not dados_token.strip():
+    if not token.strip():
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "credencial-google-ausente",
             f"credencial Google vazia em {origem_token}",
         )
 
-    dir_token = _garantir_arvore_0700(home_isolado, _TOKEN_GOOGLE_REL.parent)
-    destino_token = _gravar_bytes_restritos(
-        dir_token / _TOKEN_GOOGLE_REL.name,
-        dados_token,
-        modo=MODO_ARQ_SEGREDO,
-    )
-    _copiar_user_scope_opcional(origem_home, home_isolado)
-    return destino_token
+    arquivos = [_ambiente.ArquivoDoAgente(f"home/{_TOKEN_GOOGLE_REL}", token)]
+    # O escopo é opcional: há conta que não o tem.
+    with contextlib.suppress(OSError):
+        escopo = (Path(origem_home) / _USER_SCOPE_REL).read_text(encoding="utf-8")
+        if escopo:
+            arquivos.append(_ambiente.ArquivoDoAgente(f"home/{_USER_SCOPE_REL}", escopo))
+    return arquivos
 
 
-def gravar_mcp_config_agy(home_isolado: Path, cfg_mcp: ConfigMcpAgy) -> Path:
-    """Grava `$HOME/.gemini/config/mcp_config.json` `0600` no formato nativo do `agy`."""
+def montar_mcp_config_agy(cfg_mcp: ConfigMcpAgy) -> _ambiente.ArquivoDoAgente:
+    """Monta o `mcp_config.json` no formato nativo do `agy`."""
     url_valida = _ambiente.validar_url_loopback(cfg_mcp.url_porta)
-    dir_cfg = _garantir_arvore_0700(home_isolado, Path(".gemini") / "config")
-    destino = dir_cfg / "mcp_config.json"
 
     verbos_limpos = tuple(str(v).strip() for v in cfg_mcp.verbos if str(v).strip())
     if not verbos_limpos:
@@ -287,20 +222,15 @@ def gravar_mcp_config_agy(home_isolado: Path, cfg_mcp: ConfigMcpAgy) -> Path:
             }
         }
 
-    return _ambiente.gravar_arquivo_restrito(
-        destino,
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        modo=MODO_ARQ_SEGREDO,
-    )
+    return _arquivo_json(f"home/{PASTA_CONFIG}/mcp_config.json", payload)
 
 
-def gravar_settings_agy(
-    home_isolado: Path,
+def montar_settings_agy(
     *,
     verbos: Sequence[str],
     nome_servidor: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO,
-) -> Path:
-    """Grava `agy-settings.json` `0600` com `agentMode: ""` e restrições em falha fechada."""
+) -> _ambiente.ArquivoDoAgente:
+    """Monta `agy-settings.json` com `agentMode: ""` e restrições em falha fechada."""
     verbos_limpos = tuple(str(v).strip() for v in verbos if str(v).strip())
     regras_allow = [f"mcp({nome_servidor}/*)"] if verbos_limpos else []
     payload = {
@@ -314,11 +244,7 @@ def gravar_settings_agy(
             "deny": list(REGRAS_DENY_AGY),
         },
     }
-    return _ambiente.gravar_arquivo_restrito(
-        home_isolado / "agy-settings.json",
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        modo=MODO_ARQ_SEGREDO,
-    )
+    return _arquivo_json(ARQ_SETTINGS, payload)
 
 
 def _codigo_gancho_pre_tool_use(
@@ -389,27 +315,25 @@ def _codigo_gancho_pre_tool_use(
     )
 
 
-def gravar_ganchos_agy(
-    home_isolado: Path,
+def montar_ganchos_agy(
     *,
     turnos: int,
     verbos: Sequence[str],
     nome_servidor: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO,
     python_gancho: str = "python3",
-) -> tuple[Path, Path]:
-    """Grava `pre_tool_use.py` (`0700`) e `hooks.json` (`0600`) em `$HOME/.gemini/config/`."""
-    dir_cfg = _garantir_arvore_0700(home_isolado, Path(".gemini") / "config")
-    script_path = dir_cfg / "pre_tool_use.py"
+) -> list[_ambiente.ArquivoDoAgente]:
+    """Monta o programa do gancho e o `hooks.json` que o chama."""
     permitir_mcp = any(str(v).strip() for v in verbos)
-    _ambiente.gravar_arquivo_restrito(
-        script_path,
+    script = _ambiente.ArquivoDoAgente(
+        f"home/{PASTA_CONFIG}/{NOME_GANCHO}",
         _codigo_gancho_pre_tool_use(nome_servidor=nome_servidor, permitir_mcp=permitir_mcp),
-        modo=MODO_SCRIPT_GANCHO,
+        MODO_SCRIPT_GANCHO,
     )
 
-    script_str = str(script_path).replace("\\", "/")
-    cmd_pre_tool = f'{python_gancho} "{script_str}"'
-    cmd_pre_inv = f'{python_gancho} "{script_str}" --pre-invocation {max(1, int(turnos))}'
+    # O caminho da pasta só existe do lado do agente: quem o resolve é o `sh`, pelo HOME de lá.
+    chamada = f'exec {python_gancho} "$HOME/{PASTA_CONFIG}/{NOME_GANCHO}"'
+    cmd_pre_tool = f"sh -c '{chamada}'"
+    cmd_pre_inv = f"sh -c '{chamada} --pre-invocation {max(1, int(turnos))}'"
     hooks_doc = {
         CHAVE_GANCHO_DELEGACAO: {
             "PreInvocation": [
@@ -433,12 +357,7 @@ def gravar_ganchos_agy(
             ],
         }
     }
-    hooks_path = _ambiente.gravar_arquivo_restrito(
-        dir_cfg / "hooks.json",
-        json.dumps(hooks_doc, ensure_ascii=False, indent=2) + "\n",
-        modo=MODO_ARQ_SEGREDO,
-    )
-    return script_path, hooks_path
+    return [script, _arquivo_json(f"home/{PASTA_CONFIG}/hooks.json", hooks_doc)]
 
 
 def montar_argv_agy(
@@ -497,25 +416,6 @@ def _bombear_pipe(
         pass
     finally:
         fila.put((marca, None))
-
-
-def _encerrar_grupo_processo(
-    proc: subprocess.Popen[str],
-    *,
-    timeout_espera_s: float = TIMEOUT_ESPERA_KILL_S,
-) -> None:
-    """Encerra o grupo inteiro de processos (`SIGTERM`, folga e `SIGKILL`)."""
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGTERM)
-    try:
-        proc.wait(timeout=timeout_espera_s)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-        proc.wait(timeout=timeout_espera_s)
 
 
 def _eh_envelope_teto_porta(obj: Mapping[str, Any]) -> bool:
@@ -603,12 +503,19 @@ def _tratar_passo_tool(estado: _EstadoStreamAgy, *, turnos: int) -> None:
         estado.cortado_motivo = estado.cortado_motivo or CODIGO_TETO_ATINGIDO
 
 
+def _entrega(estado: _EstadoStreamAgy) -> str:
+    """O texto de todas as respostas do agente, na ordem, inclusive a que o corte deixou aberta."""
+    return "\n\n".join(t for t in (*estado.textos, estado.aberta.strip()) if t)
+
+
 def _tratar_passo_resposta(
     passo: Mapping[str, Any],
     estado: _EstadoStreamAgy,
     *,
     turnos: int,
 ) -> None:
+    estado.textos.append(estado.aberta.strip())
+    estado.aberta = ""
     estado.turnos_feitos += 1
     uso_passo = passo.get("usage")
     if isinstance(uso_passo, Mapping):
@@ -632,7 +539,7 @@ def _processar_passo_stream(
 ) -> None:
     step_type = str(passo.get("step_type") or "")
     if step_type == "agent_response" and isinstance(passo.get("text_delta"), str):
-        estado.textos.append(passo["text_delta"])
+        estado.aberta += passo["text_delta"]
 
     if _eh_evento_ferramenta(ev, passo) and _contem_teto_atingido(passo):
         _registrar_teto_porta(estado)
@@ -718,23 +625,9 @@ def _consumir_linha_stdout(linha: str, estado: _EstadoStreamAgy, *, turnos: int)
         _processar_evento_stream(ev, estado, turnos=turnos)
 
 
-def _aguardar_encerramento_stream(
-    proc: subprocess.Popen[str],
-    threads: Sequence[threading.Thread],
-    *,
-    timeout_espera_s: float,
-) -> None:
-    if proc.poll() is None:
-        try:
-            proc.wait(timeout=timeout_espera_s)
-        except subprocess.TimeoutExpired:
-            _encerrar_grupo_processo(proc, timeout_espera_s=timeout_espera_s)
-    for th in threads:
-        th.join(timeout=TIMEOUT_JOIN_THREAD_S)
-
-
 def _consumir_stream_agy(
     proc: subprocess.Popen[str],
+    canal: _ambiente.CanalDoAgente,
     limites: _LimitesStreamAgy,
     cfg: ConfigAdaptadorAgy,
 ) -> _EstadoStreamAgy:
@@ -758,7 +651,6 @@ def _consumir_stream_agy(
             )
             if motivo_tempo:
                 estado.cortado_motivo = motivo_tempo
-                _encerrar_grupo_processo(proc, timeout_espera_s=cfg.timeout_espera_kill_s)
                 break
             try:
                 marca, linha = fila.get(timeout=espera_s)
@@ -773,12 +665,13 @@ def _consumir_stream_agy(
             ultimo_out = cfg.relogio()
             _consumir_linha_stdout(linha, estado, turnos=limites.turnos)
             if estado.cortado_motivo:
-                _encerrar_grupo_processo(proc, timeout_espera_s=cfg.timeout_espera_kill_s)
                 break
     finally:
-        _aguardar_encerramento_stream(
-            proc, threads, timeout_espera_s=cfg.timeout_espera_kill_s
-        )
+        # Fechar o canal é o corte: o lançador encerra o agente, apaga a pasta dele e sai.
+        canal.fechar()
+        proc.wait()
+        for th in threads:
+            th.join(timeout=TIMEOUT_JOIN_THREAD_S)
 
     return estado
 
@@ -840,29 +733,33 @@ def _cota_do_modelo(texto: str, modelo_execucao: str) -> tuple[str, dict[str, fl
 
 def _ler_cota_agy(
     binario: str,
-    pasta: _ambiente.PastaIsolada,
     env: Mapping[str, str],
+    credenciais: Sequence[_ambiente.ArquivoDoAgente],
     cfg: ConfigAdaptadorAgy,
     *,
     espera_s: float,
 ) -> str:
     """Retorno bruto de `agy usage --json`; vazio quando falha, porque a execução segue sem ele."""
-    if espera_s < ESPERA_MIN_COTA_S:
+    # O lançador corta no prazo e ainda leva a folga para encerrar o agente.
+    prazo_s = min(TIMEOUT_COTA_S, espera_s - float(cfg.folga_encerramento_s))
+    if prazo_s < ESPERA_MIN_COTA_S:
+        return ""
+    pedido = _ambiente.PedidoAoLancador(
+        argv=[binario, "usage", "--json"],
+        env=env,
+        arquivos=credenciais,
+        tarefa="",
+        prazo_s=prazo_s,
+    )
+    try:
+        proc, canal = _ambiente.abrir_na_conta_do_agente(pedido, popen=cfg.popen)
+    except OSError:
         return ""
     try:
-        proc = cfg.rodar_cota(
-            [binario, "usage", "--json"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=min(TIMEOUT_COTA_S, espera_s),
-            check=False,
-            cwd=str(pasta.cwd),
-            env=dict(env),
-        )
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    return proc.stdout or proc.stderr or ""
+        stdout, stderr = proc.communicate()
+    finally:
+        canal.fechar()
+    return stdout or stderr or ""
 
 
 def _variacao_da_cota(antes: str, depois: str, modelo_execucao: str) -> tuple[dict[str, Any] | None, str]:
@@ -940,7 +837,7 @@ def _interpretar_resultado_agy(
     uso: dict[str, Any],
 ) -> ResultadoExecucaoDelegacao:
     final = estado.final or {}
-    resposta = str(final.get("response") or "").strip() or "".join(estado.textos).strip()
+    resposta = _entrega(estado) or str(final.get("response") or "").strip()
 
     if any(MARCA_CORTE_PRE_INVOCATION in ln for ln in estado.stderr_linhas):
         estado.corte_pre_invocation = True
@@ -1000,12 +897,21 @@ def _resolver_binario_agy(cfg: ConfigAdaptadorAgy) -> str:
         ) from exc
 
 
+def _conferir_abertura(returncode: int, stderr: str) -> None:
+    """Separa o agente que nem abriu, por conta ou programa, do que rodou e falhou."""
+    motivo = erro_de_conta(returncode, stderr)
+    if motivo is None and AVISO_NAO_ABRIU in stderr:
+        motivo = stderr
+    if motivo is not None:
+        raise ErroDelegacao(SAIDA_DEPENDENCIA, "agy-nao-executou", _ambiente.mascarar_segredos(motivo))
+
+
 def executar_agy(
     pedido: PedidoAgy,
     *,
     config: ConfigAdaptadorAgy | None = None,
 ) -> ResultadoExecucaoDelegacao:
-    """Executa uma delegação em `agy` travado (`0555`) com ambiente limpo e contenção local."""
+    """Executa uma delegação no `agy` travado, na conta `claudinho` e em ambiente limpo."""
     cfg = config or ConfigAdaptadorAgy()
     inicio = cfg.relogio()
     binario = _resolver_binario_agy(cfg)
@@ -1034,32 +940,29 @@ def executar_agy(
     )
 
     origem_home = Path(cfg.origem_home) if cfg.origem_home is not None else Path.home()
-    copiar_credenciais_google(origem_home, pedido.pasta.home)
-    gravar_mcp_config_agy(
-        pedido.pasta.home,
-        ConfigMcpAgy(
-            url_porta=pedido.url_porta,
-            token_bearer=pedido.token_bearer,
-            verbos=verbos,
-            tempo_maximo=int(tempo_maximo),
-            nome_servidor=cfg.nome_servidor_mcp,
+    credenciais = ler_credenciais_google(origem_home)
+    arquivos = [
+        *credenciais,
+        montar_mcp_config_agy(
+            ConfigMcpAgy(
+                url_porta=pedido.url_porta,
+                token_bearer=pedido.token_bearer,
+                verbos=verbos,
+                tempo_maximo=int(tempo_maximo),
+                nome_servidor=cfg.nome_servidor_mcp,
+            ),
         ),
-    )
-    settings_path = gravar_settings_agy(
-        pedido.pasta.home,
-        verbos=verbos,
-        nome_servidor=cfg.nome_servidor_mcp,
-    )
-    gravar_ganchos_agy(
-        pedido.pasta.home,
-        turnos=turnos,
-        verbos=verbos,
-        nome_servidor=cfg.nome_servidor_mcp,
-        python_gancho=cfg.python_gancho,
-    )
+        montar_settings_agy(verbos=verbos, nome_servidor=cfg.nome_servidor_mcp),
+        *montar_ganchos_agy(
+            turnos=turnos,
+            verbos=verbos,
+            nome_servidor=cfg.nome_servidor_mcp,
+            python_gancho=cfg.python_gancho,
+        ),
+    ]
 
     env_limpo = _ambiente.construir_env_limpo(
-        pedido.pasta,
+        _ambiente.PASTA_DO_AGENTE,
         extras={
             "DBUS_SESSION_BUS_ADDRESS": "disabled:",
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
@@ -1068,32 +971,33 @@ def executar_agy(
     )
     cota_antes = _ler_cota_agy(
         binario,
-        pedido.pasta,
         env_limpo,
+        credenciais,
         cfg,
         espera_s=tempo_maximo * FRACAO_PRAZO_COTA,
     )
     argv = montar_argv_agy(
         binario,
-        settings_path=settings_path,
+        settings_path=_ambiente.PASTA_DO_AGENTE.raiz / ARQ_SETTINGS,
         modelo_execucao=modelo_execucao,
         tempo_maximo=int(tempo_maximo),
-        log_path=pedido.pasta.raiz / "agy.log",
+        log_path=_ambiente.PASTA_DO_AGENTE.raiz / "agy.log",
     )
-    entrada_ndjson = montar_envelope_stdin_agy(pedido.sistema, pedido.tarefa)
-
+    limites = _LimitesStreamAgy(
+        turnos=turnos,
+        tempo_maximo=tempo_maximo,
+        silencio_s=silencio_s,
+        prazo_abs=max(1.0, tempo_maximo - float(cfg.folga_encerramento_s) - (cfg.relogio() - inicio)),
+    )
+    ao_lancador = _ambiente.PedidoAoLancador(
+        argv=argv,
+        env=env_limpo,
+        arquivos=arquivos,
+        tarefa=montar_envelope_stdin_agy(pedido.sistema, pedido.tarefa),
+        prazo_s=limites.prazo_abs,
+    )
     try:
-        proc = cfg.popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            cwd=str(pedido.pasta.cwd),
-            env=env_limpo,
-            start_new_session=True,
-        )
+        proc, canal = _ambiente.abrir_na_conta_do_agente(ao_lancador, popen=cfg.popen)
     except OSError as exc:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
@@ -1101,24 +1005,14 @@ def executar_agy(
             _ambiente.mascarar_segredos(f"falha ao iniciar agy: {exc}"),
         ) from exc
 
-    try:
-        if proc.stdin is not None:
-            proc.stdin.write(entrada_ndjson)
-            proc.stdin.close()
-    except (BrokenPipeError, OSError):
-        pass
-
-    limites = _LimitesStreamAgy(
-        turnos=turnos,
-        tempo_maximo=tempo_maximo,
-        silencio_s=silencio_s,
-        prazo_abs=max(1.0, tempo_maximo - float(cfg.folga_encerramento_s) - (cfg.relogio() - inicio)),
-    )
-    estado = _consumir_stream_agy(proc, limites, cfg)
+    estado = _consumir_stream_agy(proc, canal, limites, cfg)
+    _conferir_abertura(proc.returncode, "\n".join(estado.stderr_linhas))
+    if AVISO_PRAZO in estado.stderr_linhas:
+        estado.cortado_motivo = estado.cortado_motivo or f"tempo_maximo={int(tempo_maximo)}s"
     cota_depois = _ler_cota_agy(
         binario,
-        pedido.pasta,
         env_limpo,
+        credenciais,
         cfg,
         espera_s=tempo_maximo - RESERVA_SAIDA_S - (cfg.relogio() - inicio),
     )
