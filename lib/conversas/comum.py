@@ -14,6 +14,8 @@ from typing import Any
 SOBRE_POSTO = "repositorio:platafirma-posto"
 SOBRE_CLAUDE = "llm:claude"
 SOBRE_GEMINI = "llm:gemini"
+# A chamada ganhou o argumento na 2, e a telemetria troca pela maior o fato que já tem.
+_VERSAO_DO_TIPO = {"chamada": 2}
 _RE_VERBO = re.compile(r"(?:mcp_+)?claudinho-mcp(?:_+|:)([a-z][a-z_-]*)")
 _RE_SESSAO = re.compile(
     r"sessao_id[\\\"':\s]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -95,7 +97,7 @@ class Sinal:
             "esfera": "negocio",
             "instrumento": self.instrumento,
             "tipo_de_sinal": self.tipo,
-            "schema_v": 1,
+            "schema_v": _VERSAO_DO_TIPO.get(self.tipo, 1),
             "ts": self.ts.isoformat(timespec="milliseconds"),
             "origem": self.origem,
             "sobre": self.sobre,

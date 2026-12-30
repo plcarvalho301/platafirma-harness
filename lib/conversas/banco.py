@@ -30,10 +30,17 @@ class Banco:
             raise Falha(3, f"consulta à telemetria falhou ({type(exc).__name__})") from None
 
     def posicao(self, endereco: str) -> int:
-        """Fim da maior parte com conta fechada do arquivo; zero quando não há nenhuma."""
+        """De onde a leitura do arquivo segue; zero quando nada dele entrou.
+
+        É o fim da maior parte com conta fechada, ou o começo da primeira parte de que a telemetria
+        recusou algum campo e que ainda não foi relida.
+        """
         linhas = self.consultar(
-            r"SELECT max(substring(endereco from '#\d+-(\d+)$')::bigint) FROM vista.fonte "
-            "WHERE starts_with(endereco, %s) AND conta_fecha",
+            r"WITH parte AS (SELECT substring(endereco from '#(\d+)-\d+$')::bigint AS inicio, "
+            r"substring(endereco from '#\d+-(\d+)$')::bigint AS fim, sem_destino <> '{}'::jsonb AS faltou "
+            "FROM vista.fonte WHERE starts_with(endereco, %s) AND conta_fecha) "
+            "SELECT COALESCE((SELECT min(p.inicio) FROM parte p WHERE p.faltou AND NOT EXISTS ("
+            "SELECT 1 FROM parte q WHERE q.inicio = p.inicio AND NOT q.faltou)), (SELECT max(fim) FROM parte))",
             [f"{endereco}#"],
         )
         return int(linhas[0][0] or 0)
