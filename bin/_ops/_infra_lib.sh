@@ -1032,11 +1032,13 @@ logs() {
   rm -f "$tmp"
 }
 
-# Cache de modelo (#3949): revisao e digest dos pesos no cache do Hugging Face, so leitura. O cache
-# e o volume edm_hf_models (HF_HOME=/models nos conteineres); no docker rootless ele mora na conta,
-# e o ato le o diretorio direto, sem docker. Revisao = refs/main; digest = nome do blob para onde o
-# .safetensors do snapshot aponta (o sha256 que o hub publica); arquivo que nao e link sai pelo
-# sha256sum dele. Nunca baixa, move nem apaga: rebaixar custa GiB. INFRA_HF_CACHE troca a raiz.
+# Cache de modelo (#3949, #5447): revisao e digest dos pesos no cache do Hugging Face, so leitura.
+# Percorre os dois volumes de pesos da casa (edm_hf_models e sintonia_pesos, HF_HOME=/models nos
+# conteineres); no docker rootless eles moram na conta, e o ato le os diretorios direto, sem docker.
+# Raiz inexistente e pulada; saida 3 fica para quando nenhuma se le. INFRA_HF_CACHE, quando dado,
+# vale como raiz unica. Revisao = refs/main; digest = nome do blob para onde o .safetensors do
+# snapshot aponta (o sha256 que o hub publica); arquivo que nao e link sai pelo sha256sum dele.
+# Nunca baixa, move nem apaga: rebaixar custa GiB.
 # Exit: 0 todos lidos · 1 algum sem revisao, sem pesos ou sem digest · 2 uso · 3 cache que nao se le.
 cache_modelos() {
   local json=0
@@ -1045,36 +1047,50 @@ cache_modelos() {
     --json) json=1 ;;
     *) echo "uso: infra cache modelos [--json]" >&2; exit 2 ;;
   esac
-  local raiz="${INFRA_HF_CACHE:-$HOME/.local/share/docker/volumes/edm_hf_models/_data}"
-  local hub="$raiz/hub"
-  [ -d "$hub" ] || hub="$raiz"
-  if [ ! -d "$hub" ] || [ ! -r "$hub" ] || [ ! -x "$hub" ]; then
-    echo "infra cache modelos: nao lido — $hub nao existe ou nao se le" >&2; exit 3
+  local -a raizes=()
+  if [ -n "${INFRA_HF_CACHE:-}" ]; then
+    raizes=("$INFRA_HF_CACHE")
+  else
+    raizes=(
+      "$HOME/.local/share/docker/volumes/edm_hf_models/_data"
+      "$HOME/.local/share/docker/volumes/sintonia_pesos/_data"
+    )
   fi
-  local d nome rev snap f alvo dig rel pesos tam falta=0 achou=0 linhas=""
-  for d in "$hub"/models--*; do
-    [ -d "$d" ] || continue
-    achou=1
-    nome="${d##*/models--}"; nome="${nome/--//}"
-    rev=""; [ -r "$d/refs/main" ] && rev="$(tr -d '[:space:]' < "$d/refs/main")"
-    pesos=""; tam=0
-    if [ -n "$rev" ] && [ -d "$d/snapshots/$rev" ]; then
-      snap="$d/snapshots/$rev"
-      while IFS= read -r -d '' f; do
-        rel="${f#"$snap"/}"
-        if [ -L "$f" ]; then alvo="$(readlink "$f")"; dig="${alvo##*/}"
-        else dig="$(sha256sum "$f" | cut -c1-64)"; fi
-        [[ "$dig" =~ ^[0-9a-f]{64}$ ]] || dig="nao lido"
-        tam=$(( tam + $(stat -L -c %s "$f" 2>/dev/null || echo 0) ))
-        pesos="${pesos:+$pesos,}$rel=$dig"
-      done < <(find "$snap" -name '*.safetensors' -print0 | sort -z)
+  local raiz hub d nome rev snap f alvo dig rel pesos tam lidas=0 falta=0 achou=0 linhas=""
+  for raiz in "${raizes[@]}"; do
+    hub="$raiz/hub"
+    [ -d "$hub" ] || hub="$raiz"
+    if [ ! -d "$hub" ] || [ ! -r "$hub" ] || [ ! -x "$hub" ]; then
+      continue
     fi
-    [ -n "$rev" ] || { rev="sem revisao"; falta=1; }
-    [ -n "$pesos" ] || { pesos="sem pesos"; falta=1; }
-    case "$pesos" in *"nao lido"*) falta=1 ;; esac
-    linhas+="$nome"$'\t'"$rev"$'\t'"$pesos"$'\t'"$tam"$'\n'
+    lidas=$(( lidas + 1 ))
+    for d in "$hub"/models--*; do
+      [ -d "$d" ] || continue
+      achou=1
+      nome="${d##*/models--}"; nome="${nome/--//}"
+      rev=""; [ -r "$d/refs/main" ] && rev="$(tr -d '[:space:]' < "$d/refs/main")"
+      pesos=""; tam=0
+      if [ -n "$rev" ] && [ -d "$d/snapshots/$rev" ]; then
+        snap="$d/snapshots/$rev"
+        while IFS= read -r -d '' f; do
+          rel="${f#"$snap"/}"
+          if [ -L "$f" ]; then alvo="$(readlink "$f")"; dig="${alvo##*/}"
+          else dig="$(sha256sum "$f" | cut -c1-64)"; fi
+          [[ "$dig" =~ ^[0-9a-f]{64}$ ]] || dig="nao lido"
+          tam=$(( tam + $(stat -L -c %s "$f" 2>/dev/null || echo 0) ))
+          pesos="${pesos:+$pesos,}$rel=$dig"
+        done < <(find "$snap" -name '*.safetensors' -print0 | sort -z)
+      fi
+      [ -n "$rev" ] || { rev="sem revisao"; falta=1; }
+      [ -n "$pesos" ] || { pesos="sem pesos"; falta=1; }
+      case "$pesos" in *"nao lido"*) falta=1 ;; esac
+      linhas+="$nome"$'\t'"$rev"$'\t'"$pesos"$'\t'"$tam"$'\n'
+    done
   done
-  [ "$achou" -eq 1 ] || { echo "infra cache modelos: nenhum modelo em $hub" >&2; exit 1; }
+  if [ "$lidas" -eq 0 ]; then
+    echo "infra cache modelos: nao lido — nenhuma raiz existe ou se le (${raizes[*]})" >&2; exit 3
+  fi
+  [ "$achou" -eq 1 ] || { echo "infra cache modelos: nenhum modelo nas raizes lidas (${raizes[*]})" >&2; exit 1; }
   if [ "$json" -eq 1 ]; then
     printf '%s' "$linhas" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")
       | {modelo: .[0], revisao: .[1],
