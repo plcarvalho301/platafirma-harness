@@ -91,6 +91,8 @@ _TIPOS_CONTEUDO: dict[str, str] = {
     ".txt": "text/plain; charset=utf-8",
 }
 
+# O navegador e o HTMX registram o mesmo 503 no console, cada um com a sua frase.
+_RE_503_DO_HTMX = re.compile(r"Response Status Error Code 503 from (?P<rota>[^\s,]+)")
 _RE_ADD_HEADER = re.compile(r'^\s*add_header\s+([A-Za-z0-9-]+)\s+"([^"]*)"\s*(?:always)?\s*;')
 
 _JS_APLICAR_TEMA_INIT = """
@@ -637,15 +639,16 @@ _JS_MEDIR_TELA = r"""
   }
 
   // --- VB5/VP5: Estado declarado ausente ou sobreposição de caixas de texto ---
+  const regiaoMostra = (reg, est) => {
+    if ((reg.dataset?.estado || reg.getAttribute('estado') || '') !== est) return false;
+    const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${est}"]`) ||
+      (reg.shadowRoot && reg.shadowRoot.querySelector(`.pf-regiao-estado[data-tipo="${est}"]`));
+    return ehVisivel(bloco || reg);
+  };
   if (estado !== 'cheio') {
     const regioes = todosElementos.filter((el) => el.tagName.toLowerCase() === 'pf-regiao');
     let achou = regioes.some((reg) => {
-      const est = reg.dataset?.estado || reg.getAttribute('estado') || '';
-      if (est !== estado) return false;
-      const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${estado}"]`) ||
-        (reg.shadowRoot && reg.shadowRoot.querySelector(`.pf-regiao-estado[data-tipo="${estado}"]`));
-      const blocoOk = bloco ? ehVisivel(bloco) : ehVisivel(reg);
-      if (!blocoOk) return false;
+      if (!regiaoMostra(reg, estado)) return false;
       if (estado === 'velho') {
         const temConteudo = Array.from(reg.children).some(
           (f) => f instanceof HTMLElement && !f.classList.contains('pf-regiao-estado') && ehVisivel(f)
@@ -710,6 +713,17 @@ _JS_MEDIR_TELA = r"""
       medida: "estado 'cheio' sem texto renderizado visível",
       detalhe: exemplo || 'tela',
     });
+  } else if (!exemplo) {
+    // A página de exemplo mostra a região em carga de propósito; na tela, a carga que sobra não é o estado cheio.
+    for (const el of todosElementos) {
+      if (vb5.length >= maxPorCriterio) break;
+      if (el.tagName.toLowerCase() !== 'pf-regiao' || !regiaoMostra(el, 'carregando')) continue;
+      vb5.push({
+        elemento: seletorCurto(el),
+        medida: "estado 'cheio' com região ainda carregando depois da espera",
+        detalhe: (el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+      });
+    }
   }
 
   // Miolos que limitam o que se vê de `el`: ele e cada ancestral que rola ou corta. Posição
@@ -1368,6 +1382,14 @@ def _aguardar_leituras_iniciais(
         pag.wait_for_timeout(passo_ms)
 
 
+def _eh_503_simulado_no_console(texto: str) -> bool:
+    """Diz se o erro de console é o 503 que o servidor local devolve de propósito no estado de erro."""
+    if "status of 503" in texto:
+        return True
+    achado = _RE_503_DO_HTMX.search(texto)
+    return achado is not None and not urlsplit(achado["rota"]).path.startswith("/taipa/")
+
+
 def _resolver_rota_combinacao(origem: OrigemServida, comb: CombinacaoVisual) -> str:
     rota = (
         origem.rota_inicial(comb.estado, comb.subvista)
@@ -1461,7 +1483,7 @@ def _avaliar_combinacao_tela(
             if msg.type != "error":
                 return
             texto_msg = str(msg.text or "")
-            if comb.estado == "erro" and "status of 503" in texto_msg:
+            if comb.estado == "erro" and _eh_503_simulado_no_console(texto_msg):
                 return
             apontamentos.append(
                 _apontamento_criterio(prefixo, 1, comb.alvo, tag, f"erro de console: {texto_msg}")
