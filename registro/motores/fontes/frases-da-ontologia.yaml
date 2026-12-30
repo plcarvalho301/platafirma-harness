@@ -18,7 +18,6 @@ parametros:
   - {nome: pedido, tipo: texto, obrigatorio: false}
 # O teto do laudo em segundo plano. A chamada espera 45 e devolve a chave dele.
 tempo_maximo: 7200
-# O laudo comum vem com o detalhe ao lado, nos campos que o motor já devolvia.
 saida:
   envelope: comum
   valor: false
@@ -29,3 +28,13 @@ saida:
     - {nome: motivo_fechamento, tipo: texto, obrigatorio: true}
     - {nome: juiz, tipo: objeto, obrigatorio: true}
     - {nome: contagens, tipo: lista, obrigatorio: true}
+    - {nome: duracao_s, tipo: numero, obrigatorio: false}
+    - {nome: textos, tipo: objeto, obrigatorio: false}
+    # laudo da ontologia
+    - {nome: niveis, tipo: lista, obrigatorio: false}
+    - {nome: avisos_sem_pergunta, tipo: lista, obrigatorio: false}
+    # laudo dos processos
+    - {nome: perguntas, tipo: lista, obrigatorio: false}
+    - {nome: grupos, tipo: objeto, obrigatorio: false}
+    - {nome: pontos_em_aberto, tipo: lista, obrigatorio: false}
+    - {nome: julgado_pelo_juiz, tipo: objeto, obrigatorio: false}
