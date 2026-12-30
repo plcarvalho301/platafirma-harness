@@ -1078,6 +1078,7 @@ precompilar_python() {  # $1=repo $2=arvore
 
 # materializa <PF_RELEASE_RAIZ>/<repo>/<sha> como worktree destacado e somente-leitura; idempotente
 materializar() {
+  tempo_etapa "árvore"
   local repo="$1" sha="$2" esp dest; esp="$(espelho_de "$repo")"; dest="$PROD_RAIZ/$repo/$sha"
   if [ -d "$dest" ]; then
     return 0
@@ -1117,6 +1118,8 @@ gravar_pontos() {  # $1=repo $2=sha_anterior(ou vazio) $3=sha_novo
 }
 
 expurgar_release() {  # $1=repo [--so-atalhos]
+  # A varredura dos atalhos roda dentro da troca e não abre etapa.
+  [ "${2:-}" = "--so-atalhos" ] || tempo_etapa "limpeza"
   local repo="$1" so_atalhos="${2:-}" impl="$AQUI/_release/expurgo"
   [ -f "$impl" ] || return 0
   local -a args=()
@@ -1187,6 +1190,7 @@ VENVS_PRONTOS=()
 # mesma chave <nome>-<hash>, em vez de ter escada própria.
 
 construir_venvs() {  # $1=repo $2=sha ; enche VENVS_PRONTOS; 0 ok, 3 falhou
+  tempo_etapa "venvs"
   local repo="$1" sha="$2" arvore linhas nome lock hash dest uv="" pyid="" py="" py_real="" py_ver=""
   arvore="$PROD_RAIZ/$repo/$sha"
   VENVS_PRONTOS=()
@@ -1312,6 +1316,7 @@ exigir_deploy_se_stack() {
 # pinam essa tag por COPY --from. O corpo mora em bin/_release/biblioteca. Familia sem biblioteca:
 # o ajudante sai 0 sem tocar docker.
 gate_biblioteca() {  # $1=repo $2=sha $3=sha no ar (ou vazio)
+  tempo_etapa "imagens"
   local repo="$1" sha="$2" atual="${3:-}" ajud="$AQUI/_release/biblioteca" rc=0 ant=""
   [ -x "$ajud" ] || return 0
   [ -z "$atual" ] || ant="$PROD_RAIZ/$repo/$atual"
@@ -1674,6 +1679,7 @@ regenerar_posto_na_promocao_dele() {  # $1=sha_anterior $2=sha pedido ; POSTO_SH
 }
 
 sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo ; na platafirma-ui, alinha o registro da Taipa
+  tempo_etapa "posto"
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   case "$repo" in
     platafirma-ui) alinhar_registro_da_taipa "$sha_novo"; return $? ;;
@@ -2229,6 +2235,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   STACKS_RESTANTES=()
   STACKS_DE_PE=()
   SERVICOS_FORA_DO_AR=()
+  tempo_etapa "stacks"
   separar_stacks_impedidas "$sha"
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
   if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ]; then
@@ -2505,6 +2512,7 @@ _reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
 reiniciar_porta() {
   # A tela sai antes do restart. O infra desta release agenda a porta para daqui a
   # 5 s: destacar sem adiar podia matar esta chamada antes do exit 0.
+  tempo_resumir
   resumo_imprime
   local repo="$1" sha="${2:-}" atual="${3:-}"
   PORTA_REINICIAR_POR_BIBLIOTECA=0
@@ -2656,6 +2664,7 @@ reiniciar_porta() {
 # segura a promocao. Mede com o conferir da propria rev, PF_CONFERIR_ORIGEM=0 (o checkout E o
 # repo; origem nao mede nada ali). Divergencia e politica: exit 4, current intacto.
 gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
+  tempo_etapa "conferências"
   local repo="$1" sha="$2" atual="$3" esp arvore
   [ "$repo" = "$FAMILIA_BIN" ] || return 0
   esp="$(espelho_de "$repo")"; arvore="$PROD_RAIZ/$repo/$sha"
@@ -2705,6 +2714,7 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
 # deploy/porta/conector-do-tunel.yaml da rev candidata, com o validador dela mesma.
 # Os dois sao versionados no core (decisao do dono, 2026-11-21).
 gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
+  tempo_etapa "conferências"
   local repo="$1" sha="$2" atual="$3" arvore py_porta py_path_porta conector_arq armario_arq alvos=()
   [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-core" ] || return 0
   arvore="$PROD_RAIZ/$repo/$sha"
@@ -3023,6 +3033,119 @@ PY
 # ao stderr, como antes. O resto (docker build, conferir por extenso, atalhos, abertura,
 # restart) fica no log.
 PROMO_LOG=""; PROMO_VOLTA=""
+
+# ---- duração das etapas da promoção (2026.2461.dt) ------------------------------------------
+# A conta só corre depois de tempo_ligar, que o ato promover chama: fora dele, tempo_etapa não faz nada.
+# Cada etapa abre com tempo_etapa, que fecha a anterior e escreve a linha «tempo» dela. A etapa que se
+# repete soma na primeira, como a fila da fatia de montar e a da fatia de trocar. tempo_resumir fecha a
+# conta e escreve a linha «duração», uma vez, antes de a tela sair.
+TEMPO_LIGADO=0; TEMPO_RESUMIDO=0; TEMPO_RESUMO=""
+TEMPO_ABERTA=""; TEMPO_ABERTA_EM=0
+TEMPO_NOMES=(); TEMPO_MS=()
+
+_tempo_agora_ms() {
+  local t="${EPOCHREALTIME:-}"
+  if [ -n "$t" ]; then
+    t="${t/[.,]/}"
+    printf '%s' "${t%???}"
+  else
+    date +%s%3N
+  fi
+}
+
+_tempo_legivel() {  # $1=milissegundos
+  local ms="$1" s
+  s=$(( ms / 1000 ))
+  if [ "$s" -ge 60 ]; then
+    printf '%dmin%02ds' "$(( s / 60 ))" "$(( s % 60 ))"
+  else
+    printf '%d,%d s' "$s" "$(( (ms % 1000) / 100 ))"
+  fi
+}
+
+_tempo_somar() {  # $1=etapa $2=milissegundos
+  local i
+  for i in "${!TEMPO_NOMES[@]}"; do
+    if [ "${TEMPO_NOMES[$i]}" = "$1" ]; then
+      TEMPO_MS[i]=$(( TEMPO_MS[i] + $2 ))
+      return 0
+    fi
+  done
+  TEMPO_NOMES+=("$1"); TEMPO_MS+=("$2")
+  return 0
+}
+
+_tempo_fechar() {
+  [ -n "$TEMPO_ABERTA" ] || return 0
+  local dur=$(( $(_tempo_agora_ms) - TEMPO_ABERTA_EM ))
+  [ "$dur" -ge 0 ] || dur=0
+  _tempo_somar "$TEMPO_ABERTA" "$dur"
+  printf 'tempo:     %s — %s\n' "$TEMPO_ABERTA" "$(_tempo_legivel "$dur")"
+  TEMPO_ABERTA=""
+  return 0
+}
+
+tempo_etapa() {  # $1=etapa que começa agora
+  [ "$TEMPO_LIGADO" -eq 1 ] || return 0
+  [ "$TEMPO_RESUMIDO" -eq 0 ] || return 0
+  [ "$TEMPO_ABERTA" != "$1" ] || return 0
+  _tempo_fechar
+  TEMPO_ABERTA="$1"
+  TEMPO_ABERTA_EM="$(_tempo_agora_ms)"
+  return 0
+}
+
+tempo_ligar() {  # $1=primeira etapa
+  TEMPO_LIGADO=1
+  tempo_etapa "$1"
+}
+
+tempo_resumir() {
+  _tempo_fechar
+  [ "$TEMPO_RESUMIDO" -eq 0 ] || return 0
+  TEMPO_RESUMIDO=1
+  [ "${#TEMPO_NOMES[@]}" -gt 0 ] || return 0
+  local i total=0 partes=""
+  for i in "${!TEMPO_NOMES[@]}"; do
+    total=$(( total + TEMPO_MS[i] ))
+    partes="${partes:+$partes · }${TEMPO_NOMES[$i]} $(_tempo_legivel "${TEMPO_MS[$i]}")"
+  done
+  TEMPO_RESUMO="$(_tempo_legivel "$total") — $partes"
+  printf 'duração:   %s\n' "$TEMPO_RESUMO"
+  return 0
+}
+
+# Uma linha por etapa fechada: milissegundos, tabulação e o nome dela.
+_tempo_em_linhas() {
+  local i
+  for i in "${!TEMPO_NOMES[@]}"; do
+    printf '%s\t%s\n' "${TEMPO_MS[$i]}" "${TEMPO_NOMES[$i]}"
+  done
+  return 0
+}
+
+# A fatia de montar guarda as etapas dela nos pontos da família, e a de trocar as põe antes das suas.
+_tempo_guardar() {  # $1=arquivo $2=sha
+  _tempo_fechar
+  { printf 'sha=%s\n' "$2"; _tempo_em_linhas; } > "$1"
+}
+
+_tempo_retomar() {  # $1=arquivo $2=sha
+  local arq="$1" ms nome i
+  [ -f "$arq" ] || return 0
+  [ "$(sed -n 's/^sha=//p' "$arq" | head -n 1)" = "$2" ] || return 0
+  local -a nomes=("${TEMPO_NOMES[@]}") durs=("${TEMPO_MS[@]}")
+  TEMPO_NOMES=(); TEMPO_MS=()
+  while IFS=$'\t' read -r ms nome; do
+    if [[ "$ms" =~ ^[0-9]+$ ]] && [ -n "$nome" ]; then
+      _tempo_somar "$nome" "$ms"
+    fi
+  done < "$arq"
+  for i in "${!nomes[@]}"; do
+    _tempo_somar "${nomes[$i]}" "${durs[$i]}"
+  done
+  return 0
+}
 abrir_log_promover() {  # $1=repo
   [ "${PF_PROMOVER_VERBOSO:-0}" = 1 ] && return 0
   local dir="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/release-promover"
@@ -3072,7 +3195,7 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: |pendente: |fora do ar: |incidente: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: |pendente: |fora do ar: |incidente: |duração: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA' | grep -vE '^posto:[[:space:]]*ERRO'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
   { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: |release-ficha:[[:space:]]*AVISO|bibliotecas:[[:space:]]*AVISO)|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
@@ -3089,6 +3212,7 @@ resumo_imprime() {
 # derruba tudo ao fim da guarda salvo com `--manter`. Falha 4 -> saída 2 (guarda-recusou);
 # falha 5 -> saída 5 (guarda-indeterminavel), sem tocar em `current`.
 ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
+  tempo_etapa "cópia de desenvolvimento"
   local repo="$1" sha="$2" atual="$3" manter_dev="${4:-0}"
   local ajud st rc_decl=0 rc_dev=0 rc_guarda=0 tem_porta_host=0
   # Sem --manter, só sobe a cópia da stack que a revisão mudou.
@@ -3226,6 +3350,7 @@ _promover_salvar_estado_montar() {  # $1=repo $2=sha
   else
     rm -f "$dir/venvs_prontos"
   fi
+  _tempo_guardar "$dir/tempos_montar" "$sha"
 }
 
 _promover_carregar_estado_montar() {  # $1=repo $2=sha
@@ -3247,10 +3372,11 @@ _promover_carregar_estado_montar() {  # $1=repo $2=sha
       done < "$dir/venvs_prontos"
     fi
   fi
+  _tempo_retomar "$dir/tempos_montar" "$sha"
 }
 
 _promover_limpar_estado_montar() {  # $1=repo
-  rm -f "$PONTOS/$1/projecao_pendente" "$PONTOS/$1/venvs_prontos"
+  rm -f "$PONTOS/$1/projecao_pendente" "$PONTOS/$1/venvs_prontos" "$PONTOS/$1/tempos_montar"
 }
 
 # ---- ficha única release:casa (regra 5231.r3, story #5240) ----
@@ -3259,6 +3385,7 @@ RELEASE_FICHA_MOTIVO=""
 RELEASE_FICHA_STACKS_JSON="[]"
 
 gravar_release_unica() {  # $1=repo $2=sha
+  tempo_etapa "fechamento"
   local repo="$1" sha="$2" py script out="" rc=0
   RELEASE_FICHA_DESFECHO="concluida"
   RELEASE_FICHA_MOTIVO=""
@@ -3326,11 +3453,15 @@ emitir_evento_fim_da_troca() {  # $1=repo $2=stack_ref $3=sha $4=desfecho [$5=st
   for _s_fb in "${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}" "${STACKS_CATALOGO[@]+"${STACKS_CATALOGO[@]}"}" "${STACKS_FORA[@]+"${STACKS_FORA[@]}"}"; do
     [ -n "$_s_fb" ] && stacks_fallback="${stacks_fallback:+${stacks_fallback},}${_s_fb}"
   done
-  local fora_txt=""
+  local fora_txt="" tempos_txt=""
   [ "${#SERVICOS_FORA_DO_AR[@]}" -eq 0 ] || fora_txt="$(printf '%s\n' "${SERVICOS_FORA_DO_AR[@]}")"
+  # A conta do tempo fecha aqui quando a tela ainda não saiu, e o registro leva as mesmas etapas do log.
+  tempo_resumir
+  tempos_txt="$(_tempo_em_linhas)"
   exec_id="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
     "$repo" "$stack_ref" "$sha" "$desfecho" "$stack_falhou" "$atual_ev" \
-    "${RELEASE_FICHA_STACKS_JSON:-[]}" "$stacks_fallback" "${RELEASE_FICHA_MOTIVO:-}" "$fora_txt" <<'PY' 2>/dev/null || true
+    "${RELEASE_FICHA_STACKS_JSON:-[]}" "$stacks_fallback" "${RELEASE_FICHA_MOTIVO:-}" "$fora_txt" \
+    "$tempos_txt" "$TEMPO_RESUMO" <<'PY' 2>/dev/null || true
 from datetime import datetime, timezone
 import json
 import os
@@ -3340,7 +3471,8 @@ import uuid
 
 import oplog
 
-repo, stack_ref, sha, desfecho, stack_falhou, atual_ev, stacks_js, stacks_fb, motivo_rf, fora_txt = sys.argv[1:11]
+(repo, stack_ref, sha, desfecho, stack_falhou, atual_ev, stacks_js, stacks_fb, motivo_rf, fora_txt,
+ tempos_txt, tempo_resumo) = sys.argv[1:13]
 release_chave = f"release:{stack_ref}:{sha}"
 exec_id = (os.environ.get("PF_TROCA_EXECUCAO_ID") or "").strip()
 if not exec_id:
@@ -3361,6 +3493,14 @@ if not stacks_lista and stacks_fb:
     stacks_lista = [s.strip() for s in stacks_fb.split(",") if s.strip()]
 if not stacks_lista and stack_ref:
     stacks_lista = [stack_ref]
+# A duração de cada etapa da promoção, na ordem em que começaram; a fila soma a da promoção e a da troca.
+etapas = []
+for linha in tempos_txt.splitlines():
+    ms, _, nome = linha.partition("\t")
+    if ms.isdigit() and nome:
+        etapas.append({"etapa": nome, "dur_ms": int(ms)})
+dur_total = sum(e["dur_ms"] for e in etapas)
+duracao = f" · {tempo_resumo}" if tempo_resumo else ""
 reg = {
     "evento": "execucao",
     "execucao_id": exec_id,
@@ -3392,9 +3532,9 @@ reg = {
             "ato": "promover",
             "estado": desfecho,
             "exit_code": exit_code,
-            "linha": f"fim-da-troca: {release_chave} {desfecho}{sufixo}",
+            "linha": f"fim-da-troca: {release_chave} {desfecho}{sufixo}{duracao}",
             "harness_sha": sha[:7],
-            "dur_ms": 0,
+            "dur_ms": dur_total,
         }
     ],
 }
@@ -3406,6 +3546,10 @@ elif stack_falhou and desfecho in ("falha-antes-da-troca", "troca-parcial"):
 fora_do_ar = [linha.strip() for linha in fora_txt.splitlines() if linha.strip()]
 if fora_do_ar:
     reg["fora_do_ar"] = fora_do_ar
+if etapas:
+    reg["dur_ms"] = dur_total
+    reg["espera_fila_ms"] = sum(e["dur_ms"] for e in etapas if e["etapa"].startswith("fila"))
+    reg["etapas"] = etapas
 oplog.emitir(reg)
 print(exec_id)
 PY
@@ -3682,6 +3826,7 @@ cmd_promover() {
   if [ -z "$etapa" ]; then
     abrir_log_promover "$repo"
   fi
+  tempo_ligar "preparo"
 
   # regime: família com stack no registro promove por rev explícita
   local rc=0
@@ -4282,6 +4427,7 @@ fechar_reserva_promocao() {
 entrar_na_fila_de_troca() {  # $1=repo $2=sha
   local repo="$1" sha="$2"
   [ "${PF_NA_FILA_DE_TROCA:-0}" -eq 0 ] || return 0
+  tempo_etapa "fila da troca"
   command -v flock >/dev/null || { printf 'release: dependência ausente: flock (util-linux) — a fila de troca precisa dele\n' >&2; exit 3; }
   local espera="${PF_TROCA_ESPERA:-900}"
   local lock="$PONTOS/.troca.lock" dono="$PONTOS/.troca.dono"
@@ -4388,6 +4534,7 @@ esperar_reinicio_pendente_porta() {
 # ---- expurgo de fósseis (política 0000 e política 0009) --------------------------
 # Deixa em $PROD_RAIZ e Docker só o que a release no ar (current) usa.
 expurgar_fosseis() {  # $1=ver (0=apaga, 1=mostra o que sairia)
+  tempo_etapa "limpeza"
   local ver="${1:-0}" ab_dir="${PF_ABERTURA_DIR:-$PLATAFIRMA_INSTANCIA/var/abertura-""publicada}"
   python3 - "$PROD_RAIZ" "$PONTOS" "$ab_dir" "$VENVS" "$ver" "$AQUI/_release/expurgo" "$AQUI/../lib/ops_promocao_reservas.py" "${PF_LOCK_FAMILIA:-}" <<'PY'
 import fcntl
@@ -4689,6 +4836,7 @@ _arvore_harness_para_projecoes() {  # $1=repo $2=sha
 }
 
 compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
+  tempo_etapa "troca"
   local repo="$1" sha="$2" modo_ensaio="${3:-0}"
   PROJECAO_PENDENTE_DIGEST=""
   PROJECAO_PENDENTE_ARVORE=""
@@ -4751,6 +4899,7 @@ print((d.get("aviso") or "").replace("\n", " ").strip())
 }
 
 ativar_projecao_release() {
+  tempo_etapa "troca"
   [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ] || return 0
   local py arvore_harness
   py="$(_python_compilador_projecoes)"

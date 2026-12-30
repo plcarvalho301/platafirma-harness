@@ -164,6 +164,8 @@ _promover_rodar_orquestrador_lote() {
 
 ops_ato_promover() {
   ATO_ATUAL="promover"
+  # A fila começa a contar aqui: a reserva dos programas já pode esperar a limpeza de outra promoção.
+  tempo_ligar "fila"
   reservar_programas_da_promocao
   if _promover_eh_multi_alvo "$@"; then
     _promover_rodar_orquestrador_lote "$@"
