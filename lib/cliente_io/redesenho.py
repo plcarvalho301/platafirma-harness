@@ -8,8 +8,9 @@ import socket
 from dataclasses import dataclass
 
 SOQUETE_PADRAO = "/srv/platafirma/casa/var/redesenho-da-imagem/redesenho.sock"
-# Fila incluída. Somado à leitura e aos 30 s do escritor, cabe nos 45 s que a porta espera.
-PRAZO_S = 12.0
+# Fila incluída. Passa dos 25 s do serviço, para a recusa dele chegar aqui, e deixa ao escritor, que
+# se limita ao que resta, ao menos 4,5 s dos 45 s que a porta espera.
+PRAZO_S = 28.0
 _PRIMEIRO_STATUS_DE_FALHA_DO_SERVICO = 500
 
 

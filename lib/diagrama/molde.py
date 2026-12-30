@@ -35,6 +35,7 @@ _RE_TITULO_H1 = re.compile(r"<h1\b[^>]*>([\s\S]*?)</h1\s*>", re.IGNORECASE)
 _RE_TAGS = re.compile(r"<[^>]+>")
 _RE_BLOCO_ROOT = re.compile(r":root\s*\{[^}]*\}", flags=re.DOTALL)
 _RE_VERSAO_NO_ARQUIVO = re.compile(r' modelo="[^"]*"')
+_RE_ERRO_DO_NODE = re.compile(r"^\w*Error\b.*", re.MULTILINE)
 
 
 class ErroMolde(Exception):
@@ -185,7 +186,10 @@ def carregar_envelope_taipa(
         ) from err
 
     if proc.returncode != _SAIDA_OK:
-        detalhe = (proc.stderr or proc.stdout).strip() or f"saída {proc.returncode}"
+        # O Node mostra o arquivo e o trecho antes do erro, e a recusa corta o texto longo.
+        erro_do_node = _RE_ERRO_DO_NODE.search(proc.stderr)
+        detalhe = erro_do_node[0] if erro_do_node else (proc.stderr or proc.stdout).strip()
+        detalhe = detalhe or f"saída {proc.returncode}"
         raise ErroMolde(
             _SAIDA_DEPENDENCIA,
             f"exportar-diagrama.mjs falhou em {raiz}: {detalhe}",

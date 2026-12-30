@@ -175,8 +175,17 @@ _TETO_RECEBIDO_ERRO = 200
 _SAIDAS_TRANSITORIAS = (3, 5)
 
 
+def _com_causa_da_falta(recusa: Recusa) -> Recusa:
+    """Leva aos fatos o motivo que o julgador pôs na cura, porque o registro do verbo só mostra fato."""
+    causa = sanitizar_recebido(recusa.cura)
+    if recusa.codigo != "dependencia-sem-resposta" or not causa:
+        return recusa
+    # O registro de `casa` lê `causa`, e o de `ops`, `motivo`.
+    return replace(recusa, fatos={"causa": causa, "motivo": causa, **recusa.fatos})
+
+
 def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO, *, verbo: str = "") -> int:
-    return _escrever_desfecho(recusa, fluxo=fluxo, verbo=verbo, ato="verificar")
+    return _escrever_desfecho(_com_causa_da_falta(recusa), fluxo=fluxo, verbo=verbo, ato="verificar")
 
 
 def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO, *, verbo: str = "") -> int:
@@ -185,7 +194,7 @@ def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO, *, verbo: str = 
     fatos["regua"] = falha.regua
     fatos["nao_julgadas"] = list(falha.nao_julgadas)
     rec = replace(falha.recusa, fatos=fatos)
-    return _escrever_desfecho(rec, fluxo=fluxo, verbo=verbo, ato="verificar")
+    return _escrever_recusa_json(rec, fluxo, verbo=verbo)
 
 
 def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
