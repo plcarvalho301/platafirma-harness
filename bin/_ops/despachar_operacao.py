@@ -50,7 +50,15 @@ _TIMEOUT_GIT_S = 5
 _SAIDA_ENGANO = 1
 _SAIDA_USO = 2
 _SAIDA_DEPENDENCIA = 3
+_SAIDA_NEGADA = 4
 _SAIDA_VERSAO = 5
+_CODIGO_DA_PARADA = {
+    _SAIDA_ENGANO: "pipeline-parou-por-inexistente",
+    _SAIDA_USO: "pipeline-parou-por-regra",
+    _SAIDA_DEPENDENCIA: "pipeline-parou-por-falha",
+    _SAIDA_NEGADA: "pipeline-parou-por-politica",
+    _SAIDA_VERSAO: "pipeline-parou-sem-certeza",
+}
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
 _FALSOS = frozenset({"false", "0", "nao", "não", "no", ""})
 _TIMEOUT_EXEC_S = 660
@@ -464,11 +472,13 @@ def _executar_peca_estruturada(slug: str, cmd: list[str], entrada: str | None = 
                 "repita a chamada para continuar a rodada em aberto",
             )
         )
+    # A medição que acusa diferença sai 1 com o laudo na saída padrão: ele acompanha a recusa.
+    if proc.stdout:
+        sys.stdout.write(proc.stdout)
+        sys.stdout.flush()
     if proc.returncode == 0:
         if proc.stderr:
             sys.stderr.write(proc.stderr)
-        if proc.stdout:
-            sys.stdout.write(proc.stdout)
         return 0
     linhas_err = [
         ln.strip()
@@ -481,43 +491,19 @@ def _executar_peca_estruturada(slug: str, cmd: list[str], entrada: str | None = 
 
 
 def _recusar_falha_peca(slug: str, returncode: int, detalhe: str) -> int:
-    onde = f"ops despachar pipeline {slug}"
-    if returncode == _SAIDA_ENGANO:
-        return _recusar(
-            _ErroLocal(_SAIDA_ENGANO, "nao-encontrado", onde, detalhe[:200], detalhe, detalhe)
-        )
-    if returncode == _SAIDA_USO:
-        return _recusar(
-            _ErroLocal(
-                _SAIDA_USO,
-                "parametro-invalido",
-                onde,
-                detalhe[:200],
-                detalhe,
-                f"{detalhe} — corrija os argumentos e repita",
-            )
-        )
-    if returncode == _SAIDA_DEPENDENCIA:
-        return _recusar(
-            _ErroLocal(
-                _SAIDA_DEPENDENCIA,
-                "dependencia-sem-resposta",
-                onde,
-                detalhe[:200],
-                detalhe,
-                f"{detalhe} — verifique a dependência ou cota e repita",
-                fatos={"motivo": detalhe},
-            )
-        )
+    """Repete a saída da peça, com o motivo dela no campo que o código leva até quem chamou."""
+    saida = returncode if returncode in _CODIGO_DA_PARADA else _SAIDA_VERSAO
+    proximo = f"ops despachar {slug} --param args=--help"
     return _recusar(
         _ErroLocal(
-            _SAIDA_VERSAO,
-            "indeterminavel",
-            onde,
+            saida,
+            _CODIGO_DA_PARADA[saida],
+            f"ops despachar pipeline {slug}",
             detalhe[:200],
             detalhe,
-            f"{detalhe} — verifique a execução da peça e tente novamente",
-            fatos={"motivo": detalhe},
+            detalhe,
+            proximo=proximo,
+            fatos={"orientacao": detalhe, "proxima_chamada": proximo},
         )
     )
 
