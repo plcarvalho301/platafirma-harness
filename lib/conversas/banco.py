@@ -33,12 +33,13 @@ class Banco:
         """De onde a leitura do arquivo segue; zero quando nada dele entrou.
 
         É o fim da maior parte com conta fechada, ou o começo da primeira parte de que a telemetria
-        recusou algum campo e que ainda não foi relida.
+        recusou algum campo e que ainda não foi relida. A parte interrompida antes da conta fica com zero
+        linhas lidas, que também fecha, e por isso não vale.
         """
         linhas = self.consultar(
             r"WITH parte AS (SELECT substring(endereco from '#(\d+)-\d+$')::bigint AS inicio, "
             r"substring(endereco from '#\d+-(\d+)$')::bigint AS fim, sem_destino <> '{}'::jsonb AS faltou "
-            "FROM vista.fonte WHERE starts_with(endereco, %s) AND conta_fecha) "
+            "FROM vista.fonte WHERE starts_with(endereco, %s) AND conta_fecha AND lidas > 0) "
             "SELECT COALESCE((SELECT min(p.inicio) FROM parte p WHERE p.faltou AND NOT EXISTS ("
             "SELECT 1 FROM parte q WHERE q.inicio = p.inicio AND NOT q.faltou)), (SELECT max(fim) FROM parte))",
             [f"{endereco}#"],
