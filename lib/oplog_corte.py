@@ -407,6 +407,19 @@ def _relogio_fora_do_bruto(no_disco: dict[str, Any], hoje: date) -> str | None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class OpcoesRodada:
+    """Parâmetros operacionais de uma rodada de corte."""
+
+    seco: bool = False
+    maximo: int = MAX_DIAS_POR_RODADA
+    diretorio: str | os.PathLike[str] | None = None
+    saida: Callable[[str], object] = print
+    poda_log: Path | None = None
+    orcamento_s: float = ORCAMENTO_S
+    hoje: date | None = None
+
+
 class Rodada:
     """Placar de uma passada do corte e decisões sobre cada veredito do portão."""
 
@@ -415,23 +428,17 @@ class Rodada:
         api: ApiTelemetria,
         banco: LeitorTelemetria,
         tarefas: Tarefas | None,
-        *,
-        seco: bool,
-        maximo: int,
-        diretorio_: str | os.PathLike[str] | None = None,
-        saida: Callable[[str], object] = print,
-        poda_log: Path | None = None,
-        orcamento_s: float = ORCAMENTO_S,
+        opcoes: OpcoesRodada,
     ) -> None:
         self.api = api
         self.banco = banco
         self.tarefas = tarefas
-        self.seco = seco
-        self.maximo = maximo
-        self.diretorio = diretorio_
-        self.saida = saida
-        self.poda_log = poda_log
-        self.orcamento_s = orcamento_s
+        self.seco = opcoes.seco
+        self.maximo = opcoes.maximo
+        self.diretorio = opcoes.diretorio
+        self.saida = opcoes.saida
+        self.poda_log = opcoes.poda_log
+        self.orcamento_s = opcoes.orcamento_s
         self.cortados = self.retidos = self.reprovados = self.adiados = self.pior = self.falhas_seguidas = 0
         self.apagados: set[str] = set()
         self._abertos: set[str] | None = None
@@ -599,17 +606,16 @@ def _rodar(rodada: Rodada, hoje: date, idade_de_ensaio: int | None, maximo: int,
 
 def main(
     argv: list[str],
+    *,
     api: ApiTelemetria | None = None,
-    hoje: date | None = None,
-    tarefas: Tarefas | None = None,
-    saida: Callable[[str], object] = print,
-    diretorio_: str | os.PathLike[str] | None = None,
-    poda_log: Path | None = None,
     banco: LeitorTelemetria | None = None,
+    tarefas: Tarefas | None = None,
+    opcoes: OpcoesRodada | None = None,
 ) -> int:
     """Ponto de entrada de `bin/_infra/corte-bruto`."""
+    base = opcoes or OpcoesRodada()
     if any(a in ("-h", "--help", "--ajuda") for a in argv):
-        saida(USO)
+        base.saida(USO)
         return 0
     try:
         seco, idade_de_ensaio, maximo, orcamento = _ler_parametros_rodada(argv)
@@ -624,18 +630,17 @@ def main(
     except Falha as falha:
         _erro_stderr(f"corte-bruto: {falha}")
         return falha.codigo
-    hoje = hoje or oplog.hoje_local()
-    rodada = Rodada(
-        api,
-        banco,
-        tarefas,
+    hoje = base.hoje or oplog.hoje_local()
+    efetivas = OpcoesRodada(
         seco=seco,
         maximo=maximo,
-        diretorio_=diretorio_,
-        saida=saida,
-        poda_log=poda_log or raizes.instancia() / "var" / "log" / "poda.log",
+        diretorio=base.diretorio,
+        saida=base.saida,
+        poda_log=base.poda_log or raizes.instancia() / "var" / "log" / "poda.log",
         orcamento_s=orcamento,
+        hoje=hoje,
     )
+    rodada = Rodada(api, banco, tarefas, efetivas)
     try:
         return _rodar(rodada, hoje, idade_de_ensaio, maximo, orcamento)
     except Exception as exc:  # noqa: BLE001 — traceback sairia 1, que aqui quer dizer dia reprovado

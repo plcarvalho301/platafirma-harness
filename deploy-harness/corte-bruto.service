@@ -1,5 +1,5 @@
 [Unit]
-Description=Corte do bruto da porta: o dia com mais de 35 dias sai do disco so se passa no portao da telemetria (#5464)
+Description=Corte do bruto da porta: o dia com mais de 35 dias sai do disco so se passa no portao da telemetria
 Documentation=https://wiki.platafirma.org/index.php/Spec:log-de-negocio
 # Uma hora depois do linhagem-ops: o corte so apaga o dia que a telemetria ja conferiu e fechou conta.
 After=linhagem-ops.service
