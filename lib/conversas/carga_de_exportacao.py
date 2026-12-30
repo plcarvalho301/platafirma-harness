@@ -5,13 +5,14 @@ import hashlib
 import time
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
-from typing import IO, Any, Protocol
+from typing import IO, Protocol
 
 import oplog_extracao
 import raizes
+
 from conversas import contar_uma_vez, exportacoes, pares
 from conversas.banco import Banco, ChamadaDoTurno
 from conversas.comum import Sinal
@@ -36,6 +37,15 @@ class Progresso(Protocol):
 
 
 CriarProgresso = Callable[[str, int, int | None], Progresso]
+
+
+@dataclass(frozen=True, slots=True)
+class OpcoesCarga:
+    """Ajustes opcionais da execução de carga de exportações."""
+
+    criar_progresso: CriarProgresso | None = None
+    amostra: int | None = None
+    emitir: Callable[[str], None] | None = None
 
 
 def _chamada_casada(sinal: Sinal, existentes: list[ChamadaDoTurno]) -> bool:
@@ -97,25 +107,15 @@ class _Deduplicador:
             self._chamadas_turno[chave] = self._banco.chamadas_do_turno(conversa, turno)
         return self._chamadas_turno[chave]
 
-    def filtrar(self, sinais: list[Sinal]) -> tuple[list[Sinal], set[int]]:
-        """Separa sinais que entram das linhas já presentes em outra fonte da telemetria."""
-        envios = [s for s in sinais if s.fala is not None]
-        if not envios:
-            return sinais, set()
-        instrumento = envios[0].instrumento
-        horas = [e.ts for e in envios]
-        gravados = self._banco.envios_de_outras_conversas(
-            instrumento, min(horas) - contar_uma_vez.FOLGA, max(horas) + contar_uma_vez.FOLGA
-        )
-        if not gravados:
-            return sinais, set()
-
+    def _casar_envios(
+        self, envios: list[Sinal], gravados: list[EnvioGravado]
+    ) -> tuple[dict[str, EnvioGravado], set[int], set[int]]:
         casados_por_turno: dict[str, EnvioGravado] = {}
         envios_casados: set[int] = set()
         linhas_repetidas: set[int] = set()
-
         for envio in envios:
-            assert envio.fala is not None
+            if envio.fala is None:
+                continue
             par = contar_uma_vez.procurar(envio.ts, envio.fala.texto, envio.sessao, gravados, self._ler_fala)
             if par.modo == contar_uma_vez.EM_DUVIDA:
                 self.em_duvida += 1
@@ -131,31 +131,47 @@ class _Deduplicador:
             linhas_repetidas.update(envio.linhas)
             if envio.turno:
                 casados_por_turno[envio.turno] = casado
+        return casados_por_turno, envios_casados, linhas_repetidas
 
+    def _manter_sinal(
+        self, sinal: Sinal, casado: EnvioGravado, linhas_repetidas: set[int]
+    ) -> bool:
+        if sinal.tipo == "inferencia":
+            linhas_repetidas.update(sinal.linhas)
+            return False
+        if sinal.tipo != "chamada" or not (casado.conversa and casado.turno):
+            return True
+        existentes = self._chamadas_do_turno(casado.conversa, casado.turno)
+        if _chamada_casada(sinal, existentes):
+            linhas_repetidas.update(sinal.linhas)
+            return False
+        sinal.conversa = casado.conversa
+        sinal.turno = casado.turno
+        if casado.sessao and not sinal.sessao:
+            sinal.sessao = casado.sessao
+        return True
+
+    def filtrar(self, sinais: list[Sinal]) -> tuple[list[Sinal], set[int]]:
+        """Separa sinais que entram das linhas já presentes em outra fonte da telemetria."""
+        envios = [s for s in sinais if s.fala is not None]
+        if not envios:
+            return sinais, set()
+        horas = [e.ts for e in envios]
+        gravados = self._banco.envios_de_outras_conversas(
+            envios[0].instrumento, min(horas) - contar_uma_vez.FOLGA, max(horas) + contar_uma_vez.FOLGA
+        )
+        if not gravados:
+            return sinais, set()
+        casados_por_turno, envios_casados, linhas_repetidas = self._casar_envios(envios, gravados)
         if not envios_casados:
             return sinais, set()
-
         filtrados: list[Sinal] = []
         for sinal in sinais:
             if id(sinal) in envios_casados:
                 continue
             casado = casados_por_turno.get(sinal.turno) if sinal.turno else None
-            if casado is None:
+            if casado is None or self._manter_sinal(sinal, casado, linhas_repetidas):
                 filtrados.append(sinal)
-                continue
-            if sinal.tipo == "inferencia":
-                linhas_repetidas.update(sinal.linhas)
-                continue
-            if sinal.tipo == "chamada" and casado.conversa and casado.turno:
-                existentes = self._chamadas_do_turno(casado.conversa, casado.turno)
-                if _chamada_casada(sinal, existentes):
-                    linhas_repetidas.update(sinal.linhas)
-                    continue
-                sinal.conversa = casado.conversa
-                sinal.turno = casado.turno
-                if casado.sessao and not sinal.sessao:
-                    sinal.sessao = casado.sessao
-            filtrados.append(sinal)
         return filtrados, linhas_repetidas
 
 
@@ -171,9 +187,48 @@ def _total_kib(arquivo: Path) -> int:
         return max(1, arquivo.stat().st_size // _KIB)
     with zipfile.ZipFile(arquivo) as pacote:
         bytes_lidos = sum(
-            m.file_size for m in pacote.infolist() if not m.is_dir() and m.filename.rsplit("/", 1)[-1] in exportacoes._FORMATOS
+            m.file_size
+            for m in pacote.infolist()
+            if not m.is_dir() and m.filename.rsplit("/", 1)[-1] in exportacoes._FORMATOS
         )
     return max(1, bytes_lidos // _KIB)
+
+
+class _MedidorDeCarga:
+    """Atualiza e emite progresso em intervalo fixo durante a carga de um arquivo."""
+
+    def __init__(self, arquivo: Path, opcoes: OpcoesCarga) -> None:
+        total_meta = opcoes.amostra if opcoes.amostra is not None else _total_kib(arquivo)
+        self._progresso = opcoes.criar_progresso(arquivo.name, total_meta, opcoes.amostra) if opcoes.criar_progresso else None
+        self._emitir = opcoes.emitir
+        self._amostra = opcoes.amostra
+        self._ultimo_log = time.monotonic()
+        self._kib_anterior = 0
+        self.itens = 0
+
+    def avancar(self, sinais_n: int, fluxo: IO[bytes], kib_base: int) -> None:
+        self.itens += 1
+        if self._progresso is None:
+            return
+        if self._amostra is not None:
+            delta_proc = 1
+        else:
+            atual_kib = kib_base + _posicao_fluxo(fluxo) // _KIB
+            delta_proc = max(0, atual_kib - self._kib_anterior)
+            self._kib_anterior = max(self._kib_anterior, atual_kib)
+        self._progresso.registrar(sinais_n, delta_proc, enviados=sinais_n)
+        agora = time.monotonic()
+        if self._emitir is not None and agora - self._ultimo_log >= _INTERVALO_PROGRESSO_S:
+            self._ultimo_log = agora
+            self._emitir(self._progresso.linha())
+
+    def concluir(self) -> None:
+        if self._progresso is not None and self._emitir is not None:
+            self._emitir(self._progresso.linha())
+
+    @property
+    def kib_atual(self) -> int:
+        return self._kib_anterior
 
 
 def carregar_arquivo(
@@ -183,68 +238,46 @@ def carregar_arquivo(
     banco: Banco,
     release: str,
     *,
-    criar_progresso: CriarProgresso | None = None,
-    amostra: int | None = None,
-    emitir: Callable[[str], None] | None = None,
+    opcoes: OpcoesCarga | None = None,
 ) -> tuple[Conta, int, int]:
     """Carrega um arquivo de exportação com regra de contar uma vez, exigindo fala no balde.
 
     Devolve `(conta, em_duvida, pares_ligados)`. Em modo `amostra`, limita a `amostra` itens e não
     fecha a conta da fonte.
     """
+    cfg = opcoes or OpcoesCarga()
     with arquivo.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     gravador = Gravador(api, banco, exigir_fala=True)
     fonte_id = gravador.abrir_fonte(endereco, sha256)
     dedup = _Deduplicador(banco, gravador)
+    medidor = _MedidorDeCarga(arquivo, cfg)
     total = Conta()
     posicao = 0
     sessoes: set[str] = set()
-    total_meta = amostra if amostra is not None else _total_kib(arquivo)
-    progresso = criar_progresso(arquivo.name, total_meta, amostra) if criar_progresso else None
-    ultimo_log = time.monotonic()
-    kib_anterior = 0
-    itens_processados = 0
 
     with exportacoes._abrir_membros(arquivo) as membros:
         for nome, fluxo in membros:
             if nome not in exportacoes._FORMATOS:
                 continue
             fonte, leitor = exportacoes._FORMATOS[nome]
-            kib_base = kib_anterior
+            kib_base = medidor.kib_atual
             for item in exportacoes.itens_da_lista(fluxo):
                 conversa = leitor(fonte, endereco, release, posicao)
                 conversa.ler(item)
                 posicao = conversa.posicao
                 sinais, repetidas = dedup.filtrar(conversa.sinais)
                 sessoes.update(s.sessao for s in sinais if s.sessao)
-                conta_item = gravador.gravar(
-                    fonte_id, sinais, conversa.lidas, 0, linhas_repetidas=repetidas
-                )
-                total.somar(conta_item)
-                itens_processados += 1
-                if progresso is not None:
-                    if amostra is not None:
-                        delta_proc = 1
-                    else:
-                        atual_kib = kib_base + _posicao_fluxo(fluxo) // _KIB
-                        delta_proc = max(0, atual_kib - kib_anterior)
-                        kib_anterior = max(kib_anterior, atual_kib)
-                    progresso.registrar(len(sinais), delta_proc, enviados=len(sinais))
-                    agora = time.monotonic()
-                    if emitir is not None and agora - ultimo_log >= _INTERVALO_PROGRESSO_S:
-                        ultimo_log = agora
-                        emitir(progresso.linha())
-                if amostra is not None and itens_processados >= amostra:
+                total.somar(gravador.gravar(fonte_id, sinais, conversa.lidas, 0, linhas_repetidas=repetidas))
+                medidor.avancar(len(sinais), fluxo, kib_base)
+                if cfg.amostra is not None and medidor.itens >= cfg.amostra:
                     break
-            if amostra is not None and itens_processados >= amostra:
+            if cfg.amostra is not None and medidor.itens >= cfg.amostra:
                 break
 
-    if progresso is not None and emitir is not None:
-        emitir(progresso.linha())
-
+    medidor.concluir()
     pares_ligados = pares.ligar(api, banco, sorted(sessoes)) if sessoes else 0
-    if amostra is None:
+    if cfg.amostra is None:
         gravador.fechar_conta(fonte_id, total)
     return total, dedup.em_duvida, pares_ligados
 
@@ -254,11 +287,10 @@ def carregar_guardados(
     banco: Banco,
     so: Sequence[str] = (),
     *,
-    criar_progresso: CriarProgresso | None = None,
-    amostra: int | None = None,
-    emitir: Callable[[str], None] | None = None,
+    opcoes: OpcoesCarga | None = None,
 ) -> Iterator[str]:
     """Carrega pacotes antigos guardados na instância, apagando a cópia de passagem após fechar a conta."""
+    cfg = opcoes or OpcoesCarga()
     raiz = raizes.instancia() / "var" / "carga-de-conversas" / exportacoes.PROGRAMA
     pasta = exportacoes.PASTA_DO_PACOTE_ANTIGO.rstrip("/")
     pacotes = sorted(raiz.glob(f"*/{pasta}/*.zip"), key=lambda c: c.name)
@@ -278,16 +310,9 @@ def carregar_guardados(
             tamanho = caminho.stat().st_size
             endereco = f"{exportacoes.PROGRAMA}/{chave}/{exportacoes.PASTA_DO_PACOTE_ANTIGO}{caminho.name}#0-{tamanho}"
             conta, em_duvida, pares_ligados = carregar_arquivo(
-                caminho,
-                endereco,
-                api,
-                banco,
-                release,
-                criar_progresso=criar_progresso,
-                amostra=amostra,
-                emitir=emitir,
+                caminho, endereco, api, banco, release, opcoes=cfg
             )
-            if amostra is None:
+            if cfg.amostra is None:
                 caminho.unlink()
-            modo = f"amostra={amostra} " if amostra is not None else ""
+            modo = f"amostra={cfg.amostra} " if cfg.amostra is not None else ""
             yield f"{caminho.name}: {modo}{conta} em_duvida={em_duvida} pares_ligados={pares_ligados}"
