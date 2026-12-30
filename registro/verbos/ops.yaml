@@ -899,12 +899,54 @@ codigos:
           ato: "consultar"
           args: ["--help"]
   - codigo: recurso-declarado
-    situacao: nao-cumpre-a-regra
+    situacao: estado-nao-permite
     atos: [limpar]
+    frase: "O recurso pedido ainda está declarado na casa; nada foi removido."
     regra: "interface-de-verbo:ops#obrigacoes"
-    diagnostico: "O recurso {recurso} pertence a uma stack declarada e não pode ser limpo."
+    diagnostico: "O recurso {recurso} ainda está declarado na casa e não pode ser limpo."
     cura: "Use ops limpar apenas sobre sobras não declaradas."
     proximo: "ops limpar --help"
+    fatos:
+      recurso:
+        obrigatorio: true
+        significado: "Contêiner, rede, volume ou unidade que a chamada pediu para limpar."
+      stack:
+        obrigatorio: false
+        significado: "Slug da stack a que o contêiner, a rede ou o volume pertence."
+      volume:
+        obrigatorio: false
+        significado: "Nome do volume, quando o recurso é um volume que a composição declara."
+      unidade:
+        obrigatorio: false
+        significado: "Nome da unidade do systemd, quando o recurso é uma unidade."
+      declaracao:
+        obrigatorio: false
+        significado: "Arquivo que declara a unidade."
+    moldes:
+      - id: volume-declarado
+        exige_fatos: [volume, stack]
+        cura: "{volume} é da stack {stack}, que ainda o declara. Antes de removê-lo, tire-o da composição e suba a stack."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "stack:{stack}"]
+      - id: unidade-declarada
+        exige_fatos: [unidade, declaracao]
+        cura: "{unidade} ainda está declarada em {declaracao}. Antes de removê-la, tire-a da declaração e suba de novo."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "{unidade}"]
+      - id: recurso-de-stack
+        exige_fatos: [recurso, stack]
+        cura: "{recurso} é da stack {stack}. Antes de removê-lo, derrube a stack com ops derrubar instancia stack:{stack}."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["instancia", "stack:{stack}"]
   - codigo: caminho-fora-da-raiz
     situacao: nao-cumpre-a-regra
     atos: [ler, listar]

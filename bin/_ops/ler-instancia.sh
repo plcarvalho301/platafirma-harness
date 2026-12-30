@@ -129,7 +129,8 @@ ops_ler_instancia() {
         "$py" "$AQUI/_ops/instancia_porta.py" "$@"
         return $?
       fi
-      estado "$_st_slug" "$@" ;;
+      if [ "$_st_slug" = "coleta" ]; then _coleta_estado_cmd 1 "$@"; return $?; fi
+      estado "stack:$_st_slug" "$@" ;;
 
     *) estado "$@" ;;
   esac

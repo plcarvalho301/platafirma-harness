@@ -551,8 +551,28 @@ for nome, estado, saude in sorted(achados):
 ' "$slug" <<<"$ps_json"
 }
 
+_estado_da_stack_texto() {  # $1=slug -> uma linha por contêiner; 1 quando a stack não tem contêiner
+  local linhas nome est saude
+  linhas="$(_conteineres_da_stack "$1" || true)"
+  [ -n "$linhas" ] || return 1
+  while read -r nome est saude; do
+    [ -n "$nome" ] || continue
+    if [ "$saude" = "-" ] || [ -z "$saude" ]; then
+      printf '%s\t%s\n' "$nome" "$est"
+    else
+      printf '%s\t%s (%s)\n' "$nome" "$est" "$saude"
+    fi
+  done <<< "$linhas"
+}
+
+# `stack:<slug>` pede a stack inteira: os contêineres dela vêm antes do contêiner ou da unit que tenha o
+# mesmo nome. A stack sem contêiner, como a que só tem unit, segue pelo nome.
 _estado_texto() {
   local alvo="${1:-}"
+  if [[ "$alvo" == stack:* ]]; then
+    alvo="${alvo#stack:}"
+    if _estado_da_stack_texto "$alvo"; then return; fi
+  fi
   if [ -n "$alvo" ]; then
     if e_conteiner "$alvo"; then
       docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E "^$alvo\\s" || echo "$alvo: não está em execução"
@@ -562,19 +582,7 @@ _estado_texto() {
       systemctl --user status "$alvo" --no-pager -n 0 || true
       return
     fi
-    local st_linhas nome est saude
-    st_linhas="$(_conteineres_da_stack "$alvo" || true)"
-    if [ -n "$st_linhas" ]; then
-      while read -r nome est saude; do
-        [ -n "$nome" ] || continue
-        if [ "$saude" = "-" ] || [ -z "$saude" ]; then
-          printf '%s\t%s\n' "$nome" "$est"
-        else
-          printf '%s\t%s (%s)\n' "$nome" "$est" "$saude"
-        fi
-      done <<< "$st_linhas"
-      return
-    fi
+    if _estado_da_stack_texto "$alvo"; then return; fi
     if declare -F ops_recusar >/dev/null 2>&1; then
       ops_recusar 1 "alvo-inexistente" "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-ler}" "$alvo" \
         "interface-de-verbo:ops#codigos-de-saida" \
@@ -604,11 +612,15 @@ _estado_texto() {
 # primeiro passo passaria despercebida e a função terminaria "com sucesso"
 # no último passo, escondendo a falha real — por isso cada passo se checa na
 # mão em vez de confiar em `set -e` propagar sozinho por este caminho.
+#
+# Com `stack:<slug>`, a lista de contêineres é a da stack inteira, mesmo quando um deles tem o nome dela.
 _estado_json_corpo() {
-  local alvo="${1:-}"
+  local alvo="${1:-}" da_stack=0
   local c u t
+  if [[ "$alvo" == stack:* ]]; then alvo="${alvo#stack:}"; da_stack=1; fi
   c=$(_conteineres_json "$alvo") || return $?
-  if [ -n "$alvo" ] && [ "$c" = "[]" ] && ! e_unit "$alvo"; then
+  if [ "$da_stack" = 1 ]; then c="[]"; fi
+  if [ -n "$alvo" ] && [ "$c" = "[]" ] && { [ "$da_stack" = 1 ] || ! e_unit "$alvo"; }; then
     local st_linhas
     st_linhas="$(_conteineres_da_stack "$alvo")"
     if [ -n "$st_linhas" ]; then
@@ -1548,8 +1560,8 @@ restart() {
 # deixa a volta antes do ato: a inspeção do contêiner (imagem, montagens, portas, comando) é
 # gravada antes do rm e a imagem fica no disco; o arquivo da unit vai para uma leva da quarentena
 # e volta com mv enquanto a leva viver; a transitória só sai da lista, e o registro dela segue no
-# journal. --ver mostra o que se sabe e o que aconteceria, sem efeito e sem identidade; recusa
-# sai 4 com ou sem --ver.
+# journal. --ver mostra o que se sabe e o que aconteceria, sem efeito e sem identidade. O que a casa
+# ainda declara é recusado com saída 1, com ou sem --ver.
 INFRA_REMOVIDOS="${INFRA_REMOVIDOS:-$PLATAFIRMA_INSTANCIA/var/log/infra/removidos}"
 INFRA_QUARENTENA="${INFRA_QUARENTENA:-$PLATAFIRMA_INSTANCIA/var/quarentena}"
 INFRA_UNITS_DIR="${INFRA_UNITS_DIR:-$HOME/.config/systemd/user}"
@@ -1708,6 +1720,19 @@ raise SystemExit(0 if chave in declarados or nome in nomes else 10)
   [ "$rc" -ne 10 ]
 }
 
+# Recusa o alvo que a casa ainda declara. A recusa afirma que nada foi tocado, e por isso só vale antes da
+# primeira remoção da chamada (`removidos`, de `remover`); depois dela, a saída fica indeterminada.
+_recusar_declarado() {  # $1=alvo $2=texto curto; resto: fatos do molde (nome=valor)
+  local alvo="$1" texto="$2"
+  shift 2
+  if [ "${removidos:-0}" -gt 0 ]; then
+    echo "ops: $texto" >&2
+    exit 5
+  fi
+  ops_recusar 1 "recurso-declarado" "ops limpar" "$alvo" "interface-de-verbo:ops#obrigacoes" \
+    "$texto" "ops limpar --help" "recurso=$alvo" "$@"
+}
+
 _remover_conteiner() {  # $1=contêiner $2=ver
   local c="$1" ver="$2" j proj img arq stack_reg servico sobra=""
   j=$(docker inspect -- "$c" 2>/dev/null) || { echo "infra: erro: docker inspect falhou em $c — nada removido" >&2; exit 5; }
@@ -1720,8 +1745,7 @@ _remover_conteiner() {  # $1=contêiner $2=ver
     if stack_reg=$(_stack_do_projeto_compose "$proj"); then
       servico=$(printf '%s' "$j" | _inspecao_campo servico)
       if _composicao_declara "$stack_reg" services "$servico" "$c"; then
-        echo "ops: $c é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
-        exit 2
+        _recusar_declarado "$c" "$c é da stack $stack_reg; derrube a stack antes de remover" "stack=$stack_reg"
       fi
       sobra="a stack $stack_reg já não declara este contêiner"
     fi
@@ -1774,8 +1798,7 @@ _remover_rede() {  # $1=rede $2=ver
   endpoints=$(printf '%s' "$j" | _inspecao_rede_campo endpoints)
   if [ -n "$proj" ]; then
     if stack_reg=$(_stack_do_projeto_compose "$proj"); then
-      echo "ops: $r é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
-      exit 2
+      _recusar_declarado "$r" "$r é da stack $stack_reg; derrube a stack antes de remover" "stack=$stack_reg"
     fi
   fi
   if [ "$ver" = 1 ]; then
@@ -1833,8 +1856,8 @@ _remover_volume() {  # $1=volume $2=ver $3=confirmar
     if stack_reg=$(_stack_do_projeto_compose "$proj"); then
       chave=$(printf '%s' "$j" | _inspecao_volume_campo chave)
       if _composicao_declara "$stack_reg" volumes "$chave" "$v"; then
-        echo "ops: $v é da stack $stack_reg, que ainda o declara; tire-o da composição e suba a stack antes de remover" >&2
-        exit 2
+        _recusar_declarado "$v" "$v é da stack $stack_reg, que ainda o declara; tire-o da composição e suba a stack antes de remover" \
+          "stack=$stack_reg" "volume=$v"
       fi
       sobra="a stack $stack_reg já não declara este volume"
     fi
@@ -1892,12 +1915,12 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   fi
 
   if [ "${u%.service}" = "${INFRA_UNIT_AUTO%.service}" ]; then
-    echo "ops: $u é declarada; tire da declaração e suba de novo" >&2
-    exit 2
+    _recusar_declarado "$u" "$u é declarada; tire da declaração e suba de novo" \
+      "unidade=$u" "declaracao=platafirma-porta@deploy/setup-ops.sh"
   fi
   if decl=$(_declarado_em "${u%.service}"); then
-    echo "ops: $u é declarada ($decl); tire da declaração e suba de novo" >&2
-    exit 2
+    _recusar_declarado "$u" "$u é declarada ($decl); tire da declaração e suba de novo" \
+      "unidade=$u" "declaracao=$decl"
   fi
   case "$frag" in
     "$INFRA_UNITS_DIR"/*) ;;
@@ -1951,8 +1974,8 @@ _remover_temporizador_sem_arquivo() {  # $1=nome sem sufixo $2=ver
   printf 'temporizador: %s\narquivo:      nenhum (saiu da release)\n' "$nome.timer"
   printf 'link:         %s\n' "${links[@]}"
   if decl=$(_declarado_em "$nome"); then
-    echo "ops: $nome é declarado ($decl); tire da declaração e suba de novo" >&2
-    exit 2
+    _recusar_declarado "$nome.timer" "$nome é declarado ($decl); tire da declaração e suba de novo" \
+      "unidade=$nome.timer" "declaracao=$decl"
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, o temporizador para e os links sem destino dele saem"
@@ -1972,8 +1995,8 @@ _remover_unit_sem_arquivo() {  # $1=unit (.service) $2=ver
   local u="$1" ver="$2" decl l
   printf 'unit:        %s\nestado:      active\narquivo:     nenhum (saiu da release)\n' "$u"
   if decl=$(_declarado_em "${u%.service}"); then
-    echo "ops: $u é declarada ($decl); tire da declaração e suba de novo" >&2
-    exit 2
+    _recusar_declarado "$u" "$u é declarada ($decl); tire da declaração e suba de novo" \
+      "unidade=$u" "declaracao=$decl"
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a unit para e os links sem destino dela saem"
@@ -2007,7 +2030,7 @@ _remover_um_alvo() {
 }
 
 remover() {
-  local ver=0 confirmar=0 a
+  local ver=0 confirmar=0 removidos=0 a
   local -a alvos=()
   for a in "$@"; do
     case "$a" in
@@ -2021,6 +2044,7 @@ remover() {
   [ "$ver" = 1 ] || exigir_sujeito "ops limpar instancia" || exit 3
   for a in "${alvos[@]}"; do
     _remover_um_alvo "$a" "$ver" "$confirmar"
+    if [ "$ver" = 0 ]; then removidos=$((removidos + 1)); fi
   done
 }
 
