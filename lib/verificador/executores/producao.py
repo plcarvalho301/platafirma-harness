@@ -804,6 +804,13 @@ def _stack_sob_demanda(
     return any(_compose_sob_demanda(c) for c in composes)
 
 
+def _cura_conteiner_fora_de_operacao(slug_stack: str, conteiner: Mapping[str, Any]) -> str:
+    # O reinício da stack não levanta o contêiner parado quando há outro de pé.
+    if conteiner.get("ativo"):
+        return f"reinicie a stack com `ops reiniciar instancia stack:{slug_stack}`"
+    return f"suba a stack com `ops subir instancia stack:{slug_stack}`"
+
+
 def _verificar_servico_conteiner(
     alvo_chave: str,
     ficha_svc: FichaProducao,
@@ -878,11 +885,7 @@ def _verificar_servico_conteiner(
                     f"(estado={conteiner.get('estado')}, saude={conteiner.get('saude')})"
                 ),
                 severidade="bloqueante",
-                cura=(
-                    f"reinicie a stack com `ops reiniciar instancia stack:{st}`"
-                    if conteiner.get("ativo")
-                    else f"suba a stack com `ops subir instancia stack:{st}`"
-                ),
+                cura=_cura_conteiner_fora_de_operacao(st, conteiner),
             )
         )
 
