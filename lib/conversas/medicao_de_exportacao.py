@@ -21,7 +21,11 @@ from conversas import exportacoes
 from conversas.banco import Banco
 from conversas.comum import Sinal, ler_instante
 from conversas.contar_uma_vez import LerFala
-from conversas.medicao_de_cadernos import medir_cadernos, numerar_cadernos, pasta_do_caderno
+from conversas.medicao_de_cadernos import (
+    medir_cadernos,
+    numerar_cadernos,
+    pasta_do_caderno,
+)
 from conversas.medicao_de_contar_uma_vez import EnvioMedido, MedicaoDeContarUmaVez
 
 _ENVIO_DA_ANTHROPIC = "instrumento:exportacao-anthropic-envio"
