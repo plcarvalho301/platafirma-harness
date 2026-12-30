@@ -21,7 +21,7 @@ from typing import Any
 
 import oplog_extracao
 import raizes
-from conversas import antigravity, claude_code, exportacoes, historico_curto, outros_programas, pares
+from conversas import antigravity, claude_code, exportacoes, historico_curto, outros_programas
 from conversas.banco import Banco, abrir_banco
 from conversas.comum import Contexto, Sinal, Traducao
 from conversas.falas import BaldeDeFalas
@@ -345,21 +345,7 @@ class Carga:
         sha256 = hashlib.sha256(dados[: fim - inicio]).hexdigest()
         self._gravar_fonte(Gravador(api, banco), endereco, sha256, traducao.sinais, lidas, ilegiveis)
         _apagar_copias(self._arquivo, traducao.ao_lado)
-        # A procura do par relê todas as chamadas da telemetria: roda só na parte que alcança o fim do
-        # arquivo. A da cópia de resgate fica para a passada da madrugada, porque a porta daquele tempo ainda
-        # não foi carregada.
-        if not self._arquivo.copia and inicio + len(dados) == tamanho:
-            self._ligar_pares(api, banco, traducao)
         return fim, False
-
-    @staticmethod
-    def _ligar_pares(api: ClienteTelemetria, banco: Banco, traducao: Traducao) -> None:
-        sessoes = {s.sessao for s in traducao.sinais if s.sessao}
-        try:
-            pares.ligar(api, banco, sorted(sessoes))
-        except Falha as falha:
-            # O par volta a ser procurado depois da carga da madrugada; a conversa já entrou.
-            sys.stderr.write(f"carga-de-conversas: pares por ligar: {falha}\n")
 
     @staticmethod
     def _registrar(endereco: str, conta: Conta) -> None:
