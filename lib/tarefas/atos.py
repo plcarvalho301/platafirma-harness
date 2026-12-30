@@ -1335,6 +1335,11 @@ def _formatar_resultado_movimento(
         chaves_fm = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in filhas_mov]
         linhas.append(f"também andaram: {', '.join(chaves_fm)}")
 
+    ideias_abs = dado.get("ideias_absorvidas")
+    if isinstance(ideias_abs, list) and ideias_abs:
+        chaves_ia = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in ideias_abs]
+        linhas.append(f"ideias absorvidas: {', '.join(chaves_ia)}")
+
     com_apag = dado.get("comentarios_apagados")
     if isinstance(com_apag, int) and com_apag > 0:
         linhas.append(f"comentários apagados: {com_apag}")

@@ -6,7 +6,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a criação de card, task ou rascunho
-    resumo: cria card (epico, solucao, feature, story, incidente, ideia ou lote), task ou insumo lendo o documento YAML + Markdown da entrada padrão
+    resumo: cria card (epico, solucao, feature, story, incidente, ideia ou lote; aceita dado ideias em solucao e feature), task ou insumo lendo o documento YAML + Markdown da entrada padrão
     uso:
       - "tarefas criar epico|solucao|feature|story|incidente|ideia|lote [--pedido <uuid>] [--json]"
       - "tarefas criar task <story> [--pedido <uuid>] [--json]"
@@ -132,7 +132,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a alteração do objeto
-    resumo: altera dados, campos ou texto de card, campo, task ou insumo lendo a mudança da entrada padrão
+    resumo: altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, task ou insumo lendo a mudança da entrada padrão
     uso:
       - "tarefas trocar <card> [--formato trecho] [--pedido <uuid>] [--json]"
       - "tarefas trocar <card>.<campo> [--formato trecho] [--pedido <uuid>] [--json]"
@@ -302,9 +302,15 @@ codigos:
   - codigo: pai-antes-do-estagio-minimo
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"
-    diagnostico: "A story só entra em execução sob pai apostado (em capturando ou em-homologacao)."
-    cura: "Confira o estágio do card pai antes de mover a story."
+    diagnostico: "Criar filho sob solução ou feature ainda não apostada ou mover story para execução exige pai apostado."
+    cura: "Aposte o card pai na tela antes de criar ou mover a filha."
     proximo: "tarefas ler <pai>"
+  - codigo: aposta-exclusiva-da-tela
+    situacao: estado-nao-permite
+    regra: "api:rastreador-v2"
+    diagnostico: "Apostar solução ou feature é ato exclusivo do dono na tela autenticada."
+    cura: "Aguarde o dono apostar o card pela tela do rastreador."
+    proximo: "tarefas ler <card>"
   - codigo: insumos-em-escrita-impedem
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"

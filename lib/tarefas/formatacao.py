@@ -116,6 +116,13 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
         chaves_b = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in bloqueia]
         linhas.append(f"bloqueia: {', '.join(chaves_b)}")
 
+    vinculada_a = card.get("vinculada_a")
+    if isinstance(vinculada_a, Mapping) and vinculada_a.get("chave"):
+        v_ch = str(vinculada_a.get("chave") or "")
+        v_est = _fmt_estado_estagio(vinculada_a.get("estado"), vinculada_a.get("estagio"))
+        v_tit = str(vinculada_a.get("titulo") or "")
+        linhas.append(f"vinculada a: {v_ch} · {v_est} · {v_tit}".strip(" ·"))
+
     tasks = card.get("tasks")
     if isinstance(tasks, list) and tasks:
         resumo_t = [
@@ -175,6 +182,18 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
                 det = f" ({mot})" if mot else ""
                 linhas.append(f"  {balde}:{ch_it} · {sit}{det}".lstrip(":"))
 
+    ideias_vinc = card.get("ideias")
+    if isinstance(ideias_vinc, list) and ideias_vinc:
+        linhas.append("ideias:")
+        for it in ideias_vinc:
+            if isinstance(it, Mapping):
+                i_ch = str(it.get("chave") or "")
+                i_sit = str(it.get("situacao") or "")
+                i_tit = str(it.get("titulo") or "")
+                i_rasc = it.get("rascunhos_em_escrita")
+                suf_r = f" · {i_rasc} rasc." if isinstance(i_rasc, int) and i_rasc > 0 else ""
+                linhas.append(f"  {i_ch} · {i_sit}{suf_r} · {i_tit}".strip(" ·"))
+
     # Bloco do documento (só quando o card não veio recortado sem esses campos)
     dados_doc: list[tuple[str, Any]] = []
     if titulo:
@@ -191,6 +210,14 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
         v = card.get(k)
         if isinstance(v, list) and v:
             dados_doc.append((k, v))
+    if isinstance(ideias_vinc, list):
+        ideias_ativas = [
+            str(it.get("chave"))
+            for it in ideias_vinc
+            if isinstance(it, Mapping) and it.get("situacao") == "vinculada" and it.get("chave")
+        ]
+        if ideias_ativas:
+            dados_doc.append(("ideias", ideias_ativas))
 
     campos_lista = card.get("campos")
     texto_ideia = card.get("texto")
@@ -370,6 +397,9 @@ def formatar_lista_cards_texto(
         cad = str(it.get("cadeira") or "-")
         exe = str(it.get("executor") or "-")
         tit = str(it.get("titulo") or "")
+        vinc = it.get("vinculada_a")
+        if isinstance(vinc, Mapping) and vinc.get("chave"):
+            tit = f"{tit} [vinculada a {vinc['chave']}]".strip()
         linhas.append(f"{ch}\t{nv}\t{est}\t{cad}\t{exe}\t{tit}")
     if proxima_chamada:
         linhas.append(f"próxima página: {proxima_chamada}")

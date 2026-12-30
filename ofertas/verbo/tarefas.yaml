@@ -39,7 +39,7 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria card (epico, solucao, feature, story, incidente, ideia ou lote), task ou insumo a partir de documento YAML + Markdown na entrada padrão.
+    resumo: Cria card (epico, solucao, feature, story, incidente, ideia ou lote — com dado ideias em solucao/feature), task ou insumo a partir de documento YAML + Markdown na entrada padrão.
     forma:
       - "tarefas criar epico|solucao|feature|story|incidente|ideia|lote [--pedido <uuid>] [--json]"
       - "tarefas criar task <story> [--pedido <uuid>] [--json]"
@@ -72,6 +72,7 @@ operacoes:
       - fluxo-incompativel
       - valor-fora-do-registro
       - card-entregue
+      - pai-antes-do-estagio-minimo
       - passagem-inexistente
       - lista-do-que-gera-ausente
       - despacho-sem-elegiveis
@@ -233,7 +234,7 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Altera dados, campos ou texto de card, campo, task ou rascunho a partir da entrada padrão.
+    resumo: Altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, task ou rascunho a partir da entrada padrão.
     forma:
       - "tarefas trocar <endereco> [--formato trecho] [--pedido <uuid>] [--json]"
     opcoes:
@@ -265,6 +266,7 @@ operacoes:
       - fluxo-incompativel
       - valor-fora-do-registro
       - card-entregue
+      - pai-antes-do-estagio-minimo
       - insumo-estado-invalido
       - lista-do-que-gera-ausente
       - trecho-invalido
@@ -338,6 +340,7 @@ operacoes:
     recusas:
       - passagem-inexistente
       - pai-antes-do-estagio-minimo
+      - aposta-exclusiva-da-tela
       - insumos-em-escrita-impedem
       - filhas-abertas-impedem
       - motivo-fora-da-lista
@@ -579,9 +582,16 @@ codigos:
     classe_saida: engano
     saida: 1
     regra: "api:rastreador-v2"
-    diagnostico: "A story só entra em execução sob pai apostado."
-    cura: "Confira o estágio do card pai."
+    diagnostico: "Criar filho sob solução ou feature não apostada, ou mover story para execução sob pai fora da aposta, exige pai apostado."
+    cura: "Aposte o card pai na tela antes de criar ou executar a filha."
     proximo: "tarefas ler <pai>"
+  - codigo: aposta-exclusiva-da-tela
+    classe_saida: engano
+    saida: 1
+    regra: "api:rastreador-v2"
+    diagnostico: "Apostar solução ou feature é ato exclusivo do dono na tela autenticada."
+    cura: "Aguarde o dono apostar o card pela tela do rastreador."
+    proximo: "tarefas ler <card>"
   - codigo: insumos-em-escrita-impedem
     classe_saida: engano
     saida: 1

@@ -557,6 +557,23 @@ class ClienteRastreador:
             escrita=True,
         )
 
+    def vincular_ideia(self, ref: str, ideia: str) -> RespostaAPI:
+        return self.requisitar(
+            "POST",
+            f"/itens/{urllib.parse.quote(ref, safe='')}/ideias",
+            corpo={"ideia": ideia},
+            passo=f"vincular ideia {ideia} a {ref}",
+            escrita=True,
+        )
+
+    def desvincular_ideia(self, ref: str, ideia: str) -> RespostaAPI:
+        return self.requisitar(
+            "DELETE",
+            f"/itens/{urllib.parse.quote(ref, safe='')}/ideias/{urllib.parse.quote(ideia, safe='')}",
+            passo=f"desvincular ideia {ideia} de {ref}",
+            escrita=True,
+        )
+
     def listar_comentarios(self, ref: str, params: Mapping[str, Any] | None = None) -> RespostaAPI:
         return self.requisitar(
             "GET",

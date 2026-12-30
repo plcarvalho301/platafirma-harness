@@ -46,8 +46,8 @@ ROTULOS_CAMPO: dict[str, str] = {
 # Campos aceitos no cabeçalho YAML por contexto
 _CAMPOS_YAML_CRIAR: dict[str, frozenset[str]] = {
     "epico": frozenset({"titulo", "capacidades", "cadeira", "fluxo", "ideia"}),
-    "solucao": frozenset({"titulo", "capacidades", "pai", "cadeira", "fluxo", "ideia"}),
-    "feature": frozenset({"titulo", "capacidades", "pai", "cadeira", "fluxo", "ideia"}),
+    "solucao": frozenset({"titulo", "capacidades", "pai", "cadeira", "fluxo", "ideia", "ideias"}),
+    "feature": frozenset({"titulo", "capacidades", "pai", "cadeira", "fluxo", "ideia", "ideias"}),
     "story": frozenset(
         {"titulo", "capacidades", "pai", "cadeira", "executor", "componentes", "fluxo", "ideia"}
     ),
@@ -71,6 +71,7 @@ _CAMPOS_YAML_TROCAR_CARD: frozenset[str] = frozenset(
         "componentes",
         "alvo",
         "produto",
+        "ideias",
         *CAMPOS_CORPO,
     }
 )
@@ -557,6 +558,25 @@ def montar_payload_criar(
     ref_ideia: str | None = None
     if "ideia" in dados and dados["ideia"] is not None:
         ref_ideia = _normalizar_ref_card_dado(dados["ideia"], campo="ideia", ato="criar")
+    if ref_ideia is not None and "ideias" in dados and dados["ideias"] is not None:
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde=f"tarefas criar {tipo}",
+            recebido="ideia, ideias",
+            regra="verbo:tarefas#criar",
+            cura="Informe 'ideia' para converter uma ideia ou 'ideias' para vincular ideias em pré-aposta, nunca ambos.",
+            proximo="tarefas criar --help",
+            fatos={"campo": "ideias", "conflito": "ideia"},
+        )
+    if "ideias" in dados:
+        ideias_norm = [
+            ref
+            for x in _como_lista_str(dados["ideias"], campo="ideias", ato="criar")
+            if (ref := _normalizar_ref_card_dado(x, campo="ideias", ato="criar"))
+        ]
+        if ideias_norm:
+            payload["ideias"] = ideias_norm
     return payload, ref_ideia
 
 
@@ -610,6 +630,12 @@ def montar_payload_trocar_card(
         payload["componentes"] = [
             normalizar_chave_com_classe(x, "componente", campo="componentes", ato="trocar")
             for x in _como_lista_str(dados["componentes"], campo="componentes", ato="trocar")
+        ]
+    if "ideias" in dados:
+        payload["ideias"] = [
+            ref
+            for x in _como_lista_str(dados["ideias"], campo="ideias", ato="trocar")
+            if (ref := _normalizar_ref_card_dado(x, campo="ideias", ato="trocar"))
         ]
 
     for campo in CAMPOS_CORPO:
