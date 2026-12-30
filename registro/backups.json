@@ -94,6 +94,21 @@
       },
       "_nota": "platafirma-core:deploy/eventos/backup-db.sh. O piso repete o PISO_BYTES do script: o banco recem-nascido, so com schema e particoes vazias, ja passa dele; os dois numeros andam juntos."
     },
+    "telemetria-db": {
+      "o_que": "Postgres do banco da telemetria (esquemas negocio, plataforma, registro e vista)",
+      "cobertura": "timer telemetria-backup do claudinho, 04:15",
+      "diretorio": "/srv/platafirma/casa/dados/backups/telemetria",
+      "padrao": "telemetria-*.sql.gz",
+      "piso_bytes": 4096,
+      "alcance": "aqui",
+      "script": "core/deploy/telemetria/backup-db.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "telemetria-db",
+        "schema": "registro"
+      },
+      "_nota": "platafirma-core:deploy/telemetria/backup-db.sh (#5464). O piso repete o PISO_BYTES do script."
+    },
     "escapes-do-dono": {
       "o_que": "registro só de acréscimo do escape do dono no portão da esteira (var/esteira/escapes-do-dono.jsonl, guarda de 20 anos)",
       "cobertura": "cron do claudinho, 03:50",

@@ -37,6 +37,11 @@
       "pasta": "deploy/eventos/init",
       "arquivos_legados_duplicados": []
     },
+    "telemetria": {
+      "familia": "platafirma-core",
+      "pasta": "deploy/telemetria/init",
+      "arquivos_legados_duplicados": []
+    },
     "rag": {
       "familia": "platafirma-conhecimento",
       "pasta": "rag/db/init",
