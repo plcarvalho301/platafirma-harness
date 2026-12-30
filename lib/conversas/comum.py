@@ -57,6 +57,7 @@ class Fala:
     texto: str
     colagens: tuple[str, ...]
     lugar: str
+    motivo_da_falta: str | None = None
 
 
 @dataclass(slots=True)

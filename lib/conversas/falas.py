@@ -48,12 +48,13 @@ class BaldeDeFalas:
         except OSError as exc:
             raise Falha(3, f"credencial do balde ilegível: {exc.strerror}") from None
 
-    def _chamar(self, caminho: str, corpo: dict[str, Any] | None) -> dict[str, Any]:
+    def _chamar(self, caminho: str, corpo: dict[str, Any] | None, metodo: str = "POST") -> dict[str, Any]:
+        dados = b"" if corpo is None else json.dumps(corpo, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             f"{self._url}{caminho}",
-            data=b"" if corpo is None else json.dumps(corpo, ensure_ascii=False).encode("utf-8"),
+            data=None if metodo == "GET" else dados,
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
-            method="POST",
+            method=metodo,
         )
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
@@ -98,6 +99,11 @@ class BaldeDeFalas:
         recibo = next((r for r in itens if r.get("ato") == "admitir"), {})
         return str(recibo.get("chave") or chave)
 
+    def ler(self, chave: str) -> str | None:
+        """O texto de uma fala já guardada."""
+        texto = self._chamar(f"{ROTA}/{chave}", None, "GET").get("texto")
+        return texto if isinstance(texto, str) else None
+
     def guardar(self, sinal: Sinal, fala: Fala) -> str | None:
         """Admite a fala e cada texto colado nela; devolve a chave da fala."""
         dados: dict[str, Any] = {
@@ -105,6 +111,7 @@ class BaldeDeFalas:
             "dita_em": sinal.ts.astimezone(_FUSO).isoformat(timespec="seconds"),
             "sessao_da_casa": sinal.sessao, "turno": sinal.turno,
             "ligacao": "escrita" if sinal.sessao else None,
+            "motivo_da_falta": fala.motivo_da_falta,
             "cadeira": f"cadeira:{sinal.quem}" if sinal.quem else None,
             "lugares": [fala.lugar],
         }

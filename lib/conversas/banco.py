@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from conversas.comum import Contexto, Sinal
+from conversas.historico_curto import Envio
 from telemetria_porta import ConfigTelemetria, Falha
 
 _OPCOES = (
@@ -66,6 +67,17 @@ class Banco:
             "SELECT inicio FROM vista.execucao WHERE execucao = %s AND inicio IS NOT NULL LIMIT 1", [agente_id]
         )
         return linhas[0][0] if linhas else None
+
+    def envios_das_conversas(self, conversas: list[str]) -> list[Envio]:
+        """Os envios do Claude Code já gravados dessas conversas."""
+        if not conversas:
+            return []
+        linhas = self.consultar(
+            "SELECT conversa, ts, origem, chave_da_fala FROM vista.envio "
+            "WHERE instrumento = 'instrumento:claude-code-envio' AND conversa = ANY(%s)",
+            [conversas],
+        )
+        return [Envio(*linha) for linha in linhas]
 
     def chaves_das_falas(self, sinais: list[Sinal]) -> dict[str, str]:
         """Chave da fala de cada envio já gravado, pela origem do envio."""

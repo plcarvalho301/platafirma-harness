@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,9 +21,10 @@ from typing import Any
 
 import oplog_extracao
 import raizes
-from conversas import antigravity, claude_code, exportacoes, pares
+from conversas import antigravity, claude_code, exportacoes, historico_curto, pares
 from conversas.banco import Banco, abrir_banco
 from conversas.comum import Contexto, Traducao
+from conversas.falas import BaldeDeFalas
 from conversas.gravacao import Conta, Gravador
 from telemetria_porta import ClienteTelemetria, Falha, carregar_config
 
@@ -33,6 +35,8 @@ _DADOS_DO_AGENTE = ".meta.json"
 _RETORNOS_LONGOS = ("steps/", "tool-results/")
 # Depois disso a conversa sem linha nova não espera mais o fim da mensagem, o agente nem o arquivo ao lado.
 PRAZO_DA_PARADA = timedelta(days=1)
+# A cópia de resgate tem conta própria, separada da conversa que segue em uso com o mesmo número.
+_RE_COPIA = re.compile(r"resgate-[a-z]+/")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,9 +53,23 @@ class Arquivo:
         return f"{self.programa}/{self.conversa}/{self.nome}"
 
     @property
+    def _copia(self) -> str:
+        casou = _RE_COPIA.match(self.nome)
+        return casou.group() if casou else ""
+
+    @property
+    def na_conversa(self) -> str:
+        """O nome dentro da pasta da conversa, seja ela a em uso ou uma cópia."""
+        return self.nome.removeprefix(self._copia)
+
+    def vizinho(self, na_conversa: str) -> Arquivo:
+        """Outro arquivo da mesma pasta de conversa."""
+        return replace(self, nome=self._copia + na_conversa)
+
+    @property
     def ao_lado(self) -> bool:
         """O arquivo que não é conversa e só completa a tradução dela."""
-        return self.nome.endswith(_DADOS_DO_AGENTE) or self.nome.startswith(_RETORNOS_LONGOS)
+        return self.nome.endswith(_DADOS_DO_AGENTE) or self.na_conversa.startswith(_RETORNOS_LONGOS)
 
     @property
     def guardado(self) -> Path:
@@ -119,7 +137,7 @@ def _uma_por_vez(arquivo: Arquivo) -> Iterator[None]:
 
 
 def _ler_ao_lado(arquivo: Arquivo, nome: str) -> str | None:
-    caminho = replace(arquivo, nome=nome).guardado
+    caminho = arquivo.vizinho(nome).guardado
     try:
         return caminho.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
@@ -130,7 +148,7 @@ def _ler_ao_lado(arquivo: Arquivo, nome: str) -> str | None:
 def _apagar_copias(arquivo: Arquivo, nomes: tuple[str, ...]) -> None:
     """Tira as cópias de passagem já usadas; o arquivo do dono não é tocado."""
     for nome in nomes:
-        caminho = replace(arquivo, nome=nome).guardado
+        caminho = arquivo.vizinho(nome).guardado
         if caminho.exists():
             _escrever(_marca_de_lido(caminho), 0, str(_tamanho(caminho)).encode())
             caminho.unlink()
@@ -209,6 +227,11 @@ class Carga:
 
     def _traduzir(self, banco: Banco, inicio: int, dados: bytes, tamanho: int | None) -> Traducao | None:
         arquivo = self._arquivo
+        if arquivo.programa == historico_curto.PROGRAMA:
+            return historico_curto.traduzir(
+                dados, inicio, banco.envios_das_conversas, BaldeDeFalas().ler,
+                nome=arquivo.nome, lugar=arquivo.endereco, release=self._release,
+            )
         comuns: dict[str, Any] = {
             "conversa": arquivo.conversa, "lugar": arquivo.endereco, "release": self._release,
             "forcar": False,
@@ -221,7 +244,7 @@ class Carga:
             comuns |= {"limite": limite, "ate_o_fim": inicio + len(dados) == tamanho}
         ao_lado = partial(_ler_ao_lado, arquivo)
         contexto: Contexto | None
-        if arquivo.programa == claude_code.CLIENTE and arquivo.nome.startswith("subagents/"):
+        if arquivo.programa == claude_code.CLIENTE and arquivo.na_conversa.startswith("subagents/"):
             agente = _ler_agente(arquivo)
             agente = replace(agente, comecou_em=banco.comeco_do_agente(agente.agente_id))
             quando = agente.comecou_em or claude_code.primeiro_instante(dados)
