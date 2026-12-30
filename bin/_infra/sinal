@@ -59,7 +59,7 @@ import topologia
 sys.path.insert(0, str(BIN_DIR / "_metrica"))
 import cadencia  # noqa: E402  (o que vence a cada passada)
 import eventos  # noqa: E402  (o cliente da rota de escrita do banco de eventos de plataforma)
-import medidas  # noqa: E402  (as medidas da maquina no banco da telemetria)
+import medidas
 
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] (grava var/sinal/servicos.json; override so para teste)
 SAIDA = str(raizes.instancia() / "var" / "sinal" / "servicos.json")

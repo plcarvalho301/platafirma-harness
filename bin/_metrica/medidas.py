@@ -87,18 +87,18 @@ PREFIXO_DA_BORDA = "borda:"
 
 # --- o sinal --------------------------------------------------------------------------------------
 
-def _sinal(tipo: str, instrumento: str, sobre: str, origem: str, minuto: datetime, conteudo: dict) -> dict:
+def _sinal(instrumento: str, sobre: str, origem: str, minuto: datetime, conteudo: dict) -> dict:
     payload = {campo: valor for campo, valor in conteudo.items() if valor is not None}
-    return {"esfera": "plataforma", "instrumento": instrumento, "tipo_de_sinal": tipo, "schema_v": SCHEMA_V,
+    return {"esfera": "plataforma", "instrumento": instrumento,
+            "tipo_de_sinal": "coleta" if instrumento == CONTA else "medida", "schema_v": SCHEMA_V,
             "ts": eventos.minuto_iso(minuto), "origem": f"{origem}|{eventos.minuto_iso(minuto)}", "sobre": sobre,
             "payload": {"release": oplog_extracao.versao_do_extrator(), **payload}}
 
 
-def _medida(  # noqa: PLR0913 — por nome, nunca por posição: são os campos da chave do fato
+def _medida(
     instrumento: str, sobre: str, grandeza: str, minuto: datetime, *, alvo: str | None = None, **conteudo: object,
 ) -> dict:
-    return _sinal("medida", instrumento, sobre, f"{alvo or sobre}|{grandeza}", minuto,
-                  {"grandeza": grandeza, **conteudo})
+    return _sinal(instrumento, sobre, f"{alvo or sobre}|{grandeza}", minuto, {"grandeza": grandeza, **conteudo})
 
 
 def _leitura(valor: float | None, causa: str | None, fonte: str | None = None) -> dict:
@@ -279,7 +279,7 @@ def enviar(fila: Fila, emitidos: list[dict], minuto: datetime, prazo: float, *, 
 def _conta(instrumento: str, conta: Counter[str], minuto: datetime, mais_antigo: datetime | None) -> dict:
     campos = ("emitidos", "gravados", "repetidos", "recusados", "descartados", "incompletos", "na_fila")
     atraso = int((minuto - mais_antigo).total_seconds()) if mais_antigo else 0
-    return _sinal("coleta", CONTA, instrumento, instrumento, minuto,
+    return _sinal(CONTA, instrumento, instrumento, minuto,
                   {"de": eventos.minuto_iso(minuto), "ate": eventos.minuto_iso(minuto + timedelta(minutes=1)),
                    **{campo: conta[campo] for campo in campos}, "atraso_s": atraso})
 
