@@ -837,21 +837,6 @@ for s in (d.get("services") or {}).values():
 ' "$ARVORE"
 }
 
-# Sha de 40 hex do working_dir do primeiro conteiner em execucao no projeto, ou vazio.
-sha_servido_no_ar() {
-  local cid wd
-  cid="$(compose ps -q --status running 2>/dev/null | head -n 1)"
-  [ -n "$cid" ] || return 1
-  wd="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$cid" 2>/dev/null || true)"
-  case "$wd" in
-    "$PF_RELEASE_RAIZ/$REPO/"*)
-      local cand="${wd#"$PF_RELEASE_RAIZ/$REPO/"}"
-      cand="${cand%%/*}"
-      [[ "$cand" =~ ^[0-9a-f]{40}$ ]] && { printf '%s' "$cand"; return 0; } ;;
-  esac
-  return 1
-}
-
 # 0 quando nada do que faz a stack mudou entre o sha que ela tem no ar ($1) e o que sobe
 # ($SHA), e os conteineres dela estao de pe. Qualquer duvida volta 1 (recria).
 inalterada_desde() {  # $1=sha no ar
