@@ -766,6 +766,7 @@
         "boolean"
       ],
       "not": {
+        "type": "object",
         "anyOf": [
           {
             "required": [
