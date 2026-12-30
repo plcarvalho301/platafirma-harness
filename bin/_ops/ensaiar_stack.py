@@ -195,7 +195,7 @@ def _subir_servico(docker: Docker, arvore: Path, conteiner: str, rede: str, env:
         "--network", rede,
         "--user", "0:0", "--read-only", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges:true",
-        "--tmpfs", "/tmp",
+        "--tmpfs", "/tmp",  # noqa: S108 -- pasta de dentro do contêiner descartável
         "-e", "POSTGRES_HOST=bancada-db",
         "-e", "POSTGRES_DB=rastreador",
         "-e", "POSTGRES_USER=rastreador_app",
