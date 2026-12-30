@@ -479,16 +479,18 @@ def _recusar_falha_peca(slug: str, returncode: int, detalhe: str) -> int:
                 detalhe[:200],
                 detalhe,
                 f"{detalhe} — verifique a dependência ou cota e repita",
+                fatos={"motivo": detalhe},
             )
         )
     return _recusar(
         _ErroLocal(
-            5,
+            _SAIDA_VERSAO,
             "indeterminavel",
             onde,
             detalhe[:200],
             detalhe,
             f"{detalhe} — verifique a execução da peça e tente novamente",
+            fatos={"motivo": detalhe},
         )
     )
 
