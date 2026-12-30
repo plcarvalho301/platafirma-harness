@@ -10,6 +10,7 @@ _ops_ler_rotina_ou_busca() {
   PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m _ops.rotina_cli "${args[@]}" || rc=$?
   if [ "$rc" -eq 0 ]; then return 0; fi
   if [ "$rc" -eq 1 ] && [ -x "$AQUI/busca" ]; then
+    [ -n "${PF_DESFECHO_ARQUIVO:-}" ] && rm -f "$PF_DESFECHO_ARQUIVO"
     if [ "$como_json" -eq 1 ]; then exec "$AQUI/busca" ler "$classe:$slug" --json; fi
     exec "$AQUI/busca" ler "$classe:$slug"
   fi
