@@ -34,7 +34,7 @@ class OlariaIndisponivel(RuntimeError):
 def ler_terceiros_da_olaria(
     env: Mapping[str, str] | None = None,
     prazo_s: float = 15.0,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Lê terceiros da projeção `terceiros.json` ou, na ausência dela, pelo leitor único."""
     del prazo_s
     amb = os.environ if env is None else env
@@ -83,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
     for i in itens:
         if ns.familia and i["familia"] != ns.familia:
             continue
-        print(f"{i['nome']}\t{i['destino']}\t{i['sha256']}\t{i['url']}")
+        # `membro` vai por último: o `read` do shell junta tabulações seguidas, e só ele pode faltar.
+        campos = (i["nome"], i["destino"], i["sha256"], i["url"], "555" if i.get("executavel") else "444")
+        print("\t".join((*campos, i.get("membro", ""))))
     return 0
 
 

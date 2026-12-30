@@ -29,3 +29,8 @@ stacks:
   verbos:
     terceiros:
       "dependencia-externa:huggingface.co:qwen2.5-tokenizer": platafirma-harness@terceiros/tokenizers/qwen2.5.json
+      # o endereço traz um pacote, e à árvore vai só o programa
+      "dependencia-externa:storage.googleapis.com:antigravity-cli":
+        lugar: platafirma-harness@terceiros/agy/agy
+        membro: antigravity
+        executavel: true

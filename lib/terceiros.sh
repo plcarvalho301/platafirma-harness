@@ -11,6 +11,7 @@
 # Fonte do conteúdo: o cache <release>/terceiros/sha256/<pino> (semeável à mão em host sem
 # rede); faltando, baixa da url. Conteúdo que não bate o pino é recusado. Árvore a-w (a da
 # release) abre só os diretórios do caminho, põe o arquivo e fecha de novo.
+# Terceiro com `membro` é um pacote tar.gz: o pino confere o pacote, e à árvore vai só o membro.
 #
 # Uso: . "$(dirname "$(readlink -f "$0")")/../lib/terceiros.sh"
 PF_VENV_PREFIXO="${PF_VENV_PREFIXO:-release}"
@@ -34,21 +35,21 @@ materializar_terceiros_em() {
   local pfx="$PF_VENV_PREFIXO"
   local py_bin="/opt/platafirma/current/venv/harness/bin/python"
   [ -x "$py_bin" ] || py_bin="python3"
-  local linhas nome destino pino url alvo cache tmp curl
+  local linhas nome destino pino url modo membro alvo cache tmp curl conteudo posto
   if ! linhas="$("$py_bin" "$_TERCEIROS_LIB_DIR/terceiros_olaria.py" --familia "$familia")"; then
     printf '%s: dependência ausente: não leu as fichas de terceiros na Olaria — current intacto\n' "$pfx" >&2
     return 3
   fi
   [ -n "$linhas" ] || return 0
-  while IFS=$'\t' read -r nome destino pino url; do
+  while IFS=$'\t' read -r nome destino pino url modo membro; do
     [ -n "$nome" ] || continue
     if ! [[ "$nome" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$destino" == /* ]] || [[ "$destino" == *..* ]] || [ -z "$destino" ] \
-       || ! [[ "$pino" =~ ^[0-9a-f]{64}$ ]] || { [ -n "$url" ] && [[ "$url" != https://* ]]; }; then
+       || ! [[ "$pino" =~ ^[0-9a-f]{64}$ ]] || ! [[ "$modo" =~ ^(444|555)$ ]] || [[ "$membro" == -* ]] || { [ -n "$url" ] && [[ "$url" != https://* ]]; }; then
       printf '%s: erro: terceiro mal declarado nas fichas da Olaria: %s (%s)\n' "$pfx" "$nome" "$destino" >&2
       return 3
     fi
     alvo="$arvore/$destino"
-    if [ -f "$alvo" ] && [ "$(sha256_de "$alvo")" = "$pino" ]; then
+    if [ -z "$membro" ] && [ -f "$alvo" ] && [ "$(sha256_de "$alvo")" = "$pino" ]; then
       printf 'terceiro:  %s já na árvore (sha256 %s)\n' "$nome" "${pino:0:12}"
       continue
     fi
@@ -76,6 +77,22 @@ materializar_terceiros_em() {
       chmod 444 "$tmp"; mv -f "$tmp" "$cache"
       printf 'terceiro:  %s baixado para o cache (sha256 %s)\n' "$nome" "${pino:0:12}"
     fi
+    conteudo="$cache"; posto="$pino"
+    if [ -n "$membro" ]; then
+      conteudo="$(mktemp "$cache_dir/.extraindo.XXXXXX")"
+      if ! tar -xzOf "$cache" -- "$membro" >"$conteudo" || [ ! -s "$conteudo" ]; then
+        rm -f "$conteudo"
+        printf '%s: recusa: o pacote do terceiro %s não tem o membro %s — current intacto; ele traz: %s\n' \
+          "$pfx" "$nome" "$membro" "$(tar -tzf "$cache" 2>/dev/null | sed -n '1,20p' | tr '\n' ' ')" >&2
+        return 4
+      fi
+      posto="$(sha256_de "$conteudo")"
+      if [ -f "$alvo" ] && [ "$(sha256_de "$alvo")" = "$posto" ]; then
+        rm -f "$conteudo"
+        printf 'terceiro:  %s já na árvore (membro %s, sha256 %s)\n' "$nome" "$membro" "$posto"
+        continue
+      fi
+    fi
     local d="$arvore" parte abertos=() fechar=()
     local -a partes
     IFS='/' read -ra partes <<<"$(dirname "$destino")"
@@ -94,16 +111,18 @@ materializar_terceiros_em() {
       abertos+=("$d")
     done
     rm -f "$alvo"
-    if cp "$cache" "$alvo.tmp" && mv -f "$alvo.tmp" "$alvo"; then
-      chmod 444 "$alvo"
+    if cp "$conteudo" "$alvo.tmp" && mv -f "$alvo.tmp" "$alvo"; then
+      chmod "$modo" "$alvo"
+      [ -z "$membro" ] || rm -f "$conteudo"
     else
       rm -f "$alvo.tmp"
+      [ -z "$membro" ] || rm -f "$conteudo"
       for d in "${fechar[@]}"; do chmod a-w "$d" 2>/dev/null || true; done
       printf '%s: indeterminável: não consegui pôr o terceiro %s em %s\n' "$pfx" "$nome" "$alvo" >&2
       return 5
     fi
     for d in "${fechar[@]}"; do chmod a-w "$d"; done
-    printf 'terceiro:  %s -> %s (sha256 %s)\n' "$nome" "$destino" "${pino:0:12}"
+    printf 'terceiro:  %s -> %s (%ssha256 %s)\n' "$nome" "$destino" "${membro:+membro $membro, }" "$posto"
   done <<<"$linhas"
   return 0
 }

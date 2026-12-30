@@ -36,7 +36,7 @@ contrapartida:
       pode_faltar: false
     - nome: terceiros
       tipo: array
-      significado: Lista dos arquivos de terceiro, cada um com nome, repositório da árvore, destino, hash e endereço.
+      significado: Lista dos arquivos de terceiro, cada um com nome, repositório da árvore, destino, hash e endereço. O que se extrai de um pacote traz também `membro`, e o programa traz `executavel`.
       pode_faltar: false
   muda: nada
   repeticao: so-le

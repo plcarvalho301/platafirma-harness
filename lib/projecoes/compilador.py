@@ -674,42 +674,47 @@ def compilar_terceiros(
     fichas_stack: Sequence[Mapping[str, Any]],
     fichas_dependencia: Sequence[Mapping[str, Any]],
     composicao: Mapping[str, Mapping[str, Any]],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Compila os arquivos de terceiro que a promoção baixa para a árvore.
 
     A stack aponta a dependência por `depende-de`, a ficha da dependência dá o endereço e o
-    hash, e a composição das stacks dá o destino, na forma `<repositório>@<caminho>`.
+    hash, e a composição das stacks dá o destino, na forma `<repositório>@<caminho>`. Quando o
+    arquivo baixado é um pacote, o destino é um mapa com `lugar`, `membro` e `executavel`.
     """
     por_chave = {
         f"dependencia-externa:{_slug_da_ficha(f, 'dependencia-externa')}": f for f in fichas_dependencia
     }
-    itens: list[dict[str, str]] = []
+    itens: list[dict[str, Any]] = []
     for ficha in fichas_stack:
         slug = _slug_da_ficha(ficha, "stack")
         destinos = composicao.get(slug, {}).get("terceiros")
         if not isinstance(destinos, Mapping):
             continue
         apontadas = set(_alvos_ligacao(ficha, "depende-de"))
-        for chave, lugar in destinos.items():
+        for chave, valor in destinos.items():
+            forma = valor if isinstance(valor, Mapping) else {"lugar": valor}
             dependencia = por_chave.get(chave, {}) if chave in apontadas else {}
             pino = str(_escalar(_primeiro_campo(dependencia, "pino"))).strip()
             endereco = str(_escalar(_primeiro_campo(dependencia, "endereco"))).strip()
-            familia, _, destino = str(lugar or "").strip().partition("@")
+            familia, _, destino = str(forma.get("lugar") or "").strip().partition("@")
             if not (pino and endereco and familia and destino):
                 sys.stderr.write(
                     f"terceiros: aviso [stack:{slug}] {chave} sem ligação, endereço, hash ou destino; "
                     "o arquivo não será baixado\n"
                 )
                 continue
-            itens.append(
-                {
-                    "nome": chave.rsplit(":", 1)[-1],
-                    "familia": familia,
-                    "destino": destino,
-                    "sha256": pino.removeprefix("sha256:"),
-                    "url": endereco,
-                }
-            )
+            item: dict[str, Any] = {
+                "nome": chave.rsplit(":", 1)[-1],
+                "familia": familia,
+                "destino": destino,
+                "sha256": pino.removeprefix("sha256:"),
+                "url": endereco,
+            }
+            if forma.get("membro"):
+                item["membro"] = str(forma["membro"]).strip()
+            if forma.get("executavel") is True:
+                item["executavel"] = True
+            itens.append(item)
     itens.sort(key=lambda item: (item["familia"], item["destino"], item["nome"]))
     return itens
 
