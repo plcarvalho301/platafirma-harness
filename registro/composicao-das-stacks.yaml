@@ -22,6 +22,11 @@ stacks:
       "dependencia-externa:libreoffice-dictionaries:pt_BR-aff": platafirma-conhecimento@conversor/conversor/lexico/pt_BR.aff
       "dependencia-externa:libreoffice-dictionaries:pt_BR-dic": platafirma-conhecimento@conversor/conversor/lexico/pt_BR.dic
       "dependencia-externa:libreoffice-dictionaries:pt_BR-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_pt_BR.txt
+  ollama:
+    terceiros:
+      # grande demais para a árvore: quem o baixa é a própria unidade, para a pasta da instância
+      # (platafirma-core@deploy/ollama/preparar_ollama.py)
+      "dependencia-externa:github.com:ollama-ollama": instancia@var/ollama
   searxng:
     fontes:
       # módulos do conversor, no PYTHONPATH do serviço de pesquisa
