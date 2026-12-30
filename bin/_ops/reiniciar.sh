@@ -38,11 +38,19 @@ ops_ato_reiniciar() {
         "Liste as stacks declaradas e informe um slug existente." \
         "ops listar instancia" "stack=$_st_slug"
     fi
+    local _st_linhas
+    _st_linhas="$(_conteineres_da_stack "$_st_slug")"
     alvo="$_st_slug"
     if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
       alvo="$1"
       shift
+      _st_linhas="$(_conteineres_do_servico "$_st_linhas" "$alvo")"
     fi
+    if [ -n "$_st_linhas" ]; then
+      _reiniciar_conteineres_da_stack "$_st_slug" "$_st_linhas" "$@"
+      return $?
+    fi
+    # Sem contêiner que case, o alvo é unit do host, como em stack:porta.
   fi
   restart "$alvo" "$@"
 }

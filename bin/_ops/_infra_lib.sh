@@ -1382,6 +1382,66 @@ for p in procs:
 PY
 }
 
+# Das linhas «nome estado saude» de uma stack, as do serviço pedido, pelo nome do contêiner ou da composição.
+_conteineres_do_servico() {  # $1=linhas $2=serviço
+  local nome est saude rotulo
+  while read -r nome est saude; do
+    [ -n "$nome" ] || continue
+    rotulo="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$nome" 2>/dev/null || true)"
+    if [ "$nome" = "$2" ] || [ "$rotulo" = "$2" ]; then
+      printf '%s %s %s\n' "$nome" "$est" "$saude"
+    fi
+  done <<<"$1"
+}
+
+# Reinicia contêineres de uma stack. Com algum em execução, o parado fica como está, porque pode ser de
+# uso único; com todos parados, todos se iniciam, como no reinício de um contêiner ou de uma unit parada.
+_reiniciar_conteineres_da_stack() {  # $1=slug $2=linhas «nome estado saude» ; resto: opções
+  local slug="$1" linhas="$2" esperar=1 nome est _saude
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --nao-esperar) esperar=0 ;;
+      -*) ajuda_recusar_flag ops reiniciar "$1" ;;
+      *) ajuda_recusar_uso ops reiniciar --recebido "$1" ;;
+    esac
+    shift
+  done
+  exigir_sujeito "ops reiniciar" || return $?
+
+  local -a alvos=() parados=()
+  while read -r nome est _saude; do
+    [ -n "$nome" ] || continue
+    case "$est" in
+      running|restarting|paused) alvos+=("$nome") ;;
+      *) parados+=("$nome") ;;
+    esac
+  done <<<"$linhas"
+  if [ "${#alvos[@]}" -eq 0 ]; then
+    alvos=("${parados[@]}")
+    parados=()
+  fi
+
+  if [ "$esperar" = 1 ]; then
+    if ! docker restart "${alvos[@]}" >/dev/null; then
+      printf 'ops: erro: docker restart falhou na stack %s — confira com: ops ler instancia stack:%s\n' "$slug" "$slug" >&2
+      return 3
+    fi
+    for nome in "${alvos[@]}"; do
+      printf 'contêiner %s reiniciado: %s\n' "$nome" "$(docker ps -a --filter "name=^${nome}\$" --format '{{.Status}}')"
+    done
+  else
+    if ! systemd-run --user --collect --quiet --unit="infra-restart-$$" docker restart "${alvos[@]}"; then
+      printf 'ops: erro: não consegui despachar o reinício da stack %s\n' "$slug" >&2
+      return 3
+    fi
+    printf 'reinício despachado destacado: %s; conferir com: ops ler instancia stack:%s\n' "${alvos[*]}" "$slug"
+  fi
+  if [ "${#parados[@]}" -gt 0 ]; then
+    printf 'parado, não reiniciado: %s; para subir: ops subir instancia stack:%s\n' "${parados[*]}" "$slug"
+  fi
+}
+
 # Alvo pode ser contêiner OU unit --user, e o ato ramifica: nome de contêiner
 # passado a `systemctl --user restart` falha DENTRO da unit destacada, o
 # --collect recolhe a falha e o echo de sucesso já saiu no processo de fora,

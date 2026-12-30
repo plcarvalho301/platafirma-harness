@@ -878,7 +878,11 @@ def _verificar_servico_conteiner(
                     f"(estado={conteiner.get('estado')}, saude={conteiner.get('saude')})"
                 ),
                 severidade="bloqueante",
-                cura=f"reinicie a stack com `ops reiniciar instancia stack:{st}`",
+                cura=(
+                    f"reinicie a stack com `ops reiniciar instancia stack:{st}`"
+                    if conteiner.get("ativo")
+                    else f"suba a stack com `ops subir instancia stack:{st}`"
+                ),
             )
         )
 
