@@ -11,7 +11,7 @@ import contextlib
 import fcntl
 import json
 import os
-import random
+import secrets
 import tempfile
 import time
 import uuid
@@ -153,7 +153,8 @@ def _trava_registro(raiz: Path) -> Iterator[None]:
                         5,
                         f"registro de rotinas ({caminho}): trava ocupada há mais de {ESPERA_TRAVA_S:g}s",
                     ) from None
-                time.sleep(espera * random.uniform(0.5, 1.0))
+                fator = 0.5 + (secrets.randbelow(501) / 1000.0)
+                time.sleep(espera * fator)
                 espera = min(0.5, espera * 1.5)
         yield
     finally:
