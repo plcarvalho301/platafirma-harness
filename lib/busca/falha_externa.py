@@ -14,6 +14,7 @@ from cliente_io.recusa import Recusa
 REGRA = "interface-de-verbo:busca#coleta-externa-isolada-coletar"
 REGRA_GUARDA = "controle-de-seguranca:coleta-rede-sem-rota-para-casa"
 _PREFIXO_GUARDA = "guarda-de-rede:"
+_PREFIXO_TIPO_NAO_LIDO = "tipo-nao-permitido:"
 _SUBATOS_COM_FONTE = frozenset({"consultar", "api", "resolver", "ler", "percorrer", "reter", "historico"})
 _CAUSAS_PAGINA_INEXISTENTE = frozenset({"status-404", "status-410"})
 _CAUSAS_SEM_MOTOR_WEB = frozenset({"cobertura-web-insuficiente", "nenhum-engine-respondeu"})
@@ -44,6 +45,7 @@ _PREFIXOS_DA_FONTE = (
     "registro-fora:",
     "sitemap-",
     "status-",
+    _PREFIXO_TIPO_NAO_LIDO,
     "wayback-fora:",
 )
 
@@ -86,6 +88,8 @@ def recusa_da_fonte(ato: str, subato: str, stdout: bytes) -> Recusa | None:
         codigo = "fonte-externa-falhou"
         if endereco and subato != "historico":
             fatos["endereco"] = endereco
+        if causa.startswith(_PREFIXO_TIPO_NAO_LIDO):
+            fatos["tipo"] = causa.removeprefix(_PREFIXO_TIPO_NAO_LIDO)
     elif causa.startswith(_PREFIXO_GUARDA):
         if endereco:
             fatos["endereco"] = endereco

@@ -234,6 +234,7 @@ A falha sai com `causa` no envelope de dado. Leia a causa antes de repetir. Quan
 | `status-404` | página removida: consulte `historico <url>` |
 | `timeout` ou `ocr-timeout` | reduza o escopo (`--paginas` em PDFs longos), use `--async` em `percorrer` ou `reter` ou tente `historico <url>` |
 | `pagina-depende-de-javascript`, `extracao-abaixo-do-piso` | repita com `ler <url> --render` (e `--rolar` ou `--paginar` se dinâmica) |
+| `tipo-nao-permitido:<tipo>` | a coleta não lê esse tipo de arquivo: use outra fonte com o mesmo conteúdo |
 | `ocr-indisponivel` | confira `busca coletar saude` e registre como lacuna |
 | `acao-no-mundo-desligada` | arquivamento ativo desligado por regra da casa; use apenas leitura |
 | `ato-reservado-ao-dono` | `puxar-lote` é exclusivo do dono via `pf osint`; use `publicar-lote` e avise o dono |

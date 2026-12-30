@@ -547,7 +547,18 @@ codigos:
       endereco:
         obrigatorio: false
         significado: "Endereço pedido, quando a fonte é uma página."
+      tipo:
+        obrigatorio: false
+        significado: "Tipo do arquivo que a fonte entregou, quando a coleta não lê esse tipo."
     moldes:
+      - id: fonte-externa-falhou-tipo-nao-lido
+        exige_fatos: [causa, tipo]
+        cura: "A causa é {causa}. A coleta não lê arquivo do tipo {tipo}; use outra fonte com o mesmo conteúdo."
+        proximo:
+          tipo: chama
+          verbo: "busca"
+          ato: "coletar"
+          args: ["--help"]
       - id: fonte-externa-falhou-com-endereco
         exige_fatos: [causa, endereco]
         cura: "A causa é {causa}. Use outra fonte, repita mais tarde ou leia uma captura antiga da página."
