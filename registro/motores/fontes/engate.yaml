@@ -16,3 +16,15 @@ parametros:
   - {nome: estagio_dito, tipo: texto, obrigatorio: false}
   - {nome: pedido, tipo: texto, obrigatorio: true}
 tempo_maximo: 8
+saida:
+  envelope: comum
+  valor: true
+  material:
+    - {nome: gatilho, tipo: texto, obrigatorio: true}
+    - {nome: papel, tipo: texto, obrigatorio: true}
+    - {nome: candidatos, tipo: lista, obrigatorio: true}
+    - {nome: pilha, tipo: objeto, obrigatorio: true}
+    - {nome: fichas_lidas, tipo: lista, obrigatorio: true}
+    - {nome: sessao_origem, tipo: texto, obrigatorio: false}
+    - {nome: estagio_do_card, tipo: texto, obrigatorio: false}
+    - {nome: estagio_dito, tipo: texto, obrigatorio: false}

@@ -1,0 +1,31 @@
+versao_esquema: 1
+motor: frases-da-ontologia
+entra_por: casa
+roda_em: servico-proprio
+servico: motor:olaria:frases-da-ontologia
+alvo: recorte
+gatilhos:
+  - chamada
+# Vem alvos ou alvo, com um texto só; sem nenhum dos dois, o motor recusa a chamada.
+parametros:
+  - {nome: alvos, tipo: lista, obrigatorio: false}
+  - {nome: alvo, tipo: texto, obrigatorio: false}
+  - {nome: gabarito, tipo: texto, obrigatorio: false}
+  - {nome: com_juiz, tipo: booleano, obrigatorio: false}
+  - {nome: pares_por_tipo, tipo: inteiro, obrigatorio: false}
+  - {nome: paciencia, tipo: inteiro, obrigatorio: false}
+  - {nome: prazo_s, tipo: numero, obrigatorio: false}
+  - {nome: pedido, tipo: texto, obrigatorio: false}
+# O teto do laudo em segundo plano. A chamada espera 45 e devolve a chave dele.
+tempo_maximo: 7200
+# O laudo comum vem com o detalhe ao lado, nos campos que o motor já devolvia.
+saida:
+  envelope: comum
+  valor: false
+  material:
+    - {nome: alvos, tipo: lista, obrigatorio: true}
+    - {nome: tipo_alvo, tipo: texto, obrigatorio: true}
+    - {nome: versao_catalogo, tipo: texto, obrigatorio: true}
+    - {nome: motivo_fechamento, tipo: texto, obrigatorio: true}
+    - {nome: juiz, tipo: objeto, obrigatorio: true}
+    - {nome: contagens, tipo: lista, obrigatorio: true}

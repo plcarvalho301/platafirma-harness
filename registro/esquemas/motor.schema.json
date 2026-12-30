@@ -1,0 +1,112 @@
+{
+  "$schema": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
+  "$id": "https://platafirma.interno/esquemas/motor/v1.schema.json",
+  "title": "Declaração de motor",
+  "description": "O que entra e o que sai de um motor da casa, em registro/motores/fontes/<slug>.yaml. O percurso mora na cadeia de instruções, e as regras que fecham o resultado moram na página do motor.",
+  "examples": [
+    {
+      "versao_esquema": 1,
+      "motor": "exemplo",
+      "entra_por": "motor",
+      "roda_em": "servico-proprio",
+      "servico": "motor:exemplo:exemplo",
+      "alvo": "fala",
+      "gatilhos": ["chamada"],
+      "parametros": [{"nome": "fala", "tipo": "texto", "obrigatorio": true}],
+      "tempo_maximo": 5,
+      "indices": ["indice:exemplo"],
+      "saida": {
+        "envelope": "comum",
+        "valor": false,
+        "material": [{"nome": "medidas", "tipo": "lista", "obrigatorio": true}]
+      }
+    }
+  ],
+  "x-pf-declaracao": {
+    "versao": "1.0.0",
+    "sentido": "entrada",
+    "dono_da_forma": "quem-le",
+    "leitura_do_que_entra": "recusa-o-desconhecido",
+    "lugar": "platafirma-harness@registro/motores/fontes/<slug>.yaml",
+    "formato": "yaml",
+    "credencial": "Commit aprovado na esteira em platafirma-harness.",
+    "antes": ["Conferir no código no ar o que o motor recebe e o que devolve."],
+    "muda": "O motor de engate e o meta-motor levam o digest do próprio arquivo ao campo artefato do laudo. Nenhum programa lê ainda os campos.",
+    "invariantes": [
+      "O nome do arquivo é o valor de motor.",
+      "Cada motor declarado tem a ficha declaracao:motor:<slug>, com implementado-por na ficha do motor.",
+      "No envelope comum, material lista os campos do bloco material do laudo; no próprio, os campos do retorno inteiro.",
+      "Todo índice de indices tem ficha no fichário."
+    ],
+    "codigos": [
+      {"codigo": "yaml-invalido", "classe": "corrigir", "saida": 2, "diagnostico": "O arquivo do motor não se lê como YAML.", "cura": "Corrija a sintaxe YAML."},
+      {"codigo": "chave-desconhecida", "classe": "corrigir", "saida": 2, "diagnostico": "A chave não está neste esquema.", "cura": "Remova a chave ou acrescente-a ao esquema no mesmo commit."},
+      {"codigo": "violacao-de-esquema", "classe": "corrigir", "saida": 4, "diagnostico": "Falta campo obrigatório, ou um valor está fora do tipo ou da lista aceita.", "cura": "Corrija o campo apontado."}
+    ]
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["versao_esquema", "motor", "entra_por", "roda_em", "servico", "alvo", "gatilhos", "parametros", "tempo_maximo", "saida"],
+  "properties": {
+    "versao_esquema": {"const": 1},
+    "motor": {"description": "O slug do motor, igual ao da ficha.", "$ref": "#/$defs/slug"},
+    "entra_por": {"description": "O verbo por onde se chama o motor.", "$ref": "#/$defs/slug"},
+    "roda_em": {
+      "description": "servico-proprio quando um serviço de pé atende a chamada; processo-da-chamada quando o motor nasce e acaba com ela.",
+      "enum": ["servico-proprio", "processo-da-chamada"]
+    },
+    "servico": {
+      "description": "O serviço que atende a chamada, pela chave da ficha. O motor que é serviço de pé aponta a si mesmo.",
+      "type": "string",
+      "pattern": "^(servico|motor):[a-z0-9-]+:[a-z0-9-]+$"
+    },
+    "alvo": {"description": "O tipo de coisa que o motor julga ou mede.", "$ref": "#/$defs/slug"},
+    "gatilhos": {
+      "description": "O que faz o motor rodar: a entrada de uma sessão, a chamada de alguém, a guarda de um pipeline ou a agenda.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["entrada", "chamada", "guarda", "agenda"]}
+    },
+    "parametros": {"description": "O que entra.", "type": "array", "items": {"$ref": "#/$defs/campo"}},
+    "tempo_maximo": {"description": "O teto da execução inteira, em segundos.", "type": "integer", "minimum": 1},
+    "indices": {
+      "description": "Os índices que o motor lê, pela chave da ficha. Ausente quando não lê nenhum.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^indice:[a-z0-9][a-z0-9._-]*$"}
+    },
+    "saida": {
+      "description": "O que sai.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["envelope", "valor", "material"],
+      "properties": {
+        "envelope": {
+          "description": "comum quando o motor devolve o laudo de registro/esquemas/laudo.schema.json; proprio quando devolve outra forma.",
+          "enum": ["comum", "proprio"]
+        },
+        "valor": {"description": "Verdadeiro quando o motor escolhe algo e o põe no campo valor do laudo.", "type": "boolean"},
+        "material": {
+          "description": "No envelope comum, os campos do bloco material. No próprio, os campos do retorno inteiro.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/campo"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "slug": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "campo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nome", "tipo", "obrigatorio"],
+      "properties": {
+        "nome": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "tipo": {"enum": ["texto", "inteiro", "numero", "booleano", "lista", "objeto"]},
+        "obrigatorio": {"type": "boolean"}
+      }
+    }
+  }
+}

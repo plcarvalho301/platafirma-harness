@@ -1,0 +1,59 @@
+versao_esquema: 1
+motor: rodador-de-bateria
+entra_por: ops
+roda_em: processo-da-chamada
+servico: servico:verbos:ops
+alvo: bateria
+gatilhos:
+  - chamada
+# ato: rodar, placar, fala ou placar-fala. Leitor é obrigatório em rodar, e embedder em fala.
+parametros:
+  - {nome: ato, tipo: texto, obrigatorio: true}
+  - {nome: fonte, tipo: texto, obrigatorio: false}
+  - {nome: caso_json, tipo: texto, obrigatorio: false}
+  - {nome: leitor, tipo: texto, obrigatorio: false}
+  - {nome: rodada, tipo: texto, obrigatorio: false}
+  - {nome: nova, tipo: booleano, obrigatorio: false}
+  - {nome: casos, tipo: texto, obrigatorio: false}
+  - {nome: caso, tipo: texto, obrigatorio: false}
+  - {nome: repeticoes, tipo: inteiro, obrigatorio: false}
+  - {nome: paralelo, tipo: inteiro, obrigatorio: false}
+  - {nome: orcamento_s, tipo: inteiro, obrigatorio: false}
+  - {nome: embedder, tipo: texto, obrigatorio: false}
+  - {nome: variante, tipo: texto, obrigatorio: false}
+tempo_maximo: 600
+saida:
+  envelope: proprio
+  valor: false
+  material:
+    - {nome: bateria, tipo: texto, obrigatorio: true}
+    # rodar e placar
+    - {nome: origem, tipo: texto, obrigatorio: false}
+    - {nome: rodada_id, tipo: texto, obrigatorio: false}
+    - {nome: leitor, tipo: texto, obrigatorio: false}
+    - {nome: repeticoes, tipo: inteiro, obrigatorio: false}
+    - {nome: casos_total, tipo: inteiro, obrigatorio: false}
+    - {nome: rodadas_total, tipo: inteiro, obrigatorio: false}
+    - {nome: rodadas_concluidas, tipo: inteiro, obrigatorio: false}
+    - {nome: rodadas_em_andamento, tipo: inteiro, obrigatorio: false}
+    - {nome: rodadas_faltantes, tipo: inteiro, obrigatorio: false}
+    - {nome: criterios, tipo: objeto, obrigatorio: false}
+    - {nome: por_tipo, tipo: objeto, obrigatorio: false}
+    - {nome: embolados, tipo: objeto, obrigatorio: false}
+    - {nome: gasto, tipo: objeto, obrigatorio: false}
+    - {nome: erros, tipo: lista, obrigatorio: false}
+    - {nome: citacoes_esperado, tipo: lista, obrigatorio: false}
+    - {nome: entregas, tipo: lista, obrigatorio: false}
+    # fala, que devolve também rodada_id
+    - {nome: executada_em, tipo: texto, obrigatorio: false}
+    - {nome: modo, tipo: texto, obrigatorio: false}
+    - {nome: embedder, tipo: objeto, obrigatorio: false}
+    - {nome: vetores_sha256, tipo: lista, obrigatorio: false}
+    - {nome: calibracao_ajuste, tipo: objeto, obrigatorio: false}
+    - {nome: bracos_no_ajuste, tipo: lista, obrigatorio: false}
+    - {nome: casos_mudados_pela_negacao_ampliada, tipo: lista, obrigatorio: false}
+    - {nome: diagnostico_separacao, tipo: objeto, obrigatorio: false}
+    - {nome: avaliacao, tipo: objeto, obrigatorio: false}
+    - {nome: arquivo, tipo: texto, obrigatorio: false}
+    # placar-fala
+    - {nome: rodadas, tipo: lista, obrigatorio: false}

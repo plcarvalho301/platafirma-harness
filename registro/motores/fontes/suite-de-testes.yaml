@@ -1,0 +1,34 @@
+versao_esquema: 1
+motor: suite-de-testes
+entra_por: ops
+roda_em: processo-da-chamada
+servico: servico:verbos:ops
+alvo: repositorio
+gatilhos:
+  - chamada
+  - guarda
+# Pela guarda, a régua do verificar escolhe as fichas de teste, e estes campos não vêm.
+parametros:
+  - {nome: chaves_fichas, tipo: lista, obrigatorio: true}
+  - {nome: arvore, tipo: texto, obrigatorio: true}
+  - {nome: alvo, tipo: texto, obrigatorio: false}
+  - {nome: paciencia, tipo: numero, obrigatorio: false}
+  - {nome: paciencia_s, tipo: numero, obrigatorio: false}
+# O teto da bateria inteira do repositório, a mais longa. A chamada sem prazo dito para em 300.
+tempo_maximo: 3300
+saida:
+  envelope: proprio
+  valor: false
+  material:
+    - {nome: alvo, tipo: texto, obrigatorio: true}
+    - {nome: resultado, tipo: texto, obrigatorio: true}
+    - {nome: constatacao, tipo: texto, obrigatorio: true}
+    - {nome: motor, tipo: texto, obrigatorio: true}
+    - {nome: versao_motor, tipo: texto, obrigatorio: true}
+    - {nome: vereditos, tipo: lista, obrigatorio: true}
+    - {nome: reutilizavel, tipo: booleano, obrigatorio: true}
+    - {nome: paciencia_esgotada, tipo: booleano, obrigatorio: true}
+    - {nome: motivo_sem_reuso, tipo: texto, obrigatorio: false}
+    - {nome: apontamentos, tipo: lista, obrigatorio: false}
+    - {nome: casos_mais_lentos, tipo: lista, obrigatorio: false}
+    - {nome: marca_catraca, tipo: objeto, obrigatorio: false}

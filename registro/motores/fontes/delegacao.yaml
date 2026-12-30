@@ -1,0 +1,40 @@
+versao_esquema: 1
+motor: delegacao
+entra_por: ops
+roda_em: processo-da-chamada
+servico: servico:porta:porta
+alvo: delegacao
+gatilhos:
+  - chamada
+  - agenda
+# A cadeirinha pronta vem pelo slug e traz também os parâmetros da ficha dela. A feita na hora pede papel,
+# senioridade e instrucao. A sênior pede senioridade, cadeira e instrucao.
+parametros:
+  - {nome: cadeirinha, tipo: texto, obrigatorio: false}
+  - {nome: papel, tipo: texto, obrigatorio: false}
+  - {nome: senioridade, tipo: texto, obrigatorio: false}
+  - {nome: instrucao, tipo: texto, obrigatorio: false}
+  - {nome: cadeira, tipo: texto, obrigatorio: false}
+  - {nome: chapeu, tipo: texto, obrigatorio: false}
+  - {nome: entrada, tipo: texto, obrigatorio: false}
+  - {nome: alvo, tipo: texto, obrigatorio: false}
+  - {nome: modelo, tipo: texto, obrigatorio: false}
+  - {nome: conta, tipo: texto, obrigatorio: false}
+  - {nome: atos, tipo: lista, obrigatorio: false}
+  - {nome: alvos, tipo: lista, obrigatorio: false}
+  - {nome: teto_turnos, tipo: inteiro, obrigatorio: false}
+  - {nome: teto_chamadas, tipo: inteiro, obrigatorio: false}
+  - {nome: tempo_maximo, tipo: inteiro, obrigatorio: false}
+  - {nome: pedido, tipo: texto, obrigatorio: false}
+# O teto da sênior, o maior dos três; o da júnior e o da pleno são de 900.
+tempo_maximo: 1200
+saida:
+  envelope: comum
+  valor: false
+  material:
+    - {nome: desfecho, tipo: texto, obrigatorio: true}
+    - {nome: entrega, tipo: texto, obrigatorio: true}
+    - {nome: gasto, tipo: objeto, obrigatorio: true}
+    - {nome: encaminhamento, tipo: objeto, obrigatorio: true}
+    - {nome: motivo_parada, tipo: texto, obrigatorio: false}
+    - {nome: aviso, tipo: texto, obrigatorio: false}

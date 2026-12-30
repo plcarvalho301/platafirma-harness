@@ -1,0 +1,91 @@
+nome: motor
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: O que entra e o que sai de cada motor da casa, um arquivo por motor.
+lugar: "platafirma-harness@registro/motores/fontes/<slug>.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/motor.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/motores/fontes/<slug>.yaml, na forma de registro/esquemas/motor.schema.json."
+exemplo: "versao_esquema: 1\nmotor: engate\nentra_por: expediente\nsaida: {envelope: comum, valor: true, material: [{nome: gatilho, tipo: texto, obrigatorio: true}]}"
+invariantes:
+  - "O nome do arquivo é o valor de motor."
+  - "Cada motor declarado tem a ficha declaracao:motor:<slug>, com implementado-por na ficha do motor."
+  - "No envelope comum, material lista os campos do bloco material do laudo; no próprio, os campos do retorno inteiro."
+  - "Todo índice de indices tem ficha no fichário."
+obrigacao:
+  manda:
+    - nome: versao_esquema
+      tipo: integer
+      significado: Versão do esquema de motor (1).
+      pode_faltar: false
+    - nome: motor
+      tipo: string
+      significado: Slug do motor, igual ao da ficha.
+      pode_faltar: false
+    - nome: entra_por
+      tipo: string
+      significado: Verbo por onde se chama o motor.
+      pode_faltar: false
+    - nome: roda_em
+      tipo: string
+      significado: servico-proprio ou processo-da-chamada.
+      pode_faltar: false
+    - nome: servico
+      tipo: string
+      significado: Chave do serviço que atende a chamada.
+      pode_faltar: false
+    - nome: alvo
+      tipo: string
+      significado: Tipo de coisa que o motor julga ou mede.
+      pode_faltar: false
+    - nome: gatilhos
+      tipo: array
+      significado: O que faz o motor rodar (entrada, chamada, guarda ou agenda).
+      pode_faltar: false
+    - nome: parametros
+      tipo: array
+      significado: O que entra, cada parâmetro com nome, tipo e obrigatoriedade.
+      pode_faltar: false
+    - nome: tempo_maximo
+      tipo: integer
+      significado: Teto da execução inteira, em segundos.
+      pode_faltar: false
+    - nome: saida
+      tipo: object
+      significado: O que sai. Diz se o laudo é o comum, se traz valor e que campos leva o material.
+      pode_faltar: false
+    - nome: indices
+      tipo: array
+      significado: Índices que o motor lê, pela chave da ficha.
+      pode_faltar: true
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Conferir no código no ar o que o motor recebe e o que devolve."
+contrapartida:
+  volta: []
+  muda: "O motor de engate e o meta-motor levam o digest do próprio arquivo ao campo artefato do laudo. Nenhum programa lê ainda os campos."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-desconhecida
+  - violacao-de-esquema
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "O arquivo do motor não se lê como YAML."
+    correcao: "Corrija a sintaxe YAML."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave fora de registro/esquemas/motor.schema.json."
+    correcao: "Remova a chave ou acrescente-a ao esquema no mesmo commit."
+  - codigo: violacao-de-esquema
+    classe: corrigir
+    saida: 4
+    diagnostico: "Falta campo obrigatório, ou um valor está fora do tipo ou da lista aceita."
+    correcao: "Corrija o campo apontado."
