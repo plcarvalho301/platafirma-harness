@@ -8,8 +8,8 @@
 # `ops` e `recuperacao` rodam em units do root, que a casa não escreve, e abrem a métrica na faixa padrão por
 # ordem de chegada: um reinício troca as portas. Por isso o ato acha a porta pelo socket em escuta do processo
 # principal da unit (/proc/<pid>/fd contra /proc/<pid>/net/tcp), a cada leitura, e nunca por porta escrita no
-# código. Da porta (túnel `ops`), a latência pelo endereço público e o tempo que ela registrou, pela
-# medida do `sinal --porta`, que chama a porta uma vez e nunca abre sessão (R7, R8).
+# código. Da porta (túnel `ops`), a latência pelo endereço público e o tempo por dentro da máquina,
+# pela medida do `sinal --porta`, que só pede a rota de saúde.
 #
 # Reconexão sai acumulada desde a partida do processo: o ato só lê e não guarda cursor, e quem diferencia entre
 # passadas é a sonda que grava a série. O nome do contador é o do cloudflared; ausente, a reconexão sai nula e
@@ -394,7 +394,7 @@ def labels_do_conteiner(nome: str) -> dict:
 
 
 def porta_pela_sonda() -> dict:
-    """A medida da porta (`sinal --porta --json`): latência de fora, o que a porta registrou, transporte e verbo."""
+    """A medida da porta (`sinal --porta --json`): latência por fora e por dentro, e erro de transporte."""
     sinal = os.environ.get("INFRA_SINAL") or str(AQUI / "sinal")
     try:
         p = subprocess.run([sinal, "--porta", "--json"], capture_output=True, text=True,

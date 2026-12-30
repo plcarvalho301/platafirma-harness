@@ -356,7 +356,7 @@ def _frase_do_tunel(t: dict) -> str:
     if t.get("latencia_externa_ms") is not None:
         porta = f"a porta leva {_num(t['latencia_externa_ms'])} ms por fora"
         if t.get("dur_ms_porta") is not None:
-            porta += f" contra {_num(t['dur_ms_porta'])} ms que ela mesma registrou"
+            porta += f" contra {_num(t['dur_ms_porta'])} ms por dentro da máquina"
         partes.append(porta)
     if t.get("erros_transporte"):
         partes.append(f"{_plural(t['erros_transporte'], 'erro', 'erros')} de transporte")
