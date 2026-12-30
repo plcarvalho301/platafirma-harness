@@ -16,6 +16,8 @@ from telemetria_porta import LOTE, ClienteTelemetria, _com_retomada
 _FOLGA = timedelta(seconds=2)
 _SEM_RETORNO = timedelta(minutes=5)
 _FOLGA_DO_ENVIO = timedelta(seconds=10)
+# O par nunca sai da sessão, e a consulta com todas elas de uma vez estoura a memória do banco.
+_SESSOES_POR_VEZ = 20
 # A porta corta o argumento aqui; a máscara de segredo pode encurtar um pouco mais.
 _CORTE_DA_PORTA = 500
 _CORTE_COMPARADO = 450
@@ -66,6 +68,18 @@ def _casar(sinais: list[_Visto], candidatas: dict[str, list[str]], relacao: str,
     return ligacoes
 
 
+def _retornos(banco: Banco, sinais: list[str]) -> dict[str, datetime]:
+    """Hora do retorno de cada sinal que tem um, pedida em lotes para a lista não pesar no banco."""
+    retornos: dict[str, datetime] = {}
+    for n in range(0, len(sinais), LOTE):
+        retornos.update(banco.consultar(
+            "SELECT sinal_id::text, max(original_ts) FROM vista.original "
+            "WHERE sinal_id = ANY(%s::uuid[]) AND papel = 'retorno' GROUP BY 1",
+            [sinais[n : n + LOTE]],
+        ))
+    return retornos
+
+
 def _chamadas(banco: Banco, sessoes: list[str]) -> tuple[list[_Visto], list[_Visto]]:
     linhas = banco.consultar(
         "SELECT sinal_id::text, ts, sessao::text, sobre, ato, argumento, lote_n, sinal_porta IS NOT NULL "
@@ -73,12 +87,7 @@ def _chamadas(banco: Banco, sessoes: list[str]) -> tuple[list[_Visto], list[_Vis
         "AND starts_with(sobre, 'verbo:') AND NOT ligacao_deduzida",
         [sessoes],
     )
-    da_conversa = [linha[0] for linha in linhas if not linha[7]]
-    retornos = dict(banco.consultar(
-        "SELECT sinal_id::text, max(original_ts) FROM vista.original "
-        "WHERE sinal_id = ANY(%s::uuid[]) AND papel = 'retorno' GROUP BY 1",
-        [da_conversa],
-    )) if da_conversa else {}
+    retornos = _retornos(banco, [linha[0] for linha in linhas if not linha[7]])
     porta: list[_Visto] = []
     conversa: list[_Visto] = []
     for sinal_id, ts, sessao, sobre, ato, argumento, lote_n, eh_porta in linhas:
@@ -119,13 +128,15 @@ def _ligar_envios(banco: Banco, sessoes: list[str]) -> list[dict[str, Any]]:
 
 def ligar(api: ClienteTelemetria, banco: Banco, sessoes: list[str]) -> int:
     """Procura o par nas sessões dadas e devolve quantas ligações gravou."""
-    if not sessoes:
-        return 0
-    ligacoes = _ligar_chamadas(banco, sessoes) + _ligar_envios(banco, sessoes)
-    for n in range(0, len(ligacoes), LOTE):
-        lote = ligacoes[n : n + LOTE]
-        _com_retomada(lambda lote=lote: api.chamar("POST", "/ligacoes", {"ligacoes": lote}))
-    return len(ligacoes)
+    gravadas = 0
+    for i in range(0, len(sessoes), _SESSOES_POR_VEZ):
+        grupo = sessoes[i : i + _SESSOES_POR_VEZ]
+        ligacoes = _ligar_chamadas(banco, grupo) + _ligar_envios(banco, grupo)
+        for n in range(0, len(ligacoes), LOTE):
+            lote = ligacoes[n : n + LOTE]
+            _com_retomada(lambda lote=lote: api.chamar("POST", "/ligacoes", {"ligacoes": lote}))
+        gravadas += len(ligacoes)
+    return gravadas
 
 
 def sessoes_por_ligar(banco: Banco) -> list[str]:
