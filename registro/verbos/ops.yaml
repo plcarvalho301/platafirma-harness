@@ -75,10 +75,10 @@ operacoes:
       - execucao
     subcomandos_detalhe:
       - nome: telemetria
-        resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
+        resumo: lê logs publicados, cache, medição de host ou telemetria da porta
         uso:
           - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
-          - "ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--ignore-case] [--offset <bytes>] [--max-bytes <n>] [--json]"
+          - "ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
           - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|tokens|fitas|documentos> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
           - "ops ler telemetria abertura [<cadeira>] [--tudo] [--resumo|--json]"
           - "ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]"
@@ -86,11 +86,9 @@ operacoes:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
           - flag: "--termo <padrao>"
-            resumo: só linhas do log que casam com o padrão
+            resumo: só linhas do log que casam
           - flag: "--literal"
-            resumo: lê o termo como texto exato
-          - flag: "--ignore-case"
-            resumo: sem efeito no log, que já ignora maiúscula
+            resumo: termo como texto exato
           - flag: "--offset <bytes>"
             resumo: desloca a leitura do log
           - flag: "--max-bytes <n>"
@@ -98,11 +96,11 @@ operacoes:
           - flag: "--desde <data>"
             resumo: início da janela (AAAA-MM-DD)
           - flag: "--ate <data>"
-            resumo: fim da janela (AAAA-MM-DD)
+            resumo: fim da janela
           - flag: "--resumo"
-            resumo: resumo textual do recorte
+            resumo: resumo em texto
           - flag: "--csv"
-            resumo: saída CSV do recorte
+            resumo: saída em CSV
           - flag: "--cadeira <slug>"
             resumo: filtra por cadeira
           - flag: "--fonte <particao|bruto>"
@@ -118,13 +116,13 @@ operacoes:
           - flag: "--incidente <id>"
             resumo: incidente aberto em investigar
           - flag: "--sessao <id>"
-            resumo: filtra por sessão (prefixo ou inteira)
+            resumo: filtra por sessão (ou prefixo)
           - flag: "--tool <verbo>"
             resumo: filtra por verbo em eventos, casos e investigar
           - flag: "--classe <c>"
             resumo: filtra por classe em investigar
           - flag: "--hora <HH:MM-HH:MM>"
-            resumo: faixa de hora local em investigar
+            resumo: hora local em investigar
           - flag: "--limite <n>"
             resumo: teto de linhas em eventos e investigar
           - flag: "--tudo"

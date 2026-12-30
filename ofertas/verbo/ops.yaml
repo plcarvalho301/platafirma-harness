@@ -89,7 +89,7 @@ operacoes:
       - 'ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]'
       - 'ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]'
       - 'ops ler telemetria <recorte> [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--fonte <particao|bruto>] [--por <chaves>] [--latencia] [--bytes] [--origem <nome>] [--resumo|--csv|--json]'
-      - 'ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--ignore-case] [--offset <bytes>] [--max-bytes <n>] [--json]'
+      - 'ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]'
       - 'ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]'
       - 'ops ler fichario <pipeline|rotina|job|delegacao> <slug> [--json]'
       - 'ops ler execucao <chave> [--json]'
