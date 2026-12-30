@@ -56,6 +56,10 @@ _CODIGO_DA_PARADA: dict[int, str] = {
     SAIDA_NEGADA: "pipeline-parou-por-politica",
     SAIDA_INDETERMINAVEL: "pipeline-parou-sem-certeza",
 }
+_CODIGO_DA_DELEGACAO: dict[int, str] = {
+    SAIDA_USO: "delegacao-parou-por-regra",
+    SAIDA_DEPENDENCIA: "delegacao-parou-por-falha",
+}
 _TETO_APONTAMENTOS_NA_FITA = 10
 _TETO_RETORNO_DO_PASSO = 600
 # A porta conta PF_PRAZO_S desde o começo da chamada, e o core só começa a esperar depois de abrir a
@@ -860,12 +864,13 @@ def _recusa_do_pre_voo(resp: RespostaClienteDespacho, verbo: str) -> Recusa | No
 
 
 def _recusa_da_delegacao(resp: RespostaClienteDespacho) -> Recusa | None:
-    """Falha de uma parte da casa na delegação, com o motivo, ou `None` nos demais retornos.
+    """Parada da delegação sem laudo, com o motivo, ou `None` nos demais retornos.
 
-    O motivo vem em texto quando o agente falha depois de aberta a execução, e no envelope de erro
+    O motivo vem em texto quando o agente para depois de aberta a execução, e no envelope de erro
     quando a porta para antes. Sem desfecho gravado, a porta troca as duas por resultado incerto.
     """
-    if resp.exit_code != SAIDA_DEPENDENCIA:
+    codigo = _CODIGO_DA_DELEGACAO.get(resp.exit_code)
+    if codigo is None or "erro" not in resp.dados:
         return None
     erro = resp.dados.get("erro")
     envelope: Mapping[str, Any] = erro if isinstance(erro, Mapping) else {}
@@ -882,8 +887,8 @@ def _recusa_da_delegacao(resp: RespostaClienteDespacho) -> Recusa | None:
         if resp.execucao_id:
             proximo = f"ops ler execucao {resp.execucao_id}"
     return Recusa(
-        SAIDA_DEPENDENCIA,
-        "delegacao-parou-por-falha",
+        resp.exit_code,
+        codigo,
         onde=str(envelope.get("onde") or "delegacao"),
         recebido=str(envelope.get("codigo") or resp.dados.get("codigo") or ""),
         regra=str(envelope.get("regra") or ""),

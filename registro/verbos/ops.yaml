@@ -826,6 +826,21 @@ codigos:
       proxima_chamada:
         obrigatorio: true
         significado: "A mesma chamada já corrigida, com marcador no que falta preencher."
+  - codigo: delegacao-parou-por-regra
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    frase: "A delegação parou porque o agente não aceita a tarefa como ela foi pedida."
+    regra: "ato:despachar#como-se-despacha-uma-delegacao"
+    diagnostico: "A tarefa não cabe no modelo ou traz um dado que o executor recusa."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Motivo da recusa e o que fazer antes de repetir."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Leitura do registro da execução ou a ajuda do despacho."
   - codigo: delegacao-parou-por-falha
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
