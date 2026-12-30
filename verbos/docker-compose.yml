@@ -62,10 +62,12 @@ services:
       XDG_CONFIG_HOME: /tmp/config
       XDG_CACHE_HOME: /tmp/cache
       HOME: /tmp
+    # wget do BusyBox, porque abrir um node por sonda pesa com a máquina disputada. O prazo folgado
+    # não atrasa a notícia do serviço morto, que recusa a conexão na hora.
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:8002/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8002/health"]
       interval: 30s
-      timeout: 5s
+      timeout: 20s
       retries: 3
       start_period: 20s
     networks: [interna]
