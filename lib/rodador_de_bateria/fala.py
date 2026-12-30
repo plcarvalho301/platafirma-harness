@@ -12,9 +12,10 @@ Uma unidade da fala (oração ou fala inteira) só vira pedido quando vence o li
 pela margem, o negativo mais parecido. Os negativos são os casos sem pedido da fatia
 `ajuste`; na calibração, cada caso é comparado só com os negativos dos outros.
 
-`--embedder <modelo>` roda dentro do contêiner `motor-busca` com o contrato de
-`motor_acervo.config.embedders` (ou defaults para candidatos novos), sem tocar no serviço
-nem no índice em produção.
+`--embedder <modelo>` roda um contêiner descartável da imagem da `stack:sintonia`
+(`python -m sintonia.vetorizador`), sem rede, na placa de vídeo e com o volume
+`sintonia_pesos` montado só para leitura, usando o mesmo código e os mesmos pesos
+do serviço e da montagem de índice.
 """
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ import math
 import re
 import statistics
 import subprocess
-import time
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -33,7 +33,7 @@ from typing import Any
 
 import yaml
 
-import fichas_operacionais
+import raizes
 from verificador.emissao import fechar_bateria
 from verificador.tipos import QuesitoResolvido, ResultadoJulgamento
 
@@ -81,140 +81,12 @@ _RE_RECUSA_RETORICA = re.compile(
 _PASSOS_LIMIAR = tuple(round(p * 0.005, 3) for p in range(30, 191))
 _PASSOS_MARGEM = tuple(round(p * 0.01, 2) for p in range(0, 21))
 _SEM_NEGATIVO = -1.0
-
-# Script executado dentro do contêiner motor-busca para vetorização em sombra.
-_SCRIPT_SOMBRA_EMBED = r"""
-import json, sys, time
-import torch
-from sentence_transformers import SentenceTransformer
-import transformers
-
-payload = json.loads(sys.stdin.read())
-modelo = payload["modelo"]
-exemplos = payload["exemplos"]
-textos = payload["textos"]
-variante_forcada = payload.get("variante") or ""
-medir_latencia_n = int(payload.get("medir_latencia_n") or 30)
-
-cfg = None
-try:
-    from motor_acervo.config import embedders as reg_emb
-    decl = reg_emb.declarados()
-    if modelo in decl:
-        cfg = decl[modelo]
-    else:
-        for nome, c in decl.items():
-            if (c.get("rotulo") or "").lower() == modelo.lower() or nome.lower() == modelo.lower():
-                modelo = nome
-                cfg = c
-                break
-except Exception:
-    cfg = None
-
-if cfg is None:
-    cfg = {
-        "modelo": modelo,
-        "rotulo": modelo.split("/")[-1],
-        "revisao": "",
-        "dtype": payload.get("dtype") or "bfloat16",
-        "attn_implementation": "",
-        "trust_remote_code": bool(payload.get("trust_remote_code", False)),
-        "max_seq_length": 512,
-        "instrucao_da_pergunta": payload.get("instrucao") or "",
-        "prefixo_da_pergunta": payload.get("prefixo_fala") or "",
-    }
-
-dev = "cpu"
-if torch.cuda.is_available():
-    try:
-        livre, _total = torch.cuda.mem_get_info()
-        if livre >= 3_200_000_000:
-            dev = "cuda"
-    except Exception:
-        dev = "cuda"
-
-dt_nome = cfg.get("dtype") or "bfloat16"
-dt = getattr(torch, dt_nome, torch.bfloat16) if dev == "cuda" else torch.float32
-chave_dt = "dtype" if int(transformers.__version__.split(".")[0]) >= 5 else "torch_dtype"
-kw = {chave_dt: dt}
-if cfg.get("attn_implementation") and dev == "cuda":
-    kw["attn_implementation"] = cfg["attn_implementation"]
-
-t0 = time.perf_counter()
-m = SentenceTransformer(
-    modelo,
-    device=dev,
-    trust_remote_code=bool(cfg.get("trust_remote_code", False)),
-    model_kwargs=kw,
-)
-m.max_seq_length = int(cfg.get("max_seq_length") or 512)
-carga_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-
-instr = cfg.get("instrucao_da_pergunta") or ""
-pref_q = f"Instruct: {instr}\nQuery: " if instr else (cfg.get("prefixo_da_pergunta") or "")
-
-candidatas = [
-    ("simetrico_limpo", "", ""),
-]
-if pref_q:
-    candidatas.append(("simetrico_query", pref_q, pref_q))
-
-vistas = set()
-variantes = []
-for nome_v, pf, pe in candidatas:
-    if variante_forcada and nome_v != variante_forcada:
-        continue
-    if (pf, pe) in vistas:
-        continue
-    vistas.add((pf, pe))
-    variantes.append((nome_v, pf, pe))
-if not variantes:
-    variantes = [("simetrico_limpo", "", "")]
-
-def enc(lista, pref):
-    return m.encode(
-        [pref + t for t in lista],
-        batch_size=32,
-        prompt="",
-        convert_to_tensor=True,
-        normalize_embeddings=True,
-        show_progress_bar=False,
-    )
-
-_ = enc(exemplos[:4] or ["aquecimento"], variantes[0][1])
-if dev == "cuda":
-    torch.cuda.synchronize()
-tempos = []
-for t in textos[:medir_latencia_n]:
-    ts = time.perf_counter()
-    _ = enc([t], variantes[0][1])
-    if dev == "cuda":
-        torch.cuda.synchronize()
-    tempos.append((time.perf_counter() - ts) * 1000.0)
-
-resultados_var = {}
-for nome_v, pf, pe in variantes:
-    E = enc(exemplos, pe).float()
-    T = enc(textos, pf).float()
-    sims = (T @ E.T).cpu().tolist()
-    resultados_var[nome_v] = {
-        "prefixo_fala": pf,
-        "prefixo_exemplo": pe,
-        "dimensao": int(E.shape[1]),
-        "similaridades": [[round(float(v), 5) for v in linha] for linha in sims],
-    }
-
-print(json.dumps({
-    "modelo": modelo,
-    "rotulo": cfg.get("rotulo") or modelo,
-    "revisao": cfg.get("revisao") or "",
-    "device": dev,
-    "dtype": dt_nome if dev == "cuda" else "float32",
-    "carga_ms": carga_ms,
-    "latencias_ms": [round(x, 2) for x in tempos],
-    "variantes": resultados_var,
-}, ensure_ascii=False))
-"""
+_RE_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+_CONTEINER_SINTONIA = "sintonia"
+_VOLUME_PESOS = "sintonia_pesos"
+_VOLUME_CACHE = "sintonia_cache"
+_MOUNT_TMPFS_CONTEINER = "type=tmpfs,destination=/tmp,tmpfs-size=536870912"
+_MEDIR_LATENCIA_N = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,17 +324,72 @@ def _casar_degraus_1_2(
     return "nenhuma", "nenhum", ""
 
 
-def _conteiner_motor() -> str:
+def _imagem_sintonia() -> str:
+    inspecao = subprocess.run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{.State.Running}}|{{.Config.Image}}",
+            _CONTEINER_SINTONIA,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if inspecao.returncode == 0 and "|" in inspecao.stdout:
+        rodando, imagem = inspecao.stdout.strip().split("|", 1)
+        if rodando == "true" and imagem.strip():
+            return imagem.strip()
+    motor_atual = raizes.release() / "motor"
+    if not motor_atual.exists():
+        raise ErroDependencia(
+            "sintonia-imagem-ausente",
+            f"árvore da release do motor ausente em {motor_atual}",
+        )
+    sha = motor_atual.resolve().name
+    if not _RE_SHA40.fullmatch(sha):
+        raise ErroDependencia(
+            "sintonia-imagem-ausente",
+            f"sha inesperado resolvido em {motor_atual}: {sha!r}",
+        )
+    return f"platafirma/sintonia:{sha}"
+
+
+def _causa_linha_json(linha: str) -> str | None:
     try:
-        ficha = fichas_operacionais.ficha_do_motor("rag")
-        if ficha:
-            inst = fichas_operacionais.instancia_do_motor(ficha)
-            c = str(inst.get("container") or "").strip()
-            if c:
-                return c
-    except Exception:
-        pass
-    return "motor-busca"
+        dados = json.loads(linha)
+    except ValueError:
+        return None
+    if isinstance(dados, dict) and dados.get("causa"):
+        return str(dados["causa"])
+    return None
+
+
+def _causa_falha_conteiner(stderr_texto: str, stdout_texto: str, codigo: int) -> str:
+    linhas = [ln.strip() for ln in stderr_texto.splitlines() if ln.strip()]
+    for linha in reversed(linhas):
+        causa = _causa_linha_json(linha)
+        if causa is not None:
+            return causa
+    uteis = [ln for ln in linhas if not ln.startswith("Run 'docker ")]
+    if uteis:
+        return " | ".join(uteis[-3:])
+    bruto = (stdout_texto or "").strip()
+    return bruto[-400:] if bruto else f"contêiner sintonia saiu {codigo}"
+
+
+def _calcular_similaridades(
+    vet_textos: Sequence[Sequence[float]],
+    vet_exemplos: Sequence[Sequence[float]],
+) -> list[list[float]]:
+    if not vet_textos or not vet_exemplos:
+        return [[] for _ in vet_textos]
+    return [
+        [round(sum(a * b for a, b in zip(vt, ve, strict=True)), 5) for ve in vet_exemplos]
+        for vt in vet_textos
+    ]
 
 
 def _vetorizar_sombra(
@@ -471,40 +398,122 @@ def _vetorizar_sombra(
     textos: list[str],
     *,
     variante: str = "",
-    dtype: str = "",
-    trust_remote_code: bool = False,
 ) -> dict[str, Any]:
-    conteiner = _conteiner_motor()
+    imagem = _imagem_sintonia()
+    unicos: list[str] = []
+    indice_unico: dict[str, int] = {}
+    for texto in (*exemplos, *textos):
+        if texto not in indice_unico:
+            indice_unico[texto] = len(unicos)
+            unicos.append(texto)
     payload = {
-        "modelo": modelo,
-        "exemplos": exemplos,
-        "textos": textos,
-        "variante": variante,
-        "dtype": dtype,
-        "trust_remote_code": trust_remote_code,
-        "medir_latencia_n": 30,
+        "embedder": modelo,
+        "textos": unicos,
+        "lado": "pergunta",
+        "incluir_vetores": True,
     }
-    proc = subprocess.run(
-        ["docker", "exec", "-i", "-e", "PYTHONPATH=/app", conteiner, "python", "-c", _SCRIPT_SOMBRA_EMBED],
-        input=json.dumps(payload, ensure_ascii=False),
-        capture_output=True,
-        text=True,
-        timeout=540,
-        check=False,
-    )
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout).strip()[-500:]
-        raise ErroDependencia(
-            "sombra-falhou",
-            f"vetorização em sombra em {conteiner} saiu {proc.returncode}: {err}",
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--network",
+        "none",
+        "--device",
+        "nvidia.com/gpu=all",
+        "--read-only",
+        "--mount",
+        _MOUNT_TMPFS_CONTEINER,
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        "256",
+        "--memory",
+        "6g",
+        "--memory-swap",
+        "6g",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "-e",
+        "HF_HOME=/models",
+        "-v",
+        f"{_VOLUME_PESOS}:/models:ro",
+        "-v",
+        f"{_VOLUME_CACHE}:/var/cache/sintonia",
+        imagem,
+        "python",
+        "-m",
+        "sintonia.vetorizador",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=json.dumps(payload, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            timeout=540,
+            check=False,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise ErroDependencia(
+            "sombra-tempo-esgotado",
+            "vetorização da bateria na imagem sintonia estourou o prazo de 540 s",
+        ) from exc
+    if proc.returncode != 0:
+        causa = _causa_falha_conteiner(proc.stderr, proc.stdout, proc.returncode)
+        raise ErroDependencia("sombra-falhou", causa)
     linhas = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     if not linhas:
-        raise ErroDependencia("sombra-vazia", f"vetorização em sombra em {conteiner} devolveu saída vazia")
+        raise ErroDependencia("sombra-vazia", f"vetorizador em {imagem} devolveu saída vazia")
     try:
-        return json.loads(linhas[-1])
+        saida = json.loads(linhas[-1])
     except ValueError as exc:
-        raise ErroDependencia("sombra-json-invalido", f"saída inválida da sombra: {exc}") from exc
+        raise ErroDependencia("sombra-json-invalido", f"saída inválida do vetorizador: {exc}") from exc
+
+    itens = saida.get("itens") or []
+    if len(itens) != len(unicos):
+        raise ErroDependencia(
+            "sombra-incompleta",
+            f"vetorizador devolveu {len(itens)} itens para {len(unicos)} textos",
+        )
+    vet_exemplos = [itens[indice_unico[ex]]["vetor"] for ex in exemplos]
+    vet_textos = [itens[indice_unico[tx]]["vetor"] for tx in textos]
+    dimensao = len(vet_exemplos[0]) if vet_exemplos else (len(vet_textos[0]) if vet_textos else 0)
+    sims = _calcular_similaridades(vet_textos, vet_exemplos)
+    nome_var = variante or "simetrico_limpo"
+    latencias = [
+        round(float(itens[indice_unico[tx]].get("latencia_ms", 0.0)), 2)
+        for tx in textos[:_MEDIR_LATENCIA_N]
+    ]
+    vetores_sha256 = [
+        {
+            "texto": tx,
+            "sha256": str(itens[indice_unico[tx]]["sha256"]),
+            "cortado": bool(itens[indice_unico[tx]].get("cortado", False)),
+        }
+        for tx in textos
+    ]
+    return {
+        "modelo": saida["modelo"],
+        "rotulo": saida["rotulo"],
+        "revisao": saida.get("digest") or "",
+        "device": saida.get("device") or "cuda",
+        "dtype": saida.get("precisao") or "",
+        "carga_ms": saida.get("carga_ms"),
+        "latencias_ms": latencias,
+        "variantes": {
+            nome_var: {
+                "prefixo_fala": "",
+                "prefixo_exemplo": "",
+                "dimensao": dimensao,
+                "similaridades": sims,
+            }
+        },
+        "vetores_sha256": vetores_sha256,
+    }
 
 
 def _pontuar_texto_por_classe(
@@ -789,8 +798,6 @@ def executar_bateria_fala(
     embedder: str,
     rodada_id: str | None = None,
     variante: str = "",
-    dtype: str = "",
-    trust_remote_code: bool = False,
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
     definicao = carregar_bateria_fala(fonte)
@@ -844,8 +851,6 @@ def executar_bateria_fala(
         exemplos_flat,
         textos_unicos,
         variante=variante,
-        dtype=dtype,
-        trust_remote_code=trust_remote_code,
     )
 
     corte_inventou = definicao.cortes["criterio_2"]
@@ -950,6 +955,7 @@ def executar_bateria_fala(
             "latencia_p95_ms": _percentil(latencias, 0.95),
             "latencia_media_ms": round(statistics.mean(latencias), 2) if latencias else None,
         },
+        "vetores_sha256": bruto.get("vetores_sha256") or [],
         "calibracao_ajuste": melhor_cfg,
         "bracos_no_ajuste": bracos,
         "casos_mudados_pela_negacao_ampliada": mudados_pela_negacao,

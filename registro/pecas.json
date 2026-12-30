@@ -87,7 +87,7 @@
     "pythonpath": ["lib"],
     "python": "rag",
     "teto_s": 600,
-    "motivo": "S5286: motor:harness:rodador-de-bateria — dispara casos de bateria por delegação, guarda execuções em var/bateria e devolve placar e erros"
+    "motivo": "S5286, S5447: motor:harness:rodador-de-bateria — dispara casos de bateria por delegação e calibra a bateria da fala em contêiner descartável da imagem sintonia na placa de vídeo"
   },
   "sintonia": {
     "dono": "ia",

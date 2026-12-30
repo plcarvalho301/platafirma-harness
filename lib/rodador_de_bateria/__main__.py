@@ -55,11 +55,9 @@ def _montar_parser() -> argparse.ArgumentParser:
 
     p_fala = sub.add_parser("fala", help="Roda bateria de motor da fala contra um embedder, em sombra.")
     p_fala.add_argument("--fonte", required=True, help="Origem: bateria:<slug> ou arquivo YAML/MD")
-    p_fala.add_argument("--embedder", required=True, help="Nome ou rótulo do modelo de embedder")
+    p_fala.add_argument("--embedder", required=True, help="Slug, nome no hub ou rótulo do embedder registrado")
     p_fala.add_argument("--rodada", default=None, help="Identificador da rodada")
-    p_fala.add_argument("--variante", default="", help="Força variante de prefixo em sombra")
-    p_fala.add_argument("--dtype", default="", help="Força dtype em sombra para candidato novo")
-    p_fala.add_argument("--trust-remote-code", action="store_true")
+    p_fala.add_argument("--variante", default="", help="Força nome da variante no relatório")
     p_fala.add_argument("--base-dir", type=Path, default=None)
     p_fala.add_argument("--json", action="store_true", dest="como_json")
 
@@ -118,8 +116,6 @@ def main(argv: list[str] | None = None) -> int:
                 embedder=args.embedder,
                 rodada_id=args.rodada,
                 variante=args.variante,
-                dtype=args.dtype,
-                trust_remote_code=args.trust_remote_code,
                 base_dir=args.base_dir,
             )
             saida_txt = formatar_relatorio_fala(placar)
