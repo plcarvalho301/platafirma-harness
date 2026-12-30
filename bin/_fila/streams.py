@@ -2209,25 +2209,36 @@ def _resolve_destinatarios_eventos(args: argparse.Namespace, limite: int) -> lis
     return limpos
 
 
-def _guardar_para_entregar_depois(evento: dict) -> bool:
-    """Guarda o evento que o banco mudo não recebeu. False quando nem o disco o aceitou."""
-    from descanso.guardados import EventosGuardados
+def _entregar_ou_guardar(gravador, msg, origem: str, payload: dict | None) -> None:
+    """Publica a mensagem e, se o banco seguir mudo depois das tentativas, guarda o evento para o sinal entregar.
 
+    Levanta `Recusada` ou `SemDestino` quando repetir não adianta, e `BancoMudo` quando nem o disco aceitou o evento.
+    """
+    from descanso.guardados import EventosGuardados
+    from descanso.publicar import PRODUTOR_DA_FILA, BancoMudo
+
+    for tentativa in range(1, EVENTOS_MAX_TENTATIVAS + 1):
+        try:
+            gravador.gravar(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload)
+            return
+        except BancoMudo as erro:
+            mudo = erro
+        if tentativa < EVENTOS_MAX_TENTATIVAS:
+            time.sleep(EVENTOS_RETRY_ESPERA_S * tentativa)
     try:
-        EventosGuardados().guardar(evento)
-    except OSError:
-        return False
-    return True
+        EventosGuardados().guardar(
+            gravador.evento_de(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload))
+    except OSError as erro:
+        raise BancoMudo(f"{mudo}; o evento também não pôde ser guardado: {erro}") from erro
+    sys.stderr.write(f"aviso: {mudo}; o evento ficou guardado e será entregue quando o banco responder\n")
 
 
 def cmd_enviar_eventos(args):
     from descanso.publicar import (
         ENUNCIADO_MAXIMO,
-        PRODUTOR_DA_FILA,
         RELACOES,
         TEXTO_MAXIMO,
         TIPOS,
-        BancoMudo,
         GravadorEventos,
         Mensagem,
         Recusada,
@@ -2333,26 +2344,15 @@ def cmd_enviar_eventos(args):
         sys.stderr.write(f"erro: {erro}\n")
         sys.exit(3)
 
-    gravador = GravadorEventos(url=url, token=token)
-    for tentativa in range(1, EVENTOS_MAX_TENTATIVAS + 1):
-        try:
-            gravador.gravar(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload)
-            print(origem)
-            return
-        except Recusada as erro:
-            sys.stderr.write(f"erro: {erro}\n")
-            sys.exit(2)
-        except SemDestino as erro:
-            if tentativa < EVENTOS_MAX_TENTATIVAS:
-                time.sleep(EVENTOS_RETRY_ESPERA_S * tentativa)
-                continue
-            evento = gravador.evento_de(msg, produtor=PRODUTOR_DA_FILA, origem=origem, payload=payload)
-            if isinstance(erro, BancoMudo) and _guardar_para_entregar_depois(evento):
-                sys.stderr.write(f"aviso: {erro}; o evento ficou guardado e será entregue quando o banco responder\n")
-                print(origem)
-                return
-            sys.stderr.write(f"erro: {erro} (origem={origem})\n")
-            sys.exit(3)
+    try:
+        _entregar_ou_guardar(GravadorEventos(url=url, token=token), msg, origem, payload)
+    except Recusada as erro:
+        sys.stderr.write(f"erro: {erro}\n")
+        sys.exit(2)
+    except SemDestino as erro:
+        sys.stderr.write(f"erro: {erro} (origem={origem})\n")
+        sys.exit(3)
+    print(origem)
 
 
 # ---------- carta de rotina (#3884) ----------

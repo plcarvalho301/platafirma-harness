@@ -56,8 +56,8 @@ import fora_por_decisao  # noqa: E402  (a lista declarada do que esta fora de pr
 import oplog  # noqa: E402  (so lib/oplog abre o bruto da porta)
 import raizes  # noqa: E402
 import topologia
-from descanso.guardados import EventosGuardados  # noqa: E402  (o que os verbos guardaram para entrega)
-from descanso.publicar import SemDestino, resolver_eventos_api  # noqa: E402
+from descanso.guardados import EventosGuardados
+from descanso.publicar import SemDestino, resolver_eventos_api
 
 sys.path.insert(0, str(BIN_DIR / "_metrica"))
 import cadencia  # noqa: E402  (o que vence a cada passada)
