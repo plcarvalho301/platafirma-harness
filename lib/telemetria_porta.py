@@ -612,7 +612,7 @@ def consultar_fontes_fechadas(cfg: ConfigTelemetria) -> dict[str, set[str]]:
         ) as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT endereco, encode(sha256, 'hex') AS sha256_hex
+                SELECT endereco, sha256
                   FROM vista.fonte
                  WHERE endereco LIKE 'porta/ops-%.jsonl'
                    AND conta_fecha IS TRUE
