@@ -261,7 +261,7 @@ class _Google(_Conversa):
         )
 
 
-_FORMATOS: dict[str, tuple[str, type[_Anthropic] | type[_Google]]] = {
+_FORMATOS: dict[str, tuple[str, type[_Anthropic | _Google]]] = {
     "conversations.json": ("anthropic", _Anthropic),
     "MyActivity.json": ("google", _Google),
 }
