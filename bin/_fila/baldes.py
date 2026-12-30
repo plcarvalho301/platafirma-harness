@@ -18,7 +18,7 @@ import urllib.request
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ FORMAS_BALDE = ("listar", "ler", "enviar", "trocar", "tratar")
 SITUACOES_BALDE = ("abertas", "saidas", "todas")
 JEITOS_ENCERRAMENTO_MANUAL = ("resolvida", "englobada", "cancelada")
 HTTP_TIMEOUT_PADRAO_S = 15.0
+_EPOCA = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _RE_SLUG_BALDE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 _RE_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _RE_CHAVE_FICHA = re.compile(r"^[a-z0-9][a-z0-9_.:/-]{0,255}$")
@@ -845,11 +846,9 @@ def _resolver_autoria_sessao(args: argparse.Namespace, onde: str) -> tuple[str, 
     return quem, correlacao, superficie
 
 
-def _agora_utc_e_uuid_v7() -> tuple[str, str]:
-    now = datetime.now(timezone.utc)
-    ms = int(now.timestamp() * 1000)
-    ts_dt = datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
-    ts_iso = ts_dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
+def _ts_e_uuid_v7(instante: datetime) -> tuple[str, str]:
+    ms = (instante - _EPOCA) // timedelta(milliseconds=1)
+    ts_iso = instante.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
     rand_a = secrets.randbits(12)
     rand_b = secrets.randbits(62)
     u_int = ((ms & 0xFFFFFFFFFFFF) << 80) | (0x7 << 76) | (rand_a << 64) | (0x2 << 62) | rand_b
@@ -1260,6 +1259,30 @@ def _gerar_chave_item(
     return chave
 
 
+def _instante_do_evento(schema: Mapping[str, Any], payload: Mapping[str, Any]) -> datetime:
+    """Na admissão, a data em que o fato aconteceu, quando o contrato a declara e o item a traz; senão, agora."""
+    campo = schema.get("instante_do_fato")
+    valor = (payload.get("dados") or {}).get(campo) if campo and payload["ato"] == "admitir" else None
+    if not valor:
+        return datetime.now(timezone.utc)
+    try:
+        instante = datetime.fromisoformat(valor)
+        if instante.tzinfo is not None:
+            return instante.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        pass
+    onde = "fila enviar balde"
+    raise _ErroBalde(
+        saida=2,
+        codigo="campo-fora-do-schema",
+        onde=onde,
+        recebido=f"{campo}={valor}",
+        regra=f"campo {campo!r} traz o instante do fato, com data que existe e fuso",
+        cura=f"Corrija --dado {campo}=<valor> para uma data e hora válidas com fuso (ex.: 2025-07-14T09:30:00-03:00).",
+        proximo=f"{onde} --help",
+    )
+
+
 def _montar_envelope(
     *,
     schema: Mapping[str, Any],
@@ -1275,7 +1298,7 @@ def _montar_envelope(
     apoios: list[str],
     causa: str | None,
 ) -> dict[str, Any]:
-    ts_iso, evento_id = _agora_utc_e_uuid_v7()
+    ts_iso, evento_id = _ts_e_uuid_v7(_instante_do_evento(schema, payload))
     slug = str(schema["balde"])
     molde_sobre = str((schema.get("identidade_item") or {}).get("chave_sobre") or f"balde:{slug}:{{chave}}")
     sobre = molde_sobre.format(chave=item_chave)
@@ -1637,10 +1660,14 @@ def _balde_enviar(argv: list[str]) -> int:
     resp = _requisicao_json(
         "POST", url, onde=onde, alvo=f"{args.slug} {item_chave}", corpo={"eventos": [evento]}, token=token
     )
+    # Na repetição, o recibo da admissão traz a chave e o evento do item que já existia.
+    recibo = next((r for r in resp.get("itens") or [] if r.get("ato") == "admitir"), {})
+    chave = recibo.get("chave") or item_chave
     if args.como_json:
-        _escrever_json({"balde": schema["balde"], "chave": item_chave, "evento_id": evento["evento_id"], "resultado": resp})
+        evento_id = recibo.get("evento_id") or evento["evento_id"]
+        _escrever_json({"balde": schema["balde"], "chave": chave, "evento_id": evento_id, "resultado": resp})
     else:
-        _escrever(item_chave)
+        _escrever(chave)
     return 0
 
 
