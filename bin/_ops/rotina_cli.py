@@ -50,14 +50,12 @@ _AQUI = Path(__file__).resolve().parent.parent
 if str(_AQUI) not in sys.path:
     sys.path.insert(0, str(_AQUI))
 sys.path.insert(0, str(_AQUI.parent / "lib"))
-from _ops import rotinas_registro  # noqa: E402
-from ajuda.servir import (
-    atender_ajuda_se_pedida,
-    recusar_flag,
-)
-from cliente_io.recusa import Recusa, escrever as _escrever_recusa  # noqa: E402
-import raizes  # noqa: E402
-import units  # noqa: E402
+import raizes
+import units
+from _ops import rotinas_registro
+from ajuda.servir import atender_ajuda_se_pedida, recusar_flag
+from cliente_io.recusa import Recusa
+from cliente_io.recusa import escrever as _escrever_recusa
 
 ESTADOS = ("viva", "caida", "caída", "planejada")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -233,17 +231,19 @@ def _evento(
     sha = _sha_no_ar() if tipo == "fim" else None
     try:
         rotinas_registro.registrar_evento(
-            slug,
-            str(ficha.get("id") or ""),
-            tipo,
-            exit_code=exit_code if tipo == "fim" else None,
-            unit=f"{slug}.service",
-            verbo=str(ficha.get("roda_ref") or "") or None,
-            ator=os.environ.get("PF_CADEIRA", "").strip() or f"rotina:{slug}",
-            sessao_id=sessao_valida,
-            ordem_id=ordem,
-            sha=sha,
-            mensagem=mensagem if tipo == "fim" else None,
+            rotinas_registro.EventoExecucao(
+                slug=slug,
+                automacao_id=str(ficha.get("id") or ""),
+                tipo=tipo,
+                exit_code=exit_code if tipo == "fim" else None,
+                unit=f"{slug}.service",
+                verbo=str(ficha.get("roda_ref") or "") or None,
+                ator=os.environ.get("PF_CADEIRA", "").strip() or f"rotina:{slug}",
+                sessao_id=sessao_valida,
+                ordem_id=ordem,
+                sha=sha,
+                mensagem=mensagem if tipo == "fim" else None,
+            )
         )
     except rotinas_registro.ErroRegistro as e:
         print(f"rotina: aviso: o evento {tipo} de {slug} não foi gravado ({e.msg})", file=sys.stderr)

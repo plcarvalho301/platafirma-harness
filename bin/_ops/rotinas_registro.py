@@ -11,10 +11,12 @@ import contextlib
 import fcntl
 import json
 import os
+import random
 import tempfile
 import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,23 @@ class DeclaracaoDivergente(ErroRegistro):
 
     def __init__(self, msg: str) -> None:
         super().__init__(1, msg)
+
+
+@dataclass(frozen=True)
+class EventoExecucao:
+    """Dados de um evento `inicio` ou `fim` de execução de rotina."""
+
+    slug: str
+    automacao_id: str
+    tipo: str
+    exit_code: int | None = None
+    unit: str | None = None
+    verbo: str | None = None
+    ator: str | None = None
+    sessao_id: str | None = None
+    ordem_id: str | None = None
+    sha: str | None = None
+    mensagem: str | None = None
 
 
 def dir_registro(raiz: Path | None = None) -> Path:
@@ -123,6 +142,7 @@ def _trava_registro(raiz: Path) -> Iterator[None]:
         raise ErroRegistro(3, f"registro de rotinas ({caminho}): falha ao abrir trava ({exc})") from None
     try:
         limite = time.monotonic() + ESPERA_TRAVA_S
+        espera = 0.05
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -133,7 +153,8 @@ def _trava_registro(raiz: Path) -> Iterator[None]:
                         5,
                         f"registro de rotinas ({caminho}): trava ocupada há mais de {ESPERA_TRAVA_S:g}s",
                     ) from None
-                time.sleep(0.05)
+                time.sleep(espera * random.uniform(0.5, 1.0))
+                espera = min(0.5, espera * 1.5)
         yield
     finally:
         with contextlib.suppress(OSError):
@@ -374,39 +395,25 @@ def retirar(slug: str, autor: str, *, raiz: Path | None = None) -> str:
         return "retirada"
 
 
-def registrar_evento(
-    slug: str,
-    automacao_id: str,
-    tipo: str,
-    *,
-    exit_code: int | None = None,
-    unit: str | None = None,
-    verbo: str | None = None,
-    ator: str | None = None,
-    sessao_id: str | None = None,
-    ordem_id: str | None = None,
-    sha: str | None = None,
-    mensagem: str | None = None,
-    raiz: Path | None = None,
-) -> dict[str, Any]:
+def registrar_evento(dados: EventoExecucao, *, raiz: Path | None = None) -> dict[str, Any]:
     """Acrescenta um evento `inicio` ou `fim` no histórico da rotina."""
-    _validar_slug(slug)
+    _validar_slug(dados.slug)
     base = dir_registro(raiz)
     evento: dict[str, Any] = {
         "id": str(uuid.uuid4()),
-        "fonte": slug,
-        "automacao_id": automacao_id,
+        "fonte": dados.slug,
+        "automacao_id": dados.automacao_id,
         "ts": datetime.now(UTC).isoformat(),
-        "tipo": tipo,
-        "exit_code": exit_code,
-        "unit": unit,
-        "verbo": verbo,
-        "sessao_id": sessao_id,
-        "ordem_id": ordem_id,
-        "sha": sha,
-        "ator": ator,
-        "mensagem": mensagem[:500] if isinstance(mensagem, str) and mensagem else None,
+        "tipo": dados.tipo,
+        "exit_code": dados.exit_code,
+        "unit": dados.unit,
+        "verbo": dados.verbo,
+        "sessao_id": dados.sessao_id,
+        "ordem_id": dados.ordem_id,
+        "sha": dados.sha,
+        "ator": dados.ator,
+        "mensagem": dados.mensagem[:500] if isinstance(dados.mensagem, str) and dados.mensagem else None,
     }
     with _trava_registro(base):
-        _acrescentar_jsonl(base / "eventos" / f"{slug}.jsonl", evento)
+        _acrescentar_jsonl(base / "eventos" / f"{dados.slug}.jsonl", evento)
     return evento
