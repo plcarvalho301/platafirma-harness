@@ -52,13 +52,10 @@
 # e o que o passo de teste mediu e o que sobe. Stack sem esse pino sobe como sempre subiu
 # (up --build).
 #
-# Recria so a stack cujo artefato mudou: promover compara, entre o sha que a stack tem no ar
-# ($DEPLOY_PONTOS/<stack>.atual) e o que sobe, os arquivos de compose, os contextos de build
-# (principal e adicionais), os dockerfiles e as origens de bind dentro da arvore. Nada mudou
-# e os conteineres estao de pe: nada se recria, o ponto da stack avanca. Fora da comparacao,
-# declarado: a sobreposicao da instancia e os segredos (mudanca neles se aplica com
-# `infra up <stack>`) e artefato de terceiro materializado (fichas na Olaria, cujo pino
-# mora em outra familia). PF_STACK_RECRIAR=1 recria mesmo assim.
+# Recria so o servico que mudou: promover compara, para cada servico de pe, a composicao, a imagem
+# e a configuracao da arvore de onde ele subiu com as da que sobe (servicos_mudados.py). O que nao
+# mudou fica de pe na arvore dele, que a limpeza preserva enquanto o conteiner a usar, e o ponto da
+# stack avanca. Na duvida, recria. PF_STACK_RECRIAR=1 recria tudo.
 #
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] ·
 #   PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · DEPLOY_PONTOS[=$PLATAFIRMA_INSTANCIA/var/deploy] ·
@@ -712,6 +709,72 @@ garantir_imagens() {  # [--profile teste] ; 0 prontas, 3 build falhou
   compose "$@" build "${faltam[@]}" || return 3
 }
 
+# Nome provisorio da imagem em uso de cada servico construido: a construcao passa o nome para a
+# imagem nova, mesmo igual, e o Docker nao le mais a que ficou sem nome.
+GUARDADAS=""
+guardar_imagens_em_uso() {
+  local nome _img cid em_uso
+  GUARDADAS="pf-promocao-em-uso:$STACK"
+  while IFS=$'\t' read -r nome _img; do
+    [ -n "$nome" ] || continue
+    docker image rm "$GUARDADAS-$nome" >/dev/null 2>&1 || true
+    cid="$(compose ps -q --status running "$nome" </dev/null 2>/dev/null | head -n 1)" || continue
+    [ -n "$cid" ] || continue
+    em_uso="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" || continue
+    docker tag "$em_uso" "$GUARDADAS-$nome" 2>/dev/null || true
+  done < <(servicos_de_build)
+}
+
+# Devolve o nome a imagem do servico mantido e solta os nomes provisorios.
+soltar_imagens_guardadas() {  # $@=servicos mantidos
+  [ -n "$GUARDADAS" ] || return 0
+  local nome img
+  while IFS=$'\t' read -r nome img; do
+    [ -n "$nome" ] || continue
+    case " $* " in
+      *" $nome "*) docker tag "$GUARDADAS-$nome" "${img:-$PROJETO-$nome}" 2>/dev/null || true ;;
+    esac
+    docker image rm "$GUARDADAS-$nome" >/dev/null 2>&1 || true
+  done < <(servicos_de_build)
+  GUARDADAS=""
+}
+
+# "manter|recriar<TAB>servico<TAB>motivo" de cada servico; falha quando nao da para comparar
+servicos_mudados() {
+  local c; local -a args=()
+  for c in "${COMPOSE_ARGS[@]}"; do
+    [ "$c" = "-f" ] || args+=(--compose "$c")
+  done
+  [ -z "$ENV_FILE" ] || args+=(--env-file "$ENV_FILE")
+  [ -z "$GUARDADAS" ] || args+=(--guardadas "$GUARDADAS")
+  python3 "$AQUI/servicos_mudados.py" --projeto "$PROJETO" --arvore "$ARVORE" --raiz "$PF_RELEASE_RAIZ" \
+    "${PERFIL_ARGS[@]+"${PERFIL_ARGS[@]}"}" "${args[@]}"
+}
+
+# Sobe a stack de pe com as imagens ja prontas, recriando so o servico que mudou.
+subir_o_que_mudou() {  # $@=servicos que podem subir; vazio, todos
+  local decisao="" acao serv motivo rc=0; local -a recriar=() manter=()
+  if [ "${PF_STACK_RECRIAR:-0}" != 1 ]; then
+    decisao="$(servicos_mudados)" || decisao=""
+  fi
+  while IFS=$'\t' read -r acao serv motivo; do
+    [ -n "$serv" ] || continue
+    if [ $# -gt 0 ]; then
+      case " $* " in *" $serv "*) ;; *) continue ;; esac
+    fi
+    if [ "$acao" = manter ]; then manter+=("$serv"); else recriar+=("$serv"); fi
+    printf 'servico:   %s/%s — %s: %s\n' "$STACK" "$serv" "$acao" "$motivo"
+  done <<<"$decisao"
+  if [ "${#manter[@]}" -eq 0 ]; then
+    compose up -d --no-build --force-recreate "$@" || rc=$?
+  elif [ "${#recriar[@]}" -gt 0 ]; then
+    # Sem --no-deps, o servico mantido de que outro depende se recriaria junto.
+    compose up -d --no-build --force-recreate --no-deps "${recriar[@]}" || rc=$?
+  fi
+  soltar_imagens_guardadas "${manter[@]+"${manter[@]}"}"
+  return "$rc"
+}
+
 # Dependencias efemeras de um servico de teste: servicos em `depends_on` que NAO montam
 # volume nomeado (so tmpfs ou bind). Recria-las antes de `stack testar` garante DDL limpo
 # da revisao promovida sem tocar em bancos persistentes de producao (DT 1489).
@@ -900,8 +963,7 @@ while read -r pf; do
 done < <(lista "$STACK" profiles)
 
 case "$ATO" in
-  # `promover` sobe a stack da arvore imutavel da release num ato so: config em bind mount de
-  # arquivo unico troca de inode entre arvores, entao recria sempre (--force-recreate).
+  # `promover` sobe a stack da arvore imutavel da release num ato so, e recria so o servico que mudou.
   promover)
     REV=""
     if [ $# -gt 0 ] && [[ "$1" != -* ]]; then REV="$1"; shift; fi
@@ -935,7 +997,7 @@ case "$ATO" in
       fi
       exit "$rc"
     fi
-    # Stack de pe: recria sempre na arvore do current (r15, #4404), sem pular por inalterada.
+    # Stack de pe: recria so o servico que mudou.
     # O servico sem a pasta que monta fica de fora, e os outros sobem pelo nome.
     SEM_PASTA="$(servicos_sem_pasta)" || SEM_PASTA=""
     if [ -n "$SEM_PASTA" ]; then
@@ -950,11 +1012,12 @@ case "$ATO" in
     if [ "$rc" -eq 0 ]; then
       if imagem_pinada; then
         garantir_imagens || rc=$?
-        [ "$rc" -ne 0 ] || compose up -d --no-build --force-recreate "$@" || rc=$?
-      else
+      elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then
         garantir_biblioteca_ui || rc=$?
-        [ "$rc" -ne 0 ] || compose up -d --build --force-recreate "$@" || rc=$?
+        [ "$rc" -ne 0 ] || guardar_imagens_em_uso
+        [ "$rc" -ne 0 ] || compose build "$@" || rc=$?
       fi
+      if [ "$rc" -eq 0 ]; then subir_o_que_mudou "$@" || rc=$?; else soltar_imagens_guardadas; fi
     fi
     if [ "$rc" -eq 0 ]; then gravar_atual "$SHA"; gravar_servido "$SHA"; fi
     exit "$rc"
