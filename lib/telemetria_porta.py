@@ -24,7 +24,6 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import oplog
@@ -40,9 +39,14 @@ DB_HOST_PADRAO = "127.0.0.1"
 DB_PORT_PADRAO = 5441
 DB_NAME_PADRAO = "telemetria"
 DB_USER_PADRAO = "leitura"
+_HTTP_OK = 200
+_HTTP_ERRO_CLIENTE = 400
+_HTTP_ERRO_SERVIDOR = 500
+_HTTP_INDISPONIVEL = 503
+_ARGC_CONFERIR_PORTA = 2
 _VAZIO = (None, "", "-")
 _RE_CARD = re.compile(r"^(?:#|card:)(\d+)$")
-_RE_CAMINHO_SEGREDO = ("segredos", "telemetria")
+_PASTA_SEGREDOS = ("segredos", "telemetria")
 
 USO = """uso: linhagem-ops [--dia AAAA-MM-DD ...] [--recarregar AAAA-MM-DD[..AAAA-MM-DD] ...] [--desde AAAA-MM-DD]
      linhagem-ops --seco AAAA-MM-DD ... | --sessoes AAAA-MM-DD ...
@@ -101,19 +105,23 @@ class LeituraDia:
     por_esfera: Counter[str] = field(default_factory=Counter)
 
 
+def _erro_stderr(mensagem: str) -> None:
+    sys.stderr.write(f"{mensagem}\n")
+
+
 def _ler_segredo(nome_env: str, arquivo: str, *, alias_env: str = "") -> str:
     valor = os.environ.get(nome_env, "").strip()
     if not valor and alias_env:
         valor = os.environ.get(alias_env, "").strip()
     if valor:
         return valor
-    caminho = raizes.instancia().joinpath(*_RE_CAMINHO_SEGREDO, arquivo)
+    caminho = raizes.instancia().joinpath(*_PASTA_SEGREDOS, arquivo)
     try:
-        if caminho.is_file():
-            return caminho.read_text(encoding="utf-8").strip()
+        return caminho.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
     except OSError as exc:
         raise Falha(3, f"falha ao ler credencial {arquivo}: {exc.strerror}") from None
-    return ""
 
 
 def carregar_config() -> ConfigTelemetria:
@@ -280,7 +288,7 @@ def _payload_acesso(reg: dict[str, Any], tipo_part: str, release: str) -> dict[s
     caminho = caminho_raw.split("?", 1)[0] if caminho_raw else None
     status = _inteiro(reg.get("status") if reg.get("status") is not None else reg.get("status_http"), minimo=100)
     if tipo_part == "http_req":
-        resultado = "ok" if (status is None or status < 400) else "recusado"
+        resultado = "ok" if (status is None or status < _HTTP_ERRO_CLIENTE) else "recusado"
     else:
         resultado = "recusado"
     motivo = _texto(reg.get("regra")) or _texto(reg.get("motivo"))
@@ -485,6 +493,27 @@ def ler_dia(dia: str, diretorio_: str | os.PathLike[str] | None = None) -> Leitu
     return leitura
 
 
+def _traduzir_erro_http(metodo: str, caminho: str, status: int, obj: Any) -> Falha:
+    titulo = obj.get("title") if isinstance(obj, dict) else None
+    detalhe = obj.get("detail") if isinstance(obj, dict) else None
+    msg = f"{metodo} {caminho}: HTTP {status}"
+    if titulo:
+        msg += f" ({titulo})"
+    if detalhe:
+        msg += f": {detalhe}"
+    if status == _HTTP_INDISPONIVEL:
+        codigo = 3
+    elif status >= _HTTP_ERRO_SERVIDOR:
+        codigo = 5
+    elif status in (401, 403):
+        codigo = 4
+    elif status in (404, 409):
+        codigo = 1
+    else:
+        codigo = 2
+    return Falha(codigo, msg, str(titulo) if titulo else None)
+
+
 class ClienteTelemetria:
     """Cliente HTTP mínimo da `api:telemetria-api` usando apenas biblioteca padrão."""
 
@@ -492,6 +521,22 @@ class ClienteTelemetria:
         self._base = cfg.api_url
         self._token = cfg.token
         self._timeout = cfg.timeout_s
+
+    def _enviar(self, req: urllib.request.Request, metodo: str, caminho: str) -> tuple[int, bytes]:
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            try:
+                return exc.code, exc.read()
+            except (OSError, ValueError, http.client.HTTPException):
+                return exc.code, b""
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise Falha(5, f"{metodo} {caminho}: tempo esgotado após {self._timeout:g}s") from None
+            raise Falha(3, f"{metodo} {caminho}: API indisponível ({exc.reason})") from None
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise Falha(5, f"{metodo} {caminho}: conexão interrompida ({type(exc).__name__})") from None
 
     def chamar(self, metodo: str, caminho: str, corpo: dict[str, Any] | None = None) -> dict[str, Any]:
         """Executa chamada JSON autenticada e traduz erros HTTP em `Falha`."""
@@ -504,39 +549,11 @@ class ClienteTelemetria:
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
         req = urllib.request.Request(url, data=dados, method=metodo, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310 — loopback declarado
-                status, bruto = resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            try:
-                status, bruto = exc.code, exc.read()
-            except (OSError, ValueError, http.client.HTTPException):
-                status, bruto = exc.code, b""
-        except urllib.error.URLError as exc:
-            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
-                raise Falha(5, f"{metodo} {caminho}: tempo esgotado após {self._timeout:g}s") from None
-            raise Falha(3, f"{metodo} {caminho}: API indisponível ({exc.reason})") from None
-        except (OSError, ValueError, http.client.HTTPException) as exc:
-            raise Falha(5, f"{metodo} {caminho}: conexão interrompida ({type(exc).__name__})") from None
-
+        status, bruto = self._enviar(req, metodo, caminho)
         obj = _decodificar_json(bruto)
-        if status == 200 and isinstance(obj, dict):
+        if status == _HTTP_OK and isinstance(obj, dict):
             return obj
-        titulo = obj.get("title") if isinstance(obj, dict) else None
-        detalhe = obj.get("detail") if isinstance(obj, dict) else None
-        msg = f"{metodo} {caminho}: HTTP {status}"
-        if titulo:
-            msg += f" ({titulo})"
-        if detalhe:
-            msg += f": {detalhe}"
-        codigo = (
-            3 if status == 503
-            else 5 if status >= 500
-            else 4 if status in (401, 403)
-            else 1 if status in (404, 409)
-            else 2
-        )
-        raise Falha(codigo, msg, str(titulo) if titulo else None)
+        raise _traduzir_erro_http(metodo, caminho, status, obj)
 
 
 def _decodificar_json(bruto: bytes) -> Any:
@@ -548,6 +565,13 @@ def _decodificar_json(bruto: bytes) -> Any:
         return None
 
 
+def _tentar_operacao(operacao: Callable[[], dict[str, Any]]) -> tuple[dict[str, Any] | None, Falha | None]:
+    try:
+        return operacao(), None
+    except Falha as falha:
+        return None, falha
+
+
 def _com_retomada(
     operacao: Callable[[], dict[str, Any]],
     *,
@@ -555,12 +579,12 @@ def _com_retomada(
     espera: Callable[[float], object] = time.sleep,
 ) -> dict[str, Any]:
     for tentativa in range(tentativas):
-        try:
-            return operacao()
-        except Falha as falha:
-            if falha.codigo not in (3, 5) or tentativa == tentativas - 1:
-                raise
-            espera(2 ** (tentativa + 1))
+        resultado, falha = _tentar_operacao(operacao)
+        if falha is None and resultado is not None:
+            return resultado
+        if falha is None or falha.codigo not in (3, 5) or tentativa == tentativas - 1:
+            raise falha or Falha(5, "falha desconhecida na chamada")
+        espera(2 ** (tentativa + 1))
     raise AssertionError("inalcançável")  # pragma: no cover
 
 
@@ -580,7 +604,11 @@ def consultar_fontes_fechadas(cfg: ConfigTelemetria) -> dict[str, set[str]]:
             user=cfg.db_user,
             password=cfg.db_password,
             connect_timeout=10,
-            options="-c statement_timeout=30000 -c default_transaction_read_only=on",
+            options=(
+                "-c statement_timeout=30000 "
+                "-c idle_in_transaction_session_timeout=30000 "
+                "-c default_transaction_read_only=on"
+            ),
         ) as conn, conn.cursor() as cur:
             cur.execute(
                 """
@@ -794,21 +822,58 @@ def _parse_args(argv: list[str]) -> dict[str, Any]:
     }
 
 
+def _carregar_lista(
+    alvos: list[str],
+    cliente: ClienteTelemetria,
+    data_hoje: date,
+    *,
+    permitir_aberto: bool,
+    diretorio_: str | os.PathLike[str] | None,
+    saida: Callable[[str], object],
+) -> int:
+    pior = 0
+    for dia in alvos:
+        if date.fromisoformat(dia) >= data_hoje and not permitir_aberto:
+            _erro_stderr(f"linhagem-ops {dia}: dia ainda aberto, não se extrai")
+            pior = max(pior, 2)
+            continue
+        leitura = ler_dia(dia, diretorio_)
+        res, falha = _tentar_operacao(lambda leitura=leitura: carregar_dia(cliente, leitura))
+        if falha is not None:
+            _erro_stderr(f"linhagem-ops {dia}: {falha}")
+            pior = max(pior, falha.codigo)
+            continue
+        if res is not None:
+            saida(_linha_resumo(res))
+    return pior
+
+
+def _resolver_alvos(
+    opts: dict[str, Any],
+    cfg: ConfigTelemetria,
+    data_hoje: date,
+    diretorio_: str | os.PathLike[str] | None,
+) -> tuple[list[str], bool]:
+    explicitos = sorted({*opts["dias"], *opts["recargas"]})
+    if explicitos:
+        return explicitos, bool(opts["incluir_aberto"])
+    return dias_pendentes(cfg, data_hoje, opts["desde"], diretorio_), False
+
+
 def main(
     argv: list[str],
     api: ClienteTelemetria | None = None,
     hoje: date | None = None,
     saida: Callable[[str], object] = print,
     diretorio_: str | os.PathLike[str] | None = None,
-    espera: Callable[[float], object] = time.sleep,
 ) -> int:
     """Ponto de entrada de `bin/_infra/linhagem-ops`."""
-    if len(argv) == 2 and argv[0] == "--conferir-porta":
+    if len(argv) == _ARGC_CONFERIR_PORTA and argv[0] == "--conferir-porta":
         return oplog_extracao.main(argv, saida=saida)
     try:
         opts = _parse_args(argv)
     except (IndexError, ValueError):
-        print(USO, file=sys.stderr)
+        _erro_stderr(USO)
         return 2
     if opts["ajuda"]:
         saida(USO)
@@ -822,36 +887,22 @@ def main(
 
     try:
         cfg = carregar_config()
+        data_hoje = hoje or oplog_extracao.hoje_local()
+        alvos, permitir_aberto = _resolver_alvos(opts, cfg, data_hoje, diretorio_)
     except Falha as falha:
-        print(f"linhagem-ops: {falha}", file=sys.stderr)
-        return falha.codigo
-    cliente = api or ClienteTelemetria(cfg)
-    data_hoje = hoje or oplog_extracao.hoje_local()
-    explicitos = sorted({*opts["dias"], *opts["recargas"]})
-    try:
-        alvos = explicitos or dias_pendentes(cfg, data_hoje, opts["desde"], diretorio_)
-    except Falha as falha:
-        print(f"linhagem-ops: {falha}", file=sys.stderr)
+        _erro_stderr(f"linhagem-ops: {falha}")
         return falha.codigo
     if not alvos:
         saida("linhagem-ops: nenhum dia pendente")
         return 0
-
-    pior = 0
-    for dia in alvos:
-        if date.fromisoformat(dia) >= data_hoje and not (opts["incluir_aberto"] and explicitos):
-            print(f"linhagem-ops {dia}: dia ainda aberto, não se extrai", file=sys.stderr)
-            pior = max(pior, 2)
-            continue
-        leitura = ler_dia(dia, diretorio_)
-        try:
-            res = carregar_dia(cliente, leitura, espera=espera)
-        except Falha as falha:
-            print(f"linhagem-ops {dia}: {falha}", file=sys.stderr)
-            pior = max(pior, falha.codigo)
-            continue
-        saida(_linha_resumo(res))
-    return pior
+    return _carregar_lista(
+        alvos,
+        api or ClienteTelemetria(cfg),
+        data_hoje,
+        permitir_aberto=permitir_aberto,
+        diretorio_=diretorio_,
+        saida=saida,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover
