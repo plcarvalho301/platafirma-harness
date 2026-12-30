@@ -283,7 +283,7 @@ operacoes:
       volta:
         - nome: resultado
           tipo: string
-          significado: Veredito da conferência ou, com --laudo, o laudo comum da casa: o resultado geral com o motivo do fecho, um veredito por nível e lado e, no material, o detalhe de cada um.
+          significado: "Veredito da conferência ou, com --laudo, o laudo comum da casa: o resultado geral com o motivo do fecho, um veredito por nível e lado e, no material, o detalhe de cada um."
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
