@@ -1630,7 +1630,7 @@ PY
 _composicao_declara() {  # $1=stack $2=services|volumes $3=chave na composição $4=nome no docker
   local composicao rc=0
   exigir_stack_ajudante || return 0
-  composicao="$("$STACK_AJUDANTE" compose "$1" --profile '*' config --format json 2>/dev/null)" || return 0
+  composicao="$("$STACK_AJUDANTE" compose "$1" config --profile '*' --format json 2>/dev/null)" || return 0
   python3 -c '
 import json, sys
 parte, chave, nome = sys.argv[1:4]
