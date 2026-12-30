@@ -44,6 +44,8 @@ _PARAMS_REVERTER_PROJECOES = frozenset({"raiz"})
 _ESPERA_TRAVA_PADRAO_S = 900
 _PASSO_TRAVA_S = 0.2
 _TIMEOUT_GIT_S = 5
+_SAIDA_ENGANO = 1
+_SAIDA_USO = 2
 _SAIDA_DEPENDENCIA = 3
 _SAIDA_VERSAO = 5
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
@@ -453,14 +455,14 @@ def _executar_peca_estruturada(slug: str, cmd: list[str]) -> int:
 
 def _recusar_falha_peca(slug: str, returncode: int, detalhe: str) -> int:
     onde = f"ops despachar pipeline {slug}"
-    if returncode == 1:
+    if returncode == _SAIDA_ENGANO:
         return _recusar(
-            _ErroLocal(1, "nao-encontrado", onde, detalhe[:200], detalhe, detalhe)
+            _ErroLocal(_SAIDA_ENGANO, "nao-encontrado", onde, detalhe[:200], detalhe, detalhe)
         )
-    if returncode == 2:
+    if returncode == _SAIDA_USO:
         return _recusar(
             _ErroLocal(
-                2,
+                _SAIDA_USO,
                 "parametro-invalido",
                 onde,
                 detalhe[:200],
@@ -468,10 +470,10 @@ def _recusar_falha_peca(slug: str, returncode: int, detalhe: str) -> int:
                 f"{detalhe} — corrija os argumentos e repita",
             )
         )
-    if returncode == 3:
+    if returncode == _SAIDA_DEPENDENCIA:
         return _recusar(
             _ErroLocal(
-                3,
+                _SAIDA_DEPENDENCIA,
                 "dependencia-sem-resposta",
                 onde,
                 detalhe[:200],
