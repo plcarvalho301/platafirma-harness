@@ -208,6 +208,9 @@ def ler_execucao(
         resultado["desfecho"] = str(reg["desfecho"])
     if resultado["alvo_classe"] == "delegacao":
         resultado.update({campo: reg[campo] for campo in CAMPOS_DELEGACAO if reg.get(campo)})
+    elif isinstance(reg.get("parada"), Mapping):
+        # Pipeline parado: código, regra, cura, passo, guarda e apontamentos, como a porta gravou.
+        resultado["parada"] = dict(reg["parada"])
     _anexar_conteudo_publicado(
         resultado,
         reg,

@@ -971,10 +971,14 @@ def _recusa_da_parada(resp: RespostaClienteDespacho, verbo: str) -> Recusa | Non
     cura = str(erro.get("cura") or "")
 
     recusou = interno == "guarda-recusou"
+    sem_paciencia = interno == "guarda-paciencia-esgotada"
     frases = _frases_da_guarda(parada, recusou=recusou)
     codigo = _CODIGO_DA_PARADA[resp.exit_code]
-    if verbo == "ops" and resp.exit_code == SAIDA_USO and recusou:
+    if verbo == "ops" and resp.exit_code == SAIDA_USO and (recusou or sem_paciencia):
         codigo = interno
+        if sem_paciencia:
+            # A guarda não julgou o código: a orientação traz a cura de repetir o mesmo pedido.
+            frases.append(_frase_final(cura))
     else:
         frases.insert(0, f"Código da parada: {interno}.")
         if recebido and not parada.get("guarda"):
@@ -1237,6 +1241,34 @@ def _linhas_de_limites(limites: Mapping[str, Any]) -> list[str]:
     return linhas
 
 
+def _linhas_da_parada_do_pipeline(dados: Mapping[str, Any]) -> list[str]:
+    """Código, passo, guarda, régua, apontamentos e cura do pipeline parado, como a porta gravou."""
+    parada = dados.get("parada")
+    if dados.get("alvo_classe") != "pipeline" or not isinstance(parada, Mapping):
+        return []
+    passo = parada.get("passo") if isinstance(parada.get("passo"), Mapping) else {}
+    onde = passo.get("id") or parada.get("fase") or ""
+    linhas = [f"parada: {parada.get('codigo') or 'sem código'}" + (f" em {onde}" if onde else "")]
+    guarda = parada.get("guarda")
+    if isinstance(guarda, Mapping):
+        reguas = ", ".join(str(r) for r in guarda.get("reguas") or ()) or "régua não informada"
+        constatacao = f" · constatação {guarda['constatacao']}" if guarda.get("constatacao") else ""
+        linhas.append(f"guarda: {guarda.get('id') or '(sem nome)'} · régua {reguas}{constatacao}")
+    apontamentos = [a for a in parada.get("apontamentos") or () if isinstance(a, Mapping)]
+    for item in apontamentos[:_TETO_APONTAMENTOS_NA_FITA]:
+        lugar = ":".join(str(item[c]) for c in ("alvo", "lugar") if item.get(c))
+        motivo = "; ".join(str(item[c]) for c in ("exigencia", "cura") if item.get(c))
+        linhas.append(f"apontamento: {' — '.join(p for p in (lugar, motivo) if p)}")
+    if (restantes := len(apontamentos) - _TETO_APONTAMENTOS_NA_FITA) > 0:
+        linhas.append(f"mais {restantes} apontamentos no retorno com --json")
+    if parada.get("cura"):
+        linhas.append(f"cura: {parada['cura']}")
+    efeito = parada.get("efeito_parcial")
+    if isinstance(efeito, Mapping) and efeito.get("repetir_com_mesmo_pedido"):
+        linhas.append("repetir com o mesmo pedido: sim")
+    return linhas
+
+
 def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
     material = _material_do_laudo(dados)
     desfecho = str(material.get("desfecho") or dados.get("desfecho") or "").strip()
@@ -1246,6 +1278,7 @@ def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
     cabecalho.extend(_fecho_do_laudo(dados))
     linhas = ["\t".join(cabecalho), *_respostas_do_contrato(dados)]
     linhas.extend(_linhas_de_delegacao(dados))
+    linhas.extend(_linhas_da_parada_do_pipeline(dados))
     for f in dados.get("fases") or ():
         if isinstance(f, Mapping):
             linhas.append(

@@ -1045,6 +1045,21 @@ codigos:
       proxima_chamada:
         obrigatorio: true
         significado: "Chamada que o pipeline devolveu para conferir a correção."
+  - codigo: guarda-paciencia-esgotada
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    frase: "Uma guarda passou da paciência sem veredito e parou o pipeline."
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Uma guarda do pipeline não deu veredito dentro da paciência e não julgou o código."
+    cura: "{orientacao}"
+    proximo: "{proxima_chamada}"
+    fatos:
+      orientacao:
+        obrigatorio: true
+        significado: "Guarda, régua, a paciência que passou, a cura de repetir o mesmo pedido e o que o pipeline já tinha concluído."
+      proxima_chamada:
+        obrigatorio: true
+        significado: "Chamada da guarda sozinha, para medir quanto ela leva."
   - codigo: guarda-inconclusiva
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
