@@ -324,7 +324,12 @@ def _verificar_units(
     )
     item = _executar_script_check(
         chave,
-        _AlvoScript(script, "units conforme o declarado", "converja as units com `ops subir instancia units`"),
+        _AlvoScript(
+            script,
+            "units conforme o declarado",
+            "converja as units com `ops subir instancia units`; a que saiu como NAO RODOU pede que se atenda no "
+            "host a condição listada nela e que se reinicie a unidade",
+        ),
         motor,
         prazo_s,
         parciais=parciais,
