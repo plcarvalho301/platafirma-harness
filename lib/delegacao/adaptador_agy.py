@@ -94,6 +94,8 @@ REGRAS_DENY_AGY: tuple[str, ...] = (
 
 SEGREDO_GOOGLE = "ANTIGRAVITY_OAUTH_TOKEN"
 ARQ_TOKEN_GOOGLE = "home/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+# Marca vazia que o `agy` deixa ao lado do login; sem ela, ele ignora o arquivo e pede para entrar.
+ARQ_SESSAO_GOOGLE = f"{ARQ_TOKEN_GOOGLE}-session"
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,8 +174,8 @@ def _arquivo_json(caminho: str, payload: Mapping[str, Any]) -> _ambiente.Arquivo
     return _ambiente.ArquivoDoAgente(caminho, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
-def ler_credencial_google(origem: Path | None = None) -> _ambiente.ArquivoDoAgente:
-    """Lê do cofre do harness o arquivo de login que o `agy` gera para a assinatura Google."""
+def ler_credencial_google(origem: Path | None = None) -> list[_ambiente.ArquivoDoAgente]:
+    """Lê do cofre do harness o login que o `agy` gera e o devolve com a marca de sessão."""
     arquivo = origem or raizes.instancia() / "segredos" / "harness" / SEGREDO_GOOGLE
     try:
         token = arquivo.read_text(encoding="utf-8")
@@ -188,7 +190,10 @@ def ler_credencial_google(origem: Path | None = None) -> _ambiente.ArquivoDoAgen
             f"`pf --stdin seg segredo gravar harness/{SEGREDO_GOOGLE} < "
             f"~/{ARQ_TOKEN_GOOGLE.removeprefix('home/')}`",
         )
-    return _ambiente.ArquivoDoAgente(ARQ_TOKEN_GOOGLE, token)
+    return [
+        _ambiente.ArquivoDoAgente(ARQ_TOKEN_GOOGLE, token),
+        _ambiente.ArquivoDoAgente(ARQ_SESSAO_GOOGLE, ""),
+    ]
 
 
 def montar_mcp_config_agy(cfg_mcp: ConfigMcpAgy) -> _ambiente.ArquivoDoAgente:
@@ -723,7 +728,7 @@ def _cota_do_modelo(texto: str, modelo_execucao: str) -> tuple[str, dict[str, fl
 def _ler_cota_agy(
     binario: str,
     env: Mapping[str, str],
-    credencial: _ambiente.ArquivoDoAgente,
+    credencial: Sequence[_ambiente.ArquivoDoAgente],
     cfg: ConfigAdaptadorAgy,
     *,
     espera_s: float,
@@ -736,7 +741,7 @@ def _ler_cota_agy(
     pedido = _ambiente.PedidoAoLancador(
         argv=[binario, "usage", "--json"],
         env=env,
-        arquivos=[credencial],
+        arquivos=credencial,
         tarefa="",
         prazo_s=prazo_s,
     )
@@ -930,7 +935,7 @@ def executar_agy(
 
     credencial = ler_credencial_google(cfg.credencial_google)
     arquivos = [
-        credencial,
+        *credencial,
         montar_mcp_config_agy(
             ConfigMcpAgy(
                 url_porta=pedido.url_porta,
