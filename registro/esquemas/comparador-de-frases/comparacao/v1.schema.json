@@ -1,30 +1,46 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/comparador-de-frases/comparacao/v1.schema.json",
-  "title": "Comparação de uma frase com um texto",
+  "title": "Comparação de uma frase ou de um molde com um texto",
   "description": "Forma aberta do que Comparacao.como_dict devolve (biblioteca:comparador-de-frases). Campo novo é aceito, e quem lê ignora o que não conhece.",
   "type": "object",
   "additionalProperties": true,
   "required": ["total", "achados"],
   "properties": {
-    "total": {"description": "Todas as ocorrências da frase no texto, sem sobreposição. O que passa do número de achados ficou de fora.", "type": "integer", "minimum": 0},
+    "total": {"description": "Todas as ocorrências no texto, sem sobreposição. O que passa do número de achados ficou de fora.", "type": "integer", "minimum": 0},
     "achados": {"description": "As primeiras ocorrências, na ordem do texto, até o limite pedido.", "type": "array", "items": {"$ref": "#/$defs/achado"}}
   },
   "$defs": {
     "achado": {
-      "description": "Uma ocorrência, na forma de Achado.como_dict.",
+      "description": "Uma ocorrência, na forma de Achado.como_dict. A posição e os pedaços vêm desde a versão 1.1.0.",
       "type": "object",
       "additionalProperties": true,
       "required": ["linha", "trecho", "degrau"],
       "properties": {
-        "linha": {"description": "Linha em que a frase começa, contada a partir de 1.", "type": "integer", "minimum": 1},
-        "trecho": {"description": "O texto em volta da frase como foi escrito, em uma linha só, com reticências no lado cortado.", "type": "string", "minLength": 1},
-        "degrau": {"description": "Como a frase casou. Nesta versão só sai literal, e quem lê aceita valor novo.", "type": "string", "minLength": 1}
+        "linha": {"description": "Linha em que a ocorrência começa, contada a partir de 1.", "type": "integer", "minimum": 1},
+        "trecho": {"description": "O texto em volta da ocorrência como foi escrito, em uma linha só, com reticências no lado cortado.", "type": "string", "minLength": 1},
+        "degrau": {"description": "Como casou: literal, pela frase, ou molde, pelo molde. Quem lê aceita valor novo.", "type": "string", "minLength": 1},
+        "inicio": {"description": "Posição do primeiro ponto de código da ocorrência no texto recebido, contada a partir de zero.", "type": "integer", "minimum": 0},
+        "fim": {"description": "Posição logo depois do último ponto de código da ocorrência, de modo que o intervalo de inicio a fim é o que casou.", "type": "integer", "minimum": 1},
+        "pedacos": {"description": "Os pedaços variáveis do molde, na ordem dele. Vazia na frase e no molde sem pedaço variável.", "type": "array", "items": {"$ref": "#/$defs/pedaco"}}
+      }
+    },
+    "pedaco": {
+      "description": "O que um pedaço variável casou, na forma de Pedaco.como_dict.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["nome", "texto", "inicio", "fim"],
+      "properties": {
+        "nome": {"description": "O nome dado no molde, sem os sinais de menor e maior.", "type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "texto": {"description": "O que casou, como foi escrito.", "type": "string", "minLength": 1},
+        "inicio": {"description": "Posição do começo no texto recebido, contada a partir de zero.", "type": "integer", "minimum": 0},
+        "fim": {"description": "Posição logo depois do fim no texto recebido.", "type": "integer", "minimum": 1}
       }
     }
   },
   "examples": [
-    {"total": 1, "achados": [{"linha": 2, "trecho": "Leia o Código da Casa antes.", "degrau": "literal"}]},
+    {"total": 1, "achados": [{"linha": 2, "trecho": "Leia o Código da Casa antes.", "degrau": "literal", "inicio": 14, "fim": 29, "pedacos": []}]},
+    {"total": 1, "achados": [{"linha": 1, "trecho": "Abre o card 5295.", "degrau": "molde", "inicio": 7, "fim": 16, "pedacos": [{"nome": "alvo", "texto": "5295", "inicio": 12, "fim": 16}]}]},
     {"total": 0, "achados": []}
   ]
 }
