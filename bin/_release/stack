@@ -114,8 +114,9 @@ uso:
   stack testar   <stack> <rev>                passo de teste da imagem da rev (servicos do perfil teste)
   stack testar   <stack> [<rev>] --agora      o mesmo, a pedido (infra testar): sem rev, o current; sem pular
                                               por inalterada; o teste sobe com as dependencias; exit do teste
-  stack subir-dev    <stack|familia> <rev> [--manter]
-                                              sobe a implantacao de desenvolvimento fora do trafego
+  stack subir-dev    <stack|familia> <rev> [--manter] [--se-mudou]
+                                              sobe a implantacao de desenvolvimento fora do trafego; com
+                                              --se-mudou, sai 10 sem subir quando nada mudou na stack
   stack derrubar-dev <stack|familia>          derruba a implantacao de desenvolvimento
 
 base: $PF_RELEASE_RAIZ/<familia>/<sha>/<compose> · sobreposicao: $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml
@@ -739,6 +740,9 @@ soltar_imagens_guardadas() {  # $@=servicos mantidos
   GUARDADAS=""
 }
 
+# Prefixo das imagens construidas para a copia de desenvolvimento; vazio, compara as da producao.
+NOVAS=""
+
 # "manter|recriar<TAB>servico<TAB>motivo" de cada servico; falha quando nao da para comparar
 servicos_mudados() {
   local c; local -a args=()
@@ -747,6 +751,7 @@ servicos_mudados() {
   done
   [ -z "$ENV_FILE" ] || args+=(--env-file "$ENV_FILE")
   [ -z "$GUARDADAS" ] || args+=(--guardadas "$GUARDADAS")
+  [ -z "$NOVAS" ] || args+=(--novas "$NOVAS")
   python3 "$AQUI/servicos_mudados.py" --projeto "$PROJETO" --arvore "$ARVORE" --raiz "$PF_RELEASE_RAIZ" \
     "${PERFIL_ARGS[@]+"${PERFIL_ARGS[@]}"}" "${args[@]}"
 }
@@ -838,8 +843,8 @@ for s in (d.get("services") or {}).values():
 }
 
 # 0 quando nada do que faz a stack mudou entre o sha que ela tem no ar ($1) e o que sobe
-# ($SHA), e os conteineres dela estao de pe. Qualquer duvida volta 1 (recria).
-inalterada_desde() {  # $1=sha no ar
+# ($SHA). Qualquer duvida volta 1 (recria).
+entradas_iguais_desde() {  # $1=sha no ar
   local ant="$1" esp="$PF_RELEASE_RAIZ/$REPO/.repo.git" ents
   [[ "$ant" =~ ^[0-9a-f]{40}$ ]] || return 1
   [ "$ant" != "$SHA" ] || return 1          # repetir o mesmo sha e pedir para recriar
@@ -850,9 +855,29 @@ inalterada_desde() {  # $1=sha no ar
   local -a lista; mapfile -t lista < <(printf '%s\n' "$ents" | sort -u)
   local mudou
   mudou="$(git --git-dir="$esp" diff --name-only "$ant" "$SHA" -- "${lista[@]}" 2>/dev/null)" || return 1
-  [ -z "$mudou" ] || return 1
-  [ -n "$(compose ps -q --status running 2>/dev/null)" ] || return 1
-  return 0
+  [ -z "$mudou" ]
+}
+
+# O mesmo, com os conteineres dela de pe.
+inalterada_desde() {  # $1=sha no ar
+  entradas_iguais_desde "$1" || return 1
+  [ -n "$(compose ps -q --status running 2>/dev/null)" ]
+}
+
+# 0 quando a promocao nao recriaria servico nenhum da stack, e a copia de desenvolvimento nao tem o que
+# mostrar. A stack de pe se compara servico a servico, como na producao; a parada, pelos arquivos que a
+# fazem. Qualquer duvida volta 1 (a copia sobe).
+nada_mudou_na_stack() {
+  local de_pe decisao antes=""
+  [ "${PF_STACK_RECRIAR:-0}" != 1 ] || return 1
+  de_pe="$(compose ps -q --status running 2>/dev/null)" || return 1
+  if [ -z "$de_pe" ]; then
+    [ ! -r "$PONTOS/$STACK.atual" ] || antes="$(cat "$PONTOS/$STACK.atual")"
+    entradas_iguais_desde "$antes"
+    return
+  fi
+  decisao="$(servicos_mudados)" || return 1
+  [ -n "$decisao" ] && ! grep -q '^recriar' <<<"$decisao"
 }
 
 # 0 quando o compose base da stack declara `x-platafirma: {sob_demanda: true}` (
@@ -1214,10 +1239,11 @@ for nome, s in sorted((d.get("services") or {}).items()):
       tem-declaracao "${COMPOSE_FILE_ARGS[@]}"
     ;;
   subir-dev)
-    REV=""; MANTER_ARGS=()
+    REV=""; MANTER_ARGS=(); SE_MUDOU=0
     for a in "$@"; do
       case "$a" in
         --manter) MANTER_ARGS=(--manter) ;;
+        --se-mudou) SE_MUDOU=1 ;;
         -*) echo "erro: opcao desconhecida em stack subir-dev: $a" >&2; exit 2 ;;
         *) [ -z "$REV" ] || { echo "erro: stack subir-dev $STACK aceita uma rev so" >&2; exit 2; }; REV="$a" ;;
       esac
@@ -1259,6 +1285,11 @@ for nome, s in sorted((d.get("services") or {}).items()):
       ) || rc_build=$?
       rm -f "$DEV_BUILD_OVERRIDE"
       [ "$rc_build" -eq 0 ] || exit "$rc_build"
+      NOVAS="${STACK}-dev"
+    fi
+    if [ "$SE_MUDOU" -eq 1 ] && nada_mudou_na_stack; then
+      printf 'ensaio-dev: stack %s sem mudança na %s — a cópia de desenvolvimento não sobe\n' "$STACK" "${SHA:0:7}"
+      exit 10
     fi
     PROF_DEV_ARGS=()
     while read -r pf_d; do

@@ -1420,25 +1420,46 @@ ler_etapa_pendente() {  # $1=repo $2=sha ; preenche ETAPA_PENDENTE e ETAPA_ATUAL
 # ---- passo pós-promoção: regenerar o posto e publicá-lo ----
 # O posto roda na máquina de quem opera e não tem linha na release. A porta lê o manifesto dele para
 # conferir o carimbo na abertura, e por isso a árvore nova sobe como fonte da stack da porta.
+_posto_verbos_da_porta() {  # $1=espelho $2=sha ; imprime os verbos de registro/porta.yaml, separados por espaço
+  local lista
+  lista="$("$GIT" --git-dir="$1" show "$2:registro/porta.yaml" 2>/dev/null | awk '
+    /^verbos:/ { dentro = 1; next }
+    /^[^[:space:]#]/ { dentro = 0 }
+    dentro && /^  [A-Za-z0-9_-]+:/ { sub(/:.*/, ""); printf "%s ", $1 }')" || return 1
+  [ -n "$lista" ] || return 1
+  printf '%s' "$lista"
+}
+
+# Conta o arquivo que o gerador lê (gerador/fontes.py e gerador/registro.py, no platafirma-posto) e o
+# próprio gerador. O gatilho de verbo e o programa que não é verbo da porta não entram no posto.
 _posto_fontes_mudaram() {  # $1=repo $2=sha_anterior $3=sha_novo ; 0 se alguma fonte do posto mudou
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   if [ -z "$sha_ant" ] || [ "$sha_ant" = "$sha_novo" ]; then
     return 0
   fi
-  local esp diff_lista arq
+  local esp diff_lista arq verbos=""
   esp="$(espelho_de "$repo")"
   diff_lista="$("$GIT" --git-dir="$esp" diff --name-only "$sha_ant" "$sha_novo" 2>/dev/null)" || return 0
   while IFS= read -r arq; do
     [ -n "$arq" ] || continue
-    if [ "$repo" = "platafirma-harness" ]; then
-      case "$arq" in
-        skills/*|especialistas/*|registro/porta.yaml|bin/*) return 0 ;;
-      esac
-    elif [ "$repo" = "platafirma-casa" ]; then
-      case "$arq" in
-        instancias/instrucao/arranque.md|instancias/cultura/da-casa.md|instancias/persona/*|instancias/gabarito/*|instancias/gatilho/*|instancias/especialista/*|referencias/instancias/repositorio/platafirma-posto.md|referencias/instancias/integracao/*|referencias/instancias/exposicao/*) return 0 ;;
-      esac
-    fi
+    case "$repo:$arq" in
+      platafirma-posto:gerador/*|platafirma-posto:harnesses/*) return 0 ;;
+      platafirma-harness:skills/*|platafirma-harness:registro/porta.yaml) return 0 ;;
+      platafirma-harness:bin/*/*) ;;
+      platafirma-harness:bin/*)
+        [ -n "$verbos" ] || verbos="$(_posto_verbos_da_porta "$esp" "$sha_novo")" || return 0
+        [[ " $verbos " != *" ${arq#bin/} "* ]] || return 0 ;;
+      platafirma-casa:instancias/gatilho/*)
+        jq -e --arg ficha "gatilho:$(basename "$arq" .md)" 'any((.gatilhos // .).verbos[]; .ficha == $ficha)' \
+          "$PROJECOES_DIR/current/gatilhos.json" >/dev/null 2>&1 || return 0 ;;
+      platafirma-casa:instancias/instrucao/arranque.md|platafirma-casa:instancias/cultura/da-casa.md) return 0 ;;
+      platafirma-casa:referencias/instancias/repositorio/platafirma-posto.md) return 0 ;;
+      # Destas três pastas o gerador lê só os arquivos do primeiro nível.
+      platafirma-casa:instancias/persona/*/*|platafirma-casa:referencias/instancias/integracao/*/*) ;;
+      platafirma-casa:referencias/instancias/exposicao/*/*) ;;
+      platafirma-casa:instancias/persona/*|platafirma-casa:referencias/instancias/integracao/*) return 0 ;;
+      platafirma-casa:referencias/instancias/exposicao/*) return 0 ;;
+    esac
   done <<< "$diff_lista"
   return 1
 }
@@ -1461,12 +1482,15 @@ _posto_resolver_python() {
 _posto_gerar_e_empurrar() {  # $1=repo $2=sha_novo $3=url_posto $4=py_posto $5=arq_sha
   local repo="$1" sha_novo="$2" url_posto="$3" py_posto="$4" arq_sha="$5"
   local lock_posto="$PONTOS/platafirma-posto/.promocao.lock"
-  mkdir -p "$PONTOS/platafirma-posto"
-  exec 9>>"$lock_posto"
-  if ! flock -x -w "${PF_PROMOCAO_ESPERA:-900}" 9; then
-    printf 'posto:     ERRO — lock exclusivo de platafirma-posto ocupado; repita a promoção para retomar\n' >&2
-    exec 9>&- || true
-    return 3
+  # A promoção do próprio posto já segura esta trava, e esperar por ela seria esperar por si mesma.
+  if [ "${PF_LOCK_FAMILIA:-}" != "platafirma-posto" ]; then
+    mkdir -p "$PONTOS/platafirma-posto"
+    exec 9>>"$lock_posto"
+    if ! flock -x -w "${PF_PROMOCAO_ESPERA:-900}" 9; then
+      printf 'posto:     ERRO — lock exclusivo de platafirma-posto ocupado; repita a promoção para retomar\n' >&2
+      exec 9>&- || true
+      return 3
+    fi
   fi
   local tmp_dir out_gerar out_conf status_posto novo_sha rc_cmd=0
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/pf-posto-sync.XXXXXX")"
@@ -1611,6 +1635,44 @@ alinhar_registro_da_taipa() {  # $1=sha da platafirma-ui no ar
   return 0
 }
 
+# Gera o posto sobre a main dele e empurra o que mudou. Deixa o commit novo em POSTO_SHA_REGENERADO,
+# vazio quando o gerado já estava em dia.
+POSTO_SHA_REGENERADO=""
+regenerar_posto() {  # $1=repo que mudou $2=sha dele
+  local url_posto py_posto arq_sha rc_gen=0
+  POSTO_SHA_REGENERADO=""
+  url_posto="$(url_da_familia "platafirma-posto" 2>/dev/null || true)"
+  if [ -z "$url_posto" ]; then
+    printf 'posto:     ERRO — família platafirma-posto ausente ou ilegível em %s; repita a promoção para retomar\n' "$FAMILIAS" >&2
+    return 3
+  fi
+  if ! py_posto="$(_posto_resolver_python)"; then
+    printf 'posto:     ERRO — nenhum interpretador Python tem PyYAML e jsonschema para regenerar o posto; confira os venvs da release com ops listar arvore-da-release release\n' >&2
+    return 4
+  fi
+  arq_sha="$(mktemp "${TMPDIR:-/tmp}/pf-posto-sha.XXXXXX")"
+  ( _posto_gerar_e_empurrar "$1" "$2" "$url_posto" "$py_posto" "$arq_sha" ) 7>&- 8>&- 9>&- 10>&- || rc_gen=$?
+  [ "$rc_gen" -ne 0 ] || POSTO_SHA_REGENERADO="$(tr -d '[:space:]' < "$arq_sha" 2>/dev/null || true)"
+  rm -f "$arq_sha" 2>/dev/null || true
+  return "$rc_gen"
+}
+
+# Na promoção do próprio posto, a mudança no gerador refaz gerado/ antes da montagem, e sobe a revisão
+# que já traz a cópia refeita.
+regenerar_posto_na_promocao_dele() {  # $1=sha_anterior $2=sha pedido ; POSTO_SHA_REGENERADO como em regenerar_posto
+  POSTO_SHA_REGENERADO=""
+  [ "${PF_RELEASE_POSTO:-1}" != "0" ] || return 0
+  _posto_fontes_mudaram "platafirma-posto" "$1" "$2" || return 0
+  regenerar_posto "platafirma-posto" "$2" || return $?
+  [ -n "$POSTO_SHA_REGENERADO" ] || return 0
+  if ! atualizar_espelho "$(espelho_de "platafirma-posto")"; then
+    printf 'posto:     ERRO — a cópia refeita está na main (%s) e o espelho não a trouxe; repita a promoção com essa revisão\n' \
+      "${POSTO_SHA_REGENERADO:0:7}" >&2
+    return 3
+  fi
+  printf 'posto:     regenerado em %s, que sobe no lugar de %s\n' "${POSTO_SHA_REGENERADO:0:7}" "${2:0:7}"
+}
+
 sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo ; na platafirma-ui, alinha o registro da Taipa
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   case "$repo" in
@@ -1627,24 +1689,9 @@ sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo ; na p
       "$(curto_ou "$sha_ant" '(nenhum)')" "${sha_novo:0:7}"
     return 0
   fi
-  local url_posto py_posto ops_bin arq_sha novo_sha="" rc_gen=0 rc_sub=0 sub_out=""
-  url_posto="$(url_da_familia "platafirma-posto" 2>/dev/null || true)"
-  if [ -z "$url_posto" ]; then
-    printf 'posto:     ERRO — família platafirma-posto ausente ou ilegível em %s; repita a promoção para retomar\n' "$FAMILIAS" >&2
-    return 3
-  fi
-  if ! py_posto="$(_posto_resolver_python)"; then
-    printf 'posto:     ERRO — nenhum interpretador Python tem PyYAML e jsonschema para regenerar o posto; confira os venvs da release com ops listar arvore-da-release release\n' >&2
-    return 4
-  fi
-  arq_sha="$(mktemp "${TMPDIR:-/tmp}/pf-posto-sha.XXXXXX")"
-  ( _posto_gerar_e_empurrar "$repo" "$sha_novo" "$url_posto" "$py_posto" "$arq_sha" ) 7>&- 8>&- 9>&- 10>&- || rc_gen=$?
-  if [ "$rc_gen" -ne 0 ]; then
-    rm -f "$arq_sha" 2>/dev/null || true
-    return "$rc_gen"
-  fi
-  novo_sha="$(tr -d '[:space:]' < "$arq_sha" 2>/dev/null || true)"
-  rm -f "$arq_sha" 2>/dev/null || true
+  local ops_bin novo_sha rc_sub=0 sub_out=""
+  regenerar_posto "$repo" "$sha_novo" || return $?
+  novo_sha="$POSTO_SHA_REGENERADO"
   [ -n "$novo_sha" ] || return 0
 
   ops_bin="$AQUI/ops"
@@ -1870,6 +1917,14 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
   errf="$(mktemp)"; outf="$(mktemp)"
   while IFS=$'\t' read -r st_c serv_c cid_c; do
     [ -n "$st_c" ] && [ -n "$serv_c" ] || continue
+    if ! segurar_familia_da_stack "$st_c"; then
+      exec 13>&-
+      STACK_FALHOU="${st_c}/${serv_c}"
+      STACK_MOTIVO="outra promoção segura a família de $st_c há mais de ${PF_PROMOCAO_ESPERA:-900}s; retomar: ops promover platafirma-ui ${sha:0:7} --reconstruir"
+      STACKS_RESTANTES=("${STACKS_PROMOVER[@]}")
+      rm -f "$errf" "$outf"
+      return 5
+    fi
     if motivo_c="$("$ajudante_bin" impedimento "$st_c" </dev/null)" && [ -n "$motivo_c" ]; then
       anunciar_pendente "$st_c/$serv_c" "cópia da Taipa $taipa_ver por refazer: $motivo_c"
       continue
@@ -1911,11 +1966,13 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
       STACKS_RESTANTES=("${STACKS_PROMOVER[@]}")
       printf 'taipa:     PROMOCAO PARCIAL — falha em %s/%s; retomar: %s (ou ops promover platafirma-ui %s --reconstruir)\n' \
         "$st_c" "$serv_c" "$cmd_retomar" "${sha:0:7}" >&2
+      exec 13>&-
       rm -f "$errf" "$outf"
       return 5
     fi
     [ -z "$running_id" ] || STACKS_RECONSTRUIDAS+=("$st_c")
   done <<<"$copias"
+  exec 13>&-
   rm -f "$errf" "$outf"
   return 0
 }
@@ -2311,11 +2368,14 @@ _recriar_servicos_da_consumidora() {  # $1=ajudante_bin $2=stack
   return 0
 }
 
-# Detecta bibliotecas alteradas no diff entre atual e sha e reinicia serviços de pé consumidores (regra 5231.r6).
-PORTA_REINICIAR_POR_BIBLIOTECA=0
-_reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
+# Calcula, pelo diff entre atual e sha, as bibliotecas alteradas e as stacks que as importam, separadas por
+# vírgula. Falha quando não dá para calcular, com a causa em CONSUMIDORAS_ERRO.
+CONSUMIDORAS_BIBLIOTECAS=""
+CONSUMIDORAS_STACKS=""
+CONSUMIDORAS_SEM_DIFF=0
+CONSUMIDORAS_ERRO=""
+calcular_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
   local repo="$1" sha="${2:-}" atual="${3:-}" py script esp errf out="" rc=0
-  PORTA_REINICIAR_POR_BIBLIOTECA=0
   script="$AQUI/_release/bibliotecas_importadas.py"
   py="$(_ops_python 2>/dev/null || true)"
   py="${py:-python3}"
@@ -2325,7 +2385,7 @@ _reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
     PF_PROJECOES_DIR="$PROJECOES_DIR" \
     "$py" "$script" consumidoras-afetadas --repo "$repo" --sha "$sha" \
     ${atual:+--anterior "$atual"} --espelho "$esp" 2>"$errf")" || rc=$?
-  local resumo_bib="" bibs_csv stacks_csv diff_ind
+  local resumo_bib=""
   [ "$rc" -ne 0 ] || resumo_bib="$("$py" - "$out" <<'PY' 2>"$errf" || true
 import json, sys
 d = json.loads(sys.argv[1])
@@ -2335,14 +2395,33 @@ ind = "1" if d.get("diff_indisponivel") else "0"
 print(f"{bibs}|{sts}|{ind}")
 PY
 )"
-  if [ -z "$resumo_bib" ]; then
+  CONSUMIDORAS_ERRO="$(tail -n 3 "$errf" | tr '\n' ' ')"
+  rm -f "$errf"
+  [ -n "$resumo_bib" ] || return 1
+  IFS='|' read -r CONSUMIDORAS_BIBLIOTECAS CONSUMIDORAS_STACKS CONSUMIDORAS_SEM_DIFF <<<"$resumo_bib"
+}
+
+# 0 quando a revisão muda a porta: ela mora no repositório, ou importa biblioteca que mudou. É a conta que
+# decide se a produção reinicia a porta. O leitor e o escritor rodam dentro da cópia dela. Na dúvida, muda.
+porta_muda_com() {  # $1=repo $2=sha $3=atual
+  case "$1" in
+    platafirma-porta|platafirma-leitor-escritor) return 0 ;;
+  esac
+  calcular_consumidoras_bibliotecas "$@" || return 0
+  [[ ",$CONSUMIDORAS_STACKS," == *,porta,* ]]
+}
+
+# Reinicia os serviços de pé das stacks que importam biblioteca alterada (regra 5231.r6).
+PORTA_REINICIAR_POR_BIBLIOTECA=0
+_reiniciar_consumidoras_bibliotecas() {  # $1=repo $2=sha $3=atual
+  local repo="$1" sha="${2:-}" atual="${3:-}" bibs_csv stacks_csv diff_ind
+  PORTA_REINICIAR_POR_BIBLIOTECA=0
+  if ! calcular_consumidoras_bibliotecas "$repo" "$sha" "$atual"; then
     printf 'bibliotecas: AVISO — consumidoras de %s não calculadas, nenhuma reiniciada por biblioteca: %s\n' \
-      "$repo" "$(tail -n 3 "$errf" | tr '\n' ' ')" >&2
-    rm -f "$errf"
+      "$repo" "$CONSUMIDORAS_ERRO" >&2
     return 0
   fi
-  rm -f "$errf"
-  IFS='|' read -r bibs_csv stacks_csv diff_ind <<<"$resumo_bib"
+  bibs_csv="$CONSUMIDORAS_BIBLIOTECAS" stacks_csv="$CONSUMIDORAS_STACKS" diff_ind="$CONSUMIDORAS_SEM_DIFF"
   if [ -z "$stacks_csv" ]; then
     if [ "$repo" = "$FAMILIA_BIN" ]; then
       printf 'bibliotecas: nenhuma biblioteca importada por outras stacks mudou — porta mantida\n'
@@ -2960,7 +3039,8 @@ resumo_imprime() {
 ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
   local repo="$1" sha="$2" atual="$3" manter_dev="${4:-0}"
   local ajud st rc_decl=0 rc_dev=0 rc_guarda=0 tem_porta_host=0
-  local -a manter_args=() subidas=()
+  # Sem --manter, só sobe a cópia da stack que a revisão mudou.
+  local -a manter_args=(--se-mudou) subidas=()
   [ "$manter_dev" -eq 1 ] && manter_args=(--manter)
   separar_stacks_impedidas "$sha"
 
@@ -2993,7 +3073,8 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
       continue
     fi
     rc_dev=0
-    "$ajud" subir-dev "$st" "$sha" "${manter_args[@]+"${manter_args[@]}"}" || rc_dev=$?
+    "$ajud" subir-dev "$st" "$sha" "${manter_args[@]}" || rc_dev=$?
+    [ "$rc_dev" -ne 10 ] || continue
     if [ "$rc_dev" -ne 0 ]; then
       _desmontar_subidas_dev
       if [ "$rc_dev" -eq 4 ]; then
@@ -3028,7 +3109,12 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
       ;;
   esac
 
+  if [ "$tem_porta_host" -eq 1 ] && [ "$manter_dev" -eq 0 ] && ! porta_muda_com "$repo" "$sha" "$atual"; then
+    printf 'ensaio-dev: porta sem mudança na %s %s — a cópia de desenvolvimento não sobe\n' "$repo" "${sha:0:7}"
+    tem_porta_host=0
+  fi
   if [ "$tem_porta_host" -eq 1 ] && [ "${PF_PORTA_DEV:-1}" != "0" ]; then
+    [ "$manter_dev" -eq 1 ] || manter_args=()
     [ -x "$ajud" ] || {
       _desmontar_subidas_dev
       printf 'release: dependência ausente: ajudante bin/_release/stack (%s)\n' "$ajud" >&2
@@ -3352,6 +3438,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       etapa_ret="stacks"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
+    soltar_troca_antes_das_stacks
     if [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
       exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       trap '_trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual_ret" "tempo máximo esgotado (SIGTERM)"' TERM
@@ -3401,6 +3488,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   printf 'current:   %s → %s\n' "$(curto_ou "$atual" '(nenhum)')" "${sha:0:7}"
   assentar_atalhos "$repo"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
+  soltar_troca_antes_das_stacks
 
   trap '_trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual" "tempo máximo esgotado (SIGTERM)"' TERM
   local rc_st=0
@@ -3618,6 +3706,12 @@ cmd_promover() {
     printf 'reversão:  %s → %s, pedida com --reversao\n' "${atual:0:7}" "${sha:0:7}"
   fi
 
+  if [ "$repo" = "platafirma-posto" ] && [ "$atual" != "$sha" ] && [ "$reversao" -eq 0 ] \
+    && [ "$etapa" != "trocar" ] && [ "$fase" != "trocar" ]; then
+    regenerar_posto_na_promocao_dele "$atual" "$sha" || exit $?
+    sha="${POSTO_SHA_REGENERADO:-$sha}"
+  fi
+
   if [ "$etapa" = "trocar" ]; then
     local tag_tr
     tag_tr="$("$GIT" --git-dir="$esp" describe --tags --exact-match "$sha" 2>/dev/null || echo '')"
@@ -3639,6 +3733,7 @@ cmd_promover() {
       compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       assentar_atalhos "$repo"
+      soltar_troca_antes_das_stacks
       exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       local rc_st_rec=0
       promover_stacks "$sha" || rc_st_rec=$?
@@ -3691,6 +3786,7 @@ cmd_promover() {
       etapa_ret="stacks"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
+    soltar_troca_antes_das_stacks
     if [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
       exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       local rc_st_ret=0
@@ -3796,8 +3892,8 @@ cmd_promover() {
     _registrar_artefatos_reserva "$repo" "$sha"
   fi
 
-  entrar_na_fila_de_troca "$repo" "$sha"
   ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "ensaiar_implantacao_desenvolvimento (exit $rc)" "$atual"; exit "$rc"; }
+  entrar_na_fila_de_troca "$repo" "$sha"
   compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "compilar_projecoes_release (exit $rc)" "$atual"; exit "$rc"; }
   ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
@@ -3806,6 +3902,7 @@ cmd_promover() {
   printf 'current:   %s → %s\n' "$(curto_ou "$atual" '(nenhum)')" "${sha:0:7}"
   assentar_atalhos "$repo"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
+  soltar_troca_antes_das_stacks
 
   local rc_st=0
   promover_stacks "$sha" || rc_st=$?
@@ -3982,7 +4079,9 @@ reservar_programas_da_promocao() {
 #   2. $PONTOS/<familia>/.promocao.lock (LOCK_EX, fd 9) — serializa promocoes da mesma familia
 #   3. $PONTOS/.em-promocao/<familia>.<pid>.json (LOCK_EX) — reserva artefatos em voo contra expurgo
 #      (a dos programas, programas-<familia>.<pid>.json no fd 11, abre antes da trava 1 e não espera nenhuma)
-#   4. $PONTOS/.troca.lock (LOCK_EX, fd 7) — serializa -dev, projecoes, current e stacks
+#   4. $PONTOS/.troca.lock (LOCK_EX, fd 7) — serializa a compilação das projeções e a troca de current e dos
+#      atalhos; o ensaio corre antes dela e as stacks sobem depois (soltar_troca_antes_das_stacks)
+#      (a promoção da platafirma-ui toma a trava 2 da família de cada cópia da Taipa que refaz, no fd 13)
 #   5. $PONTOS/.dev-ipam.lock (LOCK_EX, folha) — serializa IPAM /26 dentro de ops_dev_implantacao.py
 entrar_na_fila_de_promocao() {  # $1=ato ; resto = args do ato
   local ato="$1"; shift
@@ -4148,6 +4247,29 @@ sair_da_fila_de_troca() {
     PF_NA_FILA_DE_TROCA=0
   fi
   return 0
+}
+
+# As stacks de cada família sobem sem segurar as outras. A exceção é o catálogo, de onde toda família
+# compila as projeções: quem o recria segura a trava até ele voltar.
+soltar_troca_antes_das_stacks() {
+  case " ${STACKS_PROMOVER[*]-} " in
+    *" olaria "*|*" casa-db "*) return 0 ;;
+  esac
+  sair_da_fila_de_troca
+}
+
+# Segura a promoção da família dona da stack enquanto outra promoção mexe nos contêineres dela. A trava
+# mora no fd 13; a chamada seguinte, ou fechar o fd, a solta.
+segurar_familia_da_stack() {  # $1=stack ; 0 segura ou nada a segurar, 1 não conseguiu na espera
+  local fam
+  exec 13>&-
+  fam="$(ops_repositorio_da_stack "$1")" || return 0
+  if [ -z "$fam" ] || [ "$fam" = "${PF_LOCK_FAMILIA:-}" ]; then
+    return 0
+  fi
+  mkdir -p "$PONTOS/$fam"
+  exec 13>>"$PONTOS/$fam/.promocao.lock"
+  flock -x -w "${PF_PROMOCAO_ESPERA:-900}" 13
 }
 
 # DT 1199: o promover do core agenda `ops reiniciar porta` destacado para 5 s depois e sai,

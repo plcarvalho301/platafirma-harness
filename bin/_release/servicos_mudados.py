@@ -45,6 +45,8 @@ class Pedido:
     perfis: tuple[str, ...] = ()
     # Prefixo do nome provisório das imagens em uso, guardadas antes de uma construção.
     guardadas: str = ""
+    # Prefixo do nome das imagens recém-construídas, quando não é o da produção.
+    novas: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,10 +110,15 @@ def conteineres_de_pe(projeto: str) -> dict[str, list[dict[str, Any]]]:
     return achados
 
 
-def _conteudo_da_imagem(referencia: str) -> str:
-    return _rodar(
-        ["docker", "image", "inspect", "--format", "{{json .RootFS}} {{json .Config}}", referencia]
+def _conteudo_da_imagem(referencia: str) -> tuple[Any, dict[str, Any]]:
+    """As camadas e a configuração da imagem, sem os rótulos em que o Compose diz quem a construiu."""
+    saida = _rodar(
+        ["docker", "image", "inspect", "--format", "{{json .RootFS}}\n{{json .Config}}", referencia]
     )
+    camadas, config = (json.loads(linha) for linha in saida.splitlines())
+    rotulos = config.get("Labels") or {}
+    config["Labels"] = {k: v for k, v in rotulos.items() if not k.startswith(_ROTULO)}
+    return camadas, config
 
 
 def _iguais(antes: Path, depois: Path) -> bool:
@@ -238,6 +245,8 @@ class Comparacao:
         if construida and self._pedido.guardadas:
             em_uso = f"{self._pedido.guardadas}-{nome}"
         nova = servico.get("image") or f"{self._pedido.projeto}-{nome}"
+        if construida and self._pedido.novas:
+            nova = f"{self._pedido.novas}-{nome}"
         if _conteudo_da_imagem(em_uso) != _conteudo_da_imagem(nova):
             raise Mudou("mudou a imagem")
 
@@ -252,6 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--env-file", default="")
     parser.add_argument("--profile", action="append", default=[])
     parser.add_argument("--guardadas", default="")
+    parser.add_argument("--novas", default="")
     args = parser.parse_args(argv)
     pedido = Pedido(
         projeto=args.projeto,
@@ -261,6 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         env_file=args.env_file,
         perfis=tuple(args.profile),
         guardadas=args.guardadas,
+        novas=args.novas,
     )
     try:
         decisoes = Comparacao(pedido).decidir()

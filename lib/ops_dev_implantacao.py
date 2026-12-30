@@ -1440,7 +1440,8 @@ def _resolver_arvore_porta_host(
         return arvore_candidata
     for cand in (atalhos / "porta", atalhos / "core"):
         if (cand / "porta" / "app.py").is_file():
-            return cand
+            # A árvore, e não o atalho: outra família pode trocá-lo enquanto a cópia sobe.
+            return cand.resolve()
     if familia == "platafirma-core":
         return None
     raise ErroImplantacaoDev(
@@ -1458,14 +1459,14 @@ def _montar_ambiente_porta_dev(
     run_dir: Path,
 ) -> dict[str, str]:
     atalhos = ctx.release_raiz / "current"
-    harness_dir = arvore_candidata if familia == "platafirma-harness" else (atalhos / "harness")
-    core_dir = arvore_candidata if familia == "platafirma-core" else (atalhos / "core")
+    harness_dir = arvore_candidata if familia == "platafirma-harness" else (atalhos / "harness").resolve()
+    core_dir = arvore_candidata if familia == "platafirma-core" else (atalhos / "core").resolve()
     pdp_dir = core_dir / "acesso"
     py_paths: list[str] = []
     if familia == "platafirma-leitor-escritor":
         py_paths.append(str(arvore_candidata))
     elif (atalhos / "leitor-escritor").is_dir():
-        py_paths.append(str(atalhos / "leitor-escritor"))
+        py_paths.append(str((atalhos / "leitor-escritor").resolve()))
     py_paths.append(str(arvore_porta))
     if (arvore_porta / "lib").is_dir():
         py_paths.append(str(arvore_porta / "lib"))
