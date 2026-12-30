@@ -305,7 +305,7 @@ codigos:
       - listar
     regra: "interface-de-verbo:busca#leitura-pela-chave"
     diagnostico: "O rastreador em uso não tem o card, que pode ter fechado antes da troca de 29/12/2026."
-    cura: "Isso não prova que o card nunca existiu: os fechados antes da troca de 29/12/2026 ficaram no banco velho, que a busca não lê. Confira o número ou procure entre os cards que o rastreador tem."
+    cura: "Isso não prova que o card nunca existiu: a história dos fechados antes da troca de 29/12/2026 está no banco de eventos, em card:<ano>.<número>, e se lê com acervo consultar eventos. Confira o número ou procure entre os cards que o rastreador tem."
     proximo: "busca listar card"
   - codigo: card-fora-do-ato-analitico
     classe_saida: erro

@@ -1,8 +1,8 @@
 """Leitura e listagem de cards e comentários da busca, direto no serviço do rastreador.
 
 O serviço responde pelo card aberto e pelo fechado. Os cards fechados antes da troca de
-29/12/2026 ficaram no banco velho, e por isso a falta de um card aqui nunca é prova de que ele
-não existiu: a recusa diz isso, e a listagem não se declara universo fechado.
+29/12/2026 só existem como história no banco de eventos, e por isso a falta de um card aqui nunca é
+prova de que ele não existiu: a recusa diz isso, e a listagem não se declara universo fechado.
 
 As respostas saem na mesma forma do leitor único, para a borda de `bin/busca` tratar as duas igual.
 """
@@ -26,8 +26,9 @@ CLASSE_INCIDENTE = "incidente"
 _NIVEIS = ("epico", "solucao", "feature", "story", "ideia", "task")
 CLASSES_DO_RASTREADOR = frozenset({"card", CLASSE_INCIDENTE, CLASSE_COMENTARIO, *_NIVEIS})
 CURA_FORA_DO_RASTREADOR = (
-    "O rastreador em uso não tem o card {card}. Isso não prova que ele nunca existiu: os cards fechados "
-    "antes da troca de 29/12/2026 ficaram no banco velho, que a busca não lê."
+    "O rastreador em uso não tem o card {card}. Isso não prova que ele nunca existiu: a história dos cards "
+    "fechados antes da troca de 29/12/2026 está no banco de eventos. Leia-a com acervo consultar eventos "
+    "\"SELECT ts, origem, payload FROM negocio.evento WHERE sobre = 'card:<ano>.<número>' ORDER BY ts\"."
 )
 
 _PAGINA_MAXIMA = 200
