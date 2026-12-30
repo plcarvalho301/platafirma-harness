@@ -140,9 +140,18 @@ def ligar(api: ClienteTelemetria, banco: Banco, sessoes: list[str]) -> int:
 
 
 def sessoes_por_ligar(banco: Banco) -> list[str]:
-    """Sessões com chamada de conversa ainda sem par, para a passada depois da carga da madrugada."""
+    """Sessões com chamada de conversa ainda sem par, para a passada depois da carga da madrugada.
+
+    A sessão de que a porta não gravou nada fica de fora, porque nela não há par a achar. Se o registro da porta
+    entrar depois, a passada seguinte a pega.
+    """
     linhas = banco.consultar(
         "SELECT DISTINCT sessao::text FROM vista.chamada WHERE esfera = 'negocio' AND sessao IS NOT NULL "
-        "AND sinal_porta IS NULL AND starts_with(sobre, 'verbo:') AND ts > now() - interval '30 days'"
+        "AND sinal_porta IS NULL AND starts_with(sobre, 'verbo:') AND ts > now() - interval '30 days' "
+        "AND sessao IN ("
+        "SELECT sessao FROM vista.chamada WHERE esfera = 'negocio' AND instrumento = 'instrumento:porta-chamada' "
+        "AND ts > now() - interval '30 days' "
+        "UNION SELECT sessao FROM vista.envio WHERE esfera = 'negocio' AND instrumento = 'instrumento:porta-envio' "
+        "AND ts > now() - interval '30 days')"
     )
     return [linha[0] for linha in linhas]
