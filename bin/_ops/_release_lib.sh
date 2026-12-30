@@ -3870,6 +3870,9 @@ cmd_promover() {
     gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_eventos_porta (exit $rc)" "$atual"; exit "$rc"; }
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_biblioteca (exit $rc)" "$atual"; exit "$rc"; }
     gate_bibliotecas_importadas "$repo" "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_bibliotecas_importadas (exit $rc)" "$atual"; exit "$rc"; }
+    # A stack parada que não se monta nesta máquina sai da lista antes da construção das imagens: sem o
+    # segredo, a leitura da composição dela só deixaria erro do Docker e do Python no log (2026.2462.dt).
+    separar_stacks_impedidas "$sha"
     gate_imagens_das_stacks "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_imagens_das_stacks (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then
