@@ -39,6 +39,7 @@ PRAZO_DA_PARADA = timedelta(days=1)
 _RE_COPIA = re.compile(r"resgate-[a-z]+/")
 # O gancho juntou os pedaços com uma quebra no meio da linha cortada, e a linha se perdia. O histórico e o
 # inventário esperam, porque se comparam com as conversas. Sai quando o gancho corrigido estiver no posto.
+_PASTA_COM_EMENDA = "logs/chunks/"
 _RE_A_ESPERA = re.compile(
     r"antigravity/[^/]+/resgate-[a-z]+/logs/chunks/.*|fonte-antiga/(antigravity|codex|openclaw)-[a-z]+/.*"
 )
@@ -107,7 +108,9 @@ def _tamanho(caminho: Path) -> int:
 
 
 def _marca_de_lido(caminho: Path) -> Path:
-    return caminho.with_name(caminho.name + ".lido")
+    # A cópia de resgate se relê inteira depois da emenda errada, e o retorno longo dela precisa vir de novo.
+    da_copia = any(_RE_COPIA.fullmatch(f"{parte}/") for parte in caminho.parts)
+    return caminho.with_name(caminho.name + (".relido" if da_copia else ".lido"))
 
 
 def _posicao_ao_lado(arquivo: Arquivo) -> int:
@@ -335,7 +338,13 @@ class Carga:
         fim = linhas[-1].fim if linhas else inicio + len(dados)
         lidas = len(linhas) or 1
         ilegiveis = sum(linha.obj is None for linha in linhas) if linhas else 1
-        endereco = f"{self._arquivo.endereco}#{inicio}-{fim}"
+        arquivo = self._arquivo
+        endereco = f"{arquivo.endereco}#{inicio}-{fim}"
+        com_emenda = arquivo.programa == antigravity.CLIENTE and arquivo.copia
+        if com_emenda and banco.tem_fonte(arquivo.vizinho(_PASTA_COM_EMENDA).endereco):
+            # A leitura com a linha partida pode ter posto o retorno na chamada errada.
+            for sinal in traducao.sinais:
+                sinal.trocar_o_gravado()
         api = ClienteTelemetria(self._cfg)
         sha256 = hashlib.sha256(dados[: fim - inicio]).hexdigest()
         self._gravar_fonte(Gravador(api, banco), endereco, sha256, traducao.sinais, lidas, ilegiveis)

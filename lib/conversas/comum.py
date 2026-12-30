@@ -92,6 +92,10 @@ class Sinal:
         rand_b = int.from_bytes(resumo[2:10], "big") & ((1 << 62) - 1)
         return str(uuid.UUID(int=(ms << 80) | (0x7 << 76) | (rand_a << 64) | (0x2 << 62) | rand_b))
 
+    def trocar_o_gravado(self) -> None:
+        """Sobe a versão do sinal, para a telemetria trocar por ele o que uma leitura errada gravou."""
+        self.versao = (self.versao or _VERSAO_DO_TIPO.get(self.tipo, 1)) + 1
+
     def corpo(self, fonte_id: str) -> dict[str, Any]:
         """O sinal na forma de `padrao-de-interface:esquema-de-coleta`."""
         opcionais = {

@@ -48,6 +48,11 @@ class Banco:
         )
         return int(linhas[0][0] or 0)
 
+    def tem_fonte(self, comeco: str) -> bool:
+        """Se alguma fonte com linhas lidas tem este começo de endereço."""
+        sql = "SELECT EXISTS (SELECT 1 FROM vista.fonte WHERE starts_with(endereco, %s) AND lidas > 0)"
+        return bool(self.consultar(sql, [comeco])[0][0])
+
     def contexto(self, conversa: str, antes_de: datetime) -> Contexto | None:
         """Sessão, cadeira e turno em que a conversa estava no instante dado."""
         linhas = self.consultar(
