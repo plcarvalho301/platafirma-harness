@@ -70,8 +70,8 @@ _PASSAGENS: Mapping[EstadoMudanca | None, tuple[EstadoMudanca, ...]] = {
     "descartada": ("escrita",),
     "fechada": (),
 }
-# O card, com o ano na frente ou o sufixo da bancada atrás: `4381`, `2026.4381`, `4381-fix` e `pe-2212`.
-_RE_CARD = re.compile(r"^(?:(?:\d{2}|\d{4})\.)?((?:pe-)?\d{1,6})(?:-.*)?$")
+# O card, com o ano na frente ou o sufixo da bancada atrás: `4381`, `2026.4381`, `4381-fix` e `inc-1`.
+_RE_CARD = re.compile(r"^(?:(?:\d{2}|\d{4})\.)?((?:(?:pe|inc|ideia)-)?\d{1,6})(?:-.*)?$")
 _SQL_ESTADO = """
 SELECT e.payload->>'para' AS estado
   FROM casa.ficha f

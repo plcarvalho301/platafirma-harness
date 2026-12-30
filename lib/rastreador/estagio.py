@@ -19,7 +19,7 @@ SELO_INCIDENTE = "incidente"
 STATUS_SEM_CARD = frozenset({404, 410})
 
 _RE_CARD = re.compile(
-    r"^(?:card:)?#?(?:[sfe](?=\d))?((?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?|pe-\d+)(?:\.t\d+)?$",
+    r"^(?:card:)?#?(?:[sfe](?=\d))?((?:(?:\d{4}|\d{2})\.)?\d+(?:\.(?:pe|inc|ideia))?|(?:pe|inc|ideia)-(?:\d{2}\.)?\d+)(?:\.t\d+)?$",
     re.IGNORECASE,
 )
 

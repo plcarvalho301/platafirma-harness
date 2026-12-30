@@ -19,16 +19,14 @@ CAMPOS_CORPO: tuple[str, ...] = (
 )
 CAMPOS_CORPO_SET: frozenset[str] = frozenset(CAMPOS_CORPO)
 
-_RE_CARD_REF = re.compile(
-    r"^(?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?$"
+# O lote, o incidente e a ideia levam a sigla: `2027.0001.inc` na chave inteira, `inc-1` na curta.
+_CARD = (
+    r"(?:(?:(?:\d{4}|\d{2})\.)?\d+(?:\.(?:pe|inc|ideia))?"
+    r"|(?:pe|inc|ideia)-(?:(?:\d{4}|\d{2})\.)?\d+)"
 )
-_RE_CARD_PE_LEGADO = re.compile(r"^pe-(\d+)$", re.IGNORECASE)
-_RE_TASK = re.compile(
-    r"^(?:card:)?((?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?)\.(t\d+)$"
-)
-_RE_CAMPO = re.compile(
-    r"^(?:card:)?((?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?)\.([a-z][a-z0-9-]*)$"
-)
+_RE_CARD_REF = re.compile(rf"^{_CARD}$")
+_RE_TASK = re.compile(rf"^(?:card:)?({_CARD})\.(t\d+)$")
+_RE_CAMPO = re.compile(rf"^(?:card:)?({_CARD})\.([a-z][a-z0-9-]*)$")
 _RE_INSUMO = re.compile(r"^insumo:(\d+)$")
 _RE_COMENTARIO = re.compile(r"^comentario:(\d+)$")
 _RE_FLUXO = re.compile(r"^fluxo:([a-z][a-z0-9-]*)$")
@@ -36,7 +34,7 @@ _RE_CHAVE_FICHA = re.compile(r"^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9.:/_-]*$")
 _RE_SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
 
 FORMAS_ENDERECO_TEXTO = (
-    "<n>, <ano>.<n>, card:<n>, <card>.<campo>, <story>.t<n>, "
+    "<n>, <ano>.<n>, pe-<n>, inc-<n>, ideia-<n>, card:<n>, <card>.<campo>, <story>.t<n>, "
     "insumo:<n>, comentario:<n> ou fluxo:<slug>"
 )
 
@@ -122,15 +120,9 @@ def analisar_endereco(
         )
         return _conferir_tipo(end, aceitos, ato)
 
-    # Primeiro testar se é card direto (inclui 2026.5230 e 2026.2225.pe)
-    sem_prefixo_card = tok[5:] if tok.startswith("card:") else tok
-    if _RE_CARD_REF.fullmatch(sem_prefixo_card):
-        end = Endereco(tipo="card", bruto=bruto, ref=sem_prefixo_card, card=sem_prefixo_card)
-        return _conferir_tipo(end, aceitos, ato)
-
-    m_pe = _RE_CARD_PE_LEGADO.fullmatch(sem_prefixo_card)
-    if m_pe:
-        ref = f"pe-{m_pe.group(1)}"
+    # Antes do campo do corpo, porque `2026.2225.pe` também tem a forma de um campo.
+    ref = (tok[5:] if tok.startswith("card:") else tok).lower()
+    if _RE_CARD_REF.fullmatch(ref):
         end = Endereco(tipo="card", bruto=bruto, ref=ref, card=ref)
         return _conferir_tipo(end, aceitos, ato)
 

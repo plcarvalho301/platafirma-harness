@@ -63,8 +63,12 @@ _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/@-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_RE_CARD = re.compile(r"^#?[sfe]?(?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?$", re.IGNORECASE)
-_RE_CARD_ALVO = re.compile(r"^#?(?:pe-\d+|(?:(?:\d{4}|\d{2})\.)?\d+(?:\.pe)?)$", re.IGNORECASE)
+_RE_CARD = re.compile(
+    r"^#?[sfe]?(?:(?:\d{4}|\d{2})\.)?\d+(?:\.(?:pe|inc|ideia))?$", re.IGNORECASE
+)
+_RE_CARD_ALVO = re.compile(
+    r"^#?(?:(?:pe|inc|ideia)-(?:\d{2}\.)?\d+|(?:(?:\d{4}|\d{2})\.)?\d+(?:\.(?:pe|inc|ideia))?)$", re.IGNORECASE
+)
 _RE_CARD_DT = re.compile(
     r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
 )

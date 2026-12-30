@@ -1487,6 +1487,15 @@ def _balde_listar(argv: list[str]) -> int:
     return 0
 
 
+def _chave_inteira(dest: DestinoResolvido, slug: str, escrita: str, onde: str) -> str:
+    """A chave inteira do item que o número curto aponta. Quem resolve é o serviço de eventos."""
+    ch_q = urllib.parse.quote(escrita.strip(), safe="")
+    item = _requisicao_json(
+        "GET", f"{dest.endereco_http}{dest.rota_leitura}/{ch_q}", onde=onde, alvo=f"{slug} {escrita}"
+    )
+    return str(item.get("chave") or escrita.strip())
+
+
 def _balde_ler(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila ler balde", add_help=False)
     parser.add_argument("slug")
@@ -1784,7 +1793,7 @@ def _balde_trocar(argv: list[str]) -> int:
     dados_patch = _validar_dados_contra_schema(dados_brutos, schema, parcial=True, onde=onde)
     for campo in limpar_campos:
         dados_patch[campo] = None
-    item_chave = args.chave.strip()
+    item_chave = _chave_inteira(dest, args.slug, args.chave, onde)
     payload: dict[str, Any] = {
         "ato": "remedir",
         "balde": schema["balde"],
@@ -1896,6 +1905,7 @@ def _balde_tratar(argv: list[str]) -> int:
         "GET", f"{dest.endereco_http}{dest.rota_leitura}/{ch_q}", onde=onde, alvo=f"{args.slug} {item_chave}"
     )
     de_estado = (vigente.get("estado") if isinstance(vigente, Mapping) else None) or "aberta"
+    item_chave = str(vigente.get("chave") or item_chave) if isinstance(vigente, Mapping) else item_chave
     payload = {
         "ato": "encerrar",
         "balde": schema["balde"],
