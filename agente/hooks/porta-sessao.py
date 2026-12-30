@@ -35,6 +35,8 @@ RE_TUPLA_INICIO = re.compile(r"^\s*\(([^()]+)\)")
 
 TETO_CARACTERES_HOOK_CODE = 10_000
 TETO_TOKENS_HOOK_CODE = 2_125  # int((10_000 / 4.0) * 0.85)
+# Folga da linha com a sessão e a cadeira, que o hook põe antes do texto da porta.
+FOLGA_CABECALHO_ABERTURA = 100
 JANELA_DEDUP_S = 30
 PRAZO_CABECALHO_S = 0.5
 PRAZO_LOUSA_S = 0.5
@@ -704,6 +706,7 @@ def _abrir_primeiro_turno(sid_code: str, prompt: str, ev: Mapping[str, Any]) -> 
         "cadeira": cadeira,
         "pergunta": prompt,
         "superficie": "claude-code",
+        "teto_caracteres": TETO_CARACTERES_HOOK_CODE - FOLGA_CABECALHO_ABERTURA,
     }
     if chapeu:
         corpo_ab["chapeu"] = chapeu
