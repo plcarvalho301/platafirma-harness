@@ -40,8 +40,8 @@ from conversas.comum import (
 from conversas.gravacao import Conta, Gravador
 
 PROGRAMA = "exportacao"
-# O banco tem meses a partir deste. O que veio antes é da carga das fontes antigas (5462).
-PRIMEIRO_MES = datetime(2026, 12, 1, tzinfo=UTC)
+# O banco tem meses a partir deste, e a linha de antes não teria onde entrar.
+PRIMEIRO_MES = datetime(2025, 7, 1, tzinfo=UTC)
 _PEDACO = 1 << 20
 _RE_CONVERSA_GEMINI = re.compile(r"gemini\.google\.com/app/([0-9a-f]+)")
 _RE_MARCA = re.compile(r"<[^>]+>")

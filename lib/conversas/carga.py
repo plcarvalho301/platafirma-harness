@@ -21,7 +21,7 @@ from typing import Any
 
 import oplog_extracao
 import raizes
-from conversas import antigravity, claude_code, exportacoes, historico_curto, pares
+from conversas import antigravity, claude_code, exportacoes, historico_curto, outros_programas, pares
 from conversas.banco import Banco, abrir_banco
 from conversas.comum import Contexto, Traducao
 from conversas.falas import BaldeDeFalas
@@ -227,6 +227,11 @@ class Carga:
 
     def _traduzir(self, banco: Banco, inicio: int, dados: bytes, tamanho: int | None) -> Traducao | None:
         arquivo = self._arquivo
+        if arquivo.nome in outros_programas.FORMATOS:
+            return outros_programas.traduzir(
+                dados, inicio, conversa=arquivo.conversa, nome=arquivo.nome, lugar=arquivo.endereco,
+                release=self._release,
+            )
         if arquivo.programa == historico_curto.PROGRAMA:
             return historico_curto.traduzir(
                 dados, inicio, banco.envios_das_conversas, BaldeDeFalas().ler,
