@@ -125,7 +125,7 @@ def _acompanhar(proc: subprocess.Popen[bytes], canal: _Canal, pasta: Path, prazo
         while canal.aberto:
             prontos = select.select([vida, canal.fd], [], [], max(0.0, fim - time.monotonic()))[0]
             if not prontos:
-                print(AVISO_PRAZO, file=sys.stderr, flush=True)
+                sys.stderr.write(f"{AVISO_PRAZO}\n")
                 break
             if vida in prontos:
                 break
@@ -148,7 +148,7 @@ def main() -> int:
     while canal.aberto and not linhas:
         linhas = canal.ler()
     if not linhas:
-        print(f"{AVISO_NAO_ABRIU}: a entrada fechou sem pedido", file=sys.stderr)
+        sys.stderr.write(f"{AVISO_NAO_ABRIU}: a entrada fechou sem pedido\n")
         return _SAIDA_USO
     pedido, *renovados = linhas
 
@@ -164,7 +164,7 @@ def main() -> int:
         try:
             proc = _abrir(pasta, pedido)
         except OSError as exc:
-            print(f"{AVISO_NAO_ABRIU}: {exc}", file=sys.stderr)
+            sys.stderr.write(f"{AVISO_NAO_ABRIU}: {exc}\n")
             return _SAIDA_DEPENDENCIA
         return _acompanhar(proc, canal, pasta, float(pedido["prazo_s"]))
     finally:
