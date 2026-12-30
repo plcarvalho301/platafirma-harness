@@ -1505,7 +1505,7 @@ _declarado_em() {  # $1=nome sem .service; imprime o primeiro arquivo declarado 
   return 1
 }
 
-_inspecao_campo() {  # stdin=docker inspect; $1=resumo|projeto|imagem
+_inspecao_campo() {  # stdin=docker inspect; $1=resumo|projeto|servico|imagem
   python3 -c '
 import json, sys
 d = json.load(sys.stdin)[0]
@@ -1513,6 +1513,8 @@ cfg, st = d.get("Config") or {}, d.get("State") or {}
 proj = (cfg.get("Labels") or {}).get("com.docker.compose.project") or ""
 if sys.argv[1] == "projeto":
     print(proj); raise SystemExit(0)
+if sys.argv[1] == "servico":
+    print((cfg.get("Labels") or {}).get("com.docker.compose.service") or ""); raise SystemExit(0)
 if sys.argv[1] == "imagem":
     print(cfg.get("Image") or ""); raise SystemExit(0)
 mont = ["%s -> %s (%s)" % (m.get("Source"), m.get("Destination"), "rw" if m.get("RW") else "ro")
@@ -1622,22 +1624,51 @@ raise SystemExit(1)
 PY
 }
 
+# Diz se a composição atual da stack ainda declara o serviço ou o volume, em qualquer perfil.
+# Sai 0 quando declara e 1 quando já não declara. Composição ilegível sai 0, porque sem ela não se
+# prova que o alvo é sobra. Volume externo e volume renomeado sobre a mesma chave contam como declarados.
+_composicao_declara() {  # $1=stack $2=services|volumes $3=chave na composição $4=nome no docker
+  local composicao rc=0
+  exigir_stack_ajudante || return 0
+  composicao="$("$STACK_AJUDANTE" compose "$1" --profile '*' config --format json 2>/dev/null)" || return 0
+  python3 -c '
+import json, sys
+parte, chave, nome = sys.argv[1:4]
+try:
+    composicao = json.load(sys.stdin)
+    if not composicao["services"]:
+        raise ValueError("composição sem serviço")
+    declarados = composicao.get(parte) or {}
+    campo = "container_name" if parte == "services" else "name"
+    nomes = {(item or {}).get(campo) for item in declarados.values()}
+except (ValueError, KeyError, TypeError, AttributeError):
+    raise SystemExit(0)
+raise SystemExit(0 if chave in declarados or nome in nomes else 10)
+' "$2" "$3" "$4" <<<"$composicao" || rc=$?
+  [ "$rc" -ne 10 ]
+}
+
 _remover_conteiner() {  # $1=contêiner $2=ver
-  local c="$1" ver="$2" j proj img arq stack_reg
+  local c="$1" ver="$2" j proj img arq stack_reg servico sobra=""
   j=$(docker inspect -- "$c" 2>/dev/null) || { echo "infra: erro: docker inspect falhou em $c — nada removido" >&2; exit 5; }
   printf '%s' "$j" | _inspecao_campo resumo \
     || { echo "infra: erro: inspeção de $c ilegível — nada removido" >&2; exit 5; }
   proj=$(printf '%s' "$j" | _inspecao_campo projeto)
   img=$(printf '%s' "$j" | _inspecao_campo imagem)
   if [ -n "$proj" ]; then
+    sobra="o projeto compose '$proj' não é de stack declarada"
     if stack_reg=$(_stack_do_projeto_compose "$proj"); then
-      echo "ops: $c é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
-      exit 2
+      servico=$(printf '%s' "$j" | _inspecao_campo servico)
+      if _composicao_declara "$stack_reg" services "$servico" "$c"; then
+        echo "ops: $c é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
+        exit 2
+      fi
+      sobra="a stack $stack_reg já não declara este contêiner"
     fi
   fi
   if [ "$ver" = 1 ]; then
     if [ -n "$proj" ]; then
-      echo "removível: sim — projeto compose '$proj' não está em stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner e eventuais volumes anônimos saem (a imagem e volumes nomeados ficam)"
+      echo "removível: sim — $sobra; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner e eventuais volumes anônimos saem (a imagem e volumes nomeados ficam)"
     else
       echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner e eventuais volumes anônimos saem (a imagem fica)"
     fi
@@ -1706,7 +1737,7 @@ _remover_rede() {  # $1=rede $2=ver
   echo "removida: rede $r · inspeção guardada em $arq"
 }
 
-_inspecao_volume_campo() {  # stdin=docker volume inspect; $1=resumo|projeto|anonimo
+_inspecao_volume_campo() {  # stdin=docker volume inspect; $1=resumo|projeto|chave|anonimo
   python3 -c '
 import json, re, sys
 d = json.load(sys.stdin)[0]
@@ -1718,6 +1749,8 @@ eh_anonimo = ("com.docker.volume.anonymous" in labels) or (
 )
 if sys.argv[1] == "projeto":
     print(proj); raise SystemExit(0)
+if sys.argv[1] == "chave":
+    print(labels.get("com.docker.compose.volume") or ""); raise SystemExit(0)
 if sys.argv[1] == "anonimo":
     print("sim" if eh_anonimo else "nao"); raise SystemExit(0)
 print("volume:    %s" % (nome or "-"))
@@ -1729,16 +1762,21 @@ print("stack:     %s" % (proj or "nenhuma (avulso)"))
 }
 
 _remover_volume() {  # $1=volume $2=ver $3=confirmar
-  local v="$1" ver="$2" confirmar="${3:-0}" j proj anonimo arq stack_reg em_uso
+  local v="$1" ver="$2" confirmar="${3:-0}" j proj anonimo arq stack_reg em_uso chave sobra=""
   j=$(docker volume inspect -- "$v" 2>/dev/null) || { echo "infra: erro: docker volume inspect falhou em $v — nada removido" >&2; exit 5; }
   printf '%s' "$j" | _inspecao_volume_campo resumo \
     || { echo "infra: erro: inspeção do volume $v ilegível — nada removido" >&2; exit 5; }
   proj=$(printf '%s' "$j" | _inspecao_volume_campo projeto)
   anonimo=$(printf '%s' "$j" | _inspecao_volume_campo anonimo)
   if [ -n "$proj" ]; then
+    sobra="o projeto compose '$proj' não é de stack declarada"
     if stack_reg=$(_stack_do_projeto_compose "$proj"); then
-      echo "ops: $v é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
-      exit 2
+      chave=$(printf '%s' "$j" | _inspecao_volume_campo chave)
+      if _composicao_declara "$stack_reg" volumes "$chave" "$v"; then
+        echo "ops: $v é da stack $stack_reg, que ainda o declara; tire-o da composição e suba a stack antes de remover" >&2
+        exit 2
+      fi
+      sobra="a stack $stack_reg já não declara este volume"
     fi
   fi
   em_uso=$(docker ps -a --filter "volume=$v" --format '{{.Names}}' 2>/dev/null | paste -sd ',' -)
@@ -1748,7 +1786,7 @@ _remover_volume() {  # $1=volume $2=ver $3=confirmar
   fi
   if [ "$anonimo" != "sim" ]; then
     if [ "$ver" = 1 ]; then
-      echo "removível: com --confirmar — volume nomeado órfão sem contêiner; repita com --confirmar para apagar sem volta"
+      echo "removível: com --confirmar — volume nomeado sem contêiner${sobra:+, e $sobra}; repita com --confirmar para apagar sem volta"
       return 0
     fi
     if [ "$confirmar" != 1 ]; then
@@ -1757,7 +1795,7 @@ _remover_volume() {  # $1=volume $2=ver $3=confirmar
     fi
   elif [ "$ver" = 1 ]; then
     if [ -n "$proj" ]; then
-      echo "removível: sim — volume anônimo de projeto compose '$proj' fora de stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
+      echo "removível: sim — volume anônimo, e $sobra; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
     else
       echo "removível: sim — volume anônimo avulso; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
     fi
