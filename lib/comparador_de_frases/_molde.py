@@ -22,9 +22,10 @@ _RE_PEDACO = re.compile(r"<([a-z][a-z0-9_]*)(:numero(?::([0-9]+)(?:-([0-9]+))?)?
 _MARCAS = "<>|*"
 
 _PALAVRA_OU_CHAVE = f"{_LETRA}+(?:[-.:/]{_LETRA}+)*"
-# O número que é parte de chave, data ou hora não vale sozinho.
+# O número que vem colado depois de outra palavra ou que segue em outro número (chave, data, hora)
+# não vale sozinho: «2026.5450» não é 2026 nem 5450, e «5450.t2» é 5450.
 _NUMERO_SOLTO_ANTES = f"(?<!{_LETRA}[-.:/])"
-_NUMERO_SOLTO_DEPOIS = rf"(?!\.{_LETRA}|[-:][0-9])"
+_NUMERO_SOLTO_DEPOIS = "(?![-.:/][0-9])"
 
 
 def _compilar_molde(molde: str) -> re.Pattern[str]:

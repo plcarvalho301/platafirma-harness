@@ -104,8 +104,8 @@ operacoes:
             palavra (acervo); raiz (pesquis*); alternativas (busca|busque|procur*); folga (...3, de
             zero a três palavras no lugar; ... sozinho vale até quatro); e pedaço variável (<alvo>,
             uma palavra ou chave; <alvo:numero>, só algarismos; <alvo:numero:3-5>, de três a cinco
-            algarismos), que aceita texto colado, como em #<alvo:numero>. O número que é parte de
-            chave, data ou hora não casa sozinho.
+            algarismos), que aceita texto colado, como em #<alvo:numero>. O número que segue
+            em outro número, como em chave, data ou hora, não casa sozinho.
           limites: >-
             Não começa nem termina em folga, não tem duas folgas seguidas, a folga vai até vinte
             palavras e o nome do pedaço variável não se repete.
