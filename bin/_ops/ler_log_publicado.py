@@ -133,6 +133,14 @@ def _filtrar_termo(texto: str, padrao: re.Pattern[str], *, linha_inicial: int = 
     return "".join(saida)
 
 
+def _procurar(texto: str, termo: str, *, literal: bool, linha_inicial: int) -> tuple[str, list[str]]:
+    """As linhas que casam com o termo e, quando nenhuma casa mas o texto exato existe, o aviso que diz isso."""
+    achadas = _filtrar_termo(texto, _padrao_do_termo(termo, literal=literal), linha_inicial=linha_inicial)
+    if achadas or literal or not _filtrar_termo(texto, _padrao_do_termo(termo, literal=True)):
+        return achadas, []
+    return "", ["o padrão não casou linha nenhuma, mas o texto exato aparece no log; repita com --literal"]
+
+
 def _aplicar_linhas(texto: str, spec: str) -> tuple[str, int]:
     s = spec.strip()
     todas = texto.splitlines(keepends=True)
@@ -310,10 +318,8 @@ def ler_log_publicado(
                 2, "forma-invalida", onde="--linhas", recebido=str(linhas)
             ) from None
     if termo is not None and str(termo) != "":
-        lido = corpo
-        corpo = _filtrar_termo(lido, _padrao_do_termo(str(termo), literal=literal), linha_inicial=linha_ini)
-        if not corpo and not literal and _filtrar_termo(lido, _padrao_do_termo(str(termo), literal=True)):
-            avisos.append("o padrão não casou linha nenhuma, mas o texto exato aparece no log; repita com --literal")
+        corpo, avisos_da_procura = _procurar(corpo, str(termo), literal=literal, linha_inicial=linha_ini)
+        avisos += avisos_da_procura
 
     bruto = corpo.encode("utf-8", errors="replace")
     limite = int(max_bytes) if (max_bytes is not None and int(max_bytes) > 0) else _TETO_PADRAO
