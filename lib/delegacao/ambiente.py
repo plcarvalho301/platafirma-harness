@@ -12,17 +12,25 @@ import os
 import re
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import IO
 from urllib.parse import urlsplit
+
+from isolacao.exec_conta import argv_sob_conta
 
 from . import SAIDA_DEPENDENCIA, SAIDA_RECUSA, SAIDA_USO, ErroDelegacao
 
 URL_PORTA_DELEGACAO_PADRAO = "http://127.0.0.1:8011/mcp"
 PATH_MINIMO_PADRAO = "/usr/local/bin:/usr/bin:/bin"
 NOME_SERVIDOR_MCP_PADRAO = "delegacao"
+CONTA_DO_AGENTE = "claudinho"
+_LANCADOR = Path(__file__).resolve().with_name("lancador.py")
 
 _HOSTS_LOOPBACK: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -68,6 +76,85 @@ class PastaIsolada:
     home: Path
     cwd: Path
     tmpdir: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ArquivoDoAgente:
+    """Arquivo que o lançador grava na pasta do agente; `caminho` é relativo a ela."""
+
+    caminho: str
+    conteudo: str
+    modo: int = 0o600
+
+
+@dataclass(frozen=True, slots=True)
+class PedidoAoLancador:
+    """O que o lançador precisa para abrir o agente; `MARCA_PASTA` vale em `argv` e em `env`."""
+
+    argv: Sequence[str]
+    env: Mapping[str, str]
+    arquivos: Sequence[ArquivoDoAgente]
+    tarefa: str
+    prazo_s: float
+
+
+class CanalDoAgente:
+    """Ponta do motor no canal com o lançador; fechar o canal encerra o agente."""
+
+    def __init__(self, entrada: IO[str]) -> None:
+        self._entrada = entrada
+        # A renovação da credencial escreve de outra linha de execução.
+        self._trava = threading.Lock()
+
+    def enviar(self, dados: Mapping[str, object]) -> None:
+        """Manda uma linha; sem quem leia, não faz nada, porque a saída do lançador diz o motivo."""
+        with self._trava:
+            if self._entrada.closed:
+                return
+            try:
+                self._entrada.write(json.dumps(dados, ensure_ascii=False) + "\n")
+                self._entrada.flush()
+            except BrokenPipeError:
+                pass
+
+    def regravar(self, arquivo: ArquivoDoAgente) -> None:
+        """Troca um arquivo na pasta do agente que já está rodando."""
+        self.enviar(asdict(arquivo))
+
+    def fechar(self) -> None:
+        """Encerra o agente, se ele ainda roda; repetir não tem efeito."""
+        with self._trava:
+            try:
+                self._entrada.close()
+            except BrokenPipeError:
+                pass
+
+
+def abrir_na_conta_do_agente(
+    pedido: PedidoAoLancador,
+    *,
+    popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
+) -> tuple[subprocess.Popen[str], CanalDoAgente]:
+    """Abre o agente na conta `claudinho` e devolve o processo e o canal que o mantém vivo.
+
+    O `stdin` sai do processo devolvido, porque `communicate` o fecharia e encerraria o agente.
+    """
+    # Só o mínimo atravessa: o ambiente vai em argumento, que toda conta da máquina lê.
+    ambiente = {"PATH": PATH_MINIMO_PADRAO, "LANG": "C.UTF-8", "HOME": f"/home/{CONTA_DO_AGENTE}"}
+    proc = popen(
+        argv_sob_conta([sys.executable, "-I", str(_LANCADOR)], CONTA_DO_AGENTE, ambiente),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd="/",
+    )
+    canal = CanalDoAgente(proc.stdin)
+    proc.stdin = None
+    canal.enviar(asdict(pedido))
+    return proc, canal
 
 
 def mascarar_segredos(texto: str) -> str:
