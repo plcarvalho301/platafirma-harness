@@ -2146,28 +2146,22 @@ for nome, servico in sorted((json.load(sys.stdin).get("services") or {}).items()
 ' <<<"$composicao"
 }
 
-# Reconstrói os serviços de código próprio da stack eventos e recria os que estão de pé (sem tocar
-# eventos-db) quando a promoção de platafirma-core altera o código deles, os contratos embutidos na
-# imagem (2026.2108.dt) ou a biblioteca de validação de token.
-reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
-  local sha="$1" ajudante_bin="$2" ant="${3:-}"
-  local eventos_em_fora=0 s_fora
+# Reconstrói os serviços de código próprio de uma stack de platafirma-core que sobe à mão e recria os que
+# estão de pé, sem tocar o banco dela, quando a promoção altera um dos caminhos que fazem a imagem.
+reconstruir_servicos_de_codigo() {  # $1=stack $2=sha $3=ajudante_bin $4=atual(ou vazio) $5..=caminhos que fazem a imagem
+  local stack="$1" sha="$2" ajudante_bin="$3" ant="$4"
+  shift 4
+  local -a caminhos=("$@")
+  local rotulo="$stack:" em_fora=0 s_fora
   for s_fora in ${STACKS_FORA[@]+"${STACKS_FORA[@]}"}; do
-    if [ "$s_fora" = "eventos" ]; then
-      eventos_em_fora=1
+    if [ "$s_fora" = "$stack" ]; then
+      em_fora=1
       break
     fi
   done
-  [ "$eventos_em_fora" -eq 1 ] || return 0
+  [ "$em_fora" -eq 1 ] || return 0
 
   local esp; esp="$(espelho_de "platafirma-core")"
-  local -a caminhos=(
-    "deploy/eventos/servico/"
-    "deploy/eventos/docker-compose.yml"
-    "registros/esquemas/"
-    "registros/familias/"
-    "acesso/validacao_de_token/"
-  )
   local precisa=0 mudou=""
   if [ "${PF_STACK_RECRIAR:-0}" = "1" ] || [ -z "$ant" ] || [ "$ant" = "$sha" ]; then
     precisa=1
@@ -2178,7 +2172,7 @@ reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
     precisa=1
   fi
   if [ "$precisa" -eq 0 ]; then
-    printf 'eventos:   código da stack inalterado de %s a %s — serviços mantidos\n' "${ant:0:7}" "${sha:0:7}"
+    printf '%-10s código da stack inalterado de %s a %s — serviços mantidos\n' "$rotulo" "${ant:0:7}" "${sha:0:7}"
     return 0
   fi
 
@@ -2189,10 +2183,10 @@ reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
     prazo=(timeout "$limite_s")
   fi
   errf="$(mktemp)"; outf="$(mktemp)"
-  if ! servicos="$(_servicos_com_build "$ajudante_bin" eventos 2>"$errf")"; then
+  if ! servicos="$(_servicos_com_build "$ajudante_bin" "$stack" 2>"$errf")"; then
     cat "$errf" >&2
-    STACK_FALHOU="eventos"
-    STACK_MOTIVO="composição da stack eventos ilegível: $(tail -n 3 "$errf")"
+    STACK_FALHOU="$stack"
+    STACK_MOTIVO="composição da stack $stack ilegível: $(tail -n 3 "$errf")"
     rm -f "$errf" "$outf"
     return 5
   fi
@@ -2200,23 +2194,23 @@ reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
   for serv in "${lista[@]}"; do
     [ -n "$serv" ] || continue
     rc_e=0
-    running_id="$("$ajudante_bin" compose eventos ps -q --status running "$serv" 2>/dev/null || true)"
+    running_id="$("$ajudante_bin" compose "$stack" ps -q --status running "$serv" 2>/dev/null || true)"
     if [ -n "$running_id" ]; then
-      printf 'eventos:   eventos/%s → reconstruindo e recriando (%s)\n' "$serv" "${sha:0:7}"
+      printf '%-10s %s/%s → reconstruindo e recriando (%s)\n' "$rotulo" "$stack" "$serv" "${sha:0:7}"
       acao=(up -d --build --force-recreate --no-deps --wait "$serv")
-      cmd_retomar="ops subir instancia stack:eventos -d --build --force-recreate --no-deps $serv"
+      cmd_retomar="ops subir instancia stack:$stack -d --build --force-recreate --no-deps $serv"
     else
-      printf 'eventos:   eventos/%s parado → reconstruindo imagem sem iniciar (%s)\n' "$serv" "${sha:0:7}"
+      printf '%-10s %s/%s parado → reconstruindo imagem sem iniciar (%s)\n' "$rotulo" "$stack" "$serv" "${sha:0:7}"
       acao=(build "$serv")
-      cmd_retomar="$ajudante_bin compose eventos build $serv"
+      cmd_retomar="$ajudante_bin compose $stack build $serv"
     fi
-    "${prazo[@]}" "$ajudante_bin" compose eventos "${acao[@]}" >"$outf" 2>"$errf" || rc_e=$?
+    "${prazo[@]}" "$ajudante_bin" compose "$stack" "${acao[@]}" >"$outf" 2>"$errf" || rc_e=$?
     cat "$outf"
     cat "$errf" >&2
     if [ "$rc_e" -ne 0 ]; then
-      STACK_FALHOU="eventos/$serv"
+      STACK_FALHOU="$stack/$serv"
       if [ "$rc_e" -eq 124 ]; then
-        STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir eventos/$serv; retomar: ${cmd_retomar}"
+        STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir $stack/$serv; retomar: ${cmd_retomar}"
       else
         trecho_err="$(tail -n 3 "$errf" 2>/dev/null || true)"
         STACK_MOTIVO="${trecho_err:+${trecho_err}; }retomar: ${cmd_retomar}"
@@ -2280,7 +2274,11 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     reconstruir_copias_taipa "$sha" "$ajudante_bin" || return $?
   fi
   if [ "$repo_alvo" = "platafirma-core" ]; then
-    reconstruir_eventos_api "$sha" "$ajudante_bin" "${3:-${atual:-}}" || return $?
+    # Na stack de eventos, fazem a imagem o código, a composição, os contratos embutidos nela (2026.2108.dt)
+    # e a biblioteca de validação de token.
+    reconstruir_servicos_de_codigo eventos "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
+      "deploy/eventos/servico/" "deploy/eventos/docker-compose.yml" \
+      "registros/esquemas/" "registros/familias/" "acesso/validacao_de_token/" || return $?
   fi
   return 0
 }
