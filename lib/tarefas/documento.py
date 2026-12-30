@@ -555,10 +555,21 @@ def montar_payload_criar(
     if campos:
         payload["campos"] = campos
 
-    ref_ideia: str | None = None
-    if "ideia" in dados and dados["ideia"] is not None:
-        ref_ideia = _normalizar_ref_card_dado(dados["ideia"], campo="ideia", ato="criar")
-    if ref_ideia is not None and "ideias" in dados and dados["ideias"] is not None:
+    ref_ideia = _extrair_ideias_criar(dados, payload, tipo)
+    return payload, ref_ideia
+
+
+def _normalizar_lista_ideias(valor: Any, *, ato: str) -> list[str]:
+    return [
+        ref
+        for x in _como_lista_str(valor, campo="ideias", ato=ato)
+        if (ref := _normalizar_ref_card_dado(x, campo="ideias", ato=ato))
+    ]
+
+
+def _extrair_ideias_criar(dados: Mapping[str, Any], payload: dict[str, Any], tipo: str) -> str | None:
+    ref_ideia = _normalizar_ref_card_dado(dados["ideia"], campo="ideia", ato="criar") if dados.get("ideia") is not None else None
+    if ref_ideia is not None and dados.get("ideias") is not None:
         raise Recusa(
             2,
             "combinacao-invalida",
@@ -570,14 +581,10 @@ def montar_payload_criar(
             fatos={"campo": "ideias", "conflito": "ideia"},
         )
     if "ideias" in dados:
-        ideias_norm = [
-            ref
-            for x in _como_lista_str(dados["ideias"], campo="ideias", ato="criar")
-            if (ref := _normalizar_ref_card_dado(x, campo="ideias", ato="criar"))
-        ]
+        ideias_norm = _normalizar_lista_ideias(dados["ideias"], ato="criar")
         if ideias_norm:
             payload["ideias"] = ideias_norm
-    return payload, ref_ideia
+    return ref_ideia
 
 
 def montar_payload_trocar_card(
@@ -632,11 +639,7 @@ def montar_payload_trocar_card(
             for x in _como_lista_str(dados["componentes"], campo="componentes", ato="trocar")
         ]
     if "ideias" in dados:
-        payload["ideias"] = [
-            ref
-            for x in _como_lista_str(dados["ideias"], campo="ideias", ato="trocar")
-            if (ref := _normalizar_ref_card_dado(x, campo="ideias", ato="trocar"))
-        ]
+        payload["ideias"] = _normalizar_lista_ideias(dados["ideias"], ato="trocar")
 
     for campo in CAMPOS_CORPO:
         if campo in dados:

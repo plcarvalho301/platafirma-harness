@@ -1314,6 +1314,13 @@ def executar_comentar(
 # --- 7. mover ---------------------------------------------------------------
 
 
+def _linha_chaves_movimento(rotulo: str, itens: Any) -> str | None:
+    if not isinstance(itens, list) or not itens:
+        return None
+    chaves = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in itens]
+    return f"{rotulo}: {', '.join(chaves)}"
+
+
 def _formatar_resultado_movimento(
     chave: str, dado: Mapping[str, Any], *, verbo_acao: str
 ) -> str:
@@ -1330,29 +1337,23 @@ def _formatar_resultado_movimento(
         if trilha:
             linhas.append(f"passagens: {trilha}")
 
-    filhas_mov = dado.get("filhas_movidas")
-    if isinstance(filhas_mov, list) and filhas_mov:
-        chaves_fm = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in filhas_mov]
-        linhas.append(f"também andaram: {', '.join(chaves_fm)}")
-
-    ideias_abs = dado.get("ideias_absorvidas")
-    if isinstance(ideias_abs, list) and ideias_abs:
-        chaves_ia = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in ideias_abs]
-        linhas.append(f"ideias absorvidas: {', '.join(chaves_ia)}")
+    for rotulo, campo in (
+        ("também andaram", "filhas_movidas"),
+        ("ideias absorvidas", "ideias_absorvidas"),
+    ):
+        if linha := _linha_chaves_movimento(rotulo, dado.get(campo)):
+            linhas.append(linha)
 
     com_apag = dado.get("comentarios_apagados")
     if isinstance(com_apag, int) and com_apag > 0:
         linhas.append(f"comentários apagados: {com_apag}")
 
-    filhas_ab = dado.get("filhas_abertas")
-    if isinstance(filhas_ab, list) and filhas_ab:
-        chaves_fa = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in filhas_ab]
-        linhas.append(f"filhas abertas: {', '.join(chaves_fa)}")
-
-    tasks_ab = dado.get("tasks_abertas")
-    if isinstance(tasks_ab, list) and tasks_ab:
-        chaves_ta = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in tasks_ab]
-        linhas.append(f"tasks abertas: {', '.join(chaves_ta)}")
+    for rotulo, campo in (
+        ("filhas abertas", "filhas_abertas"),
+        ("tasks abertas", "tasks_abertas"),
+    ):
+        if linha := _linha_chaves_movimento(rotulo, dado.get(campo)):
+            linhas.append(linha)
 
     rasc_esc = dado.get("rascunhos_em_escrita")
     if isinstance(rasc_esc, list) and rasc_esc:
