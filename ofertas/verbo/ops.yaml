@@ -106,7 +106,7 @@ operacoes:
         - {nome: conteudo, tipo: string, significado: 'Texto do arquivo, estado da instância, medida da telemetria ou andamento da execução.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [arquivo-inexistente, faixa-invalida, log-inexistente, chave-mal-formada, padrao-invalido, linha-inexistente, recorte-recusado, acesso-negado]
+    recusas: [arquivo-inexistente, faixa-invalida, log-inexistente, chave-mal-formada, padrao-invalido, linha-inexistente, recorte-recusado, dependencia-sem-resposta, acesso-negado]
   - nome: listar
     ato_catalogo: ler
     modo: leitura
@@ -419,6 +419,15 @@ codigos:
     diagnostico: "O recorte da telemetria não aceita a combinação ou o valor enviado."
     cura: "Ajuste o recorte ao que o motivo devolvido aponta."
     proximo: "ops ler --help"
+  - codigo: dependencia-sem-resposta
+    classe_saida: quebra
+    saida: 3
+    atos:
+      - ler
+    regra: "verbo:ops"
+    diagnostico: "Uma parte da casa que a leitura consulta não respondeu."
+    cura: "Confira a saúde da parte que o motivo devolvido nomeia antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: arquivo-inexistente
     classe_saida: engano
     saida: 1
