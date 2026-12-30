@@ -33,8 +33,8 @@ import raizes
 INICIO = date(2026, 12, 28)
 LOTE = 1000
 SCHEMA_V = 1
-# A versão 2 da chamada traz turno_fonte, classe_fonte e origem_sessao; a maior troca o sinal já gravado.
-SCHEMA_V_CHAMADA = 2
+# A versão 3 da chamada traz turno_fonte, classe_fonte e origem_sessao; a maior troca o sinal já gravado.
+SCHEMA_V_CHAMADA = 3
 TIMEOUT_PADRAO_S = 180.0
 API_URL_PADRAO = "http://127.0.0.1:8114"
 DB_HOST_PADRAO = "127.0.0.1"
