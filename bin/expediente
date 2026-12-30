@@ -994,6 +994,59 @@ def _montar_parser(ato: str) -> _ParserExpediente:
     return p
 
 
+def _ler_opcoes(ato: str, resto: list[str]) -> argparse.Namespace | int:
+    """Devolve as opções do ato, ou a saída da recusa de uso."""
+    parser = _montar_parser(ato)
+    flag_desc = _flag_desconhecida(parser, resto)
+    if flag_desc is not None:
+        return recusar_flag("expediente", ato, flag_desc)
+
+    recebido = " ".join(resto) or "(ausente)"
+    try:
+        ns, sobra = parser.parse_known_args(resto)
+    except _ErroParseExpediente as exc:
+        detalhe = (
+            DetalheRecusaUso(
+                codigo="argumento-ausente", recebido=recebido, fatos={"argumento": "<valor>"}
+            )
+            if "expected one argument" in str(exc)
+            else DetalheRecusaUso(recebido=recebido, regra=str(exc))
+        )
+        return recusar_uso("expediente", ato, detalhe)
+    if not sobra:
+        return ns
+    if sobra[0].startswith("-"):
+        return recusar_flag("expediente", ato, sobra[0])
+    return _recusar_excedente(ato, sobra[0])
+
+
+def _recusar_excedente(ato: str, excedente: str) -> int:
+    return recusar_uso(
+        "expediente",
+        ato,
+        DetalheRecusaUso(
+            codigo="argumento-excedente", recebido=excedente, fatos={"excedente": excedente}
+        ),
+    )
+
+
+def _despachar_ler(ns: argparse.Namespace) -> int:
+    """Escolhe a leitura pelo alvo: chamada, pauta, fala, lousa, item dela ou a sessão inteira."""
+    if ns.giro is not None:
+        return ato_ler_giro(sessao_arg=ns.sessao_id, giro=ns.giro)
+    if ns.alvo in ("pauta", "fala"):
+        excedente = ns.item_alvo or ns.card or ns.turno or ns.chave
+        if excedente:
+            return _recusar_excedente("ler", excedente)
+        ler_so_isso = ato_ler_pauta if ns.alvo == "pauta" else ato_ler_fala
+        return ler_so_isso(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
+    if ns.alvo == "lousa" or ns.cadeira:
+        return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
+    if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):
+        return ato_ler_item(sessao_arg=ns.sessao_id, ns=ns)
+    return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json), inteiro=bool(ns.inteiro))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Ponto de entrada de linha de comando do verbo `expediente`."""
     args_in = list(sys.argv[1:] if argv is None else argv)
@@ -1011,43 +1064,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if primeiro in _ATOS_LOUSA:
         return ato_lousa(primeiro, resto)
 
-    parser = _montar_parser(primeiro)
-    flag_desc = _flag_desconhecida(parser, resto)
-    if flag_desc is not None:
-        return recusar_flag("expediente", primeiro, flag_desc)
-
-    try:
-        ns, sobra = parser.parse_known_args(resto)
-    except _ErroParseExpediente as exc:
-        msg_exc = str(exc)
-        if "expected one argument" in msg_exc:
-            return recusar_uso(
-                "expediente",
-                primeiro,
-                DetalheRecusaUso(
-                    codigo="argumento-ausente",
-                    recebido=" ".join(resto) or "(ausente)",
-                    fatos={"argumento": "<valor>"},
-                ),
-            )
-        return recusar_uso(
-            "expediente",
-            primeiro,
-            DetalheRecusaUso(recebido=" ".join(resto) or "(ausente)", regra=msg_exc),
-        )
-    if sobra:
-        if sobra[0].startswith("-"):
-            return recusar_flag("expediente", primeiro, sobra[0])
-        return recusar_uso(
-            "expediente",
-            primeiro,
-            DetalheRecusaUso(
-                codigo="argumento-excedente",
-                recebido=sobra[0],
-                fatos={"excedente": sobra[0]},
-            ),
-        )
-
+    ns = _ler_opcoes(primeiro, resto)
+    if isinstance(ns, int):
+        return ns
     if primeiro in ("abrir", "chegar"):
         return ato_abrir(
             cadeira_arg=ns.cadeira,
@@ -1059,27 +1078,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             como_json=bool(ns.json),
         )
     if primeiro == "ler":
-        if ns.giro is not None:
-            return ato_ler_giro(sessao_arg=ns.sessao_id, giro=ns.giro)
-        if ns.alvo in ("pauta", "fala"):
-            excedente = ns.item_alvo or ns.card or ns.turno or ns.chave
-            if excedente:
-                return recusar_uso(
-                    "expediente",
-                    "ler",
-                    DetalheRecusaUso(
-                        codigo="argumento-excedente",
-                        recebido=excedente,
-                        fatos={"excedente": excedente},
-                    ),
-                )
-            ler_so_isso = ato_ler_pauta if ns.alvo == "pauta" else ato_ler_fala
-            return ler_so_isso(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
-        if ns.alvo == "lousa" or ns.cadeira:
-            return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
-        if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):
-            return ato_ler_item(sessao_arg=ns.sessao_id, ns=ns)
-        return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json), inteiro=bool(ns.inteiro))
+        return _despachar_ler(ns)
     return ato_descansar(
         sessao_arg=ns.sessao_id,
         como_json=bool(ns.json),
