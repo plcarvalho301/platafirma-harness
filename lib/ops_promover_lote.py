@@ -49,7 +49,8 @@ _RE_LINHA_NO_AR = re.compile(r"^no ar:\s+\S+\s+([0-9a-fA-F]{7,40})\b", re.MULTIL
 _RE_LINHA_CURRENT = re.compile(r"^current:\s+\S+\s+→\s+([0-9a-fA-F]{7,40})\b", re.MULTILINE)
 _RE_LINHA_JA_NO_AR = re.compile(r"^já no ar:\s+\S+\s+current\s+→\s+([0-9a-fA-F]{7,40})\b", re.MULTILINE)
 _RE_LINHA_LOG = re.compile(r"^log:\s*(\S+)", re.MULTILINE)
-_RE_LINHA_PENDENTE = re.compile(r"^pendente:.*$", re.MULTILINE)
+# O que a promoção de cada alvo deixou por fazer ou fora do ar, o incidente que abriu e quanto demorou.
+_RE_LINHA_DE_RESSALVA = re.compile(r"^(?:pendente|fora do ar|incidente|duração):.*$", re.MULTILINE)
 _RE_SHA_COMPLETO = re.compile(r"^[0-9a-fA-F]{40}$", re.MULTILINE)
 
 _FLAGS_REPASSADAS = frozenset(
@@ -640,7 +641,7 @@ def formatar_blocos_texto(resultado: ResultadoLote) -> str:
             linhas.append(f"execucao:  {item.execucao_id}")
         if item.log:
             linhas.append(f"log:       {item.log}")
-        linhas.extend(_RE_LINHA_PENDENTE.findall(item.stdout))
+        linhas.extend(_RE_LINHA_DE_RESSALVA.findall(item.stdout))
         if item.falhou and item.stderr.strip():
             ultima = item.stderr.strip().splitlines()[-1]
             linhas.append(f"detalhe:   {ultima}")

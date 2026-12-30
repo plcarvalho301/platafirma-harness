@@ -1757,7 +1757,7 @@ STACKS_RECONSTRUIDAS=()   # stacks de outros repositórios com serviço recriado
 SERVICOS_FORA_DO_AR=()    # «<stack>/<serviço> — <motivo>» de cada serviço que a subida deixou fora do ar
 
 # Recolhe da saída do ajudante as linhas «fora do ar»: o serviço que a composição manda viver sempre e que a
-# subida deixou de fora (2026.2449.dt).
+# subida deixou de fora.
 colher_servicos_fora_do_ar() {  # $1=arquivo com a saída do ajudante
   local linha
   while IFS= read -r linha; do
@@ -2287,7 +2287,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
       "deploy/eventos/servico/" "deploy/eventos/docker-compose.yml" \
       "registros/esquemas/" "registros/familias/" "acesso/validacao_de_token/" || return $?
     # Na stack de telemetria, só a API tem código próprio: sem isto, a promoção que o mudava terminava com
-    # sucesso e o contêiner seguia na revisão anterior (2026.2456.dt).
+    # sucesso e o contêiner seguia na revisão anterior.
     reconstruir_servicos_de_codigo telemetria "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
       "deploy/telemetria/servico/" "deploy/telemetria/docker-compose.yml" || return $?
   fi
@@ -3034,8 +3034,7 @@ PY
 # restart) fica no log.
 PROMO_LOG=""; PROMO_VOLTA=""
 
-# ---- duração das etapas da promoção (2026.2461.dt) ------------------------------------------
-# A conta só corre depois de tempo_ligar, que o ato promover chama: fora dele, tempo_etapa não faz nada.
+# Duração das etapas da promoção. A conta só corre depois de tempo_ligar, que o ato promover chama: fora dele, tempo_etapa não faz nada.
 # Cada etapa abre com tempo_etapa, que fecha a anterior e escreve a linha «tempo» dela. A etapa que se
 # repete soma na primeira, como a fila da fatia de montar e a da fatia de trocar. tempo_resumir fecha a
 # conta e escreve a linha «duração», uma vez, antes de a tela sair.
@@ -3146,6 +3145,7 @@ _tempo_retomar() {  # $1=arquivo $2=sha
   done
   return 0
 }
+
 abrir_log_promover() {  # $1=repo
   [ "${PF_PROMOVER_VERBOSO:-0}" = 1 ] && return 0
   local dir="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/release-promover"
@@ -4072,7 +4072,7 @@ cmd_promover() {
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_biblioteca (exit $rc)" "$atual"; exit "$rc"; }
     gate_bibliotecas_importadas "$repo" "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_bibliotecas_importadas (exit $rc)" "$atual"; exit "$rc"; }
     # A stack parada que não se monta nesta máquina sai da lista antes da construção das imagens: sem o
-    # segredo, a leitura da composição dela só deixaria erro do Docker e do Python no log (2026.2462.dt).
+    # segredo, a leitura da composição dela só deixaria erro do Docker e do Python no log.
     separar_stacks_impedidas "$sha"
     gate_imagens_das_stacks "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_imagens_das_stacks (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"

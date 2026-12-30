@@ -1033,7 +1033,7 @@ case "$ATO" in
     SEM_PASTA="$(servicos_sem_pasta)" || SEM_PASTA=""
     if [ -n "$SEM_PASTA" ]; then
       # O servico que a composicao manda viver sempre sai como «fora do ar»: a promocao recolhe a linha para
-      # o resumo e abre incidente (2026.2449.dt). O que so roda a pedido segue como «pendente».
+      # o resumo e abre incidente. O que so roda a pedido segue como «pendente».
       while IFS=$'\t' read -r nome pasta vive; do
         rotulo='pendente: '
         [ "$vive" != sempre ] || rotulo='fora do ar:'
