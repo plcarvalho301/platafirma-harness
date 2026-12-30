@@ -755,8 +755,8 @@ soltar_imagens_guardadas() {  # $@=servicos mantidos
 NOVAS=""
 
 # "manter|recriar<TAB>servico<TAB>motivo" de cada servico; falha quando nao da para comparar
-servicos_mudados() {
-  local c; local -a args=()
+servicos_mudados() {  # [--so-a-revisao] ; com ela, o servico doente nao conta como mudado
+  local c; local -a args=("$@")
   for c in "${COMPOSE_ARGS[@]}"; do
     [ "$c" = "-f" ] || args+=(--compose "$c")
   done
@@ -875,7 +875,7 @@ inalterada_desde() {  # $1=sha no ar
   [ -n "$(compose ps -q --status running 2>/dev/null)" ]
 }
 
-# 0 quando a promocao nao recriaria servico nenhum da stack, e a copia de desenvolvimento nao tem o que
+# 0 quando a revisao nao muda servico nenhum da stack, e a copia de desenvolvimento nao tem o que
 # mostrar. A stack de pe se compara servico a servico, como na producao; a parada, pelos arquivos que a
 # fazem. Qualquer duvida volta 1 (a copia sobe).
 nada_mudou_na_stack() {
@@ -887,7 +887,7 @@ nada_mudou_na_stack() {
     entradas_iguais_desde "$antes" || return 1
     return 0
   fi
-  decisao="$(servicos_mudados)" || return 1
+  decisao="$(servicos_mudados --so-a-revisao)" || return 1
   if [ -z "$decisao" ] || grep -q '^recriar' <<<"$decisao"; then
     return 1
   fi

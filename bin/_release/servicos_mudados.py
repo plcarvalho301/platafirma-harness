@@ -47,6 +47,8 @@ class Pedido:
     guardadas: str = ""
     # Prefixo do nome das imagens recém-construídas, quando não é o da produção.
     novas: str = ""
+    # Pergunta só pelo que a revisão muda: o serviço doente se recria na produção, mas não mudou.
+    so_a_revisao: bool = False
 
 
 @dataclass(frozen=True)
@@ -213,7 +215,8 @@ class Comparacao:
     ) -> None:
         pedido, rotulos = self._pedido, conteiner["Config"]["Labels"]
         estado = conteiner["State"]
-        if (estado.get("Health") or {}).get("Status") == "unhealthy":
+        doente = (estado.get("Health") or {}).get("Status") == "unhealthy"
+        if doente and not pedido.so_a_revisao:
             raise Mudou("está de pé, mas doente")
         antiga = self._arvore_do_conteiner(rotulos)
         if antiga == pedido.arvore:
@@ -262,6 +265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--profile", action="append", default=[])
     parser.add_argument("--guardadas", default="")
     parser.add_argument("--novas", default="")
+    parser.add_argument("--so-a-revisao", action="store_true")
     args = parser.parse_args(argv)
     pedido = Pedido(
         projeto=args.projeto,
@@ -272,6 +276,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         perfis=tuple(args.profile),
         guardadas=args.guardadas,
         novas=args.novas,
+        so_a_revisao=args.so_a_revisao,
     )
     try:
         decisoes = Comparacao(pedido).decidir()
