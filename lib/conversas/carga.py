@@ -11,7 +11,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -238,16 +238,16 @@ class Carga:
                 dados, inicio, banco.envios_das_conversas, BaldeDeFalas().ler,
                 nome=arquivo.nome, lugar=arquivo.endereco, release=self._release,
             )
+        limite = datetime.now(UTC) - PRAZO_DA_PARADA
         comuns: dict[str, Any] = {
             "conversa": arquivo.conversa, "lugar": arquivo.endereco, "release": self._release,
-            "forcar": False,
+            "forcar": False, "limite": limite, "ate_o_fim": inicio + len(dados) == tamanho,
         }
-        limite = datetime.now(UTC) - PRAZO_DA_PARADA
+        traduzir: Callable[..., Traducao]
         if arquivo.programa == antigravity.CLIENTE:
             campo, traduzir = "created_at", antigravity.traduzir
         else:
             campo, traduzir = "timestamp", claude_code.traduzir
-            comuns |= {"limite": limite, "ate_o_fim": inicio + len(dados) == tamanho}
         ao_lado = partial(_ler_ao_lado, arquivo)
         contexto: Contexto | None
         if arquivo.programa == claude_code.CLIENTE and arquivo.na_conversa.startswith("subagents/"):

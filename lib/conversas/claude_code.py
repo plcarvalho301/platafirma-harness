@@ -8,7 +8,7 @@ que tem o texto inteiro. A conversa e o agente parados antes do limite não espe
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -25,6 +25,7 @@ from conversas.comum import (
     Traducao,
     cadeira_da_abertura,
     desdobrar_chamada,
+    ler_ate_a_parada,
     sem_a_fala,
     separar_linhas,
     sessao_no_texto,
@@ -409,15 +410,6 @@ class _Tradutor:
             )
 
 
-def _ler_cauda(dados: bytes, inicio: int) -> list[Linha]:
-    """O pedaço final sem quebra de linha, que na conversa parada não se completa mais."""
-    corte = dados.rfind(b"\n") + 1
-    cauda = dados[corte:]
-    if not cauda:
-        return []
-    return [replace(linha, fim=linha.fim - 1) for linha in separar_linhas(cauda + b"\n", inicio + corte, "timestamp")]
-
-
 def traduzir(
     dados: bytes,
     inicio: int,
@@ -438,12 +430,7 @@ def traduzir(
     mensagem maior que o teto da parte não parar a conversa. A parte que chega ao fim com a última linha
     anterior a `limite` também se confirma inteira.
     """
-    linhas = separar_linhas(dados, inicio, "timestamp")
-    cauda = _ler_cauda(dados, inicio) if ate_o_fim else []
-    ultimo = next((linha.ts for linha in reversed([*linhas, *cauda]) if linha.ts is not None), None)
-    parada = ate_o_fim and ultimo is not None and ultimo < limite
-    if parada:
-        linhas += cauda
+    linhas, parada = ler_ate_a_parada(dados, inicio, "timestamp", limite, ate_o_fim=ate_o_fim)
     acabou = ate_o_fim and agente is not None and agente.terminou
     leitura = _Leitura(
         linhas, contexto, agente, ao_lado,

@@ -24,9 +24,9 @@ from conversas.comum import (
     Traducao,
     cadeira_da_abertura,
     desdobrar_chamada,
+    ler_ate_a_parada,
     ler_instante,
     sem_a_fala,
-    separar_linhas,
     sessao_no_texto,
     verbo_da_casa,
 )
@@ -254,11 +254,17 @@ def traduzir(
     conversa: str,
     lugar: str,
     release: str,
+    limite: datetime,
+    ate_o_fim: bool = False,
     forcar: bool = False,
 ) -> Traducao:
-    """Traduz a parte e diz até que linha não há chamada sem retorno nem retorno sem o texto inteiro."""
-    linhas = separar_linhas(dados, inicio, "created_at")
-    leitura = _Leitura(linhas, contexto, ao_lado, forcar=forcar)
+    """Traduz a parte e diz até que linha não há chamada sem retorno nem retorno sem o texto inteiro.
+
+    A parte que chega ao fim do arquivo com a última linha anterior a `limite` se confirma inteira, porque
+    o que falta na conversa parada não vem mais.
+    """
+    linhas, parada = ler_ate_a_parada(dados, inicio, "created_at", limite, ate_o_fim=ate_o_fim)
+    leitura = _Leitura(linhas, contexto, ao_lado, forcar=forcar or parada)
     tradutor = _Tradutor(leitura, contexto, conversa, lugar, release)
     usados = tuple(nome for n, nome in leitura.ao_lado.items() if n < leitura.confirmadas)
     return Traducao(linhas, leitura.confirmadas, tradutor.traduzir(), usados)

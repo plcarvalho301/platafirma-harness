@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -182,6 +182,25 @@ def separar_linhas(dados: bytes, inicio: int, campo_do_instante: str) -> list[Li
         linhas.append(Linha(inicio + posicao, inicio + quebra + 1, texto, obj, ts))
         posicao = quebra + 1
     return linhas
+
+
+def ler_ate_a_parada(
+    dados: bytes, inicio: int, campo_do_instante: str, limite: datetime, *, ate_o_fim: bool
+) -> tuple[list[Linha], bool]:
+    """As linhas da parte e se a conversa está parada, com a última linha anterior a `limite`.
+
+    Na conversa parada entra também o pedaço final sem quebra de linha, que não se completa mais.
+    """
+    linhas = separar_linhas(dados, inicio, campo_do_instante)
+    if not ate_o_fim:
+        return linhas, False
+    corte = dados.rfind(b"\n") + 1
+    pedaco = dados[corte:]
+    cauda = separar_linhas(pedaco + b"\n", inicio + corte, campo_do_instante) if pedaco else []
+    todas = [*linhas, *(replace(linha, fim=linha.fim - 1) for linha in cauda)]
+    ultimo = next((linha.ts for linha in reversed(todas) if linha.ts is not None), None)
+    parada = ultimo is not None and ultimo < limite
+    return (todas if parada else linhas), parada
 
 
 def verbo_da_casa(nome: str) -> str | None:
