@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -16,6 +17,8 @@ SOBRE_CLAUDE = "llm:claude"
 SOBRE_GEMINI = "llm:gemini"
 # A chamada ganhou o argumento na 2, e a telemetria troca pela maior o fato que já tem.
 _VERSAO_DO_TIPO = {"chamada": 2}
+# Texto de um arquivo ao lado da conversa, ou None quando ele ainda não chegou.
+LerAoLado = Callable[[str], str | None]
 _RE_VERBO = re.compile(r"(?:mcp_+)?claudinho-mcp(?:_+|:)([a-z][a-z_-]*)")
 _RE_SESSAO = re.compile(
     r"sessao_id[\\\"':\s]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -76,6 +79,8 @@ class Sinal:
     etapa: str | None = None
     etapa_mae: str | None = None
     fala: Fala | None = None
+    # Só quando o sinal traz mais que a versão corrente do tipo, para trocar o que já foi gravado.
+    versao: int | None = None
 
     @property
     def sinal_id(self) -> str:
@@ -97,7 +102,7 @@ class Sinal:
             "esfera": "negocio",
             "instrumento": self.instrumento,
             "tipo_de_sinal": self.tipo,
-            "schema_v": _VERSAO_DO_TIPO.get(self.tipo, 1),
+            "schema_v": self.versao or _VERSAO_DO_TIPO.get(self.tipo, 1),
             "ts": self.ts.isoformat(timespec="milliseconds"),
             "origem": self.origem,
             "sobre": self.sobre,

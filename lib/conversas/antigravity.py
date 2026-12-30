@@ -7,7 +7,6 @@ lado, que a casa recebe antes da conversa.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -17,6 +16,7 @@ from conversas.comum import (
     SOBRE_POSTO,
     Contexto,
     Fala,
+    LerAoLado,
     Linha,
     Marcos,
     Original,
@@ -32,7 +32,6 @@ from conversas.comum import (
 )
 
 CLIENTE = "antigravity"
-LerAoLado = Callable[[str], str | None]
 _AGENTE = "invoke_subagent"
 _CORRENDO = "RUNNING"
 _RE_PEDIDO = re.compile(r"<USER_REQUEST>\n?(.*?)\n?</USER_REQUEST>", re.DOTALL)

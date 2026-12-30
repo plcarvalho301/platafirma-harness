@@ -2,12 +2,13 @@
 
 O programa grava uma linha por bloco da mensagem, todas com a mesma conta de tokens; a mensagem inteira
 é uma inferência, reconhecida pelo número dela. O agente tem arquivo próprio, e o arquivo de dados ao
-lado traz a chamada que o criou.
+lado traz a chamada que o criou. O retorno longo vem cortado na conversa, com o caminho do arquivo ao lado
+que tem o texto inteiro. A conversa e o agente parados antes do limite não esperam mais nada.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -16,6 +17,7 @@ from conversas.comum import (
     SOBRE_POSTO,
     Contexto,
     Fala,
+    LerAoLado,
     Linha,
     Marcos,
     Original,
@@ -33,6 +35,11 @@ CLIENTE = "claude-code"
 _SEM_MODELO = "<synthetic>"
 _MARCA_INTERRUPCAO = "[Request interrupted by user"
 _ESPERA_FERRAMENTA = frozenset({None, "tool_use", "pause_turn"})
+# A chamada com o retorno inteiro troca a que entrou com ele cortado.
+_VERSAO_COM_RETORNO_INTEIRO = 3
+_RE_AO_LADO = re.compile(
+    r"\A(?:<persisted-output>|Error: result )[^\n]*\n?[^\n]*?saved to:? \S*?/([^/\s]+)/(tool-results/[\w.-]+\.txt)"
+)
 _RE_COLAGEM = re.compile(
     r'<pasted_content id="([^"]*)">\n*(.*?)\n*</pasted_content(?: id="\1")?>', re.DOTALL
 )
@@ -74,6 +81,10 @@ def _texto(blocos: list[dict[str, Any]]) -> str:
     return "\n".join(str(b.get("text") or "") for b in blocos if b.get("type") == "text").strip()
 
 
+def _texto_do_retorno(bloco: dict[str, Any]) -> str:
+    return _texto(_blocos({"message": {"content": bloco.get("content")}}))
+
+
 def _do_dono(dado: dict[str, Any]) -> bool:
     origem = dado.get("origin")
     return isinstance(origem, dict) and origem.get("kind") == "human" and not dado.get("isMeta")
@@ -91,9 +102,17 @@ class _Leitura:
     """Uma passada pela parte: junta as linhas por mensagem e acha o ponto que se pode confirmar."""
 
     def __init__(
-        self, linhas: list[Linha], contexto: Contexto, agente: Agente | None, *, acabou: bool, forcar: bool
+        self, linhas: list[Linha], contexto: Contexto, agente: Agente | None, ao_lado: LerAoLado,
+        *, conversa: str, limite: datetime, acabou: bool, forcar: bool,
     ) -> None:
         self.linhas = linhas
+        self.ao_lado: dict[str, int] = {}
+        # Pelo número da chamada: a ordem do retorno na linha dele e o texto inteiro.
+        self.inteiros: dict[str, tuple[int, str]] = {}
+        self._ler_ao_lado = ao_lado
+        self._conversa = conversa
+        self._limite = limite
+        self._faltam: set[str] = set()
         # A última mensagem do agente só entra quando ele termina, porque é dela que sai o fim dele.
         self._agente_corre = agente is not None and not agente.terminou
         self._cadeira: str | None = None
@@ -148,12 +167,13 @@ class _Leitura:
                 self._cadeira = cadeira_da_abertura(nome, entrada)
 
     def _ler_pedido(self, n: int, obj: dict[str, Any]) -> None:
-        for bloco in _blocos(obj):
+        for ordem, bloco in enumerate(_blocos(obj)):
             if bloco.get("type") != "tool_result":
                 continue
             chamada = str(bloco.get("tool_use_id"))
             self.retornos[chamada] = n
-            if chamada in self._aberturas and (achado := sessao_no_texto(str(bloco.get("content")))):
+            texto = self._buscar_inteiro(n, ordem, chamada, bloco) or str(bloco.get("content"))
+            if chamada in self._aberturas and (achado := sessao_no_texto(texto)):
                 self.marcos.marcar(n, achado[0], achado[1] or self._cadeira)
         if _do_dono(obj):
             self._passar()
@@ -161,6 +181,23 @@ class _Leitura:
         elif not obj.get("isCompactSummary") and _texto(_blocos(obj)).startswith(_MARCA_INTERRUPCAO):
             self._passar()
             self.interrupcoes.append(n)
+
+    def _buscar_inteiro(self, n: int, ordem: int, chamada: str, bloco: dict[str, Any]) -> str | None:
+        """O texto inteiro do retorno longo; None quando ele veio inteiro na linha ou o arquivo falta."""
+        casou = _RE_AO_LADO.match(_texto_do_retorno(bloco))
+        # A conversa retomada de outra cita os arquivos da primeira, que não vêm com esta.
+        if casou is None or casou.group(1) != self._conversa:
+            return None
+        nome = casou.group(2)
+        self.ao_lado[nome] = n
+        inteiro = self._ler_ao_lado(nome)
+        ts = self.linhas[n].ts
+        if inteiro is None and ts is not None and ts >= self._limite:
+            self._faltam.add(chamada)
+        if not inteiro:
+            return None
+        self.inteiros[chamada] = (ordem, inteiro)
+        return inteiro
 
     def _passar(self) -> None:
         for mensagem in self.mensagens.values():
@@ -178,7 +215,8 @@ class _Leitura:
         ponto = len(self.linhas)
         alcances = []
         for mensagem in self.mensagens.values():
-            if not self._fechada(mensagem, acabou=acabou):
+            falta = any(str(b.get("id")) in self._faltam for _, b in mensagem.chamadas)
+            if falta or not self._fechada(mensagem, acabou=acabou):
                 ponto = min(ponto, mensagem.linhas[0])
             retornos = [self.retornos.get(str(b.get("id")), 0) for _, b in mensagem.chamadas]
             alcances.append((mensagem.linhas[0], max([mensagem.linhas[-1], *retornos])))
@@ -295,7 +333,14 @@ class _Tradutor:
         ferramenta, itens = desdobrar_chamada(str(bloco.get("name")), bloco.get("input"))
         retorno = self._leitura.retornos.get(chave)
         originais = [self._original(n)]
-        if retorno is not None:
+        inteiro = self._leitura.inteiros.get(chave)
+        if retorno is not None and inteiro is not None:
+            ordem, texto = inteiro
+            # Um byte adiante do começo da linha cortada, que nenhuma outra linha usa: no mesmo lugar, a
+            # telemetria ficaria com o texto cortado que já tem.
+            lugar = self._leitura.linhas[retorno].inicio + 1 + ordem
+            originais.append(Original(lugar, self._ts(retorno), texto, "retorno"))
+        elif retorno is not None:
             originais.append(self._original(retorno, "retorno"))
         for item in itens:
             campos: dict[str, Any] = {"sessao": item.sessao} if item.sessao else {}
@@ -306,7 +351,8 @@ class _Tradutor:
                     "lote_id": chave if item.lote_n is not None else None, "lote_n": item.lote_n,
                 },
                 etapa=chave, linhas=(n,) if retorno is None else (n, retorno),
-                originais=tuple(originais), **(campos | {"etapa_mae": mensagem}),
+                originais=tuple(originais), versao=_VERSAO_COM_RETORNO_INTEIRO if inteiro else None,
+                **(campos | {"etapa_mae": mensagem}),
             )
             self._ultima_chamada.append((n, sinal.sinal_id))
 
@@ -338,8 +384,11 @@ class _Tradutor:
         # Sem linha original: a fala fica só no balde, e o sinal leva a chave dela.
         self._somar(n, "envio", envio, SOBRE_POSTO, {}, linhas=(n,), fala=fala)
 
-    def somar_agente(self, *, acabou: bool) -> None:
-        """O começo do agente na primeira parte e o fim dele quando o arquivo acabou."""
+    def somar_agente(self, *, acabou: bool, parada: bool) -> None:
+        """O começo do agente na primeira parte e o fim dele quando o arquivo acabou.
+
+        O agente parado à espera de ferramenta caiu, e a execução que cai fica só com o começo.
+        """
         agente = self._agente
         ate = self._leitura.confirmadas
         mensagens = [m for m in self._leitura.mensagens.values() if m.linhas[0] < ate]
@@ -351,7 +400,7 @@ class _Tradutor:
             primeira = mensagens[0].linhas[0]
             comeco = self._ts(primeira)
             self._somar(primeira, "execucao", f"{agente.agente_id}:inicio", SOBRE_POSTO, {**dados, "fase": "inicio"})
-        if acabou:
+        if acabou or (parada and mensagens[-1].parada not in _ESPERA_FERRAMENTA):
             ultima = mensagens[-1].linhas[-1]
             duracao = int((self._ts(ultima) - comeco).total_seconds() * 1000)
             self._somar(
@@ -360,14 +409,25 @@ class _Tradutor:
             )
 
 
+def _ler_cauda(dados: bytes, inicio: int) -> list[Linha]:
+    """O pedaço final sem quebra de linha, que na conversa parada não se completa mais."""
+    corte = dados.rfind(b"\n") + 1
+    cauda = dados[corte:]
+    if not cauda:
+        return []
+    return [replace(linha, fim=linha.fim - 1) for linha in separar_linhas(cauda + b"\n", inicio + corte, "timestamp")]
+
+
 def traduzir(
     dados: bytes,
     inicio: int,
     contexto: Contexto,
+    ao_lado: LerAoLado,
     *,
     conversa: str,
     lugar: str,
     release: str,
+    limite: datetime,
     agente: Agente | None = None,
     ate_o_fim: bool = False,
     forcar: bool = False,
@@ -375,15 +435,25 @@ def traduzir(
     """Traduz a parte e diz até que linha não há mensagem nem chamada em aberto.
 
     `ate_o_fim` diz que a parte alcança o fim do arquivo; `forcar` confirma tudo o que veio, para a
-    mensagem maior que o teto da parte não parar a conversa.
+    mensagem maior que o teto da parte não parar a conversa. A parte que chega ao fim com a última linha
+    anterior a `limite` também se confirma inteira.
     """
     linhas = separar_linhas(dados, inicio, "timestamp")
+    cauda = _ler_cauda(dados, inicio) if ate_o_fim else []
+    ultimo = next((linha.ts for linha in reversed([*linhas, *cauda]) if linha.ts is not None), None)
+    parada = ate_o_fim and ultimo is not None and ultimo < limite
+    if parada:
+        linhas += cauda
     acabou = ate_o_fim and agente is not None and agente.terminou
-    leitura = _Leitura(linhas, contexto, agente, acabou=acabou, forcar=forcar)
+    leitura = _Leitura(
+        linhas, contexto, agente, ao_lado,
+        conversa=conversa, limite=limite, acabou=acabou, forcar=forcar or parada,
+    )
     tradutor = _Tradutor(leitura, contexto, conversa, lugar, release, agente)
     tradutor.traduzir()
-    tradutor.somar_agente(acabou=acabou and leitura.confirmadas == len(linhas))
-    return Traducao(linhas, leitura.confirmadas, tradutor.sinais)
+    tradutor.somar_agente(acabou=acabou and leitura.confirmadas == len(linhas), parada=parada)
+    usados = tuple(nome for nome, n in leitura.ao_lado.items() if n < leitura.confirmadas)
+    return Traducao(linhas, leitura.confirmadas, tradutor.sinais, usados)
 
 
 def instante_da_parte(dados: bytes, inicio: int, campo: str) -> datetime | None:

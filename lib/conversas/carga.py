@@ -13,6 +13,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,9 @@ TETO_PARTE_BYTES = 4 * 1024 * 1024
 _MODO_PASTA = 0o700
 _MODO_ARQUIVO = 0o600
 _DADOS_DO_AGENTE = ".meta.json"
+_RETORNOS_LONGOS = ("steps/", "tool-results/")
+# Depois disso a conversa sem linha nova não espera mais o fim da mensagem, o agente nem o arquivo ao lado.
+PRAZO_DA_PARADA = timedelta(days=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +51,7 @@ class Arquivo:
     @property
     def ao_lado(self) -> bool:
         """O arquivo que não é conversa e só completa a tradução dela."""
-        return self.nome.endswith(_DADOS_DO_AGENTE) or self.nome.startswith("steps/")
+        return self.nome.endswith(_DADOS_DO_AGENTE) or self.nome.startswith(_RETORNOS_LONGOS)
 
     @property
     def guardado(self) -> Path:
@@ -209,11 +213,13 @@ class Carga:
             "conversa": arquivo.conversa, "lugar": arquivo.endereco, "release": self._release,
             "forcar": False,
         }
+        limite = datetime.now(UTC) - PRAZO_DA_PARADA
         if arquivo.programa == antigravity.CLIENTE:
             campo, traduzir = "created_at", antigravity.traduzir
-            posicionais: tuple[Any, ...] = (partial(_ler_ao_lado, arquivo),)
         else:
-            campo, traduzir, posicionais = "timestamp", claude_code.traduzir, ()
+            campo, traduzir = "timestamp", claude_code.traduzir
+            comuns |= {"limite": limite, "ate_o_fim": inicio + len(dados) == tamanho}
+        ao_lado = partial(_ler_ao_lado, arquivo)
         contexto: Contexto | None
         if arquivo.programa == claude_code.CLIENTE and arquivo.nome.startswith("subagents/"):
             agente = _ler_agente(arquivo)
@@ -221,15 +227,19 @@ class Carga:
             quando = agente.comecou_em or claude_code.primeiro_instante(dados)
             contexto = banco.contexto(arquivo.conversa, quando) if quando else None
             if contexto is None:
-                return None
-            comuns |= {"agente": agente, "ate_o_fim": inicio + len(dados) == tamanho}
+                quando = quando or claude_code.instante_da_parte(dados, inicio, campo)
+                if quando is None or quando >= limite:
+                    return None
+                # A conversa que chamou o agente vai antes dele: se não está aqui a esta altura, não existe.
+                contexto = Contexto()
+            comuns["agente"] = agente
         else:
             quando = claude_code.instante_da_parte(dados, inicio, campo)
             contexto = (banco.contexto(arquivo.conversa, quando) if quando else None) or Contexto()
-        traducao = traduzir(dados, inicio, contexto, *posicionais, **comuns)
+        traducao = traduzir(dados, inicio, contexto, ao_lado, **comuns)
         if traducao.confirmadas == 0 and len(dados) >= TETO_PARTE_BYTES:
             # Mensagem maior que o teto da parte: entra como está, para não parar a conversa.
-            traducao = traduzir(dados, inicio, contexto, *posicionais, **(comuns | {"forcar": True}))
+            traducao = traduzir(dados, inicio, contexto, ao_lado, **(comuns | {"forcar": True}))
         return traducao
 
     def _gravar_parte(self, banco: Banco, inicio: int, dados: bytes, tamanho: int | None) -> tuple[int, bool]:
