@@ -2,8 +2,9 @@
 
 Constrói o ambiente do processo auxiliar exclusivamente a partir de `env = {}`,
 cria `HOME`, `cwd` e `TMPDIR` efêmeros com permissão `0700` fora de git e de
-`platafirma-posto`, grava `mcp_config.json` em modo `0600` apontando apenas para
-a porta dedicada em loopback (`127.0.0.1:8011/mcp`) e mascara tokens em erros e logs.
+`platafirma-posto`, monta o `mcp_config.json` apontando apenas para a porta dedicada em
+loopback (`127.0.0.1:8011/mcp`), abre o agente na conta `claudinho` pelo lançador e mascara
+tokens em erros e logs.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from urllib.parse import urlsplit
 from isolacao.exec_conta import argv_sob_conta
 
 from . import SAIDA_DEPENDENCIA, SAIDA_RECUSA, SAIDA_USO, ErroDelegacao
+from .lancador import MARCA_PASTA
 
 URL_PORTA_DELEGACAO_PADRAO = "http://127.0.0.1:8011/mcp"
 PATH_MINIMO_PADRAO = "/usr/local/bin:/usr/bin:/bin"
@@ -76,6 +78,15 @@ class PastaIsolada:
     home: Path
     cwd: Path
     tmpdir: Path
+
+
+# A pasta que o lançador cria na conta do agente: o caminho real só existe do lado de lá.
+PASTA_DO_AGENTE = PastaIsolada(
+    raiz=Path(MARCA_PASTA),
+    home=Path(MARCA_PASTA, "home"),
+    cwd=Path(MARCA_PASTA, "cwd"),
+    tmpdir=Path(MARCA_PASTA, "tmp"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,17 +268,15 @@ def gravar_arquivo_restrito(destino: Path, conteudo: str, *, modo: int = 0o600) 
     return destino
 
 
-def gravar_mcp_config(
-    home_isolado: Path,
+def montar_mcp_config(
     *,
     url_porta: str = URL_PORTA_DELEGACAO_PADRAO,
     token_bearer: str = "",
     verbos: Sequence[str] = (),
     nome_servidor: str = NOME_SERVIDOR_MCP_PADRAO,
-) -> Path:
-    """Grava `mcp_config.json` em modo `0600` dentro do `HOME` isolado."""
+) -> str:
+    """Texto do `mcp_config.json` do Claude; sem verbo no recorte, sai sem servidor nenhum."""
     url_valida = validar_url_loopback(url_porta)
-    destino = home_isolado / "mcp_config.json"
     if not verbos:
         payload: dict[str, object] = {"mcpServers": {}}
     else:
@@ -283,11 +292,7 @@ def gravar_mcp_config(
                 }
             }
         }
-    return gravar_arquivo_restrito(
-        destino,
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        modo=0o600,
-    )
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
 def ler_token_de_arquivo(caminho: Path) -> str:

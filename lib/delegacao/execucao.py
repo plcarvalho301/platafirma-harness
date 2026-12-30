@@ -35,7 +35,6 @@ from .adaptador_ollama import ConfigAdaptadorOllama, PedidoOllama, executar_olla
 from .ambiente import (
     URL_PORTA_DELEGACAO_PADRAO,
     PastaIsolada,
-    gravar_mcp_config,
     ler_token_de_arquivo,
     limpar_pasta_isolada,
     mascarar_segredos,
@@ -122,19 +121,14 @@ def _despachar_executor(
 ) -> ResultadoExecucaoDelegacao:
     if dados.executor == "claude-cli":
         verbos, token_bearer = _ler_superficie_e_token(dados.ctx, dados.token_arq_raw)
-        mcp_config = gravar_mcp_config(
-            dados.pasta.home,
-            url_porta=dados.url_porta,
-            token_bearer=token_bearer,
-            verbos=verbos,
-        )
         return executar_claude(
             PedidoClaude(
                 projecao=dados.ctx.projecao,
                 sistema=dados.ctx.sistema,
                 tarefa=dados.tarefa,
-                pasta=dados.pasta,
-                mcp_config=mcp_config,
+                url_porta=dados.url_porta,
+                token_bearer=token_bearer,
+                verbos=verbos,
             ),
             config=configs.claude,
         )

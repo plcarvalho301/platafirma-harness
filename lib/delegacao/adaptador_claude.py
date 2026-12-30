@@ -1,20 +1,22 @@
 """Adaptador `claude -p`, pago pela federação WIF ou pela assinatura (2026.4777.p7, r4, r7, r9).
 
 Executa o binário travado de `@anthropic-ai/claude-code-linux-x64` (`lib/claude_cli.py`)
-em ambiente limpo por lista branca (`lib/delegacao/ambiente.py`), com:
+na conta `claudinho`, pelo lançador, e em ambiente limpo por lista branca
+(`lib/delegacao/ambiente.py`), com:
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` e `--setting-sources project,local`;
 - `--strict-mcp-config` apontando exclusivamente para a porta dedicada em loopback;
 - `--tools ""` apenas quando `superficie.verbos` está vazio, e `--disallowedTools`
   bloqueando ferramentas embutidas quando há MCP (evitando ocultar tools MCP);
-- `start_new_session=True` e encerramento por grupo (`SIGTERM` + folga 5 s + `SIGKILL`)
-  antes de `RuntimeMaxSec`, gravando `parou-no-teto` em vez de saída 5.
+- instrução, configuração e credencial entregues como arquivo ou ambiente do pedido ao lançador,
+  nunca em argumento;
+- corte por tempo feito pelo lançador antes de `RuntimeMaxSec`, gravando `parou-no-teto` em vez
+  de saída 5.
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import os
-import signal
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -24,6 +26,7 @@ from typing import Any
 import claude_cli
 import federacao
 import raizes
+from isolacao.exec_conta import erro_de_conta
 
 from . import (
     DESFECHO_PAROU_NO_TETO,
@@ -36,14 +39,23 @@ from . import (
 )
 from .ambiente import (
     NOME_SERVIDOR_MCP_PADRAO,
-    PastaIsolada,
+    PASTA_DO_AGENTE,
+    ArquivoDoAgente,
+    CanalDoAgente,
+    PedidoAoLancador,
+    abrir_na_conta_do_agente,
     construir_env_limpo,
     mascarar_segredos,
+    montar_mcp_config,
 )
+from .lancador import AVISO_NAO_ABRIU, AVISO_PRAZO
 from .montador import extrair_desfecho
 
 FOLGA_ENCERRAMENTO_S = 5.0
-TIMEOUT_ESPERA_KILL_S = 5.0
+
+ARQ_MCP = "home/mcp_config.json"
+ARQ_INSTRUCAO = "home/instrucao.md"
+ARQ_TOKEN_FEDERADO = "home/anthropic-identity-token.jwt"
 
 FERRAMENTAS_EMBUTIDAS_BLOQUEADAS: tuple[str, ...] = (
     "Bash",
@@ -88,8 +100,9 @@ class PedidoClaude:
     projecao: Mapping[str, Any]
     sistema: str
     tarefa: str
-    pasta: PastaIsolada
-    mcp_config: Path
+    url_porta: str
+    token_bearer: str
+    verbos: tuple[str, ...]
 
 
 def carregar_config_federacao(caminho: Path | None = None) -> dict[str, Any]:
@@ -127,8 +140,6 @@ def montar_argv_claude(
     *,
     modelo_execucao: str,
     turnos: int,
-    sistema: str,
-    mcp_config: Path,
     verbos: tuple[str, ...],
     nome_servidor_mcp: str = NOME_SERVIDOR_MCP_PADRAO,
 ) -> list[str]:
@@ -140,11 +151,11 @@ def montar_argv_claude(
         modelo_execucao,
         "--max-turns",
         str(turnos),
-        "--system-prompt",
-        sistema,
+        "--system-prompt-file",
+        str(PASTA_DO_AGENTE.raiz / ARQ_INSTRUCAO),
         "--strict-mcp-config",
         "--mcp-config",
-        str(mcp_config),
+        str(PASTA_DO_AGENTE.raiz / ARQ_MCP),
         "--setting-sources",
         "project,local",
         "--no-session-persistence",
@@ -158,23 +169,6 @@ def montar_argv_claude(
     else:
         argv.extend(["--allowedTools", f"mcp__{nome_servidor_mcp}__*"])
     return argv
-
-
-def _encerrar_grupo_processo(proc: subprocess.Popen[str]) -> tuple[str, str]:
-    """Envia SIGTERM ao grupo de processos com folga e SIGKILL se permanecer vivo."""
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGTERM)
-    try:
-        out, err = proc.communicate(timeout=TIMEOUT_ESPERA_KILL_S)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError, OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        try:
-            out, err = proc.communicate(timeout=TIMEOUT_ESPERA_KILL_S)
-        except subprocess.TimeoutExpired:
-            return "", ""
-        return out or "", err or ""
-    return out or "", err or ""
 
 
 def _decodificar_json_claude(stdout: str) -> dict[str, Any]:
@@ -269,7 +263,6 @@ def _ler_credencial_do_plano() -> str:
 
 def _abrir_credencial_federada(
     conta_id: str,
-    pasta_home: Path,
     cfg: ConfigAdaptadorClaude,
 ) -> tuple[Any, Any]:
     cfg_fed = (
@@ -279,7 +272,7 @@ def _abrir_credencial_federada(
     )
     abrir_fn = cfg.abrir_federacao or federacao.abre
     try:
-        cred_ctx = abrir_fn(conta_id, pasta_home, cfg_fed)
+        cred_ctx = abrir_fn(conta_id, cfg_fed)
         cred_obj = cred_ctx.__enter__()
     except federacao.FalhaFederacao as exc:
         raise ErroDelegacao(SAIDA_DEPENDENCIA, exc.motivo, mascarar_segredos(str(exc))) from exc
@@ -294,22 +287,18 @@ def _abrir_credencial_federada(
 
 def _verificar_falha_renovacao(
     cred_obj: Any,
-    causa: BaseException | None = None,
     *,
     uso: Mapping[str, Any] | None = None,
 ) -> None:
     falha = getattr(cred_obj, "falha", None) if cred_obj is not None else None
     if falha is None:
         return
-    erro = ErroDelegacao(
+    raise ErroDelegacao(
         SAIDA_DEPENDENCIA,
         getattr(falha, "motivo", "emissor"),
         mascarar_segredos(str(falha)),
         uso=uso,
     )
-    if causa is not None:
-        raise erro from causa
-    raise erro
 
 
 def _interpretar_saida_claude(
@@ -347,6 +336,15 @@ def _interpretar_saida_claude(
     )
 
 
+def _conferir_abertura(returncode: int, stderr: str) -> None:
+    """Separa o agente que nem abriu, por conta ou programa, do que rodou e falhou."""
+    motivo = erro_de_conta(returncode, stderr)
+    if motivo is None and AVISO_NAO_ABRIU in stderr:
+        motivo = stderr.strip()
+    if motivo is not None:
+        raise ErroDelegacao(SAIDA_DEPENDENCIA, "claude-nao-executou", mascarar_segredos(motivo))
+
+
 def executar_claude(
     pedido: PedidoClaude,
     *,
@@ -362,12 +360,10 @@ def executar_claude(
     projecao = pedido.projecao
     modelo_info = projecao.get("modelo") if isinstance(projecao.get("modelo"), Mapping) else {}
     teto = projecao.get("teto") if isinstance(projecao.get("teto"), Mapping) else {}
-    superficie = projecao.get("superficie") if isinstance(projecao.get("superficie"), Mapping) else {}
     conta_info = projecao.get("conta_pagadora") if isinstance(projecao.get("conta_pagadora"), Mapping) else {}
 
     turnos = int(teto.get("turnos") or 1)
     tempo_maximo = float(teto.get("tempo_maximo") or 120)
-    verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
     regime = str(conta_info.get("regime") or "")
     conta_id = str(conta_info.get("id") or "")
     usa_fed = regime == "federacao"
@@ -376,42 +372,51 @@ def executar_claude(
     cred_ctx: Any = None
     cred_obj: Any = None
     env_extras: dict[str, str] = {
-        "CLAUDE_CONFIG_DIR": str(pedido.pasta.home),
-        "ANTHROPIC_CONFIG_DIR": str(pedido.pasta.home),
+        "CLAUDE_CONFIG_DIR": str(PASTA_DO_AGENTE.home),
+        "ANTHROPIC_CONFIG_DIR": str(PASTA_DO_AGENTE.home),
     }
+    arquivos = [
+        ArquivoDoAgente(ARQ_INSTRUCAO, pedido.sistema),
+        ArquivoDoAgente(
+            ARQ_MCP,
+            montar_mcp_config(
+                url_porta=pedido.url_porta,
+                token_bearer=pedido.token_bearer,
+                verbos=pedido.verbos,
+                nome_servidor=cfg.nome_servidor_mcp,
+            ),
+        ),
+    ]
     if usa_fed:
-        cred_ctx, cred_obj = _abrir_credencial_federada(conta_id, pedido.pasta.home, cfg)
+        cred_ctx, cred_obj = _abrir_credencial_federada(conta_id, cfg)
         env_extras.update(cred_obj.env)
+        env_extras["ANTHROPIC_IDENTITY_TOKEN_FILE"] = str(PASTA_DO_AGENTE.raiz / ARQ_TOKEN_FEDERADO)
+        arquivos.append(ArquivoDoAgente(ARQ_TOKEN_FEDERADO, cred_obj.token))
 
     argv = montar_argv_claude(
         binario,
         modelo_execucao=str(modelo_info.get("modelo_execucao") or "sonnet"),
         turnos=turnos,
-        sistema=pedido.sistema,
-        mcp_config=pedido.mcp_config,
-        verbos=verbos,
+        verbos=pedido.verbos,
         nome_servidor_mcp=cfg.nome_servidor_mcp,
     )
-    env_limpo = construir_env_limpo(pedido.pasta, extras=env_extras, credencial_do_plano=credencial_do_plano)
-    prazo_exec_s = max(1.0, tempo_maximo - float(cfg.folga_encerramento_s))
+    ao_lancador = PedidoAoLancador(
+        argv=argv,
+        env=construir_env_limpo(PASTA_DO_AGENTE, extras=env_extras, credencial_do_plano=credencial_do_plano),
+        arquivos=arquivos,
+        tarefa=pedido.tarefa,
+        prazo_s=max(1.0, tempo_maximo - float(cfg.folga_encerramento_s)),
+    )
     credencial_rotulo = (
         f"federacao:{getattr(cred_obj, 'conta_servico', conta_id)}"
         if usa_fed
         else f"{regime or 'plano'}:{conta_id}"
     )
 
+    canal: CanalDoAgente | None = None
     try:
         try:
-            proc = cfg.popen(
-                argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                cwd=str(pedido.pasta.cwd),
-                env=env_limpo,
-                start_new_session=True,
-            )
+            proc, canal = abrir_na_conta_do_agente(ao_lancador, popen=cfg.popen)
         except OSError as exc:
             raise ErroDelegacao(
                 SAIDA_DEPENDENCIA,
@@ -419,14 +424,16 @@ def executar_claude(
                 mascarar_segredos(f"falha ao iniciar claude -p: {exc}"),
             ) from exc
 
-        if cred_obj is not None and hasattr(cred_obj, "registra_processo"):
-            cred_obj.registra_processo(proc)
+        if cred_obj is not None:
+            cred_obj.entregar_a(
+                ao_renovar=lambda token: canal.regravar(ArquivoDoAgente(ARQ_TOKEN_FEDERADO, token)),
+                ao_falhar=canal.fechar,
+            )
 
-        try:
-            stdout, stderr = proc.communicate(input=pedido.tarefa, timeout=prazo_exec_s)
-        except subprocess.TimeoutExpired as exc:
-            stdout, _ = _encerrar_grupo_processo(proc)
-            _verificar_falha_renovacao(cred_obj, causa=exc)
+        # Sem prazo aqui: quem corta no tempo é o lançador, porque daqui não se alcança o agente.
+        stdout, stderr = proc.communicate()
+        _conferir_abertura(proc.returncode, stderr)
+        if AVISO_PRAZO in stderr:
             obj_parcial = _decodificar_json_claude(stdout)
             conteudo_parcial = str(obj_parcial.get("result") or "").strip()
             return ResultadoExecucaoDelegacao(
@@ -438,16 +445,18 @@ def executar_claude(
                 motivo_parada=f"tempo_maximo={int(tempo_maximo)}s",
             )
 
-        _verificar_falha_renovacao(cred_obj, uso=_extrair_uso_claude(_decodificar_json_claude(stdout or "")))
+        _verificar_falha_renovacao(cred_obj, uso=_extrair_uso_claude(_decodificar_json_claude(stdout)))
         return _interpretar_saida_claude(
             proc.returncode,
-            stdout or "",
-            stderr or "",
+            stdout,
+            stderr,
             turnos=turnos,
             usa_federacao=usa_fed,
             credencial_rotulo=credencial_rotulo,
         )
     finally:
+        if canal is not None:
+            canal.fechar()
         if cred_ctx is not None:
             with contextlib.suppress(Exception):
                 cred_ctx.__exit__(None, None, None)

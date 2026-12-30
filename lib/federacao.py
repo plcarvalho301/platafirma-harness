@@ -1,22 +1,19 @@
 """Federação de identidade de workload (WIF) para a API da Anthropic.
 
-Obtém o token OIDC do Keycloak por client_credentials, grava o arquivo em modo 600
-e renova periodicamente em segundo plano enquanto o processo do modelo roda.
+Obtém o token OIDC do Keycloak por client_credentials e o renova em segundo plano enquanto o
+processo do modelo roda. Quem abre a credencial recebe cada token novo e o leva até o agente.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import stat
-import subprocess
 import sys
-import tempfile
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -44,15 +41,21 @@ class FalhaFederacao(Exception):
 class Credencial:
     """Credencial da federação exposta para o processo do agente."""
 
-    def __init__(self, env: dict[str, str], conta_servico: str, token_path: Path):
+    def __init__(self, env: dict[str, str], conta_servico: str, token: str):
         self.env = env
         self.conta_servico = conta_servico
-        self.token_path = token_path
-        self.processo: subprocess.Popen | None = None
+        self.token = token
         self.falha: FalhaFederacao | None = None
+        self.ao_renovar: Callable[[str], None] = lambda _token: None
+        self.ao_falhar: Callable[[], None] = lambda: None
 
-    def registra_processo(self, proc: subprocess.Popen) -> None:
-        self.processo = proc
+    def entregar_a(self, ao_renovar: Callable[[str], None], ao_falhar: Callable[[], None]) -> None:
+        """Diz quem recebe cada token novo e o que fazer quando a renovação falha.
+
+        As duas são chamadas da linha de execução da renovação.
+        """
+        self.ao_renovar = ao_renovar
+        self.ao_falhar = ao_falhar
 
 
 def _le_segredo(conta: str) -> str:
@@ -109,32 +112,16 @@ def _pede_token(cliente: str, segredo: str, url: str | None = None) -> str:
     return token.strip()
 
 
-def _grava_token(pasta: Path, token: str, destino: Path) -> None:
-    """Grava o token em modo 600 por arquivo temporário + rename atômico."""
-    pasta.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=pasta, prefix=".token-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(token)
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)  # 0o600
-        os.replace(tmp, destino)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 @contextmanager
-def abre(conta: str, pasta: Path, config: dict,
+def abre(conta: str, config: dict,
          intervalo_renovacao_s: float = INTERVALO_RENOVACAO_S,
          url_token: str | None = None) -> Iterator[Credencial]:
     """Abre o contexto de credencial federada para a conta informada.
 
-    Grava o token OIDC inicial na pasta isolada e renova em thread a cada intervalo.
+    O primeiro token vem em `token`; os renovados vão a quem `entregar_a` disser. O ambiente não
+    traz ANTHROPIC_IDENTITY_TOKEN_FILE, porque só quem abre o agente sabe onde o arquivo fica.
     Em falha inicial, levanta FalhaFederacao('emissor').
-    Em falha na renovação, mata o processo registrado e sinaliza falha.
+    Em falha na renovação, guarda a falha em `falha` e chama o `ao_falhar` de `entregar_a`.
     """
     contas = config.get("contas", {})
     dados_conta = contas.get(conta) or config.get(conta)
@@ -150,33 +137,24 @@ def abre(conta: str, pasta: Path, config: dict,
     segredo = _le_segredo(conta)
     token_inicial = _pede_token(cliente, segredo, url=url_token)
 
-    token_file = pasta / "anthropic-identity-token.jwt"
-    _grava_token(pasta, token_inicial, token_file)
-
     env_vars = {
         "ANTHROPIC_ORGANIZATION_ID": org_id,
         "ANTHROPIC_WORKSPACE_ID": workspace_id,
         "ANTHROPIC_FEDERATION_RULE_ID": regra,
         "ANTHROPIC_SERVICE_ACCOUNT_ID": conta_servico,
-        "ANTHROPIC_IDENTITY_TOKEN_FILE": str(token_file),
     }
-    cred = Credencial(env_vars, conta_servico, token_file)
+    cred = Credencial(env_vars, conta_servico, token_inicial)
 
     parar = threading.Event()
 
     def _loop_renovacao() -> None:
         while not parar.wait(intervalo_renovacao_s):
             try:
-                novo_token = _pede_token(cliente, segredo, url=url_token)
-                _grava_token(pasta, novo_token, token_file)
-            except Exception as e:  # noqa: BLE001 — a thread de renovação precisa capturar qualquer falha para matar o filho
+                cred.ao_renovar(_pede_token(cliente, segredo, url=url_token))
+            except Exception as e:  # noqa: BLE001 — a thread de renovação precisa capturar qualquer falha para encerrar o agente
                 motivo = e.motivo if isinstance(e, FalhaFederacao) else "emissor"
                 cred.falha = FalhaFederacao(motivo, str(e))
-                if cred.processo:
-                    try:
-                        cred.processo.kill()
-                    except OSError:
-                        pass
+                cred.ao_falhar()
                 break
 
     t = threading.Thread(target=_loop_renovacao, daemon=True, name=f"wif-renova-{conta}")
