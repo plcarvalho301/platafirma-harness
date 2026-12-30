@@ -872,12 +872,15 @@ nada_mudou_na_stack() {
   [ "${PF_STACK_RECRIAR:-0}" != 1 ] || return 1
   de_pe="$(compose ps -q --status running 2>/dev/null)" || return 1
   if [ -z "$de_pe" ]; then
-    [ ! -r "$PONTOS/$STACK.atual" ] || antes="$(cat "$PONTOS/$STACK.atual")"
-    entradas_iguais_desde "$antes"
-    return
+    [ ! -r "$PONTOS/$STACK.atual" ] || antes="$(cat "$PONTOS/$STACK.atual")" || return 1
+    entradas_iguais_desde "$antes" || return 1
+    return 0
   fi
   decisao="$(servicos_mudados)" || return 1
-  [ -n "$decisao" ] && ! grep -q '^recriar' <<<"$decisao"
+  if [ -z "$decisao" ] || grep -q '^recriar' <<<"$decisao"; then
+    return 1
+  fi
+  return 0
 }
 
 # 0 quando o compose base da stack declara `x-platafirma: {sob_demanda: true}` (
