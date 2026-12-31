@@ -146,6 +146,23 @@ class Catalogo:
                 self.objeto(obj)
         return ex
 
+    def ultimo_resultado(self, receita: str) -> dict | None:
+        """O resultado vivo mais recente da receita que este sujeito lê, pela regra de `objeto`."""
+        from psycopg.rows import dict_row
+
+        with self.conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT r.id AS resultado_id,e.terminada_em,r.expires_at,r.manifesto"
+                " FROM analise.resultado r JOIN analise.execucao e ON e.id=r.execucao_id"
+                " WHERE r.receita=%s"
+                " AND (r.expires_at IS NULL OR r.expires_at>clock_timestamp())"
+                " AND (r.sujeito=%s OR EXISTS (SELECT 1 FROM analise.entrega"
+                " WHERE objeto_id=r.id AND sujeito IN (%s,'*')))"
+                " ORDER BY e.terminada_em DESC NULLS LAST LIMIT 1",
+                (receita, self.sujeito, self.sujeito),
+            )
+            return cur.fetchone()
+
     def listar(self, tipo: str, receita: str | None = None) -> list[dict]:
         from psycopg.rows import dict_row
 

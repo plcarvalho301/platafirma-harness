@@ -149,9 +149,9 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura de análise
-    resumo: lê base publicada, resultado ou execução de análise
+    resumo: lê base publicada, resultado ou execução de análise, ou a última montagem de uma receita
     uso:
-      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
+      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|receita:<slug>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
     flags:
       - flag: "--tabela <nome>"
         resumo: lê página de uma tabela publicada da base ou do resultado

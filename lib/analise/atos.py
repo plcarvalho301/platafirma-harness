@@ -755,6 +755,16 @@ def main(argv: list[str] | None = None) -> int:
                         a.alvo, "*" if a.destino == "todos" else a.destino
                     )
                     rc = 0
+                elif ato == "ler" and not a.alvo and a.receita:
+                    nome_seguro(a.receita)
+                    motor.autorizar(motor.sujeito, ato, "analise:receita/" + a.receita)
+                    ultimo = cat.ultimo_resultado(a.receita)
+                    bloco = (
+                        {"estado": "pronta", "receita": a.receita, **ultimo}
+                        if ultimo
+                        else {"estado": "sem-montagem", "receita": a.receita}
+                    )
+                    rc = 0
                 else:
                     exigir(a.alvo, "objeto-ausente")
                     motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)

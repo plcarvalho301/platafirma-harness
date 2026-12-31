@@ -80,10 +80,13 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê tabela ou projeção de uma base ou resultado publicado
+    resumo: lê tabela ou projeção de uma base ou resultado publicado, ou a última montagem de uma receita
     uso:
       - "analise ler <id> [--tabela <nome>] [--linhas <a-b>] [--projecao <nome>]"
+      - "analise ler --receita <receita>"
     flags:
+      - flag: "--receita <receita>"
+        resumo: sem <id>, devolve o resultado vivo mais recente da receita que o sujeito lê, ou estado sem-montagem
       - flag: "--tabela <nome>"
         resumo: seleciona a tabela de saída a exibir
       - flag: "--linhas <a-b>"

@@ -17,12 +17,12 @@ from cliente_io.recusa import Recusa, escrever_lista
 
 REGRA_ANALITICO = "interface-de-verbo:busca §Leitura analítica"
 USO_LER_ANALISE = (
-    "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> "
+    "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|receita:<slug>> "
     "[--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] "
     "[--max-bytes <n>] [--inteiro] [--json]"
 )
 
-CLASSES_OBJETO_ANALISE = frozenset({"base", "resultado", "execucao"})
+CLASSES_OBJETO_ANALISE = frozenset({"base", "resultado", "execucao", "receita"})
 CLASSES_CARD = frozenset({
     "card",
     "story",
@@ -47,6 +47,7 @@ SAIDA_INDETERMINAVEL = 5
 
 _RAIZ = Path(__file__).resolve().parents[2]
 _RE_FAIXA_TABELA = re.compile(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$")
+_RE_SLUG_RECEITA = re.compile(r"^[a-z0-9][a-z0-9_-]{0,80}$")
 _FLAGS_COM_VALOR = frozenset({"--tabela", "--linhas", "--projecao", "--offset", "--max-bytes"})
 _FLAGS_SEM_VALOR = frozenset({"--inteiro", "--json"})
 _PREFIXOS_OBJETO = (("bs-", "base"), ("rs-", "resultado"), ("ex-", "execucao"))
@@ -97,6 +98,16 @@ def _classificar_com_prefixo(chave: str) -> AlvoAnalitico:
                 recebido=chave,
                 regra=REGRA_ANALITICO,
                 cura=f"informe o identificador após {cls}:",
+                proximo="busca ler-analise --help",
+            )
+        if cls == "receita" and not _RE_SLUG_RECEITA.fullmatch(resto):
+            raise Recusa(
+                SAIDA_ERRO,
+                "forma-invalida",
+                onde="chave",
+                recebido=chave,
+                regra=REGRA_ANALITICO,
+                cura="o slug da receita usa letras minúsculas, dígitos, hífen e sublinhado",
                 proximo="busca ler-analise --help",
             )
         return AlvoAnalitico(classe=cls, identificador=resto, chave=f"{cls}:{resto}")
@@ -238,6 +249,16 @@ def _consumir_flag(
 def _validar_combinacoes(alvo: AlvoAnalitico, valores: Mapping[str, str]) -> None:
     tabela = valores.get("--tabela")
     projecao = valores.get("--projecao")
+    if alvo.classe == "receita" and (tabela or projecao):
+        raise Recusa(
+            SAIDA_ERRO,
+            "combinacao-invalida",
+            onde="--tabela/--projecao",
+            recebido=alvo.chave,
+            regra=REGRA_ANALITICO,
+            cura="receita:<slug> devolve a última montagem; leia tabela ou projeção pelo resultado:<id> que ela traz",
+            proximo=f"busca ler-analise {shlex.quote(alvo.chave)} --json",
+        )
     if tabela and projecao:
         raise Recusa(
             SAIDA_ERRO,
@@ -331,7 +352,7 @@ def _chamar_analise_ler(
     *,
     extras: Sequence[str] = (),
 ) -> tuple[int, dict[str, Any], str]:
-    cmd = [str(ctx.bin_analise), "ler", obj_id, *extras]
+    cmd = [str(ctx.bin_analise), "ler", *([obj_id] if obj_id else []), *extras]
     try:
         proc = subprocess.run(
             cmd,
@@ -637,8 +658,55 @@ def _ler_projecao_analise(ped: PedidoAnalitico, ctx: ContextoAnalise, saida: Tex
     return 0
 
 
+def _ler_ultima_montagem(ped: PedidoAnalitico, ctx: ContextoAnalise, saida: TextIO) -> int:
+    rc, dados, err_txt = _chamar_analise_ler(
+        ctx, "", extras=("--receita", ped.alvo.identificador)
+    )
+    if rc != 0:
+        raise _traduzir_erro_analise(rc, dados, err_txt, ped.alvo)
+    payload: dict[str, Any] = {
+        "chave": ped.alvo.chave,
+        "classe": "receita",
+        "receita": ped.alvo.identificador,
+        "estado": "sem-montagem",
+        "parcial": False,
+        "proximo": "fim",
+    }
+    resultado_id = str(dados.get("resultado_id") or "").strip()
+    if dados.get("estado") == "pronta" and resultado_id:
+        payload.update(
+            {
+                "estado": "pronta",
+                "resultado": f"resultado:{resultado_id}",
+                "resultado_id": resultado_id,
+                "terminada_em": dados.get("terminada_em"),
+                "expires_at": dados.get("expires_at"),
+                "manifesto": dados.get("manifesto"),
+                "proximo": f"busca ler-analise resultado:{resultado_id}",
+            }
+        )
+    if ped.como_json:
+        saida.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    elif payload["estado"] == "pronta":
+        saida.write(
+            f"chave: {ped.alvo.chave}\nestado: montada\n"
+            f"resultado: {payload['resultado']}\n"
+            f"terminada em: {payload['terminada_em']}\n"
+            f"vence em: {payload['expires_at']}\n"
+            f"proximo: {payload['proximo']}\n"
+        )
+    else:
+        saida.write(
+            f"chave: {ped.alvo.chave}\nestado: sem montagem que esta conta possa ler\n"
+        )
+    saida.flush()
+    return 0
+
+
 def _ler_objeto_analise(ped: PedidoAnalitico, ctx: ContextoAnalise, saida: TextIO) -> int:
     _exigir_sujeito(ctx.env, ped.alvo.chave)
+    if ped.alvo.classe == "receita":
+        return _ler_ultima_montagem(ped, ctx, saida)
     if ped.tabela:
         return _ler_tabela_analise(ped, ctx, saida)
     if ped.projecao:
