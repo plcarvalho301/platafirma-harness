@@ -1,136 +1,63 @@
 verbo: acervo
-resumo: cuida das obras da biblioteca, conceitos do tesauro e páginas da wiki no acervo
+resumo: cuida das obras da biblioteca, conceitos do tesauro e dados analíticos da casa
 
 operacoes:
-  - nome: pipeline
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a incorporação de obras ao acervo
-    resumo: incorpora pasta, retoma lote ou consulta job do acervo
-    uso:
-      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
-      - "acervo pipeline --lote <id> [--espera <s>] [--liberar <obra>...] [--json]"
-      - "acervo pipeline --job <id> [--espera <s>] [--tabela | --parte <n>] [--medida] [--liberar <obra>...] [--json]"
-    flags:
-      - flag: "--apply"
-        resumo: executa a incorporação e cria o job (sem ela mostra o plano)
-      - flag: "--lote <id>"
-        resumo: retoma ou inspeciona um lote existente
-      - flag: "--job <id>"
-        resumo: consulta o estado de um job do pipeline
-      - flag: "--liberar <obra>"
-        resumo: libera obra estacionada como duplicata provável
-      - flag: "--tabela"
-        resumo: devolve o job integral no formato JSON anterior (não combina com --parte)
-      - flag: "--parte <n>"
-        resumo: escolhe a página de exceções do job (não combina com --tabela)
-      - flag: "--medida"
-        resumo: compara tokens do retorno antigo e novo no mesmo job (não mede uso do modelo)
-      - flag: "--espera <s>"
-        resumo: aguarda conclusão síncrona até o limite em segundos
-      - flag: "--json"
-        resumo: emite o retorno em JSON
-    mutuamente_exclusivas:
-      - ["--tabela", "--parte"]
-    exemplo: "acervo pipeline ./lote --apply"
-
   - nome: ler
     ato_catalogo: ler
     escrita: false
     operacao: a leitura no acervo
-    resumo: lê obra, seção, arquivo, agente, conceito, candidato, lista, banco ou análise
+    resumo: lê obra, seção, arquivo, agente, conceito, candidato, lista, lote, banco ou análise
     uso:
       - "acervo ler <obra>[#<ancora>] [--texto] [--impressao] [--linhas <a-b>] [--faixa <a-b>] [--json]"
       - "acervo ler <conceito>[.verbete] [--campos <l>] [--linhas <a-b>] [--json]"
       - "acervo ler <arquivo|agente|candidato|lista|conferencia|lote>:<id> [--esperar <s>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo ler <banco|analise|pipeline|execucao|casa> <alvo> [--json]"
     flags:
-      - flag: "--texto"
-        resumo: texto fiel da obra
-      - flag: "--impressao"
-        resumo: impressão em serviço
-      - flag: "--campos <l>"
-        resumo: projeta campos
-      - flag: "--linhas <a-b>"
-        resumo: faixa de linhas
-      - flag: "--paginas <a-b>"
-        resumo: compatibilidade de páginas
-      - flag: "--faixa <a-b>"
-        resumo: faixa de bytes
-      - flag: "--recorte <r>"
-        resumo: declarado ou derivado
-      - flag: "--se-hash <h>"
-        resumo: If-Match da impressão
-      - flag: "--limite <n>"
-        resumo: teto da página
-      - flag: "--esperar <s>"
-        resumo: aguarda fim do lote
-      - flag: "--cursor <c>"
-        resumo: próxima página
-      - flag: "--json"
-        resumo: saída em JSON
+      - {flag: "--texto", resumo: "texto fiel da obra"}
+      - {flag: "--impressao", resumo: "impressão em serviço"}
+      - {flag: "--campos <l>", resumo: "projeta campos"}
+      - {flag: "--linhas <a-b>", resumo: "faixa de linhas"}
+      - {flag: "--paginas <a-b>", resumo: "compatibilidade de páginas"}
+      - {flag: "--faixa <a-b>", resumo: "faixa de bytes"}
+      - {flag: "--recorte <r>", resumo: "declarado ou derivado"}
+      - {flag: "--se-hash <h>", resumo: "If-Match da impressão"}
+      - {flag: "--limite <n>", resumo: "teto da página"}
+      - {flag: "--esperar <s>", resumo: "aguarda fim do lote"}
+      - {flag: "--cursor <c>", resumo: "próxima página"}
+      - {flag: "--json", resumo: "saída em JSON"}
     subcomandos:
       - biblioteca
-      - casa
       - tesauro
       - banco
       - analise
+      - casa
     subcomandos_detalhe:
       - nome: biblioteca
-        resumo: lê obra, ficha, impressão, arquivo, conceito, indicação, seção, citação, posição ou lote da biblioteca
+        resumo: lê obra, seção, arquivo, agente ou lote da biblioteca via API do acervo
         uso:
-          - "acervo ler biblioteca <obra|ficha|impressao|arquivo|conceito|indicacao|secao|citacao|posicao|lote> <seletor> [--json]"
-        flags:
-          - flag: "--paginas <a-b>"
-            resumo: recorta faixa de páginas da impressão
-          - flag: "--capitulo <ancora>"
-            resumo: recorta capítulo da impressão
-          - flag: "--destino <pasta>"
-            resumo: pasta de destino ao baixar arquivo original
-          - flag: "--json"
-            resumo: emite o resultado em JSON
-        exemplo: "acervo ler biblioteca ficha <obra>"
-      - nome: casa
-        resumo: lê página da wiki, stack, seção, citação ou ficha da casa (delegada a busca)
-        uso:
-          - "acervo ler casa <pagina|stack|cargo|secao|citacao|<classe>> <seletor> [--linhas <a-b>] [--json]"
-        flags:
-          - flag: "--linhas <a-b>"
-            resumo: recorta faixa de linhas do texto
-          - flag: "--json"
-            resumo: emite o resultado em JSON
-        exemplo: "acervo ler casa pagina <titulo>"
+          - "acervo ler <obra>[#<ancora>] [--texto] [--impressao] [--linhas <a-b>] [--json]"
+        exemplo: "acervo ler 73eaf549"
       - nome: tesauro
-        resumo: lê conceito, candidato, mudanças ou lista do tesauro
+        resumo: lê conceito, verbete, candidato, conferência ou lista do tesauro
         uso:
-          - "acervo ler tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
-        flags:
-          - flag: "--json"
-            resumo: emite o resultado em JSON
-        exemplo: "acervo ler tesauro conceito codigo-de-saida"
+          - "acervo ler <conceito>[.verbete] [--campos <l>] [--json]"
+        exemplo: "acervo ler c00014"
       - nome: banco
         resumo: inspeciona tabelas e colunas de um banco declarado
         uso:
           - "acervo ler banco <banco> [--json]"
-        flags:
-          - flag: "--json"
-            resumo: emite o esquema do banco em JSON
-        exemplo: "acervo ler banco rag"
+        exemplo: "acervo ler banco acervo"
       - nome: analise
         resumo: lê objeto analítico (base, resultado ou execução)
         uso:
           - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
-        flags:
-          - flag: "--tabela <t>"
-            resumo: escolhe tabela do objeto analítico
-          - flag: "--linhas <a-b>"
-            resumo: recorta faixa de linhas
-          - flag: "--projecao <p>"
-            resumo: escolhe projeção do objeto
-          - flag: "--json"
-            resumo: emite o resultado em JSON
         exemplo: "acervo ler analise bs-0001"
-    exemplo: "acervo ler biblioteca conceito codigo-de-saida"
+      - nome: casa
+        resumo: delega leitura de ficha da casa para busca
+        uso:
+          - "acervo ler casa <classe> <chave> [--linhas <a-b>] [--json]"
+        exemplo: "acervo ler casa stack acervo"
+    exemplo: "acervo ler 73eaf549"
 
   - nome: listar
     ato_catalogo: ler
@@ -142,527 +69,64 @@ operacoes:
       - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
       - "acervo listar <banco|analise|casa> [<args>...] [--json]"
     flags:
-      - flag: "--termo <t>"
-        resumo: termo
-      - flag: "--sobre <t>"
-        resumo: assunto ou conceito
-      - flag: "--conceito <c>"
-        resumo: código do conceito
-      - flag: "--tipo <t>"
-        resumo: tipo de obra ou agente
-      - flag: "--tag <t>"
-        resumo: tag livre
-      - flag: "--situacao <s>"
-        resumo: situação da obra
-      - flag: "--estado <e>"
-        resumo: estado do lote
-      - flag: "--lingua <l>"
-        resumo: língua
-      - flag: "--vinculacao <v>"
-        resumo: vinculação
-      - flag: "--agente <a>"
-        resumo: agente
-      - flag: "--identificador <i>"
-        resumo: identificador
-      - flag: "--confianca <c>"
-        resumo: confiança
-      - flag: "--documento-da-casa"
-        resumo: só documentos da casa
-      - flag: "--chaves <l>"
-        resumo: códigos separados por vírgula
-      - flag: "--campos <l>"
-        resumo: campos projetados
-      - flag: "--conferencia <c>"
-        resumo: guarda
-      - flag: "--formato <f>"
-        resumo: formato
-      - flag: "--recorte <r>"
-        resumo: recorte
-      - flag: "--texto"
-        resumo: texto
-      - flag: "--nivel <n>"
-        resumo: nível
-      - flag: "--se-hash <h>"
-        resumo: If-Match
-      - flag: "--registro <r>"
-        resumo: acervo|tesauro
-      - flag: "--desde <n>"
-        resumo: desde
-      - flag: "--limite <n>"
-        resumo: página
-      - flag: "--cursor <c>"
-        resumo: cursor
-      - flag: "--json"
-        resumo: JSON
+      - {flag: "--termo <t>", resumo: "termo"}
+      - {flag: "--sobre <t>", resumo: "assunto ou conceito"}
+      - {flag: "--conceito <c>", resumo: "conceito"}
+      - {flag: "--tipo <t>", resumo: "tipo"}
+      - {flag: "--tag <t>", resumo: "tag"}
+      - {flag: "--situacao <s>", resumo: "situação"}
+      - {flag: "--lingua <l>", resumo: "língua"}
+      - {flag: "--vinculacao <v>", resumo: "vinculação"}
+      - {flag: "--agente <a>", resumo: "agente"}
+      - {flag: "--identificador <i>", resumo: "identificador"}
+      - {flag: "--confianca <c>", resumo: "confiança"}
+      - {flag: "--documento-da-casa", resumo: "só documentos da casa"}
+      - {flag: "--chaves <l>", resumo: "códigos separados por vírgula"}
+      - {flag: "--campos <l>", resumo: "campos projetados"}
+      - {flag: "--conferencia <c>", resumo: "guarda"}
+      - {flag: "--formato <f>", resumo: "formato"}
+      - {flag: "--recorte <r>", resumo: "recorte"}
+      - {flag: "--texto", resumo: "texto"}
+      - {flag: "--nivel <n>", resumo: "nível"}
+      - {flag: "--se-hash <h>", resumo: "If-Match"}
+      - {flag: "--registro <r>", resumo: "acervo|tesauro"}
+      - {flag: "--desde <n>", resumo: "desde"}
+      - {flag: "--limite <n>", resumo: "página"}
+      - {flag: "--cursor <c>", resumo: "cursor"}
+      - {flag: "--json", resumo: "JSON"}
     subcomandos:
       - biblioteca
-      - casa
       - tesauro
       - banco
       - analise
+      - casa
     subcomandos_detalhe:
       - nome: biblioteca
-        resumo: lista obras, conceitos, indicações, relações, derivações, métodos ou bancada da biblioteca
+        resumo: lista obras, seções, arquivos, agentes, tags ou lotes da biblioteca
         uso:
-          - "acervo listar biblioteca <obra|conceito|indicacao|relacao|derivacao|metodos|bancada> [--termo <t>] [--sobre <t>] [--situacao] [--json]"
-        flags:
-          - flag: "--termo <texto>"
-            resumo: filtra itens pelo termo informado
-          - flag: "--sobre <texto>"
-            resumo: filtra obras pelo termo ou conceito informado
-          - flag: "--situacao"
-            resumo: inclui situação de serviço e transcrição
-          - flag: "--json"
-            resumo: emite a listagem em JSON
-        exemplo: "acervo listar biblioteca obra --termo arquitetura"
-      - nome: casa
-        resumo: lista páginas da wiki, topologia de stacks ou classes da casa (delegada a busca)
-        uso:
-          - "acervo listar casa [pagina|topologia|<classe>] [--completo] [--json]"
-        flags:
-          - flag: "--completo"
-            resumo: exibe detalhes completos na topologia
-          - flag: "--json"
-            resumo: emite a listagem em JSON
-        exemplo: "acervo listar casa topologia"
+          - "acervo listar obra [--termo <t>] [--situacao <s>] [--json]"
+        exemplo: "acervo listar obra --termo arquitetura"
       - nome: tesauro
         resumo: lista conceitos, candidatos, conferências, mudanças ou listas do tesauro
         uso:
-          - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--json]"
-          - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--json]"
-          - "acervo listar mudanca --registro tesauro [--desde <n>] [--rascunho] [--limite <n>] [--json]"
-        flags:
-          - flag: "--codigos <l>"
-            resumo: códigos de conceito
-          - flag: "--termo <t>"
-            resumo: termo
-          - flag: "--papel <p>"
-            resumo: papel
-          - flag: "--obra <o>"
-            resumo: obra vinculada
-          - flag: "--rascunho"
-            resumo: inclui rascunhos
-          - flag: "--destino <d>"
-            resumo: destino do candidato
-          - flag: "--pendentes"
-            resumo: só pendentes
-          - flag: "--origem <o>"
-            resumo: origem do candidato
-          - flag: "--json"
-            resumo: JSON
+          - "acervo listar conceito [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--json]"
         exemplo: "acervo listar conceito"
       - nome: banco
         resumo: lista os bancos declarados para consulta somente leitura
         uso:
           - "acervo listar banco [--json]"
-        flags:
-          - flag: "--json"
-            resumo: emite a listagem em JSON
         exemplo: "acervo listar banco"
       - nome: analise
         resumo: lista bases, resultados ou execuções analíticas
         uso:
           - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
-        flags:
-          - flag: "--receita <r>"
-            resumo: filtra objetos analíticos pela receita
-          - flag: "--json"
-            resumo: emite a listagem em JSON
         exemplo: "acervo listar analise bases"
-    exemplo: "acervo listar biblioteca obra --situacao"
-
-  - nome: escrever
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a gravação na wiki do acervo
-    resumo: grava página ou arquivo na wiki ou registra obra não adquirida na biblioteca
-    uso:
-      - "acervo escrever casa pagina <titulo>"
-      - "acervo escrever casa arquivo <caminho>"
-      - "acervo escrever biblioteca obra <titulo> [--especie <e>] [--emitido-por <a;b>] [--id-canonico <id>] [--publicacao <p>] [--colecao <c>] [--apply] [--json]"
-      - "acervo escrever tesauro verbete <codigo> --abertura <t> [--vizinho <t>] [--caso <t>] [--secao <p::t::c>...] [--json]"
-    exemplo: "acervo escrever casa pagina <titulo>"
-
-  - nome: ingerir
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a entrada do lote na biblioteca
-    resumo: incorpora lote na biblioteca ou relê fichas de obras
-    uso:
-      - "acervo ingerir biblioteca <raiz> [--apply]"
-      - "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]"
-      - "acervo ingerir lote entrada --origem <origem> [--colecao <c>] [--json]"
-      - "acervo ingerir lote incorporar --origem-local <pasta> --sha256-pasta <sha> --manifesto <id> [--colecao <c>] [--pedido <id>] [--autor <slug>] [--json]"
-      - "acervo ingerir tesauro candidatos [--fonte <tesauro_velho|indicacoes|ambos>] [--apply] [--json]"
-    flags:
-      - flag: "--apply"
-        resumo: aplica a ingestão (sem ela exibe o plano)
-      - flag: "--sem-ficha"
-        resumo: seleciona obras sem ficha gravada
-    exemplo: "acervo ingerir biblioteca ficha --sem-ficha"
-
-  - nome: curar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a curadoria do acervo
-    resumo: executa curadoria de obras, conceitos em lote ou revisões de wiki
-    uso:
-      - "acervo curar conceitos --indicacoes <lote|todas> [--apply]"
-      - "acervo curar casa revisao <revid>... --motivo <m> [--apply]"
-    flags:
-      - flag: "--apply"
-        resumo: grava as mudanças de curadoria
-      - flag: "--motivo <texto>"
-        resumo: registra justificativa da curadoria
-    exemplo: "acervo curar conceitos --indicacoes todas"
-
-  - nome: catalogar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a catalogação da obra
-    resumo: preenche metadados bibliográficos, domínio e espécie documental de obras ou conclui catalogação de job
-    uso:
-      - "acervo catalogar biblioteca obra <obra> [--titulo <t>] [--resumo <t>] [--dominio <slug>] [--subdominio <slug>] [--especie <slug>] [--subtipo <slug>] [--emitido-por <lista>] [--publicacao <t>] [--id-canonico <id>] [--apply]"
-      - "acervo catalogar biblioteca obra --job <id> [--parte <n> | --resposta]"
-      - "acervo catalogar lote <lote_id> [--maquina] [--json]"
-    flags:
-      - flag: "--job <id>"
-        resumo: identificador do job de catalogação
-      - flag: "--parte <n>"
-        resumo: página do pedido de catalogação do job
-      - flag: "--resposta"
-        resumo: envia respostas de catalogação do job em JSON pelo stdin
-      - flag: "--titulo <texto>"
-        resumo: define o título da obra
-      - flag: "--resumo <texto>"
-        resumo: define o resumo da obra
-      - flag: "--dominio <slug>"
-        resumo: define o domínio do catálogo da obra
-      - flag: "--subdominio <slug>"
-        resumo: define o subdomínio da obra
-      - flag: "--especie <slug>"
-        resumo: define a espécie documental da obra
-      - flag: "--emitido-por <lista>"
-        resumo: define autores ou órgão emissor separados por ponto e vírgula
-      - flag: "--publicacao <texto>"
-        resumo: define veículo e data de publicação da obra
-      - flag: "--id-canonico <id>"
-        resumo: define identificador canônico (DOI, ISBN ou arXiv)
-      - flag: "--apply"
-        resumo: grava a alteração na obra (sem ela mostra o plano)
-    exemplo: "acervo catalogar biblioteca obra --job <id>"
-
-  - nome: definir
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a definição do conceito no tesauro
-    resumo: define conceito no tesauro do acervo
-    uso:
-      - "acervo definir biblioteca conceito <slug> [--rotulo <t>] [--definicao <t>] [--natureza <n>] [--estatuto <e>] [--pai <slug>] [--tipo <t>] [--garantia <g>] [--motivo <m>] [--apply] [--json]"
-      - "acervo definir tesauro <papel|lastro|evidencia|rotulo|conceito> <codigo> [<args>...] [--json]"
-    exemplo: "acervo definir biblioteca conceito codigo-de-saida --natureza modelo --motivo \"reclassifica\""
-
-  - nome: relacionar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a ligação no tesauro
-    resumo: cria ligação nova entre conceitos no tesauro (para trocar a frase de ligação que já existe, remova com desrelacionar e grave de novo com relacionar)
-    uso:
-      - "acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]"
-      - "acervo relacionar biblioteca conceito <de> <para> --tipo <t> --garantia <g> --motivo <m> [--lastro <obra>] [--apply] [--json]"
-    exemplo: "acervo relacionar tesauro c00001 c00002 --tipo travessia --frase \"<frase que une os dois>\""
-
-  - nome: desrelacionar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a retirada da ligação no tesauro
-    resumo: desfaz relação entre conceitos ou obras no tesauro
-    uso:
-      - "acervo desrelacionar biblioteca relacao <id> [--apply] [--json]"
-      - "acervo desrelacionar tesauro <origem> <destino> --tipo <t> [--json]"
-    exemplo: "acervo desrelacionar biblioteca relacao <id>"
-
-  - nome: derivar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a derivação entre duas obras
-    resumo: declara que uma obra deriva de outra
-    uso:
-      - "acervo derivar biblioteca obra <obra> --de <origem> [--motivo <m>] [--apply] [--json]"
-    exemplo: "acervo derivar biblioteca obra <obra> --de <origem>"
-
-  - nome: desderivar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a retirada da derivação entre duas obras
-    resumo: desfaz a derivação declarada entre duas obras
-    uso:
-      - "acervo desderivar biblioteca obra <obra> --de <origem> [--apply] [--json]"
-    exemplo: "acervo desderivar biblioteca obra <obra> --de <origem>"
-
-  - nome: empacotar
-    ato_catalogo: ler
-    escrita: false
-    operacao: o empacotamento da obra
-    resumo: empacota dados de obra para classificação ou transcrição
-    uso:
-      - "acervo empacotar biblioteca obra [<destino>]"
-    exemplo: "acervo empacotar biblioteca obra"
-
-  - nome: espelhar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a geração do espelho de leitura da obra
-    resumo: gera espelho de leitura de obra no acervo
-    uso:
-      - "acervo espelhar biblioteca obra <obra> [--metodo <slug>] [--apply] [--json]"
-      - "acervo espelhar biblioteca lote [--ordem <lista>] [--medida --replicas <n>] [--apply] [--json]"
-      - "acervo espelhar lote <lote_id> [--paralelo-replicas] [--json]"
-    exemplo: "acervo espelhar biblioteca obra <obra>"
-
-  - nome: recortar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o recorte das seções da obra
-    resumo: recorta seções da impressão de uma obra
-    uso:
-      - "acervo recortar biblioteca obra <obra> [--apply] [--json]"
-    exemplo: "acervo recortar biblioteca obra <obra>"
-
-  - nome: promover
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a entrada da impressão da obra em serviço
-    resumo: promove impressão ou transcrição selada para serviço
-    uso:
-      - "acervo promover biblioteca obra <obra> --impressao <id> [--json]"
-      - "acervo promover lote <lote_id> [--fechar] [--json]"
-    exemplo: "acervo promover biblioteca obra <obra> --impressao <id>"
-
-  - nome: julgar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o julgamento da transcrição da obra
-    resumo: julga pela régua vigente as transcrições do acervo, sem reconverter
-    uso:
-      - "acervo julgar biblioteca lote [--apply]"
-    exemplo: "acervo julgar biblioteca lote"
-
-  - nome: converter
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a conversão do arquivo da obra
-    resumo: converte arquivo original de obra para formato de leitura
-    uso:
-      - "acervo converter biblioteca obra <obra,...> --bancada <pasta> [--metodo <slug>] [--refazer] [--json]"
-    exemplo: "acervo converter biblioteca obra <obra> --bancada <pasta>"
-
-  - nome: recolher
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o recolhimento dos arquivos temporários de transcrição
-    resumo: recolhe artefatos temporários de transcrição no balde
-    uso:
-      - "acervo recolher biblioteca espelho [<obra>] [--apply] [--json]"
-    exemplo: "acervo recolher biblioteca espelho"
-
-  - nome: repor
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a reposição do arquivo da obra
-    resumo: repõe arquivo de obra no balde de armazenamento
-    uso:
-      - "acervo repor biblioteca espelho [<obra>] [--apply] [--json]"
-    exemplo: "acervo repor biblioteca espelho"
-
-  - nome: reparar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o reparo da obra
-    resumo: tira a obra de serviço por reparo, lendo o motivo na entrada padrão
-    uso:
-      - "acervo reparar <obra> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo reparar 73eaf549"
-
-  - nome: retirar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a retirada do conceito ou da revisão da wiki
-    resumo: retira conceito do tesauro ou revisão da wiki (obra não se retira; use reparar ou apagar)
-    uso:
-      - "acervo retirar biblioteca conceito <slug> [--em <slug>] --motivo <m> [--apply]"
-      - "acervo retirar casa revisao <revid>... --motivo <m> [--apply]"
-      - "acervo retirar tesauro <rotulo|papel|lastro|evidencia> <codigo> [<args>...] [--json]"
-    exemplo: "acervo retirar biblioteca conceito <slug> --motivo \"sem uso\""
-
-  - nome: restaurar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a restauração da obra ou revisão
-    resumo: devolve obra em reparo ao serviço ou restaura revisão da wiki
-    uso:
-      - "acervo restaurar <obra> [--pedido <uuid>] [--json]"
-      - "acervo restaurar casa revisao <revid>... --motivo <m> [--apply]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo restaurar 73eaf549"
-
-  - nome: apagar
-    ato_catalogo: apagar
-    escrita: true
-    operacao: a remoção definitiva no acervo
-    resumo: expurga obra, encerra lote ou remove seção derivada, conceito, lista ou análise
-    uso:
-      - "acervo apagar <obra> [--pedido <uuid>] [--json]"
-      - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
-      - "acervo apagar <conceito> [--json]"
-      - "acervo apagar lista:<nome>.<chave> [--json]"
-      - "acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
-      - "acervo apagar analise <id>"
-    flags:
-      - flag: "--se-hash <h>"
-        resumo: If-Match da impressão
-      - flag: "--se-sem-pendencia"
-        resumo: encerra lote só sem pendência
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo apagar 73eaf549"
-
-  - nome: encerrar
-    ato_catalogo: apagar
-    escrita: true
-    operacao: o encerramento de lote no acervo
-    resumo: encerra lote e apaga seus itens sem apagar obras
-    uso:
-      - "acervo encerrar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
-    flags:
-      - {flag: "--se-sem-pendencia", resumo: "só encerra quando não há item pendente ou aguardando decisão"}
-      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
-      - {flag: "--json", resumo: "retorno em JSON"}
-    exemplo: "acervo encerrar lote:1"
-
-  - nome: ligar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a ligação entre dois conceitos
-    resumo: cria ou atualiza ligação entre dois conceitos no tesauro (frase na entrada padrão)
-    uso:
-      - "acervo ligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo ligar c00120 travessia c00053"
-
-  - nome: desligar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a remoção de ligação entre dois conceitos
-    resumo: remove ligação entre dois conceitos no tesauro
-    uso:
-      - "acervo desligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo desligar c00120 travessia c00053"
-
-  - nome: lastrear
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o lastro de uma obra num conceito
-    resumo: põe ou atualiza o lastro de uma obra num conceito (frase ou YAML na entrada padrão)
-    uso:
-      - "acervo lastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo lastrear 73eaf549 adota c00007"
-
-  - nome: deslastrear
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a remoção de lastro
-    resumo: remove o lastro de uma obra num conceito
-    uso:
-      - "acervo deslastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo deslastrear 73eaf549 adota c00007"
-
-  - nome: evidenciar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o registro de prova de garantia
-    resumo: registra prova de garantia num conceito (texto ou YAML na entrada padrão)
-    uso:
-      - "acervo evidenciar <conceito> [<garantia>] [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo evidenciar c00007 literaria"
-
-  - nome: desevidenciar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a remoção de prova de garantia
-    resumo: remove uma prova de garantia de um conceito
-    uso:
-      - "acervo desevidenciar <conceito> <evidencia_id> [--pedido <uuid>] [--json]"
-    flags:
-      - flag: "--pedido <uuid>"
-        resumo: chave de idempotência
-      - flag: "--json"
-        resumo: retorno em JSON
-    exemplo: "acervo desevidenciar c00007 42"
-
-  - nome: extrato
-    ato_catalogo: ler
-    escrita: false
-    operacao: o extrato do acervo
-    resumo: gera extrato estruturado do acervo
-    uso:
-      - "acervo extrato --todas [<destino>]"
-    exemplo: "acervo extrato --todas"
-
-  - nome: exportar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a exportação do acervo
-    resumo: exporta projeções do acervo para o repositório
-    uso:
-      - "acervo exportar [--bancada <chave>]"
-      - "acervo exportar tesauro --saida <pasta> [--formato <vault|json|ambos>] [--incluir-rascunho] [--json]"
-    exemplo: "acervo exportar"
-
-  - nome: balde
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o cuidado dos arquivos guardados do acervo
-    resumo: opera e varre objetos no balde MinIO do acervo
-    uso:
-      - "acervo balde varrer <bucket> [--limite <n>] [--retomar] [--prefixo <p>] [--teto-s <n>] [--json]"
-      - "acervo balde <listar|ler|copiar|mover|apagar> <bucket|sha256> [<args>...] [--apply]"
-    exemplo: "acervo balde varrer firma"
+      - nome: casa
+        resumo: delega listagem de fichas da casa para busca
+        uso:
+          - "acervo listar casa <classe> [--json]"
+        exemplo: "acervo listar casa stack"
+    exemplo: "acervo listar --termo arquitetura"
 
   - nome: criar
     ato_catalogo: escrever
@@ -713,35 +177,18 @@ operacoes:
       - {argumentos: ["<chave>"], classe: conceito}
     exemplo: "acervo trocar 73eaf549"
 
-  - nome: renomear
-    ato_catalogo: escrever
+  - nome: encerrar
+    ato_catalogo: apagar
     escrita: true
-    operacao: a troca do nome do conceito
-    resumo: troca o slug de um conceito preservando o anterior como sinônimo
+    operacao: o encerramento de lote no acervo
+    resumo: encerra lote e apaga seus itens sem apagar obras
     uso:
-      - "acervo renomear [biblioteca] conceito <atual> <novo> --motivo <m> [--json]"
-      - "acervo renomear tesauro conceito <codigo> --preferido <novo> [--lingua <pt>] [--nota-historica <t>] [--json]"
-    exemplo: "acervo renomear biblioteca conceito velho novo --motivo \"padronizacao\""
-
-  - nome: admitir
-    ato_catalogo: escrever
-    escrita: true
-    operacao: a admissão das indicações de conceito
-    resumo: admite indicações de conceito pendentes no tesauro
-    uso:
-      - "acervo admitir [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
-      - "acervo admitir tesauro candidato <id> --conceito <codigo> [--destino <conceito|variante>] [--json]"
-    exemplo: "acervo admitir biblioteca indicacao todas --motivo \"curadoria\""
-
-  - nome: descartar
-    ato_catalogo: escrever
-    escrita: true
-    operacao: o descarte das indicações de conceito
-    resumo: descarta indicações de conceito pendentes
-    uso:
-      - "acervo descartar [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
-      - "acervo descartar tesauro candidato <id> --justificativa <t> [--json]"
-    exemplo: "acervo descartar biblioteca indicacao todas --motivo \"fora de escopo\""
+      - "acervo encerrar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--se-sem-pendencia", resumo: "só encerra quando não há item pendente ou aguardando decisão"}
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo encerrar lote:1"
 
   - nome: ensaiar
     ato_catalogo: ler
@@ -751,47 +198,124 @@ operacoes:
     uso:
       - "acervo ensaiar <criar|trocar|reparar|restaurar|ligar|desligar|lastrear|deslastrear|evidenciar|desevidenciar|apagar> [<args>...] [--se-hash <h>] [--json]"
     flags:
-      - flag: "--se-hash <h>"
-        resumo: If-Match da impressão
-      - flag: "--json"
-        resumo: retorno em JSON
+      - {flag: "--se-hash <h>", resumo: "If-Match da impressão"}
+      - {flag: "--json", resumo: "retorno em JSON"}
     exemplo: "acervo ensaiar trocar 73eaf549"
 
-  - nome: despachar
-    ato_catalogo: despachar
+  - nome: reparar
+    ato_catalogo: escrever
     escrita: true
-    operacao: o disparo do processamento do acervo
-    resumo: despacha pipeline declarado do acervo, preparação ou montagem de receita analítica ou marcação de seções de espelhos
+    operacao: o reparo da obra
+    resumo: tira a obra de serviço por reparo, lendo o motivo na entrada padrão
     uso:
-      - "acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]"
-      - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
-      - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
-      - "acervo despachar biblioteca secoes [--impressao <id>] [--obra <id>] [--so-sem-faixa] [--faixas-modelo <pasta>] [--apply] [--json]"
-    exemplo: "acervo despachar analise preparar canal-dos-giros"
-
-  - nome: verificar
-    ato_catalogo: verificar
-    escrita: false
-    operacao: a conferência do acervo
-    resumo: verifica invariantes do acervo, declarações de cópia, antipadrões do acervo ou execução analítica
-    uso:
-      - "acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]"
-      - "acervo verificar copia[:balde|banco|indice] [--json]"
-      - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
-      - "acervo verificar analise <execucao_id> [--reler]"
-      - "acervo verificar tesauro [--apenas <nomes>] [--json]"
-      - "acervo verificar guarda [--json]"
-      - "acervo verificar lote <lote_id> [--duplicatas] [--json]"
+      - "acervo reparar <obra> [--pedido <uuid>] [--json]"
     flags:
-      - flag: "--regua <gabarito>"
-        resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"
-      - flag: "--apenas <nomes>"
-        resumo: restringe verificar tesauro às conferências informadas
-      - flag: "--reler"
-        resumo: reexecuta a leitura na verificação de execução analítica
-      - flag: "--json"
-        resumo: emite o veredito estruturado em JSON
-    exemplo: "acervo verificar acervo"
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo reparar 73eaf549"
+
+  - nome: restaurar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a restauração da obra
+    resumo: devolve obra em reparo ao serviço
+    uso:
+      - "acervo restaurar <obra> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo restaurar 73eaf549"
+
+  - nome: ligar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a ligação entre dois conceitos
+    resumo: cria ou atualiza ligação entre dois conceitos no tesauro (frase na entrada padrão)
+    uso:
+      - "acervo ligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo ligar c00120 travessia c00053"
+
+  - nome: desligar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de ligação entre dois conceitos
+    resumo: remove ligação entre dois conceitos no tesauro
+    uso:
+      - "acervo desligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo desligar c00120 travessia c00053"
+
+  - nome: lastrear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o lastro de uma obra num conceito
+    resumo: põe ou atualiza o lastro de uma obra num conceito (frase ou YAML na entrada padrão)
+    uso:
+      - "acervo lastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo lastrear 73eaf549 adota c00014"
+
+  - nome: deslastrear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de lastro
+    resumo: remove o lastro de uma obra num conceito
+    uso:
+      - "acervo deslastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo deslastrear 73eaf549 adota c00014"
+
+  - nome: evidenciar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o registro de prova de garantia
+    resumo: registra prova de garantia num conceito (texto ou YAML na entrada padrão)
+    uso:
+      - "acervo evidenciar <conceito> [<garantia>] [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo evidenciar c00014 literaria"
+
+  - nome: desevidenciar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de prova de garantia
+    resumo: remove uma prova de garantia de um conceito
+    uso:
+      - "acervo desevidenciar <conceito> <evidencia_id> [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo desevidenciar c00014 42"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    operacao: a remoção definitiva no acervo
+    resumo: expurga obra, encerra lote ou remove seção derivada, conceito, lista ou análise
+    uso:
+      - "acervo apagar <obra> [--pedido <uuid>] [--json]"
+      - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
+      - "acervo apagar <conceito> [--json]"
+      - "acervo apagar lista:<nome>.<chave> [--json]"
+      - "acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
+      - "acervo apagar analise <id>"
+    flags:
+      - {flag: "--se-hash <h>", resumo: "If-Match da impressão"}
+      - {flag: "--se-sem-pendencia", resumo: "encerra lote só sem pendência"}
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo apagar 73eaf549"
 
   - nome: consultar
     escrita: false
@@ -801,11 +325,39 @@ operacoes:
       - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
       - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
     flags:
-      - flag: "--sql <consulta>"
-        resumo: instrução SELECT ou WITH executada em transação READ ONLY (ou 2º argumento posicional)
-      - flag: "--limite <n>"
-        resumo: teto de linhas devolvidas (padrão 200, máximo 1000)
-    exemplo: "acervo consultar rag \"SELECT count(*) FROM acervo.obra\""
+      - {flag: "--sql <consulta>", resumo: "instrução SELECT ou WITH executada em transação READ ONLY (ou 2º argumento posicional)"}
+      - {flag: "--limite <n>", resumo: "teto de linhas devolvidas (padrão 200, máximo 1000)"}
+    exemplo: "acervo consultar acervo \"SELECT count(*) FROM acervo.obra\""
+
+  - nome: despachar
+    ato_catalogo: despachar
+    escrita: true
+    operacao: o disparo do processamento do acervo
+    resumo: despacha pipeline declarado do acervo ou preparação e montagem de receita analítica
+    uso:
+      - "acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]"
+      - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
+      - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+    exemplo: "acervo despachar analise preparar canal-dos-giros"
+
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    operacao: a conferência do acervo
+    resumo: verifica invariantes do acervo, declarações de cópia, tesauro, guarda ou execução analítica
+    uso:
+      - "acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]"
+      - "acervo verificar copia[:balde|banco|indice] [--json]"
+      - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
+      - "acervo verificar analise <execucao_id> [--reler]"
+      - "acervo verificar tesauro [--apenas <nomes>] [--json]"
+      - "acervo verificar guarda [--json]"
+    flags:
+      - {flag: "--regua <gabarito>", resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"}
+      - {flag: "--apenas <nomes>", resumo: "restringe verificar tesauro às conferências informadas"}
+      - {flag: "--reler", resumo: "reexecuta a leitura na verificação de execução analítica"}
+      - {flag: "--json", resumo: "emite o veredito estruturado em JSON"}
+    exemplo: "acervo verificar acervo"
 
   - nome: entregar
     escrita: true
@@ -816,8 +368,8 @@ operacoes:
     exemplo: "acervo entregar bs-0000 todos"
 
 exemplos:
-  - "acervo listar biblioteca obra --situacao"
-  - "acervo ler biblioteca conceito codigo-de-saida"
+  - "acervo listar --termo arquitetura"
+  - "acervo ler 73eaf549"
 
 codigos:
   - codigo: obra-inexistente
@@ -825,28 +377,21 @@ codigos:
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
     cura: "Liste as obras da biblioteca ou busque pelo assunto."
-    proximo: "acervo listar biblioteca obra"
+    proximo: "acervo listar obra"
   - codigo: secao-inexistente
     situacao: nao-existe
     atos: [ler]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A seção {secao} não serve texto na partição informada."
-    cura: "Busque novamente o trecho no acervo para obter o identificador vigente da seção."
-    proximo: "busca buscar --help"
+    diagnostico: "A seção {secao} não serve texto na obra informada."
+    cura: "Liste as seções da obra para conferir a âncora vigente."
+    proximo: "acervo listar secao <obra>"
   - codigo: conceito-inexistente
     situacao: nao-existe
-    atos: [ler, trocar, renomear]
+    atos: [ler, trocar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O conceito {conceito} não existe no tesauro da biblioteca."
-    cura: "Liste os conceitos do tesauro para conferir o slug antes de repetir."
-    proximo: "acervo listar biblioteca conceito"
-  - codigo: indicacao-inexistente
-    situacao: nao-existe
-    atos: [ler, admitir, descartar]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A indicação {indicacao} não existe na biblioteca do acervo."
-    cura: "Liste as indicações da biblioteca para conferir o identificador antes de repetir."
-    proximo: "acervo listar biblioteca indicacao"
+    cura: "Liste os conceitos do tesauro para conferir o código antes de repetir."
+    proximo: "acervo listar conceito"
   - codigo: artefato-ausente
     situacao: nao-existe
     atos: [ler]
@@ -861,619 +406,16 @@ codigos:
     diagnostico: "A execução {execucao} não foi encontrada no acervo."
     cura: "Confira a chave da execução devolvida no despacho."
     proximo: "acervo ler --help"
-  - codigo: impressao-inexistente
-    situacao: nao-existe
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A impressão {impressao} não existe para a obra informada."
-    cura: "Confira as impressões disponíveis da obra antes de repetir."
-    proximo: "acervo listar biblioteca obra --situacao"
-  - codigo: capitulo-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A obra {obra} não tem o capítulo {capitulo}."
-    cura: "Leia a obra em blocos: o campo secao de cada linha traz a âncora do capítulo."
-    proximo: "acervo ler --help"
-    fatos:
-      obra:
-        obrigatorio: true
-        significado: "Obra pedida, pelo identificador ou pelo título."
-      capitulo:
-        obrigatorio: true
-        significado: "Âncora recebida em --capitulo."
-      parecidos:
-        obrigatorio: false
-        significado: "Âncoras da obra com nome parecido com o pedido."
-      mais_parecido:
-        obrigatorio: false
-        significado: "Primeira das âncoras parecidas."
-    moldes:
-      - id: capitulo-inexistente-com-parecidos
-        atos: [ler]
-        exige_fatos: [obra, capitulo, parecidos, mais_parecido]
-        cura: "A obra não tem o capítulo {capitulo}. Os de nome parecido são: {parecidos}."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["biblioteca", "impressao", "{obra}", "--capitulo", "{mais_parecido}"]
-      - id: capitulo-inexistente-sem-parecidos
-        atos: [ler]
-        exige_fatos: [obra, capitulo]
-        cura: "A obra não tem o capítulo {capitulo}. Leia-a em blocos: o campo secao de cada linha traz a âncora do capítulo."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["biblioteca", "impressao", "{obra}", "--formato", "blocos"]
-  - codigo: leitura-invalida
-    situacao: nao-cumpre-a-regra
-    atos: [ler]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A leitura pedida não cabe na impressão da obra."
-    cura: "Ajuste a página, o limite ou o cursor pedido ao que a obra tem."
-    proximo: "acervo ler --help"
-    fatos:
-      obra:
-        obrigatorio: true
-        significado: "Obra pedida, pelo identificador ou pelo título."
-      detalhe:
-        obrigatorio: true
-        significado: "O que o acervo recusou no pedido e o que a obra tem."
-    moldes:
-      - id: leitura-invalida-com-detalhe
-        atos: [ler]
-        exige_fatos: [obra, detalhe]
-        cura: "O acervo recusou o pedido de leitura: {detalhe}."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["biblioteca", "impressao", "{obra}"]
   - codigo: lote-inexistente
     situacao: nao-existe
-    atos: [pipeline]
+    atos: [ler, trocar, encerrar, apagar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "O lote {lote} não foi encontrado no pipeline do acervo."
-    cura: "Confira o identificador do lote antes de retomar."
-    proximo: "acervo pipeline --help"
-  - codigo: job-inexistente
-    situacao: nao-existe
-    atos: [pipeline, catalogar]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "O job {job} não existe no acervo."
-    cura: "Confira o identificador do job devolvido na incorporação."
-    proximo: "acervo pipeline --help"
+    diagnostico: "O lote {lote} não foi encontrado no acervo."
+    cura: "Liste os lotes em aberto antes de repetir."
+    proximo: "acervo listar lote"
   - codigo: arquivo-inexistente
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "O arquivo {caminho} não foi encontrado na entrada ou no balde."
-    cura: "Confira o caminho do arquivo antes de repetir."
-    proximo: "acervo listar --help"
-  - codigo: ato-retirado
-    situacao: lugar-errado
-    regra: "verbo:acervo#o-que-sai-do-verbo"
-    diagnostico: "O ato {ato} saiu do verbo acervo."
-    cura: "Use o verbo vigente para esta operação (busca, casa ou analise)."
-    proximo: "busca ler verbo:acervo"
-  - codigo: motivo-ausente
-    situacao: falta-algo
-    atos: [retirar, restaurar, apagar, curar, trocar, renomear, admitir, descartar]
-    regra: "verbo:acervo#o-que-expoe"
-    diagnostico: "O ato {ato} exige --motivo preenchido."
-    cura: "Informe uma justificativa em --motivo e reenvie."
-    proximo: "acervo retirar --help"
-  - codigo: obra-sem-procedencia
-    situacao: falta-algo
-    atos: [ingerir, pipeline]
-    regra: "referencia:ato#como-o-verbo-aceita-um-ato"
-    diagnostico: "A obra {obra} não declara procedência obrigatória."
-    cura: "Preencha a procedência da obra antes de incorporar."
-    proximo: "acervo ingerir --help"
-  - codigo: referencia-ativa
-    situacao: nao-cumpre-a-regra
-    atos: [apagar]
-    regra: "verbo:acervo#atos-do-plano-de-dados-e-distribuicoes"
-    diagnostico: "O item {chave} possui referências ativas e não pode ser apagado."
-    cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
-    proximo: "acervo retirar --help"
-  - codigo: sql-invalido
-    situacao: nao-cumpre-a-regra
-    frase: "A consulta SQL falhou no banco; nada foi alterado."
-    atos: [consultar]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna, tipo ou sintaxe inválida."
-    cura: "Corrija a consulta conforme o esquema do banco antes de repetir."
-    proximo: "acervo ler banco {banco}"
-    fatos:
-      banco:
-        obrigatorio: false
-        significado: "Nome do banco consultado."
-      motivo:
-        obrigatorio: false
-        significado: "Coluna, tabela, tipo ou trecho que falhou, em linguagem da casa."
-    moldes:
-      - id: sql-invalido-com-motivo-e-banco
-        atos: [consultar]
-        exige_fatos: [banco, motivo]
-        cura: "Corrija a consulta em {banco}: {motivo}."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["banco", "{banco}"]
-      - id: sql-invalido-com-motivo
-        atos: [consultar]
-        exige_fatos: [motivo]
-        cura: "Corrija a consulta: {motivo}."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "listar"
-          args: ["banco"]
-      - id: sql-invalido-com-banco
-        atos: [consultar]
-        exige_fatos: [banco]
-        cura: "Confira as tabelas e colunas de {banco} antes de repetir a consulta."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["banco", "{banco}"]
-  - codigo: consulta-estourou-prazo
-    situacao: nao-cumpre-a-regra
-    frase: "A consulta excedeu o teto de 30 segundos e foi interrompida; nada foi alterado."
-    atos: [consultar]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A consulta SQL no banco {banco} excedeu o teto de {prazo_s} segundos."
-    cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de 30 segundos."
-    proximo: "acervo ler banco {banco}"
-    fatos:
-      banco:
-        obrigatorio: false
-        significado: "Nome do banco consultado."
-      prazo_s:
-        obrigatorio: false
-        significado: "Teto de tempo da consulta em segundos."
-    moldes:
-      - id: consulta-prazo-com-banco
-        atos: [consultar]
-        exige_fatos: [banco, prazo_s]
-        cura: "Estreite a consulta em {banco} com filtros mais seletivos, menos junções ou LIMIT para caber no teto de {prazo_s} segundos."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["banco", "{banco}"]
-      - id: consulta-prazo-simples
-        atos: [consultar]
-        exige_fatos: [prazo_s]
-        cura: "Estreite a consulta com filtros mais seletivos, menos junções ou LIMIT para caber no teto de {prazo_s} segundos."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "consultar"
-          args: ["--help"]
-  - codigo: banco-inexistente
-    situacao: nao-existe
-    frase: "O banco informado não consta no registro analítico; nada foi alterado."
-    atos: [consultar, ler]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "O banco {banco} não consta no registro analítico."
-    cura: "Liste os bancos registrados antes de repetir a consulta."
-    proximo: "acervo listar banco"
-  - codigo: banco-fora-da-consulta
-    situacao: lugar-errado
-    frase: "O banco do rastreador não aceita consulta SQL; nada foi alterado."
-    atos: [consultar]
-    regra: "verbo:acervo#o-que-trava"
-    diagnostico: "O banco do rastreador não aceita consulta SQL."
-    cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
-    proximo: "tarefas listar"
-  - codigo: tabela-fora-da-superficie
-    situacao: nao-cumpre-a-regra
-    frase: "A tabela ou o esquema consultado está fora da superfície de leitura; nada foi alterado."
-    atos: [consultar]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A consulta no banco {banco} apontou tabela ou esquema fora da superfície de leitura da conta de análise."
-    cura: "Consulte pelas vistas de leitura do banco em vez das tabelas internas."
-    proximo: "acervo ler banco {banco}"
-    fatos:
-      banco:
-        obrigatorio: false
-        significado: "Nome do banco consultado."
-      alvo:
-        obrigatorio: false
-        significado: "Tabela ou esquema recusado pela superfície de leitura."
-    moldes:
-      - id: tabela-fora-superficie-com-alvo-e-banco
-        atos: [consultar]
-        exige_fatos: [banco, alvo]
-        cura: "A consulta alcançou {alvo}, fora da superfície de leitura de {banco}. Consulte pelas vistas de leitura do banco."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["banco", "{banco}"]
-      - id: tabela-fora-superficie-com-banco
-        atos: [consultar]
-        exige_fatos: [banco]
-        cura: "A tabela consultada está fora da superfície de leitura de {banco}. Consulte pelas vistas de leitura do banco."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ler"
-          args: ["banco", "{banco}"]
-  - codigo: dependencia-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "O serviço ou balde do acervo não respondeu."
-    cura: "Confira a saúde da stack do acervo antes de repetir."
-    proximo: "ops listar instancia"
-    fatos:
-      dependencia:
-        obrigatorio: false
-        significado: "Serviço ou dependência do acervo que não respondeu."
-    moldes:
-      - id: dependencia-pelo-nome
-        atos: [recolher, repor]
-        exige_fatos: [dependencia]
-        cura: "A dependência {dependencia} não respondeu. Confira a saúde dela antes de repetir."
-        proximo:
-          tipo: chama
-          verbo: "ops"
-          ato: "listar"
-          args: ["instancia"]
-  - codigo: origem-inexistente
-    situacao: nao-existe
-    atos: [ingerir, despachar, pipeline]
-    regra: "configuracao:ingestao"
-    diagnostico: "A origem {origem} não foi encontrada no caminho local nem no Drive."
-    cura: "Informe um caminho local ou pasta do Drive existente e repita."
-    proximo: "acervo despachar --help"
-  - codigo: portao-entrada-reprovado
-    situacao: estado-nao-permite
-    frase: "O lote não passou na conferência de entrada e não foi incorporado."
-    atos: [ingerir, despachar, pipeline]
-    regra: "configuracao:ingestao"
-    diagnostico: "A conferência do Portão 1 ou da integridade de entrada reprovou o lote."
-    cura: "Confira o manifesto e os arquivos da pasta de origem antes de repetir."
-    proximo: "acervo ingerir --help"
-    fatos:
-      motivo:
-        obrigatorio: false
-        significado: "Contagens ou arquivos que divergiram na conferência de entrada."
-    moldes:
-      - id: portao-entrada-com-motivo
-        atos: [ingerir, despachar, pipeline]
-        exige_fatos: [motivo]
-        cura: "{motivo}. Confira o manifesto e os arquivos da pasta de origem antes de repetir."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "ingerir"
-          args: ["--help"]
-  - codigo: conversor-nao-saudavel
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    atos: [despachar, pipeline]
-    regra: "configuracao:ingestao"
-    diagnostico: "A stack do conversor não ficou saudável dentro do prazo."
-    cura: "Verifique a saúde de stack:conversor e a disponibilidade da GPU antes de repetir."
-    proximo: "ops listar instancia"
-  - codigo: balde-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    atos: [ingerir, despachar, pipeline]
-    regra: "configuracao:ingestao"
-    diagnostico: "O balde do acervo não respondeu na checagem ou no envio de objetos."
-    cura: "Confira a saúde da stack do acervo e do MinIO antes de repetir."
-    proximo: "ops listar instancia"
-  - codigo: fecho-conversor-falhou
-    situacao: parte-da-casa-falhou
-    dispara: parada:anomalia
-    atos: [despachar, pipeline]
-    regra: "configuracao:ingestao"
-    diagnostico: "O desligamento de stack:conversor na cláusula fecho falhou após o prazo."
-    cura: "Derrube stack:conversor manualmente preservando a rede e confira a GPU."
-    proximo: "ops derrubar instancia stack:conversor --preservar-rede --se-ocioso"
-  - codigo: ligacao-ja-existe
-    situacao: nao-cumpre-a-regra
-    frase: "A ligação já existe no tesauro; relacionar só cria ligação nova e nada foi alterado."
-    atos: [relacionar, ensaiar]
-    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
-    diagnostico: "Já existe ligação {tipo} entre {origem} e {destino} (unicidade por tipo, origem e destino)."
-    cura: "Para trocar a frase de uma ligação que já existe, remova com acervo desrelacionar tesauro e grave novamente com acervo relacionar tesauro."
-    proximo: "acervo desrelacionar --help"
-    fatos:
-      origem:
-        obrigatorio: false
-        significado: "Código do conceito de origem."
-      destino:
-        obrigatorio: false
-        significado: "Código do conceito de destino."
-      tipo:
-        obrigatorio: false
-        significado: "Tipo da ligação no tesauro."
-    moldes:
-      - id: ligacao-ja-existe-com-par
-        atos: [relacionar, ensaiar]
-        exige_fatos: [origem, destino, tipo]
-        cura: "A ligação {tipo} entre {origem} e {destino} já existe; relacionar só cria ligação nova. Para trocar a frase, remova com acervo desrelacionar tesauro {origem} {destino} --tipo {tipo} e grave novamente com acervo relacionar tesauro."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "desrelacionar"
-          args: ["tesauro", "{origem}", "{destino}", "--tipo", "{tipo}"]
-  - codigo: regra-violada
-    situacao: nao-cumpre-a-regra
-    frase: "A chamada feriu uma regra do tesauro; nada foi alterado."
-    regra: "conjunto-de-dados:tesauro#de-que-e-feito"
-    diagnostico: "A escrita no tesauro violou uma regra de integridade."
-    cura: "Confira as listas organizadoras e regras do tesauro antes de repetir."
-    proximo: "acervo listar tesauro lista"
-    fatos:
-      motivo:
-        obrigatorio: false
-        significado: "Regra do tesauro ferida pela chamada."
-    moldes:
-      - id: regra-violada-com-motivo
-        exige_fatos: [motivo]
-        cura: "{motivo}"
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "listar"
-          args: ["tesauro", "lista"]
-  - codigo: origem-desconhecida
-    situacao: nao-cumpre-a-regra
-    frase: "A receita cita uma origem ausente no arquivo único de origens; nada foi alterado."
-    atos: [despachar, verificar]
-    regra: "declaracao:receitas-de-analise#recusas"
-    diagnostico: "A receita cita a origem {origem}, ausente em platafirma-conhecimento@analise/origens.yaml."
-    cura: "Acrescente a origem {origem} em analise/origens.yaml ou corrija o nome citado na receita."
-    proximo: "ops ler arvore-da-release platafirma-conhecimento analise/origens.yaml"
-    fatos:
-      origem:
-        obrigatorio: false
-        significado: "Nome da origem citada na receita que não consta em analise/origens.yaml."
-    moldes:
-      - id: origem-desconhecida-com-nome
-        atos: [despachar, verificar]
-        exige_fatos: [origem]
-        cura: "A origem {origem} não consta em analise/origens.yaml. Acrescente-a ao arquivo das origens ou corrija o nome na receita."
-        proximo:
-          tipo: chama
-          verbo: "ops"
-          ato: "ler"
-          args: ["arvore-da-release", "platafirma-conhecimento", "analise/origens.yaml"]
-  - codigo: substrato-sem-ficha
-    situacao: nao-cumpre-a-regra
-    frase: "A origem aponta um substrato sem ficha na projeção de bancos; nada foi alterado."
-    atos: [despachar, verificar]
-    regra: "declaracao:receitas-de-analise#recusas"
-    diagnostico: "O substrato {substrato} não consta na projeção compilada de bancos."
-    cura: "caso o banco exista e não esteja fichado, fiche-o e tente novamente"
-    proximo: "acervo listar banco"
-    fatos:
-      substrato:
-        obrigatorio: false
-        significado: "Slug do substrato apontado pela origem que não consta em projecoes/current/bancos.json."
-    moldes:
-      - id: substrato-sem-ficha-com-nome
-        atos: [despachar, verificar]
-        exige_fatos: [substrato]
-        cura: "O substrato {substrato} não consta na projeção de bancos; caso o banco exista e não esteja fichado, fiche-o e tente novamente"
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "listar"
-          args: ["banco"]
-  - codigo: obra-sem-texto
-    situacao: estado-nao-permite
-    atos: [ler, listar]
-    regra: "api:acervo"
-    diagnostico: "A obra não possui impressão em serviço; o original segue disponível em fatos.arquivo."
-    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a impressão."
-    proximo: "acervo ler arquivo:<sha256>"
-  - codigo: obra-em-reparo
-    situacao: estado-nao-permite
-    atos: [ler, listar]
-    regra: "api:acervo"
-    diagnostico: "A obra está em reparo e o texto está fora de serviço; o original segue disponível em fatos.arquivo."
-    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a restauração."
-    proximo: "acervo ler arquivo:<sha256>"
-  - codigo: impressao-substituida
-    situacao: estado-nao-permite
-    atos: [ler, listar]
-    regra: "api:acervo"
-    diagnostico: "A impressão pedida em If-Match foi substituída; fatos.hash_atual traz a vigente."
-    cura: "Repita a leitura com o hash atual ou sem --se-hash."
-    proximo: "acervo ler --help"
-  - codigo: chave-ambigua
-    situacao: nao-cumpre-a-regra
-    atos: [ler, listar]
-    regra: "api:acervo"
-    diagnostico: "O prefixo de obra aponta para mais de uma obra."
-    cura: "Repita com o código inteiro de uma das obras em fatos.candidatos."
-    proximo: "acervo listar obra"
-  - codigo: faixa-invalida
-    situacao: nao-cumpre-a-regra
-    atos: [ler]
-    regra: "api:acervo"
-    diagnostico: "A faixa de bytes pedida é inválida ou ultrapassa o texto."
-    cura: "Ajuste --faixa aos limites do texto ou da seção."
-    proximo: "acervo ler --help"
-  - codigo: agente-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "api:acervo"
-    diagnostico: "Nenhum agente cadastrado tem este código."
-    cura: "Confira o código do agente em acervo listar agente."
-    proximo: "acervo listar agente"
-  - codigo: candidato-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "api:acervo"
-    diagnostico: "Nenhum candidato do tesauro tem este identificador."
-    cura: "Confira os candidatos em acervo listar candidato."
-    proximo: "acervo listar candidato"
-  - codigo: conferencia-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "api:acervo"
-    diagnostico: "A conferência do tesauro pedida não existe."
-    cura: "Use uma conferência listada em acervo listar conferencia."
-    proximo: "acervo listar conferencia"
-  - codigo: lista-inexistente
-    situacao: nao-existe
-    atos: [ler, listar]
-    regra: "api:acervo"
-    diagnostico: "A lista controlada pedida não existe."
-    cura: "Use uma lista retornada em acervo listar lista."
-    proximo: "acervo listar lista"
-  - codigo: valor-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "api:acervo"
-    diagnostico: "O valor pedido não existe na lista controlada."
-    cura: "Leia a lista inteira antes de selecionar um valor."
-    proximo: "acervo listar lista"
-  - codigo: banco-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: "parada:anomalia"
-    atos: [ler, listar, verificar]
-    regra: "api:acervo"
-    diagnostico: "O banco do acervo não respondeu ao serviço."
-    cura: "Verifique a saúde da stack acervo e repita."
-    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
-  - codigo: guarda-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: "parada:anomalia"
-    atos: [ler, listar, verificar]
-    regra: "api:acervo"
-    diagnostico: "A guarda de originais não respondeu ao serviço."
-    cura: "Verifique a saúde da stack acervo e repita."
-    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
-  - codigo: acervo-indisponivel
-    situacao: parte-da-casa-falhou
-    dispara: "parada:anomalia"
-    atos: [ler, listar, verificar, criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
-    regra: "api:acervo"
-    diagnostico: "O serviço da API do acervo não respondeu."
-    cura: "Verifique a saúde da stack acervo e repita."
-    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
-  - codigo: obra-sustenta-conceito
-    situacao: estado-nao-permite
-    atos: [apagar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "A obra sustenta conceito no tesauro; fatos traz lastros e evidencias."
-    cura: "Retire os lastros e evidências pelo tesauro antes de expurgar."
-    proximo: "acervo deslastrear <obra> <tipo> <conceito>"
-    fatos:
-      obra:
-        obrigatorio: false
-        significado: "Código da obra."
-      lastros:
-        obrigatorio: false
-        significado: "Lastros no tesauro que a obra sustenta."
-      evidencias:
-        obrigatorio: false
-        significado: "Provas no tesauro que citam a obra."
-    moldes:
-      - id: obra-sustenta-conceito-com-lastros
-        atos: [apagar, ensaiar]
-        exige_fatos: [obra, lastros]
-        cura: "A obra {obra} sustenta lastros ({lastros}); retire-os pelo tesauro antes de expurgar."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "deslastrear"
-          args: ["{obra}", "<tipo>", "<conceito>"]
-      - id: obra-sustenta-conceito-com-evidencias
-        atos: [apagar, ensaiar]
-        exige_fatos: [obra, evidencias]
-        cura: "A obra {obra} é citada em provas ({evidencias}); retire-as pelo tesauro antes de expurgar."
-        proximo:
-          tipo: chama
-          verbo: "acervo"
-          ato: "desevidenciar"
-          args: ["<conceito>", "<evidencia_id>"]
-  - codigo: valor-fora-do-registro
-    situacao: nao-cumpre-a-regra
-    atos: [ler, listar, criar, trocar, reparar, ligar, lastrear, evidenciar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "O valor enviado não consta na lista controlada correspondente."
-    cura: "Escolha um valor listado em acervo listar lista e repita."
-    proximo: "acervo listar lista"
-  - codigo: argumento-invalido
-    situacao: nao-cumpre-a-regra
-    atos: [ler, listar, criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "Um campo ou parâmetro enviado tem formato inválido ou desconhecido."
-    cura: "Corrija os campos indicados conforme a ajuda do ato e repita."
-    proximo: "acervo criar --help"
-  - codigo: valor-em-uso
-    situacao: estado-nao-permite
-    atos: [apagar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "O valor de lista ainda está em uso."
-    cura: "Remova o uso citado em fatos antes de apagar."
-    proximo: "acervo listar lista"
-  - codigo: ancora-repetida
-    situacao: estado-nao-permite
-    atos: [criar, trocar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "Duas seções usam a mesma âncora."
-    cura: "Use âncoras distintas e repita."
-    proximo: "acervo listar secao <obra>"
-  - codigo: campo-ausente
-    situacao: nao-cumpre-a-regra
-    atos: [criar, trocar, reparar, ligar, lastrear, evidenciar, apagar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "Falta um campo exigido pela operação."
-    cura: "Preencha os campos citados em fatos e repita."
-    proximo: "acervo criar --help"
-  - codigo: campo-exigido-pelo-tipo
-    situacao: nao-cumpre-a-regra
-    atos: [criar, trocar, ensaiar]
-    regra: "api:acervo"
-    diagnostico: "O tipo de documento exige ou veda emissor, data ou identificador."
-    cura: "Ajuste o documento ao tipo escolhido."
-    proximo: "acervo ler lista:tipos-de-documento"
-  - codigo: assinatura-divergente
-    situacao: nao-cumpre-a-regra
-    atos: [criar, trocar]
-    regra: "api:acervo"
-    diagnostico: "A assinatura SHA-256 não confere com os bytes enviados."
-    cura: "Recalcule a assinatura e repita."
-    proximo: "acervo ler --help"
-  - codigo: pedido-com-conteudo-diferente
-    situacao: nao-cumpre-a-regra
-    atos: [criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
-    regra: "api:acervo"
-    diagnostico: "A chave Idempotency-Key já foi usada com outro conteúdo."
-    cura: "Use uma nova chave em --pedido."
-    proximo: "acervo criar --help"
-  - codigo: ensaio-fora-do-alcance
-    situacao: nao-cumpre-a-regra
-    atos: [ensaiar]
-    regra: "api:acervo"
-    diagnostico: "A operação pedida fica fora do ensaio."
-    cura: "Ensaie apenas operações de escrita em JSON."
-    proximo: "acervo ensaiar --help"
-  - codigo: sem-sujeito
-    situacao: politica-negou
-    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
-    regra: "api:acervo"
-    diagnostico: "A escrita chegou sem pessoa declarada no cabeçalho."
-    cura: "Chame pela porta da casa com sessão ativa."
-    proximo: "acervo ler --help"
-  - codigo: origem-estranha
-    situacao: politica-negou
-    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
-    regra: "api:acervo"
-    diagnostico: "A escrita traz cabeçalho de navegador na entrada interna."
-    cura: "Execute pelo verbo ou cliente interno."
-    proximo: "acervo ler --help"
+    diagnostico: "O arquivo {caminho} não foi encontrado na guarda do acervo."
+    cura: "Liste os arquivos do acervo para conferir o digest."
+    proximo: "acervo listar arquivo"
