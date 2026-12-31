@@ -493,45 +493,36 @@ class ClienteAcervo:
         metodo: str,
         caminho: str,
         corpo: Any = None,
-        *,
-        if_match: str | None = None,
-        params: Mapping[str, Any] | None = None,
-        idempotency_key: str | None = None,
-        passo: str = "",
+        opcoes: OpcoesRequisicao | None = None,
     ) -> RespostaAPI:
         """Executa escrita JSON (`POST`, `PUT`, `PATCH` ou `DELETE`) contra `api:acervo`."""
-        return self.requisitar(
-            metodo,
-            caminho,
-            OpcoesRequisicao(
-                params=params,
-                corpo=corpo,
-                if_match=if_match,
-                idempotency_key=idempotency_key,
-                passo=passo,
-            ),
+        base = opcoes or OpcoesRequisicao()
+        req = OpcoesRequisicao(
+            params=base.params,
+            if_match=base.if_match,
+            if_none_match=base.if_none_match,
+            range_header=base.range_header,
+            corpo=corpo if corpo is not None else base.corpo,
+            idempotency_key=base.idempotency_key,
+            passo=base.passo,
         )
+        return self.requisitar(metodo, caminho, req)
 
     def enviar_bytes(
         self,
         caminho: str,
         dados: bytes,
-        *,
-        params: Mapping[str, Any] | None = None,
-        content_type: str = "application/octet-stream",
-        passo: str = "",
+        opcoes: OpcoesRequisicao | None = None,
     ) -> RespostaAPI:
         """Envia bytes crus em `PUT` (original ou espelho) contra `api:acervo`."""
-        return self.requisitar(
-            "PUT",
-            caminho,
-            OpcoesRequisicao(
-                params=params,
-                corpo_bytes=dados,
-                content_type=content_type,
-                passo=passo,
-            ),
+        base = opcoes or OpcoesRequisicao()
+        req = OpcoesRequisicao(
+            params=base.params,
+            corpo_bytes=dados,
+            content_type=base.content_type or "application/octet-stream",
+            passo=base.passo,
         )
+        return self.requisitar("PUT", caminho, req)
 
     def ensaiar(
         self,

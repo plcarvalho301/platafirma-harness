@@ -1,25 +1,24 @@
 # componente: componente:verbo-acervo
-"""Ponto de entrada CLI das doze palavras de escrita do verbo `acervo` contra `api:acervo`."""
+"""Entrada das doze palavras de escrita do verbo `acervo` pela `api:acervo`."""
+
 from __future__ import annotations
 
 import json
 import sys
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-_AQUI = Path(__file__).resolve().parent
-_RAIZ = _AQUI.parents[1]
-_LIB = _RAIZ / "lib"
-for _p in (str(_LIB), str(_AQUI)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+_RAIZ = Path(__file__).resolve().parents[2]
+_PASTA_LOCAL = Path(__file__).resolve().parent
+for _caminho in (str(_RAIZ / "lib"), str(_PASTA_LOCAL)):
+    if _caminho not in sys.path:
+        sys.path.insert(0, _caminho)
 
-from acervo import ClienteAcervo, ErroAPI, RespostaAPI
-from cliente_io.recusa import Recusa, escrever_lista
-from escrita_doc import (
+from acervo.cliente import ClienteAcervo, ErroAPI, OpcoesRequisicao, RespostaAPI  # noqa: E402
+from escrita_doc import (  # noqa: E402
     eh_conceito,
     formatar_linha_escrita,
     ler_documento,
@@ -29,53 +28,76 @@ from escrita_doc import (
     parse_verbete_markdown,
     resolver_lista_e_chave,
 )
-from leitura_atos import analisar_opcoes, recusa_forma
+from leitura_atos import analisar_opcoes, recusa_forma  # noqa: E402
+from retorno import Recusa, escrever_lista  # noqa: E402
 
-_SAIDA_INDETERMINAVEL = 5
 _FLAGS_COM_VALOR = frozenset({"--se-hash", "--pedido"})
 _FLAGS_SEM_VALOR = frozenset({"--json"})
+_SAIDA_INDETERMINAVEL = 5
+_ARGS_UM = 1
+_ARGS_PAR = 2
+_ARGS_TRIO = 3
+_PROXIMO_POR_CODIGO = {
+    "obra-sustenta-conceito": "acervo deslastrear <obra> <tipo> <conceito>",
+    "obra-inexistente": "acervo listar obra",
+    "conceito-inexistente": "acervo listar conceito",
+}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _ResultadoEscrita:
     texto: str
     json_payload: dict[str, Any] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _OperacaoHTTP:
     metodo: str
     caminho: str
-    corpo: dict[str, Any] | None = None
+    corpo: Any = None
     if_match: str | None = None
-    params: dict[str, Any] | None = None
+    params: Mapping[str, Any] | None = None
     endereco_label: str = ""
-    acao_label: str = "gravada"
+    acao_label: str = ""
 
 
-def _quote(seg: str) -> str:
-    return urllib.parse.quote(seg, safe="")
+@dataclass(frozen=True)
+class _OpcoesSaida:
+    em_json: bool = False
+    ensaio: bool = False
+    etag: str = ""
 
 
-def _montar_saida(
-    endereco: str,
-    acao: str,
-    dado: Any,
-    *,
-    em_json: bool,
-    ensaio: bool = False,
-    etag: str = "",
-) -> _ResultadoEscrita:
-    if em_json:
+@dataclass(frozen=True)
+class _ContextoPreparo:
+    cli: ClienteAcervo
+    ato: str
+    pos: list[str]
+    vals: dict[str, str]
+    stdin_txt: str
+
+
+def _quote(valor: str) -> str:
+    return urllib.parse.quote(valor, safe="")
+
+
+def _exigir_qtd(ato: str, pos: list[str], esperado: int, uso: str) -> None:
+    if len(pos) != esperado:
+        cod = "argumento-ausente" if len(pos) < esperado else "argumento-excedente"
+        raise recusa_forma(ato, cod, " ".join(pos), uso)
+
+
+def _montar_saida(endereco: str, acao: str, dado: Any, opcoes: _OpcoesSaida) -> _ResultadoEscrita:
+    if opcoes.em_json:
         payload: dict[str, Any] = {"ok": True, "endereco": endereco, "acao": acao, "dado": dado}
-        if ensaio:
+        if opcoes.ensaio:
             payload["ensaio"] = True
-        if etag:
-            payload["etag"] = etag
+        if opcoes.etag:
+            payload["etag"] = opcoes.etag
         return _ResultadoEscrita("", json_payload=payload)
-    texto = formatar_linha_escrita(endereco, acao, dado, ensaio=ensaio)
-    if etag:
-        texto += f"  etag: {etag}\n"
+    texto = formatar_linha_escrita(endereco, acao, dado, ensaio=opcoes.ensaio)
+    if opcoes.etag:
+        texto += f"  etag: {opcoes.etag}\n"
     return _ResultadoEscrita(texto)
 
 
@@ -96,51 +118,74 @@ def _normalizar_tags(bruto: Any, *, ato: str) -> list[str]:
     return [" ".join(t.split()) for t in bruto]
 
 
-def _preparar_criar(
-    cli: ClienteAcervo,
-    pos: list[str],
-    vals: dict[str, str],
-    stdin_txt: str,
+def _preparar_criar_obra(
+    ctx: _ContextoPreparo, dados: dict[str, Any], corpo_txt: str
 ) -> tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]:
-    if not pos:
+    _exigir_qtd("criar", ctx.pos, _ARGS_UM, "Use `acervo criar obra` com o documento na entrada padrão.")
+    tags = _normalizar_tags(dados.pop("tags", None), ato="criar") if "tags" in dados else []
+    if corpo_txt and "nota" not in dados:
+        dados["nota"] = corpo_txt
+    return _OperacaoHTTP("POST", "/obras", dados, endereco_label="obra", acao_label="criada"), tags, None
+
+
+def _preparar_criar_secao(
+    ctx: _ContextoPreparo, dados: dict[str, Any], _corpo_txt: str
+) -> tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]:
+    _exigir_qtd("criar", ctx.pos, _ARGS_PAR, "Use `acervo criar secao <obra>` com o documento na entrada padrão.")
+    obra = normalizar_obra(ctx.pos[1])
+    ancora = str(dados.pop("ancora", "") or "").strip()
+    if not ancora:
+        raise recusa_forma("criar", "argumento-ausente", "ancora", "O documento da seção deve trazer o campo `ancora`.")
+    if_match = _obter_if_match(ctx.cli, obra, ctx.vals.get("--se-hash"))
+    caminho = f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}"
+    return _OperacaoHTTP("PUT", caminho, dados, if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="marcada"), [], None
+
+
+def _preparar_criar_conceito(
+    ctx: _ContextoPreparo, dados: dict[str, Any], corpo_txt: str
+) -> tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]:
+    _exigir_qtd("criar", ctx.pos, _ARGS_UM, "Use `acervo criar conceito` com o documento na entrada padrão.")
+    verbete = parse_verbete_markdown(corpo_txt, ato="criar") if corpo_txt else None
+    return _OperacaoHTTP("POST", "/tesauro/conceitos", dados, endereco_label="conceito", acao_label="criado"), [], verbete
+
+
+def _preparar_criar_entidade(
+    rota: str, rotulo: str
+) -> Callable[[_ContextoPreparo, dict[str, Any], str], tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]]:
+    def _handler(
+        ctx: _ContextoPreparo, dados: dict[str, Any], _corpo_txt: str
+    ) -> tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]:
+        _exigir_qtd("criar", ctx.pos, _ARGS_UM, f"Use `acervo criar {rotulo}` com o documento na entrada padrão.")
+        return _OperacaoHTTP("POST", rota, dados, endereco_label=rotulo, acao_label="criado"), [], None
+
+    return _handler
+
+
+_CRIADORES = {
+    "obra": _preparar_criar_obra,
+    "secao": _preparar_criar_secao,
+    "seção": _preparar_criar_secao,
+    "conceito": _preparar_criar_conceito,
+    "agente": _preparar_criar_entidade("/agentes", "agente"),
+    "candidato": _preparar_criar_entidade("/tesauro/candidatos", "candidato"),
+}
+
+
+def _preparar_criar(ctx: _ContextoPreparo) -> tuple[_OperacaoHTTP, list[str], dict[str, Any] | None]:
+    if not ctx.pos:
         raise recusa_forma("criar", "argumento-ausente", "(ausente)", "Informe obra, secao <obra>, agente, conceito ou candidato.")
-    classe = pos[0].strip().lower()
-    dados, corpo_txt = ler_documento(stdin_txt, ato="criar")
-    if classe == "obra":
-        if len(pos) != 1:
-            raise recusa_forma("criar", "argumento-excedente", " ".join(pos[1:]), "Use `acervo criar obra` com o documento na entrada padrão.")
-        tags = _normalizar_tags(dados.pop("tags", None), ato="criar") if "tags" in dados else []
-        if corpo_txt and "nota" not in dados:
-            dados["nota"] = corpo_txt
-        return _OperacaoHTTP("POST", "/obras", dados, endereco_label="obra", acao_label="criada"), tags, None
-    if classe in ("secao", "seção"):
-        if len(pos) != 2:
-            raise recusa_forma("criar", "argumento-ausente", " ".join(pos), "Use `acervo criar secao <obra>` com o documento na entrada padrão.")
-        obra = normalizar_obra(pos[1])
-        ancora = str(dados.pop("ancora", "") or "").strip()
-        if not ancora:
-            raise recusa_forma("criar", "argumento-ausente", "ancora", "O documento da seção deve trazer o campo `ancora`.")
-        if_match = _obter_if_match(cli, obra, vals.get("--se-hash"))
-        return _OperacaoHTTP("PUT", f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}", dados, if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="marcada"), [], None
-    if classe == "agente":
-        if len(pos) != 1:
-            raise recusa_forma("criar", "argumento-excedente", " ".join(pos[1:]), "Use `acervo criar agente` com o documento na entrada padrão.")
-        return _OperacaoHTTP("POST", "/agentes", dados, endereco_label="agente", acao_label="criado"), [], None
-    if classe == "conceito":
-        if len(pos) != 1:
-            raise recusa_forma("criar", "argumento-excedente", " ".join(pos[1:]), "Use `acervo criar conceito` com o documento na entrada padrão.")
-        verbete = parse_verbete_markdown(corpo_txt, ato="criar") if corpo_txt else None
-        return _OperacaoHTTP("POST", "/tesauro/conceitos", dados, endereco_label="conceito", acao_label="criado"), [], verbete
-    if classe == "candidato":
-        if len(pos) != 1:
-            raise recusa_forma("criar", "argumento-excedente", " ".join(pos[1:]), "Use `acervo criar candidato` com o documento na entrada padrão.")
-        return _OperacaoHTTP("POST", "/tesauro/candidatos", dados, endereco_label="candidato", acao_label="criado"), [], None
-    raise recusa_forma("criar", "valor-fora-da-lista", classe, "Use obra, secao, agente, conceito ou candidato.")
+    classe = ctx.pos[0].strip().lower()
+    handler = _CRIADORES.get(classe)
+    if handler is None:
+        raise recusa_forma("criar", "valor-fora-da-lista", classe, "Use obra, secao, agente, conceito ou candidato.")
+    dados, corpo_txt = ler_documento(ctx.stdin_txt, ato="criar")
+    return handler(ctx, dados, corpo_txt)
 
 
-def _executar_criar(cli: ClienteAcervo, pos: list[str], vals: dict[str, str], stdin_txt: str, *, em_json: bool) -> _ResultadoEscrita:
-    op, tags, verbete = _preparar_criar(cli, pos, vals, stdin_txt)
-    resp = cli.escrever(op.metodo, op.caminho, op.corpo, if_match=op.if_match, idempotency_key=vals.get("--pedido"), passo=f"criar {op.endereco_label}")
+def _executar_criar(ctx: _ContextoPreparo, *, em_json: bool) -> _ResultadoEscrita:
+    op, tags, verbete = _preparar_criar(ctx)
+    req = OpcoesRequisicao(if_match=op.if_match, idempotency_key=ctx.vals.get("--pedido"), passo=f"criar {op.endereco_label}")
+    resp = ctx.cli.escrever(op.metodo, op.caminho, op.corpo, req)
     dado = resp.dados
     endereco = op.endereco_label
     if isinstance(dado, Mapping) and dado.get("codigo"):
@@ -150,33 +195,29 @@ def _executar_criar(cli: ClienteAcervo, pos: list[str], vals: dict[str, str], st
     if tags and isinstance(dado, Mapping) and dado.get("codigo"):
         cod = str(dado["codigo"])
         for tag in tags:
-            cli.escrever("PUT", f"/obras/{_quote(cod)}/tags/{_quote(tag)}", passo=f"rotular {cod}")
-        dado = cli.ler_obra(cod).dados
+            ctx.cli.escrever("PUT", f"/obras/{_quote(cod)}/tags/{_quote(tag)}", opcoes=OpcoesRequisicao(passo=f"rotular {cod}"))
+        dado = ctx.cli.ler_obra(cod).dados
     if verbete and isinstance(dado, Mapping) and dado.get("codigo"):
         cod = str(dado["codigo"])
-        dado = cli.escrever("PUT", f"/tesauro/conceitos/{_quote(cod)}/verbete", verbete, passo=f"escrever verbete {cod}").dados
-    return _montar_saida(endereco, op.acao_label, dado, em_json=em_json, etag=resp.etag)
+        dado = ctx.cli.escrever(
+            "PUT", f"/tesauro/conceitos/{_quote(cod)}/verbete", verbete, OpcoesRequisicao(passo=f"escrever verbete {cod}")
+        ).dados
+    return _montar_saida(endereco, op.acao_label, dado, _OpcoesSaida(em_json=em_json, etag=resp.etag))
 
 
-def _preparar_trocar(
-    cli: ClienteAcervo,
-    pos: list[str],
-    vals: dict[str, str],
-    stdin_txt: str,
-) -> tuple[_OperacaoHTTP | None, list[str] | None, dict[str, Any] | None, str]:
-    if len(pos) != 1:
-        raise recusa_forma("trocar", "argumento-ausente" if not pos else "argumento-excedente", " ".join(pos), "Use `acervo trocar <alvo>` com o documento na entrada padrão.")
-    alvo = pos[0].strip()
+def _preparar_trocar(ctx: _ContextoPreparo) -> tuple[_OperacaoHTTP | None, list[str] | None, dict[str, Any] | None, str]:
+    _exigir_qtd("trocar", ctx.pos, _ARGS_UM, "Use `acervo trocar <alvo>` com o documento na entrada padrão.")
+    alvo = ctx.pos[0].strip()
     if alvo.endswith(".verbete"):
-        cod = normalizar_conceito(alvo[:-8])
-        verbete = parse_verbete_markdown(stdin_txt, ato="trocar")
+        cod = normalizar_conceito(alvo.removesuffix(".verbete"))
+        verbete = parse_verbete_markdown(ctx.stdin_txt, ato="trocar")
         return _OperacaoHTTP("PUT", f"/tesauro/conceitos/{_quote(cod)}/verbete", verbete, endereco_label=f"{cod}.verbete", acao_label="verbete gravado"), None, None, cod
-    dados, corpo_txt = ler_documento(stdin_txt, ato="trocar")
+    dados, corpo_txt = ler_documento(ctx.stdin_txt, ato="trocar")
     if alvo.startswith("agente:"):
-        cod = alvo[7:].strip()
+        cod = alvo.removeprefix("agente:").strip()
         return _OperacaoHTTP("PATCH", f"/agentes/{_quote(cod)}", dados, endereco_label=alvo, acao_label="atualizado"), None, None, cod
     if alvo.startswith("candidato:"):
-        cid = alvo[10:].strip()
+        cid = alvo.removeprefix("candidato:").strip()
         return _OperacaoHTTP("PATCH", f"/tesauro/candidatos/{_quote(cid)}", dados, endereco_label=alvo, acao_label="destinado"), None, None, cid
     if alvo.startswith("lista:"):
         escopo, nome, chave = resolver_lista_e_chave(alvo, ato="trocar")
@@ -185,8 +226,9 @@ def _preparar_trocar(
     if "#" in alvo:
         obra_ref, ancora = alvo.split("#", 1)
         obra = normalizar_obra(obra_ref)
-        if_match = _obter_if_match(cli, obra, vals.get("--se-hash"))
-        return _OperacaoHTTP("PUT", f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}", dados, if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="atualizada"), None, None, obra
+        if_match = _obter_if_match(ctx.cli, obra, ctx.vals.get("--se-hash"))
+        caminho = f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}"
+        return _OperacaoHTTP("PUT", caminho, dados, if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="atualizada"), None, None, obra
     if alvo.startswith("conceito:") or eh_conceito(alvo):
         cod = normalizar_conceito(alvo)
         verbete = parse_verbete_markdown(corpo_txt, ato="trocar") if corpo_txt else None
@@ -200,203 +242,223 @@ def _preparar_trocar(
     return op, tags, None, obra
 
 
-def _executar_trocar(cli: ClienteAcervo, pos: list[str], vals: dict[str, str], stdin_txt: str, *, em_json: bool) -> _ResultadoEscrita:
-    op, tags, verbete, alvo_cod = _preparar_trocar(cli, pos, vals, stdin_txt)
+def _sincronizar_tags(cli: ClienteAcervo, obra: str, desejadas: list[str]) -> Any:
+    atual_resp = cli.ler_obra(obra, campos="tags")
+    atuais = set(atual_resp.dados.get("tags") or []) if isinstance(atual_resp.dados, Mapping) else set()
+    alvo_set = set(desejadas)
+    for tag in sorted(alvo_set - atuais):
+        cli.escrever("PUT", f"/obras/{_quote(obra)}/tags/{_quote(tag)}", opcoes=OpcoesRequisicao(passo=f"rotular {obra}"))
+    for tag in sorted(atuais - alvo_set):
+        cli.escrever("DELETE", f"/obras/{_quote(obra)}/tags/{_quote(tag)}", opcoes=OpcoesRequisicao(passo=f"desrotular {obra}"))
+    return cli.ler_obra(obra).dados
+
+
+def _executar_trocar(ctx: _ContextoPreparo, *, em_json: bool) -> _ResultadoEscrita:
+    op, tags, verbete, alvo_cod = _preparar_trocar(ctx)
     if op is None and tags is None and verbete is None:
         raise recusa_forma("trocar", "forma-invalida", "(vazio)", "O documento não traz nenhum campo para trocar.")
     resp: RespostaAPI | None = None
     dado: Any = None
     if op is not None:
-        resp = cli.escrever(op.metodo, op.caminho, op.corpo, if_match=op.if_match, idempotency_key=vals.get("--pedido"), passo=f"trocar {op.endereco_label}")
+        req = OpcoesRequisicao(if_match=op.if_match, idempotency_key=ctx.vals.get("--pedido"), passo=f"trocar {op.endereco_label}")
+        resp = ctx.cli.escrever(op.metodo, op.caminho, op.corpo, req)
         dado = resp.dados
     if tags is not None:
-        atual_resp = cli.ler_obra(alvo_cod, campos="tags")
-        atuais = set(atual_resp.dados.get("tags") or []) if isinstance(atual_resp.dados, Mapping) else set()
-        desejadas = set(tags)
-        for tag in sorted(desejadas - atuais):
-            cli.escrever("PUT", f"/obras/{_quote(alvo_cod)}/tags/{_quote(tag)}", passo=f"rotular {alvo_cod}")
-        for tag in sorted(atuais - desejadas):
-            cli.escrever("DELETE", f"/obras/{_quote(alvo_cod)}/tags/{_quote(tag)}", passo=f"desrotular {alvo_cod}")
-        dado = cli.ler_obra(alvo_cod).dados
+        dado = _sincronizar_tags(ctx.cli, alvo_cod, tags)
     if verbete is not None:
-        resp = cli.escrever("PUT", f"/tesauro/conceitos/{_quote(alvo_cod)}/verbete", verbete, passo=f"escrever verbete {alvo_cod}")
+        resp = ctx.cli.escrever(
+            "PUT", f"/tesauro/conceitos/{_quote(alvo_cod)}/verbete", verbete, OpcoesRequisicao(passo=f"escrever verbete {alvo_cod}")
+        )
         dado = resp.dados
     endereco = op.endereco_label if op else alvo_cod
     acao = op.acao_label if op else "atualizada"
-    return _montar_saida(endereco, acao, dado, em_json=em_json, etag=resp.etag if resp else "")
+    return _montar_saida(endereco, acao, dado, _OpcoesSaida(em_json=em_json, etag=resp.etag if resp else ""))
 
 
-def _preparar_simples(
-    cli: ClienteAcervo,
-    ato: str,
-    pos: list[str],
-    vals: dict[str, str],
-    stdin_txt: str,
-) -> _OperacaoHTTP:
-    if ato == "reparar":
-        if len(pos) != 1:
-            raise recusa_forma(ato, "argumento-ausente" if not pos else "argumento-excedente", " ".join(pos), "Use `acervo reparar <obra>` com o motivo na entrada padrão.")
-        obra = normalizar_obra(pos[0])
-        motivo = ler_texto_obrigatorio(stdin_txt, ato=ato, campo="o motivo do reparo")
-        return _OperacaoHTTP("PUT", f"/obras/{_quote(obra)}/reparo", {"motivo": motivo}, endereco_label=obra, acao_label="em reparo")
-    if ato == "restaurar":
-        if len(pos) != 1:
-            raise recusa_forma(ato, "argumento-ausente" if not pos else "argumento-excedente", " ".join(pos), "Use `acervo restaurar <obra>`.")
-        obra = normalizar_obra(pos[0])
-        return _OperacaoHTTP("DELETE", f"/obras/{_quote(obra)}/reparo", endereco_label=obra, acao_label="restaurada")
-    if ato in ("ligar", "desligar"):
-        if len(pos) != 3:
-            raise recusa_forma(ato, "argumento-ausente" if len(pos) < 3 else "argumento-excedente", " ".join(pos), f"Use `acervo {ato} <origem> <tipo> <destino>`.")
-        orig, tipo, dest = normalizar_conceito(pos[0]), pos[1].strip(), normalizar_conceito(pos[2])
-        caminho = f"/tesauro/conceitos/{_quote(orig)}/ligacoes/{_quote(tipo)}/{_quote(dest)}"
-        if ato == "ligar":
-            frase = stdin_txt.lstrip("\ufeff").strip()
-            corpo = {"frase": frase} if frase else {}
-            return _OperacaoHTTP("PUT", caminho, corpo, endereco_label=f"{orig} -{tipo}-> {dest}", acao_label="ligados")
-        return _OperacaoHTTP("DELETE", caminho, endereco_label=f"{orig} -{tipo}-> {dest}", acao_label="desligados")
-    if ato in ("lastrear", "deslastrear"):
-        if len(pos) != 3:
-            raise recusa_forma(ato, "argumento-ausente" if len(pos) < 3 else "argumento-excedente", " ".join(pos), f"Use `acervo {ato} <obra> <tipo> <conceito>`.")
-        obra, tipo, conc = normalizar_obra(pos[0]), pos[1].strip(), normalizar_conceito(pos[2])
-        caminho = f"/tesauro/conceitos/{_quote(conc)}/lastro/{_quote(obra)}/{_quote(tipo)}"
-        if ato == "lastrear":
-            bruto = stdin_txt.lstrip("\ufeff")
-            if bruto.lstrip().startswith("---"):
-                dados, corpo_txt = ler_documento(bruto, ato=ato)
-                if corpo_txt and "frase" not in dados:
-                    dados["frase"] = corpo_txt
-                corpo = dados
-            else:
-                corpo = {"frase": ler_texto_obrigatorio(bruto, ato=ato, campo="a frase do lastro")}
-            return _OperacaoHTTP("PUT", caminho, corpo, endereco_label=f"{obra} {tipo} {conc}", acao_label="lastreado")
-        return _OperacaoHTTP("DELETE", caminho, endereco_label=f"{obra} {tipo} {conc}", acao_label="deslastreado")
-    if ato == "evidenciar":
-        if not pos or len(pos) > 2:
-            raise recusa_forma(ato, "argumento-ausente" if not pos else "argumento-excedente", " ".join(pos), "Use `acervo evidenciar <conceito> [<garantia>]` com o texto na entrada padrão.")
-        conc = normalizar_conceito(pos[0])
-        bruto = stdin_txt.lstrip("\ufeff")
-        if bruto.lstrip().startswith("---"):
-            dados, corpo_txt = ler_documento(bruto, ato=ato)
-            if corpo_txt and "texto" not in dados:
-                dados["texto"] = corpo_txt
-            if len(pos) == 2 and "garantia" not in dados:
-                dados["garantia"] = pos[1].strip()
-            corpo = dados
-        else:
-            if len(pos) != 2:
-                raise recusa_forma(ato, "argumento-ausente", " ".join(pos), "Informe `<garantia>` na linha ou em documento YAML.")
-            corpo = {"garantia": pos[1].strip(), "texto": ler_texto_obrigatorio(bruto, ato=ato, campo="o texto da evidência")}
-        return _OperacaoHTTP("POST", f"/tesauro/conceitos/{_quote(conc)}/evidencias", corpo, endereco_label=conc, acao_label="evidenciado")
-    if ato == "desevidenciar":
-        if len(pos) != 2:
-            raise recusa_forma(ato, "argumento-ausente" if len(pos) < 2 else "argumento-excedente", " ".join(pos), "Use `acervo desevidenciar <conceito> <evidencia_id>`.")
-        conc, ev_id = normalizar_conceito(pos[0]), pos[1].strip()
-        return _OperacaoHTTP("DELETE", f"/tesauro/conceitos/{_quote(conc)}/evidencias/{_quote(ev_id)}", endereco_label=f"{conc}:{ev_id}", acao_label="evidência removida")
-    if ato == "apagar":
-        if len(pos) != 1:
-            raise recusa_forma(ato, "argumento-ausente" if not pos else "argumento-excedente", " ".join(pos), "Use `acervo apagar <obra|obra#ancora|conceito|lista:nome.chave>`.")
-        alvo = pos[0].strip()
-        if alvo.startswith("lista:"):
-            escopo, nome, chave = resolver_lista_e_chave(alvo, ato=ato)
-            if escopo != "acervo":
-                raise recusa_forma(ato, "forma-invalida", alvo, "Listas do tesauro não se apagam por este comando.")
-            return _OperacaoHTTP("DELETE", f"/listas/{_quote(nome)}/{_quote(chave)}", endereco_label=alvo, acao_label="apagada")
-        if "#" in alvo:
-            obra_ref, ancora = alvo.split("#", 1)
-            obra = normalizar_obra(obra_ref)
-            if_match = _obter_if_match(cli, obra, vals.get("--se-hash"))
-            return _OperacaoHTTP("DELETE", f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}", if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="desmarcada")
-        if alvo.startswith("conceito:") or eh_conceito(alvo):
-            cod = normalizar_conceito(alvo)
-            motivo = stdin_txt.lstrip("\ufeff").strip()
-            params = {"motivo": motivo} if motivo else None
-            return _OperacaoHTTP("DELETE", f"/tesauro/conceitos/{_quote(cod)}", params=params, endereco_label=cod, acao_label="apagado")
-        obra = normalizar_obra(alvo)
-        motivo = ler_texto_obrigatorio(stdin_txt, ato=ato, campo="o motivo do expurgo")
-        return _OperacaoHTTP("POST", f"/obras/{_quote(obra)}/expurgo", {"motivo": motivo}, endereco_label=obra, acao_label="expurgada")
-    raise recusa_forma(ato, "valor-fora-da-lista", ato, "Palavra de escrita não suportada.")
+def _prep_reparar(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd("reparar", ctx.pos, _ARGS_UM, "Use `acervo reparar <obra>` com o motivo na entrada padrão.")
+    obra = normalizar_obra(ctx.pos[0])
+    motivo = ler_texto_obrigatorio(ctx.stdin_txt, ato="reparar", campo="o motivo do reparo")
+    return _OperacaoHTTP("PUT", f"/obras/{_quote(obra)}/reparo", {"motivo": motivo}, endereco_label=obra, acao_label="em reparo")
 
 
-def _executar_ensaiar(cli: ClienteAcervo, pos: list[str], vals: dict[str, str], stdin_txt: str, *, em_json: bool) -> _ResultadoEscrita:
-    if not pos:
+def _prep_restaurar(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd("restaurar", ctx.pos, _ARGS_UM, "Use `acervo restaurar <obra>`.")
+    obra = normalizar_obra(ctx.pos[0])
+    return _OperacaoHTTP("DELETE", f"/obras/{_quote(obra)}/reparo", endereco_label=obra, acao_label="restaurada")
+
+
+def _prep_ligacao(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd(ctx.ato, ctx.pos, _ARGS_TRIO, f"Use `acervo {ctx.ato} <origem> <tipo> <destino>`.")
+    orig, tipo, dest = normalizar_conceito(ctx.pos[0]), ctx.pos[1].strip(), normalizar_conceito(ctx.pos[2])
+    caminho = f"/tesauro/conceitos/{_quote(orig)}/ligacoes/{_quote(tipo)}/{_quote(dest)}"
+    rotulo = f"{orig} -{tipo}-> {dest}"
+    if ctx.ato == "ligar":
+        frase = ctx.stdin_txt.lstrip("\ufeff").strip()
+        return _OperacaoHTTP("PUT", caminho, {"frase": frase} if frase else {}, endereco_label=rotulo, acao_label="ligados")
+    return _OperacaoHTTP("DELETE", caminho, endereco_label=rotulo, acao_label="desligados")
+
+
+def _prep_lastro(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd(ctx.ato, ctx.pos, _ARGS_TRIO, f"Use `acervo {ctx.ato} <obra> <tipo> <conceito>`.")
+    obra, tipo, conc = normalizar_obra(ctx.pos[0]), ctx.pos[1].strip(), normalizar_conceito(ctx.pos[2])
+    caminho = f"/tesauro/conceitos/{_quote(conc)}/lastro/{_quote(obra)}/{_quote(tipo)}"
+    rotulo = f"{obra} {tipo} {conc}"
+    if ctx.ato == "deslastrear":
+        return _OperacaoHTTP("DELETE", caminho, endereco_label=rotulo, acao_label="deslastreado")
+    bruto = ctx.stdin_txt.lstrip("\ufeff")
+    if bruto.lstrip().startswith("---"):
+        dados, corpo_txt = ler_documento(bruto, ato=ctx.ato)
+        if corpo_txt and "frase" not in dados:
+            dados["frase"] = corpo_txt
+        corpo: dict[str, Any] = dados
+    else:
+        corpo = {"frase": ler_texto_obrigatorio(bruto, ato=ctx.ato, campo="a frase do lastro")}
+    return _OperacaoHTTP("PUT", caminho, corpo, endereco_label=rotulo, acao_label="lastreado")
+
+
+def _prep_evidenciar(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    if not ctx.pos or len(ctx.pos) > _ARGS_PAR:
+        cod = "argumento-ausente" if not ctx.pos else "argumento-excedente"
+        raise recusa_forma("evidenciar", cod, " ".join(ctx.pos), "Use `acervo evidenciar <conceito> [<garantia>]` com o texto na entrada padrão.")
+    conc = normalizar_conceito(ctx.pos[0])
+    bruto = ctx.stdin_txt.lstrip("\ufeff")
+    if bruto.lstrip().startswith("---"):
+        dados, corpo_txt = ler_documento(bruto, ato="evidenciar")
+        if corpo_txt and "texto" not in dados:
+            dados["texto"] = corpo_txt
+        if len(ctx.pos) == _ARGS_PAR and "garantia" not in dados:
+            dados["garantia"] = ctx.pos[1].strip()
+        corpo = dados
+    else:
+        _exigir_qtd("evidenciar", ctx.pos, _ARGS_PAR, "Informe `<garantia>` na linha ou em documento YAML.")
+        corpo = {"garantia": ctx.pos[1].strip(), "texto": ler_texto_obrigatorio(bruto, ato="evidenciar", campo="o texto da evidência")}
+    return _OperacaoHTTP("POST", f"/tesauro/conceitos/{_quote(conc)}/evidencias", corpo, endereco_label=conc, acao_label="evidenciado")
+
+
+def _prep_desevidenciar(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd("desevidenciar", ctx.pos, _ARGS_PAR, "Use `acervo desevidenciar <conceito> <evidencia_id>`.")
+    conc, ev_id = normalizar_conceito(ctx.pos[0]), ctx.pos[1].strip()
+    return _OperacaoHTTP("DELETE", f"/tesauro/conceitos/{_quote(conc)}/evidencias/{_quote(ev_id)}", endereco_label=f"{conc}:{ev_id}", acao_label="evidência removida")
+
+
+def _prep_apagar(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    _exigir_qtd("apagar", ctx.pos, _ARGS_UM, "Use `acervo apagar <obra|obra#ancora|conceito|lista:nome.chave>`.")
+    alvo = ctx.pos[0].strip()
+    if alvo.startswith("lista:"):
+        escopo, nome, chave = resolver_lista_e_chave(alvo, ato="apagar")
+        if escopo != "acervo":
+            raise recusa_forma("apagar", "forma-invalida", alvo, "Listas do tesauro não se apagam por este comando.")
+        return _OperacaoHTTP("DELETE", f"/listas/{_quote(nome)}/{_quote(chave)}", endereco_label=alvo, acao_label="apagada")
+    if "#" in alvo:
+        obra_ref, ancora = alvo.split("#", 1)
+        obra = normalizar_obra(obra_ref)
+        if_match = _obter_if_match(ctx.cli, obra, ctx.vals.get("--se-hash"))
+        caminho = f"/obras/{_quote(obra)}/secoes/{urllib.parse.quote(ancora, safe='/')}"
+        return _OperacaoHTTP("DELETE", caminho, if_match=if_match, endereco_label=f"{obra}#{ancora}", acao_label="desmarcada")
+    if alvo.startswith("conceito:") or eh_conceito(alvo):
+        cod = normalizar_conceito(alvo)
+        motivo = ctx.stdin_txt.lstrip("\ufeff").strip()
+        return _OperacaoHTTP("DELETE", f"/tesauro/conceitos/{_quote(cod)}", params={"motivo": motivo} if motivo else None, endereco_label=cod, acao_label="apagado")
+    obra = normalizar_obra(alvo)
+    motivo = ler_texto_obrigatorio(ctx.stdin_txt, ato="apagar", campo="o motivo do expurgo")
+    return _OperacaoHTTP("POST", f"/obras/{_quote(obra)}/expurgo", {"motivo": motivo}, endereco_label=obra, acao_label="expurgada")
+
+
+_PREPARADORES_SIMPLES: dict[str, Callable[[_ContextoPreparo], _OperacaoHTTP]] = {
+    "reparar": _prep_reparar,
+    "restaurar": _prep_restaurar,
+    "ligar": _prep_ligacao,
+    "desligar": _prep_ligacao,
+    "lastrear": _prep_lastro,
+    "deslastrear": _prep_lastro,
+    "evidenciar": _prep_evidenciar,
+    "desevidenciar": _prep_desevidenciar,
+    "apagar": _prep_apagar,
+}
+
+
+def _preparar_simples(ctx: _ContextoPreparo) -> _OperacaoHTTP:
+    handler = _PREPARADORES_SIMPLES.get(ctx.ato)
+    if handler is None:
+        raise recusa_forma(ctx.ato, "valor-fora-da-lista", ctx.ato, "Palavra de escrita não suportada.")
+    return handler(ctx)
+
+
+def _executar_ensaiar(ctx: _ContextoPreparo, *, em_json: bool) -> _ResultadoEscrita:
+    if not ctx.pos:
         raise recusa_forma("ensaiar", "argumento-ausente", "(ausente)", "Informe a escrita a ensaiar, como `acervo ensaiar trocar <obra>`.")
-    sub_ato, sub_pos = pos[0].strip().lower(), pos[1:]
+    sub_ato = ctx.pos[0].strip().lower()
+    sub_ctx = _ContextoPreparo(ctx.cli, sub_ato, ctx.pos[1:], ctx.vals, ctx.stdin_txt)
     if sub_ato == "criar":
-        op, _, _ = _preparar_criar(cli, sub_pos, vals, stdin_txt)
+        op, _, _ = _preparar_criar(sub_ctx)
     elif sub_ato == "trocar":
-        op, tags, verbete, alvo_cod = _preparar_trocar(cli, sub_pos, vals, stdin_txt)
+        op, tags, verbete, alvo_cod = _preparar_trocar(sub_ctx)
         if op is None and verbete is not None:
             op = _OperacaoHTTP("PUT", f"/tesauro/conceitos/{_quote(alvo_cod)}/verbete", verbete, endereco_label=f"{alvo_cod}.verbete", acao_label="verbete gravado")
         elif op is None and tags is not None:
-            tag_alvo = tags[0] if tags else ""
-            if not tag_alvo:
+            if not tags:
                 raise recusa_forma("ensaiar", "forma-invalida", "tags=[]", "Ensaio de tags exige ao menos uma tag ou outro campo.")
-            op = _OperacaoHTTP("PUT", f"/obras/{_quote(alvo_cod)}/tags/{_quote(tag_alvo)}", endereco_label=alvo_cod, acao_label="atualizada")
+            op = _OperacaoHTTP("PUT", f"/obras/{_quote(alvo_cod)}/tags/{_quote(tags[0])}", endereco_label=alvo_cod, acao_label="atualizada")
         if op is None:
             raise recusa_forma("ensaiar", "forma-invalida", "(vazio)", "O documento não traz nenhum campo para ensaiar.")
     else:
-        op = _preparar_simples(cli, sub_ato, sub_pos, vals, stdin_txt)
+        op = _preparar_simples(sub_ctx)
     endereco_api = f"/api{op.caminho}"
     if op.params:
         endereco_api = f"{endereco_api}?{urllib.parse.urlencode(op.params)}"
-    resp = cli.ensaiar(op.metodo, endereco_api, op.corpo, if_match=op.if_match)
-    return _montar_saida(op.endereco_label, op.acao_label, resp.dados, em_json=em_json, ensaio=True, etag=resp.etag)
+    resp = ctx.cli.ensaiar(op.metodo, endereco_api, op.corpo, if_match=op.if_match)
+    return _montar_saida(op.endereco_label, op.acao_label, resp.dados, _OpcoesSaida(em_json=em_json, ensaio=True, etag=resp.etag))
 
 
 def _despachar(cli: ClienteAcervo, ato: str, resto: Sequence[str], stdin_txt: str) -> _ResultadoEscrita:
     pos, vals, bools = analisar_opcoes(ato, resto, _FLAGS_COM_VALOR, _FLAGS_SEM_VALOR)
     em_json = "--json" in bools
+    ctx = _ContextoPreparo(cli, ato, pos, vals, stdin_txt)
     if ato == "criar":
-        return _executar_criar(cli, pos, vals, stdin_txt, em_json=em_json)
+        return _executar_criar(ctx, em_json=em_json)
     if ato == "trocar":
-        return _executar_trocar(cli, pos, vals, stdin_txt, em_json=em_json)
+        return _executar_trocar(ctx, em_json=em_json)
     if ato == "ensaiar":
-        return _executar_ensaiar(cli, pos, vals, stdin_txt, em_json=em_json)
-    op = _preparar_simples(cli, ato, pos, vals, stdin_txt)
-    resp = cli.escrever(
-        op.metodo,
-        op.caminho,
-        op.corpo,
+        return _executar_ensaiar(ctx, em_json=em_json)
+    op = _preparar_simples(ctx)
+    req = OpcoesRequisicao(
         if_match=op.if_match,
         params=op.params,
         idempotency_key=vals.get("--pedido"),
         passo=f"{ato} {op.endereco_label}",
     )
-    return _montar_saida(op.endereco_label, op.acao_label, resp.dados, em_json=em_json, etag=resp.etag)
+    resp = cli.escrever(op.metodo, op.caminho, op.corpo, req)
+    return _montar_saida(op.endereco_label, op.acao_label, resp.dados, _OpcoesSaida(em_json=em_json, etag=resp.etag))
+
+
+def _proximo_para_erro(erro: ErroAPI, fatos: Mapping[str, Any]) -> str:
+    if erro.codigo == "impressao-substituida" and fatos.get("hash_atual"):
+        return f"acervo ler {fatos.get('obra', '<obra>')} --impressao"
+    return _PROXIMO_POR_CODIGO.get(erro.codigo, "")
 
 
 def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> list[Recusa]:
     fatos = dict(erro.fatos)
-    if erro.passo:
-        fatos.setdefault("passo", erro.passo)
-    if erro.retry_after:
-        fatos.setdefault("retry_after", erro.retry_after)
+    extras = {"passo": erro.passo, "retry_after": erro.retry_after}
+    for chave, valor in extras.items():
+        if valor:
+            fatos.setdefault(chave, valor)
     if erro.errors:
         fatos["errors"] = erro.errors
-    proximo = ""
-    if erro.codigo == "obra-sustenta-conceito":
-        proximo = "acervo deslastrear <obra> <tipo> <conceito>"
-    elif erro.codigo == "impressao-substituida" and fatos.get("hash_atual"):
-        proximo = f"acervo ler {fatos.get('obra', '<obra>')} --impressao"
-    elif erro.codigo == "obra-inexistente":
-        proximo = "acervo listar obra"
-    elif erro.codigo == "conceito-inexistente":
-        proximo = "acervo listar conceito"
-    efeito = "indeterminado" if erro.saida == _SAIDA_INDETERMINAVEL else "nenhum"
-    return [
-        Recusa(
-            saida=erro.saida,
-            codigo=erro.codigo,
-            onde=f"acervo {ato}",
-            recebido=" ".join(args)[:200],
-            regra="api:acervo",
-            cura=erro.detail or erro.title,
-            proximo=proximo,
-            fatos=fatos,
-            efeito=efeito,
-            args=tuple(args),
-        )
-    ]
+    recusa = Recusa(
+        saida=erro.saida,
+        codigo=erro.codigo,
+        onde=f"acervo {ato}",
+        recebido=" ".join(args)[:200],
+        regra="api:acervo",
+        cura=erro.detail or erro.title,
+        proximo=_proximo_para_erro(erro, fatos),
+        fatos=fatos,
+        efeito="indeterminado" if erro.saida == _SAIDA_INDETERMINAVEL else "nenhum",
+        args=tuple(args),
+    )
+    return [recusa]
 
 
 def _ler_stdin_se_houver(stream: TextIO) -> str:
@@ -428,10 +490,13 @@ def main(
         return escrever_lista([rec], fluxo=err, verbo="acervo", ato=ato)
     except ErroAPI as exc:
         return escrever_lista(_erro_api_para_recusas(exc, ato=ato, args=resto), fluxo=err, verbo="acervo", ato=ato)
-    out.write((json.dumps(res.json_payload, ensure_ascii=False) + "\n") if res.json_payload is not None else res.texto)
-    out.flush()
+
+    if res.json_payload is not None:
+        out.write(json.dumps(res.json_payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        out.write(res.texto)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

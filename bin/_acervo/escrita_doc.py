@@ -1,5 +1,6 @@
 # componente: componente:verbo-acervo
 """Leitura de documentos frontmatter+corpo, verbetes e formatação de escrita do verbo `acervo`."""
+
 from __future__ import annotations
 
 import re
@@ -7,7 +8,6 @@ from collections.abc import Mapping
 from typing import Any
 
 import yaml
-
 from leitura_atos import LISTAS_ACERVO, LISTAS_TESAURO, recusa_forma
 
 _RE_CONCEITO = re.compile(r"^c[0-9]{5,}$")
@@ -47,6 +47,7 @@ _LISTAS_TESAURO_TODAS = frozenset(
         "candidata_raiz",
     }
 )
+_CHAVES_RESUMO = ("codigo", "titulo", "situacao", "estado", "versao", "hash", "atualizado_por", "motivo")
 
 
 def ler_documento(bruto: str, *, ato: str) -> tuple[dict[str, Any], str]:
@@ -86,11 +87,40 @@ def ler_texto_obrigatorio(bruto: str, *, ato: str, campo: str) -> str:
 
 def _papel_secao_verbete(titulo: str) -> str:
     low = titulo.lower()
-    if "parece" in low or "não é" in low or "nao e" in low or "vizinho" in low:
+    if any(termo in low for termo in ("parece", "não é", "nao e", "vizinho")):
         return "vizinho"
     if "caso" in low or "exemplo" in low:
         return "caso"
     return "livre"
+
+
+def _montar_secao_verbete(titulo: str, linhas: list[str]) -> dict[str, Any]:
+    return {
+        "titulo": titulo,
+        "papel": _papel_secao_verbete(titulo),
+        "corpo": "\n".join(linhas).strip(),
+    }
+
+
+def _dividir_verbete_secoes(limpo: str) -> tuple[str, list[dict[str, Any]]]:
+    abertura_linhas: list[str] = []
+    secoes: list[dict[str, Any]] = []
+    titulo_atual: str | None = None
+    corpo_atual: list[str] = []
+    for linha in limpo.splitlines():
+        m = _RE_SECAO_MD.match(linha)
+        if m:
+            if titulo_atual is not None:
+                secoes.append(_montar_secao_verbete(titulo_atual, corpo_atual))
+            titulo_atual = m.group(1).strip()
+            corpo_atual = []
+        elif titulo_atual is None:
+            abertura_linhas.append(linha)
+        else:
+            corpo_atual.append(linha)
+    if titulo_atual is not None:
+        secoes.append(_montar_secao_verbete(titulo_atual, corpo_atual))
+    return "\n".join(abertura_linhas).strip(), secoes
 
 
 def parse_verbete_markdown(texto: str, *, ato: str) -> dict[str, Any]:
@@ -103,36 +133,7 @@ def parse_verbete_markdown(texto: str, *, ato: str) -> dict[str, Any]:
         if "abertura" in dados:
             return dados
         limpo = corpo
-    abertura_linhas: list[str] = []
-    secoes: list[dict[str, Any]] = []
-    titulo_atual: str | None = None
-    corpo_atual: list[str] = []
-    for linha in limpo.splitlines():
-        m = _RE_SECAO_MD.match(linha)
-        if m:
-            if titulo_atual is not None:
-                secoes.append(
-                    {
-                        "titulo": titulo_atual,
-                        "papel": _papel_secao_verbete(titulo_atual),
-                        "corpo": "\n".join(corpo_atual).strip(),
-                    }
-                )
-            titulo_atual = m.group(1).strip()
-            corpo_atual = []
-        elif titulo_atual is None:
-            abertura_linhas.append(linha)
-        else:
-            corpo_atual.append(linha)
-    if titulo_atual is not None:
-        secoes.append(
-            {
-                "titulo": titulo_atual,
-                "papel": _papel_secao_verbete(titulo_atual),
-                "corpo": "\n".join(corpo_atual).strip(),
-            }
-        )
-    abertura = "\n".join(abertura_linhas).strip()
+    abertura, secoes = _dividir_verbete_secoes(limpo)
     if not abertura:
         raise recusa_forma(ato, "forma-invalida", "(sem abertura)", "O verbete precisa de parágrafo de abertura antes de `##`.")
     payload: dict[str, Any] = {"abertura": abertura}
@@ -148,23 +149,20 @@ def eh_conceito(alvo: str) -> bool:
 
 def normalizar_obra(alvo: str) -> str:
     """Remove o prefixo opcional `obra:` do endereço de uma obra."""
-    limpo = alvo.strip()
-    return limpo[5:] if limpo.startswith("obra:") else limpo
+    return alvo.strip().removeprefix("obra:")
 
 
 def normalizar_conceito(alvo: str) -> str:
     """Remove o prefixo opcional `conceito:` do endereço de um conceito."""
-    limpo = alvo.strip()
-    return limpo[9:].lower() if limpo.startswith("conceito:") else limpo.lower()
+    return alvo.strip().removeprefix("conceito:").lower()
 
 
 def resolver_lista_e_chave(alvo: str, *, ato: str) -> tuple[str, str, str]:
     """Resolve `lista:<nome>.<chave>` para `(escopo, nome_lista, chave)`."""
-    bruto = alvo[6:] if alvo.startswith("lista:") else alvo
+    bruto = alvo.removeprefix("lista:")
     if "." not in bruto:
         raise recusa_forma(ato, "forma-invalida", alvo, "Use `lista:<nome>.<chave>` para gravar ou apagar um valor.")
-    nome, chave = bruto.split(".", 1)
-    nome, chave = nome.strip(), chave.strip()
+    nome, chave = (parte.strip() for parte in bruto.split(".", 1))
     if not nome or not chave:
         raise recusa_forma(ato, "forma-invalida", alvo, "Informe o nome da lista e a chave separados por ponto.")
     if nome in _LISTAS_ACERVO_TODAS:
@@ -179,9 +177,7 @@ def formatar_linha_escrita(endereco: str, acao: str, dado: Any, *, ensaio: bool 
     prefixo = "[ensaio] " if ensaio else ""
     linhas = [f"{prefixo}{endereco} · {acao}"]
     if isinstance(dado, Mapping):
-        for chave in ("codigo", "titulo", "situacao", "estado", "versao", "hash", "atualizado_por", "motivo"):
-            if dado.get(chave) not in (None, ""):
-                linhas.append(f"  {chave}: {dado[chave]}")
+        linhas.extend(f"  {chave}: {dado[chave]}" for chave in _CHAVES_RESUMO if dado.get(chave) not in (None, ""))
         if isinstance(dado.get("impressao"), Mapping) and dado["impressao"].get("hash"):
             linhas.append(f"  impressao: {dado['impressao']['hash']}")
         if isinstance(dado.get("objetos_guarda"), list) and dado["objetos_guarda"]:

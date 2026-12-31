@@ -1387,14 +1387,14 @@ codigos:
     cura: "Ensaie apenas operações de escrita em JSON."
     proximo: "acervo ensaiar --help"
   - codigo: sem-sujeito
-    situacao: acesso-negado
+    situacao: politica-negou
     atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
     diagnostico: "A escrita chegou sem pessoa declarada no cabeçalho."
     cura: "Chame pela porta da casa com sessão ativa."
     proximo: "acervo ler --help"
   - codigo: origem-estranha
-    situacao: acesso-negado
+    situacao: politica-negou
     atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
     diagnostico: "A escrita traz cabeçalho de navegador na entrada interna."

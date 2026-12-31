@@ -1144,7 +1144,7 @@ codigos:
     cura: "Ensaie apenas operações de escrita em JSON."
     proximo: "acervo ensaiar --help"
   - codigo: sem-sujeito
-    classe_saida: acesso
+    classe_saida: bloqueio
     saida: 4
     atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
@@ -1152,7 +1152,7 @@ codigos:
     cura: "Chame pela porta da casa com sessão ativa."
     proximo: "acervo ler --help"
   - codigo: origem-estranha
-    classe_saida: acesso
+    classe_saida: bloqueio
     saida: 4
     atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
