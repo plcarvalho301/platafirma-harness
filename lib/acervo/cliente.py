@@ -33,6 +33,7 @@ _TENTATIVAS_LEITURA = 2
 _ESQUEMAS_ACEITOS = frozenset({"http", "https"})
 _HTTP_OK_MIN = 200
 _HTTP_OK_MAX = 300
+_HTTP_NAO_ENCONTRADO = 404
 _HTTP_INDISPONIVEL = 503
 _BLOCO_ENVIO = 256 * 1024
 _PRAZO_ENVIO_S = 120.0
@@ -576,7 +577,7 @@ class ClienteAcervo:
             self.requisitar("HEAD", f"/arquivos/{sha_limpo}", OpcoesRequisicao(passo=f"checar arquivo {sha256}"))
             return False
         except ErroAPI as exc:
-            if exc.codigo != "arquivo-inexistente":
+            if exc.status != _HTTP_NAO_ENCONTRADO and exc.codigo != "arquivo-inexistente":
                 raise
 
         arq = Path(caminho)
