@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from rastreador.cliente import ErroAPI as _ErroAPIBase
@@ -33,6 +34,10 @@ _ESQUEMAS_ACEITOS = frozenset({"http", "https"})
 _HTTP_OK_MIN = 200
 _HTTP_OK_MAX = 300
 _HTTP_INDISPONIVEL = 503
+_BLOCO_ENVIO = 256 * 1024
+_PRAZO_ENVIO_S = 120.0
+_PORTA_HTTP = 80
+_PORTA_HTTPS = 443
 _STATUS_ENGANO = frozenset({404, 409, 412})
 _STATUS_ERRO_FORMA = frozenset({400, 405, 422})
 _STATUS_ACESSO = frozenset({401, 403})
@@ -554,6 +559,101 @@ class ClienteAcervo:
             passo=base.passo,
         )
         return self.requisitar("PUT", caminho, req)
+
+    def _abrir_http(self, timeout_s: float) -> tuple[http.client.HTTPConnection, str]:
+        partes = urllib.parse.urlsplit(self.url_base)
+        porta = partes.port or (_PORTA_HTTPS if partes.scheme.lower() == "https" else _PORTA_HTTP)
+        if partes.scheme.lower() == "https":
+            con: http.client.HTTPConnection = http.client.HTTPSConnection(partes.hostname or "127.0.0.1", porta, timeout=timeout_s)
+        else:
+            con = http.client.HTTPConnection(partes.hostname or "127.0.0.1", porta, timeout=timeout_s)
+        return con, partes.path.rstrip("/")
+
+    def enviar_arquivo(self, sha256: str, caminho: str | Path, nome: str | None = None) -> bool:
+        """Confere `HEAD /api/arquivos/{sha256}` e envia o original em fluxo por `PUT` só se ausente."""
+        sha_limpo = urllib.parse.quote(sha256.strip().lower(), safe="")
+        try:
+            self.requisitar("HEAD", f"/arquivos/{sha_limpo}", OpcoesRequisicao(passo=f"checar arquivo {sha256}"))
+            return False
+        except ErroAPI as exc:
+            if exc.codigo != "arquivo-inexistente":
+                raise
+
+        arq = Path(caminho)
+        tamanho = arq.stat().st_size
+        nome_envio = nome or arq.name
+        qs = _montar_query({"nome": nome_envio})
+        rota = f"/api/arquivos/{sha_limpo}?{qs}" if qs else f"/api/arquivos/{sha_limpo}"
+        headers = montar_cabecalhos(self.env, tem_corpo=True, content_type="application/octet-stream")
+        headers["Content-Length"] = str(tamanho)
+        passo = f"enviar arquivo {sha256}"
+        con, prefixo = self._abrir_http(max(self.prazo_s, _PRAZO_ENVIO_S))
+        try:
+            con.putrequest("PUT", f"{prefixo}{rota}")
+            for k, v in headers.items():
+                con.putheader(k, v)
+            con.endheaders()
+            with arq.open("rb") as fh:
+                while bloco := fh.read(_BLOCO_ENVIO):
+                    con.send(bloco)
+            resp = con.getresponse()
+            corpo_txt = resp.read().decode("utf-8", errors="replace")
+            cab = {k.lower(): v for k, v in resp.getheaders()}
+            if _HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX:
+                return True
+            raise _decodificar_erro_http(int(resp.status), corpo_txt, cab, passo)
+        except (http.client.HTTPException, OSError) as exc:
+            raise ErroAPI(
+                saida=_SAIDA_INDISPONIVEL,
+                codigo="acervo-indisponivel",
+                detail=f"falha ao enviar arquivo {sha256}: {exc}",
+                fatos={"dependencia": "acervo", "sha256": sha256},
+                passo=passo,
+            ) from exc
+        finally:
+            con.close()
+
+    def criar_lote(self, corpo: Mapping[str, Any], *, idempotency_key: str | None = None) -> RespostaAPI:
+        """Abre um lote de entrada ou reextração em `POST /api/lotes`."""
+        return self.requisitar(
+            "POST",
+            "/lotes",
+            OpcoesRequisicao(corpo=dict(corpo), idempotency_key=idempotency_key, passo="criar lote"),
+        )
+
+    def listar_lotes(self, params: Mapping[str, Any] | None = None) -> RespostaAPI:
+        """Lista lotes abertos em `GET /api/lotes`."""
+        return self.requisitar("GET", "/lotes", OpcoesRequisicao(params=params, passo="listar lotes"))
+
+    def ler_lote(self, ref: str) -> RespostaAPI:
+        """Lê um lote com seus itens em `GET /api/lotes/{lote}`."""
+        limpo = urllib.parse.quote(ref.strip().removeprefix("lote:"), safe="")
+        return self.requisitar("GET", f"/lotes/{limpo}", OpcoesRequisicao(passo=f"ler lote {ref}"))
+
+    def decidir_item_lote(
+        self,
+        ref: str,
+        posicao: int,
+        corpo: Mapping[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> RespostaAPI:
+        """Aplica uma decisão humana num item do lote em `PATCH /api/lotes/{lote}/itens/{posicao}`."""
+        limpo = urllib.parse.quote(ref.strip().removeprefix("lote:"), safe="")
+        return self.requisitar(
+            "PATCH",
+            f"/lotes/{limpo}/itens/{posicao}",
+            OpcoesRequisicao(corpo=dict(corpo), idempotency_key=idempotency_key, passo=f"decidir lote:{limpo}.{posicao}"),
+        )
+
+    def encerrar_lote(self, ref: str, *, idempotency_key: str | None = None) -> RespostaAPI:
+        """Encerra o lote em `DELETE /api/lotes/{lote}` sem apagar obras criadas."""
+        limpo = urllib.parse.quote(ref.strip().removeprefix("lote:"), safe="")
+        return self.requisitar(
+            "DELETE",
+            f"/lotes/{limpo}",
+            OpcoesRequisicao(idempotency_key=idempotency_key, passo=f"encerrar lote:{limpo}"),
+        )
 
     def ensaiar(
         self,

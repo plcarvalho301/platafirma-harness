@@ -20,7 +20,7 @@ operacoes:
       - "acervo ler <obra> [--texto] [--impressao] [--campos <lista>] [--linhas <a-b>] [--paginas <a-b>] [--faixa <a-b>] [--se-hash <h>] [--json]"
       - "acervo ler <obra>#<ancora> [--recorte declarado|derivado] [--faixa <a-b>] [--linhas <a-b>] [--se-hash <h>] [--json]"
       - "acervo ler <conceito>[.verbete] [--campos <lista>] [--linhas <a-b>] [--json]"
-      - "acervo ler <arquivo:<sha256>|agente:<cod>|candidato:<id>|lista:<nome>[.<chave>]|conferencia:<nome>> [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo ler <arquivo:<sha256>|agente:<cod>|candidato:<id>|lista:<nome>[.<chave>]|conferencia:<nome>|lote:<n>> [--esperar <s>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo ler pipeline <slug> [--json]"
       - "acervo ler execucao <chave> [--json]"
       - "acervo ler banco <banco> [--json]"
@@ -87,7 +87,7 @@ operacoes:
       - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar arquivo [--conferencia <c>] [--formato <f>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar <agente|tag|conferencia|lista> [--termo <t>] [--tipo <t>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar <agente|tag|conferencia|lista|lote> [--termo <t>] [--tipo <t>] [--estado <e>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
       - "acervo listar banco [--json]"
       - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
@@ -536,19 +536,38 @@ operacoes:
       - 'acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]'
       - 'acervo apagar <conceito> [--json]'
       - 'acervo apagar lista:<nome>.<chave> [--json]'
+      - 'acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]'
       - 'acervo apagar analise <id>'
     exemplo: 'acervo apagar 73eaf549'
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: 'Obra, seção derivada, conceito, valor de lista ou objeto analítico.', pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: 'Obra, seção derivada, conceito, valor de lista, lote ou objeto analítico.', pode_faltar: false}
       credencial: 'Concessão de escrita no acervo.'
       antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'Resultado da remoção ou do expurgo.', pode_faltar: false}
-      muda: 'Remove sem volta; obra com conceito volta obra-sustenta-conceito.'
+        - {nome: recibo, tipo: object, significado: 'Resultado da remoção, do encerramento ou do expurgo.', pode_faltar: false}
+      muda: 'Remove sem volta; no lote, apaga o lote e os itens preservando as obras.'
       repeticao: repete-sem-efeito-novo
     recusas: [forma-invalida, chave-inexistente, obra-sustenta-conceito, valor-em-uso, impressao-substituida, campo-ausente, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: encerrar
+    ato_catalogo: apagar
+    modo: escrita
+    resumo: Encerra um lote de entrada ou reextração, apagando lote e itens e preservando as obras criadas.
+    forma:
+      - 'acervo encerrar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]'
+    exemplo: 'acervo encerrar lote:1'
+    obrigacao:
+      manda:
+        - {nome: lote, tipo: string, significado: 'Endereço do lote a encerrar (lote:<n>).', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: encerrado, tipo: boolean, significado: 'Indica se o lote foi encerrado ou mantido aberto por pendência.', pode_faltar: false}
+      muda: 'Apaga o lote e os itens dele na API do acervo sem apagar as obras.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: ligar
     ato_catalogo: escrever
     modo: escrita
@@ -728,6 +747,7 @@ operacoes:
     forma:
       - 'acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]'
       - 'acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]'
+      - 'acervo criar lote [<origem>|--origem <o>] [--tipo entrada|reextracao] [--metodo <m>] [--obra <cod>] [--pedido <uuid>] [--json]'
       - 'acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]'
     exemplo: 'acervo criar obra'
     obrigacao:
@@ -746,7 +766,7 @@ operacoes:
     modo: escrita
     resumo: Altera obra, seção derivada, agente, conceito, verbete, candidato ou valor de lista pela API.
     forma:
-      - 'acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>> [--se-hash <h>] [--pedido <uuid>] [--json]'
+      - 'acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>|lote:<n>.<pos>> [--se-hash <h>] [--pedido <uuid>] [--json]'
     exemplo: 'acervo trocar 73eaf549'
     obrigacao:
       manda:

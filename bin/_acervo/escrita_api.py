@@ -30,6 +30,12 @@ from escrita_doc import (
     resolver_lista_e_chave,
 )
 from leitura_atos import analisar_opcoes, recusa_forma
+from lote_api import (
+    eh_alvo_item_lote,
+    executar_criar_lote,
+    executar_encerrar_lote,
+    executar_trocar_lote_item,
+)
 
 _FLAGS_COM_VALOR = frozenset({"--se-hash", "--pedido"})
 _FLAGS_SEM_VALOR = frozenset({"--json"})
@@ -412,12 +418,24 @@ def _executar_ensaiar(ctx: _ContextoPreparo, *, em_json: bool) -> _ResultadoEscr
 
 
 def _despachar(cli: ClienteAcervo, ato: str, resto: Sequence[str], stdin_txt: str) -> _ResultadoEscrita:
+    if ato == "criar" and resto and resto[0].strip().lower() == "lote":
+        res_l = executar_criar_lote(cli, resto[1:], stdin_txt)
+        return _ResultadoEscrita(res_l.texto, res_l.json_payload)
+    if ato == "encerrar":
+        res_e = executar_encerrar_lote(cli, resto, ato="encerrar")
+        return _ResultadoEscrita(res_e.texto, res_e.json_payload)
+    if ato == "apagar" and any(tok.startswith("lote:") for tok in resto):
+        res_a = executar_encerrar_lote(cli, resto, ato="apagar")
+        return _ResultadoEscrita(res_a.texto, res_a.json_payload)
     pos, vals, bools = analisar_opcoes(ato, resto, _FLAGS_COM_VALOR, _FLAGS_SEM_VALOR)
     em_json = "--json" in bools
     ctx = _ContextoPreparo(cli, ato, pos, vals, stdin_txt)
     if ato == "criar":
         return _executar_criar(ctx, em_json=em_json)
     if ato == "trocar":
+        if len(pos) == 1 and eh_alvo_item_lote(pos[0]):
+            res_t = executar_trocar_lote_item(cli, pos[0], vals, stdin_txt, em_json=em_json)
+            return _ResultadoEscrita(res_t.texto, res_t.json_payload)
         return _executar_trocar(ctx, em_json=em_json)
     if ato == "ensaiar":
         return _executar_ensaiar(ctx, em_json=em_json)

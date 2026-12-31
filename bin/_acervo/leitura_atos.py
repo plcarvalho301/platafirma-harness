@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,11 +25,13 @@ from leitura_formatacao import (
     formatar_lista_candidatos_texto,
     formatar_lista_conceitos_texto,
     formatar_lista_conferencias_texto,
+    formatar_lista_lotes_texto,
     formatar_lista_mudancas_texto,
     formatar_lista_obras_texto,
     formatar_lista_secoes_texto,
     formatar_lista_tags_texto,
     formatar_lista_valores_texto,
+    formatar_lote_texto,
     formatar_obra_texto,
     formatar_secao_texto,
     formatar_texto_obra,
@@ -52,6 +55,7 @@ LISTAS_ACERVO = (
     "papel-responsavel",
     "esquema-identificador",
     "fonte-campo",
+    "pendencias-de-lote",
 )
 LISTAS_TESAURO = (
     "raia",
@@ -77,6 +81,7 @@ CLASSES_LISTAR: dict[str, str] = {
     "conferencia": "conferencia", "conferencias": "conferencia",
     "mudanca": "mudanca", "mudancas": "mudanca",
     "lista": "lista", "listas": "lista",
+    "lote": "lote", "lotes": "lote",
 }
 
 
@@ -325,8 +330,38 @@ def _ler_prefixado(
         return _res_ler(EnvelopeLeitura(chave=alvo, classe="conferencia", conteudo="\n".join(linhas_out) + "\n", dado=dados, proximo=prox), quer_json=quer_json)
 
     if alvo.startswith("lote:"):
-        raise Recusa(saida=1, codigo="lote-inexistente", onde="acervo ler", recebido=alvo, regra="api:acervo", cura="A leitura de lote pela API entra com a entrega de entrada por lote.", proximo="acervo listar obra", fatos={"lote": alvo.removeprefix("lote:")})
+        ref = alvo.removeprefix("lote:").strip()
+        if not ref:
+            raise recusa_forma("ler", "forma-invalida", alvo, "Informe o número ou código do lote em lote:<n>.")
+        esperar_s = _validar_inteiro("ler", "--esperar", vals.get("--esperar"), minimo=0, maximo=86400)
+        dados = _ler_lote_com_espera(cli, ref, esperar_s)
+        txt = formatar_lote_texto(dados)
+        res = _res_ler(EnvelopeLeitura(chave=str(dados.get("lote") or alvo), classe="lote", conteudo=txt, dado=dados), quer_json=quer_json)
+        if quer_json and res.json_payload is not None:
+            res.json_payload.update(
+                {
+                    "numero": dados.get("numero"),
+                    "lote": dados.get("lote") or alvo,
+                    "estado": dados.get("estado"),
+                    "concluidos": int(dados.get("concluidos") or 0),
+                    "pendentes_decisao": int(dados.get("pendentes_decisao") or 0),
+                    "cancelados": int(dados.get("cancelados") or 0),
+                }
+            )
+        return res
     return None
+
+
+def _ler_lote_com_espera(cli: ClienteAcervo, ref: str, esperar_s: int | None) -> dict[str, Any]:
+    dados = dict(cli.ler_lote(ref).dados)
+    if not esperar_s:
+        return dados
+    prazo = time.monotonic() + esperar_s
+    while dados.get("estado") in ("pendente", "em_execucao") and time.monotonic() < prazo:
+        restante = prazo - time.monotonic()
+        time.sleep(min(2.0, max(0.1, restante)))
+        dados = dict(cli.ler_lote(ref).dados)
+    return dados
 
 
 def _ler_obra_ou_texto(
@@ -360,7 +395,7 @@ def executar_ler(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
     pos, vals, bools = analisar_opcoes(
         "ler",
         _normalizar_args_ler(args),
-        com_valor=frozenset({"--campos", "--linhas", "--paginas", "--faixa", "--recorte", "--se-hash", "--limite", "--cursor"}),
+        com_valor=frozenset({"--campos", "--linhas", "--paginas", "--faixa", "--recorte", "--se-hash", "--limite", "--cursor", "--esperar"}),
         sem_valor=frozenset({"--texto", "--impressao", "--json", "--situacao"}),
     )
     if not pos:
@@ -499,6 +534,7 @@ def _listar_simples(cli: ClienteAcervo, classe: str, resto: Sequence[str]) -> Re
         "arquivo": (frozenset({"--conferencia", "--formato", "--limite", "--cursor"}), frozenset({"--json"}), cli.listar_arquivos, formatar_lista_arquivos_texto),
         "conceito": (frozenset({"--codigos", "--termo", "--papel", "--obra", "--campos", "--limite", "--cursor"}), frozenset({"--rascunho", "--incluir-rascunho", "--json"}), cli.listar_conceitos, formatar_lista_conceitos_texto),
         "candidato": (frozenset({"--destino", "--origem", "--obra", "--termo", "--limite", "--cursor"}), frozenset({"--pendentes", "--json"}), cli.listar_candidatos, formatar_lista_candidatos_texto),
+        "lote": (frozenset({"--tipo", "--estado", "--limite", "--cursor"}), frozenset({"--json"}), cli.listar_lotes, formatar_lista_lotes_texto),
     }
     com_val, sem_val, fn_api, fn_fmt = specs[classe]
     pos, vals, bools = analisar_opcoes("listar", resto, com_valor=com_val, sem_valor=sem_val)
@@ -528,7 +564,7 @@ def executar_listar(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura
         return _listar_secoes(cli, resto)
     if classe == "mudanca":
         return _listar_mudancas(cli, resto)
-    if classe in ("agente", "tag", "arquivo", "conceito", "candidato"):
+    if classe in ("agente", "tag", "arquivo", "conceito", "candidato", "lote"):
         return _listar_simples(cli, classe, resto)
     if classe == "conferencia":
         pos, _, bools = analisar_opcoes("listar", resto, com_valor=frozenset(), sem_valor=frozenset({"--json"}))

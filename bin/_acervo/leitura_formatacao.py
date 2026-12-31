@@ -413,6 +413,61 @@ def formatar_candidato_texto(cand: Mapping[str, Any]) -> str:
     return "\n".join(linhas) + "\n"
 
 
+def formatar_lote_texto(doc: Mapping[str, Any]) -> str:
+    """Renderiza `ler lote:<n>` com resumo agregado e lista de itens com estado, obra e pendência."""
+    num = doc.get("numero")
+    lote_ref = doc.get("lote") or (f"lote:{num}" if num is not None else str(doc.get("codigo") or "lote"))
+    cab = (
+        f"{lote_ref} · {doc.get('tipo') or 'entrada'} · {doc.get('estado') or ''} · "
+        f"metodo={doc.get('metodo') or '-'}"
+    )
+    resumo = (
+        f"itens: {doc.get('total_itens', 0)} "
+        f"(concluidos={doc.get('concluidos', 0)}, pendentes={doc.get('pendentes', 0)}, "
+        f"em_execucao={doc.get('em_execucao', 0)}, aguardando_decisao={doc.get('pendentes_decisao', 0)}, "
+        f"cancelados={doc.get('cancelados', 0)})"
+    )
+    linhas = [cab, resumo]
+    for it in doc.get("itens") or []:
+        if not isinstance(it, Mapping):
+            continue
+        partes = [f"  {it.get('posicao')}. [{it.get('estado')}] {it.get('nome') or '-'}"]
+        if it.get("obra"):
+            partes.append(f"obra={it['obra']}")
+        if it.get("pendencia"):
+            partes.append(f"pendencia={it['pendencia']}")
+        if it.get("decisao"):
+            partes.append(f"decisao={it['decisao']}")
+        rel = it.get("relatorio")
+        if isinstance(rel, Mapping):
+            if rel.get("obra_existente"):
+                partes.append(f"existente={rel['obra_existente']}")
+            elif rel.get("erro"):
+                partes.append(f"erro={str(rel['erro'])[:120]}")
+        linhas.append(" | ".join(partes))
+    return "\n".join(linhas) + "\n"
+
+
+def formatar_lista_lotes_texto(
+    itens: Sequence[Mapping[str, Any]],
+    *,
+    total: int,
+    proxima_chamada: str | None = None,
+) -> str:
+    """Renderiza `listar lote` com número, tipo, estado e contagens por lote."""
+    linhas = [f"lotes · {len(itens)} de {total}"]
+    for it in itens:
+        ref = it.get("lote") or f"lote:{it.get('numero')}"
+        linhas.append(
+            f"{ref}\t{it.get('tipo') or '-'}\t{it.get('estado') or '-'}\t"
+            f"itens={it.get('total_itens', 0)} (ok={it.get('concluidos', 0)}, "
+            f"dec={it.get('pendentes_decisao', 0)}, pend={it.get('pendentes', 0)})"
+        )
+    if proxima_chamada:
+        linhas.append(f"próxima: {proxima_chamada}")
+    return "\n".join(linhas) + "\n"
+
+
 def formatar_lista_valores_texto(nome: str, itens: Sequence[Mapping[str, Any]]) -> str:
     """Renderiza `ler lista:<nome>` ou `listar lista <nome>`."""
     linhas = [f"lista:{nome} · {len(itens)} valor(es)"]

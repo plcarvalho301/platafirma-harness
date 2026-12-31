@@ -42,7 +42,7 @@ operacoes:
     uso:
       - "acervo ler <obra>[#<ancora>] [--texto] [--impressao] [--linhas <a-b>] [--faixa <a-b>] [--json]"
       - "acervo ler <conceito>[.verbete] [--campos <l>] [--linhas <a-b>] [--json]"
-      - "acervo ler <arquivo|agente|candidato|lista|conferencia>:<id> [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo ler <arquivo|agente|candidato|lista|conferencia|lote>:<id> [--esperar <s>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo ler <banco|analise|pipeline|execucao|casa> <alvo> [--json]"
     flags:
       - flag: "--texto"
@@ -63,6 +63,8 @@ operacoes:
         resumo: If-Match da impressão
       - flag: "--limite <n>"
         resumo: teto da página
+      - flag: "--esperar <s>"
+        resumo: aguarda fim do lote
       - flag: "--cursor <c>"
         resumo: próxima página
       - flag: "--json"
@@ -136,7 +138,7 @@ operacoes:
     operacao: a listagem do acervo
     resumo: lista obras, seções, agentes, tags, arquivos, conceitos, candidatos, conferências, mudanças, listas, bancos ou análises
     uso:
-      - "acervo listar [obra|secao <obra>|agente|tag|arquivo|conceito|candidato|conferencia|lista] [filtros] [--json]"
+      - "acervo listar [obra|secao <obra>|agente|tag|arquivo|conceito|candidato|conferencia|lista|lote] [filtros] [--json]"
       - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
       - "acervo listar <banco|analise|casa> [<args>...] [--json]"
     flags:
@@ -152,6 +154,8 @@ operacoes:
         resumo: tag livre
       - flag: "--situacao <s>"
         resumo: situação da obra
+      - flag: "--estado <e>"
+        resumo: estado do lote
       - flag: "--lingua <l>"
         resumo: língua
       - flag: "--vinculacao <v>"
@@ -521,15 +525,31 @@ operacoes:
       - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
       - "acervo apagar <conceito> [--json]"
       - "acervo apagar lista:<nome>.<chave> [--json]"
+      - "acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
       - "acervo apagar analise <id>"
     flags:
       - flag: "--se-hash <h>"
         resumo: If-Match da impressão
+      - flag: "--se-sem-pendencia"
+        resumo: encerra lote só sem pendência
       - flag: "--pedido <uuid>"
         resumo: chave de idempotência
       - flag: "--json"
         resumo: retorno em JSON
     exemplo: "acervo apagar 73eaf549"
+
+  - nome: encerrar
+    ato_catalogo: apagar
+    escrita: true
+    operacao: o encerramento de lote no acervo
+    resumo: encerra um lote de entrada ou reextração e apaga seus itens sem tocar nas obras
+    uso:
+      - "acervo encerrar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
+    flags:
+      - {flag: "--se-sem-pendencia", resumo: "só encerra quando não há item pendente ou aguardando decisão"}
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência"}
+      - {flag: "--json", resumo: "retorno em JSON"}
+    exemplo: "acervo encerrar lote:1"
 
   - nome: ligar
     ato_catalogo: escrever
@@ -652,8 +672,13 @@ operacoes:
     uso:
       - "acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]"
       - "acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]"
+      - "acervo criar lote [<origem>|--origem <o>] [--tipo entrada|reextracao] [--metodo <m>] [--obra <cod>] [--pedido <uuid>] [--json]"
       - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
     flags:
+      - {flag: "--origem <o>", resumo: "pasta local, arquivo ou caminho gdrive: no lote de entrada"}
+      - {flag: "--tipo <t>", resumo: "tipo de lote: entrada ou reextracao"}
+      - {flag: "--metodo <m>", resumo: "método de conversão do lote"}
+      - {flag: "--obra <cod>", resumo: "obra(s) separadas por vírgula na reextração"}
       - {flag: "--se-hash <h>", resumo: "If-Match da impressão na criação de seção"}
       - {flag: "--pedido <uuid>", resumo: "chave de idempotência da gravação"}
       - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
@@ -663,6 +688,7 @@ operacoes:
       - agente
       - conceito
       - candidato
+      - lote
       - analise
     alvo:
       - {argumentos: [obra], classe: obra}
@@ -678,7 +704,7 @@ operacoes:
     operacao: a alteração no acervo
     resumo: altera obra, seção derivada, agente, conceito, verbete, candidato ou valor de lista pela API (documento na entrada padrão)
     uso:
-      - "acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>> [--se-hash <h>] [--pedido <uuid>] [--json]"
+      - "acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>|lote:<n>.<pos>> [--se-hash <h>] [--pedido <uuid>] [--json]"
     flags:
       - {flag: "--se-hash <h>", resumo: "If-Match da impressão na alteração de seção"}
       - {flag: "--pedido <uuid>", resumo: "chave de idempotência da gravação"}
