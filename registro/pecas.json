@@ -121,5 +121,16 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5534: carga descartável das obras resgatadas da coleção firma e dos originais e espelhos do bucket acervo para banco-acervo e balde-acervo, com relatório de conta fechada e conferência"
+  },
+  "carga-acervo-tesauro": {
+    "dono": "dados",
+    "origem": "release",
+    "dir": "conhecimento",
+    "cwd": ".",
+    "modulo": "acervo.carga.carregar_tesauro",
+    "pythonpath": ["."],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5535: carga descartável do tesauro resgatado para o schema tesauro em banco-acervo, com relatório de conta fechada, recortes e conferência de travas e vistas"
   }
 }
