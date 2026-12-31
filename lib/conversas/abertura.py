@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from datetime import datetime
 
-from conversas.falas import BaldeDeFalas
 from telemetria_porta import Falha
+
+from conversas.falas import BaldeDeFalas
 
 _ONDE = "abertura-no-balde"
 
@@ -21,8 +23,8 @@ _ONDE = "abertura-no-balde"
 def _ler_pedido(bruto: str) -> tuple[str, str, datetime, str | None]:
     pedido = json.loads(bruto)
     if not isinstance(pedido, dict):
-        raise ValueError("pedido não é objeto")
-    sessao = str(pedido.get("sessao_id") or "").strip()
+        raise TypeError("pedido não é objeto")
+    sessao = str(uuid.UUID(str(pedido.get("sessao_id") or "").strip()))
     texto = str(pedido.get("pergunta") or "").strip()
     dita_em = datetime.fromisoformat(str(pedido.get("dita_em") or ""))
     if not sessao or not texto or dita_em.tzinfo is None:
@@ -35,8 +37,8 @@ def main() -> int:
     """Admite a fala e sai com 0; pedido malformado sai com 2 e balde fora com o código da falha."""
     try:
         sessao, texto, dita_em, cadeira = _ler_pedido(sys.stdin.read())
-    except ValueError as exc:
-        sys.stderr.write(f"{_ONDE}: pedido inválido ({exc})\n")
+    except (ValueError, TypeError) as exc:
+        sys.stderr.write(f"{_ONDE}: pedido inválido ({type(exc).__name__})\n")
         return 2
     try:
         chave = BaldeDeFalas().guardar_abertura(sessao, texto, dita_em, cadeira)
