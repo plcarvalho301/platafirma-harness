@@ -38,20 +38,36 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura no acervo
-    resumo: lê obra, conceito, banco declarado ou objeto analítico
+    resumo: lê obra, seção, texto, arquivo, agente, conceito, candidato, lista, banco declarado ou objeto analítico
     uso:
-      - "acervo ler <particao> <entidade> <seletor> [--json]"
-      - "acervo ler biblioteca ficha <obra> [--json]"
+      - "acervo ler <obra> [--texto] [--impressao] [--campos <lista>] [--linhas <a-b>] [--faixa <a-b>] [--se-hash <h>] [--json]"
+      - "acervo ler <obra>#<ancora> [--recorte declarado|derivado] [--faixa <a-b>] [--linhas <a-b>] [--se-hash <h>] [--json]"
+      - "acervo ler <conceito>[.verbete] [--campos <lista>] [--linhas <a-b>] [--json]"
+      - "acervo ler <arquivo:<sha256>|agente:<cod>|candidato:<id>|lista:<nome>[.<chave>]|conferencia:<nome>> [--limite <n>] [--cursor <c>] [--json]"
       - "acervo ler pipeline <slug> [--json]"
       - "acervo ler execucao <chave> [--json]"
-      - "acervo ler banco <banco>"
-      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
-      - "acervo ler tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+      - "acervo ler banco <banco> [--json]"
+      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
+      - "acervo ler casa <entidade> <seletor> [--linhas <a-b>] [--json]"
     flags:
+      - flag: "--texto"
+        resumo: devolve o texto fiel da obra em vez da ficha
+      - flag: "--impressao"
+        resumo: devolve a ficha da impressão em serviço da obra
+      - flag: "--campos <lista>"
+        resumo: projeta apenas os campos listados na leitura
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas do texto
-      - flag: "--paginas <a-b>"
-        resumo: recorta faixa de páginas da impressão
+      - flag: "--faixa <a-b>"
+        resumo: recorta faixa de bytes do texto ou da seção
+      - flag: "--recorte <r>"
+        resumo: escolhe o recorte da seção (declarado ou derivado)
+      - flag: "--se-hash <h>"
+        resumo: exige que a impressão em serviço tenha o hash informado (If-Match)
+      - flag: "--limite <n>"
+        resumo: teto de itens na leitura paginada de conferência
+      - flag: "--cursor <c>"
+        resumo: cursor da próxima página na leitura de conferência
       - flag: "--json"
         resumo: emite o resultado em JSON
     subcomandos:
@@ -121,19 +137,78 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem do acervo
-    resumo: lista obras, conceitos, indicações, bancos ou objetos analíticos
+    resumo: lista obras, seções, agentes, tags, arquivos, conceitos, candidatos, conferências, mudanças, listas, bancos ou análises
     uso:
-      - "acervo listar <particao> <entidade> [--sobre <t>] [--termo <t>] [--json]"
-      - "acervo listar banco"
-      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>]"
-      - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+      - "acervo listar [obra] [--termo <t>] [--sobre <t>] [--conceito <c>] [--tipo <t>] [--tag <t>] [--situacao <s>] [--lingua <l>] [--vinculacao <v>] [--agente <a>] [--identificador <i>] [--confianca <c>] [--documento-da-casa] [--chaves <l>] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar secao <obra> [--recorte declarado|derivado] [--texto] [--nivel <n>] [--se-hash <h>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar <agente|tag|arquivo|conceito|candidato|conferencia|lista> [filtros] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
+      - "acervo listar banco [--json]"
+      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+      - "acervo listar casa [pagina|topologia|<classe>] [--completo] [--json]"
     flags:
       - flag: "--termo <texto>"
         resumo: filtra itens pelo termo informado
       - flag: "--sobre <texto>"
-        resumo: filtra obras pelo termo ou conceito informado
-      - flag: "--situacao"
-        resumo: inclui situação de serviço e transcrição
+        resumo: filtra obras pelo assunto ou conceito informado
+      - flag: "--conceito <c>"
+        resumo: filtra obras vinculadas ao conceito informado
+      - flag: "--tipo <t>"
+        resumo: filtra por tipo de documento ou tipo de agente
+      - flag: "--tag <t>"
+        resumo: filtra obras pela tag livre
+      - flag: "--situacao <s>"
+        resumo: filtra obras pela situação calculada (sem-texto, com-texto, na-busca ou em-reparo)
+      - flag: "--lingua <l>"
+        resumo: filtra obras pela língua
+      - flag: "--vinculacao <v>"
+        resumo: filtra obras pela vinculação
+      - flag: "--agente <a>"
+        resumo: filtra obras pelo agente responsável
+      - flag: "--identificador <i>"
+        resumo: filtra obras por identificador (ex. isbn:...)
+      - flag: "--confianca <c>"
+        resumo: filtra obras pela confiança da catalogação
+      - flag: "--documento-da-casa"
+        resumo: restringe a obras originadas em documentos da casa
+      - flag: "--chaves <l>"
+        resumo: restringe à lista de códigos separados por vírgula
+      - flag: "--campos <l>"
+        resumo: projeta apenas os campos listados
+      - flag: "--codigos <l>"
+        resumo: restringe conceitos aos códigos informados
+      - flag: "--papel <p>"
+        resumo: filtra conceitos pelo papel exercido
+      - flag: "--obra <o>"
+        resumo: filtra conceitos ou candidatos pela obra
+      - flag: "--rascunho"
+        resumo: inclui rascunhos na listagem ou nas mudanças do tesauro
+      - flag: "--destino <d>"
+        resumo: filtra candidatos pelo destino
+      - flag: "--pendentes"
+        resumo: restringe candidatos aos pendentes de destino
+      - flag: "--origem <o>"
+        resumo: filtra candidatos pela origem
+      - flag: "--conferencia <c>"
+        resumo: filtra arquivos pelo resultado da conferência de guarda
+      - flag: "--formato <f>"
+        resumo: filtra arquivos pelo formato digital
+      - flag: "--recorte <r>"
+        resumo: escolhe o recorte na listagem de seções (declarado ou derivado)
+      - flag: "--texto"
+        resumo: inclui o texto e a referência de cada seção listada
+      - flag: "--nivel <n>"
+        resumo: filtra seções pelo nível hierárquico
+      - flag: "--se-hash <h>"
+        resumo: exige que a impressão em serviço tenha o hash informado
+      - flag: "--registro <r>"
+        resumo: escolhe o registro de mudanças (acervo ou tesauro)
+      - flag: "--desde <n>"
+        resumo: devolve mudanças com número estritamente maior que n
+      - flag: "--limite <n>"
+        resumo: tamanho da página (1..200)
+      - flag: "--cursor <c>"
+        resumo: cursor da próxima página
       - flag: "--json"
         resumo: emite a listagem em JSON
     subcomandos:
@@ -681,10 +756,13 @@ operacoes:
       - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar analise <execucao_id> [--reler]"
       - "acervo verificar tesauro [--apenas <nomes>] [--json]"
+      - "acervo verificar guarda [--json]"
       - "acervo verificar lote <lote_id> [--duplicatas] [--json]"
     flags:
       - flag: "--regua <gabarito>"
         resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"
+      - flag: "--apenas <nomes>"
+        resumo: restringe verificar tesauro às conferências informadas
       - flag: "--reler"
         resumo: reexecuta a leitura na verificação de execução analítica
       - flag: "--json"

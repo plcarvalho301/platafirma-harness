@@ -15,12 +15,18 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê obra, seção, conceito do tesauro, banco declarado ou objeto analítico.
+    resumo: Lê obra, seção, texto, arquivo, agente, conceito, candidato, lista, banco declarado ou objeto analítico.
     forma:
-      - "acervo ler <particao> <entidade> <seletor> [--linhas <faixa>] [--paginas <a-b>] [--json]"
+      - "acervo ler <obra> [--texto] [--impressao] [--campos <lista>] [--linhas <a-b>] [--faixa <a-b>] [--se-hash <h>] [--json]"
+      - "acervo ler <obra>#<ancora> [--recorte declarado|derivado] [--faixa <a-b>] [--linhas <a-b>] [--se-hash <h>] [--json]"
+      - "acervo ler <conceito>[.verbete] [--campos <lista>] [--linhas <a-b>] [--json]"
+      - "acervo ler <arquivo:<sha256>|agente:<cod>|candidato:<id>|lista:<nome>[.<chave>]|conferencia:<nome>> [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo ler pipeline <slug> [--json]"
+      - "acervo ler execucao <chave> [--json]"
       - "acervo ler banco <banco> [--json]"
-      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
-    exemplo: "acervo ler banco casa --json"
+      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
+      - "acervo ler casa <entidade> <seletor> [--linhas <a-b>] [--json]"
+    exemplo: "acervo ler 73eaf549"
     obrigacao:
       manda:
         - nome: alvo
@@ -74,13 +80,19 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista obras, conceitos, indicações, bancos declarados ou objetos analíticos (bases, resultados e execuções).
+    resumo: Lista obras, seções, agentes, tags, arquivos, conceitos, candidatos, conferências, mudanças, listas, bancos declarados ou análises.
     forma:
-      - "acervo listar biblioteca <entidade> [--termo <t>] [--sobre <t>] [--situacao] [--json]"
+      - "acervo listar [obra] [--termo <t>] [--sobre <t>] [--conceito <c>] [--tipo <t>] [--tag <t>] [--situacao <s>] [--lingua <l>] [--vinculacao <v>] [--agente <a>] [--identificador <i>] [--confianca <c>] [--documento-da-casa] [--chaves <l>] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar secao <obra> [--recorte declarado|derivado] [--texto] [--nivel <n>] [--se-hash <h>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar arquivo [--conferencia <c>] [--formato <f>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar <agente|tag|conferencia|lista> [--termo <t>] [--tipo <t>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
       - "acervo listar banco [--json]"
       - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
-      - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
-    exemplo: "acervo listar biblioteca obra --termo arquitetura"
+      - "acervo listar casa [pagina|topologia|<classe>] [--completo] [--json]"
+    exemplo: "acervo listar --termo arquitetura"
     obrigacao:
       manda:
         - nome: particao
@@ -739,6 +751,7 @@ operacoes:
       - 'acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]'
       - 'acervo verificar analise <execucao_id> [--reler]'
       - 'acervo verificar tesauro [--apenas <nomes>] [--json]'
+      - 'acervo verificar guarda [--json]'
       - 'acervo verificar lote <lote_id> [--duplicatas] [--json]'
     exemplo: 'acervo verificar acervo'
     obrigacao:

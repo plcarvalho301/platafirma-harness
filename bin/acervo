@@ -90,8 +90,8 @@
 # volta: apagar=nao
 # capacidade-ato: ler=leitura
 # capacidade-ato: listar=descoberta
-# consome: motor_acervo_rest, rag_extractor_pg
-# ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_BUSCA_BIN (opcional, caminho do leitor único busca), RAG_API_BASE (opcional, url do motor), RAG_API_TOKEN (opcional, auth do motor), MOTOR_ACERVO_URL e RAG_API_URL (opcionais, url do motor; valem mais que RAG_API_BASE; a ficha as le nesta ordem), PF_CADEIRA e PF_CONTA (opcionais, o autor de `ingerir biblioteca ficha`; --autor vale mais), PF_SUJEITO e PF_SESSAO (opcionais, so assinam a varredura de `balde varrer`), DOCKER_HOST (opcional; o padrao e o socket do usuario, de onde `balde varrer` le a credencial do MinIO e fala com o rag-extractor-pg)
+# consome: api:acervo, motor_acervo_rest, rag_extractor_pg
+# ambiente: ACERVO_URL (opcional, padrão http://127.0.0.1:8105, url de api:acervo), PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_BUSCA_BIN (opcional, caminho do leitor único busca), RAG_API_BASE (opcional, url do motor), RAG_API_TOKEN (opcional, auth do motor), MOTOR_ACERVO_URL e RAG_API_URL (opcionais, url do motor; valem mais que RAG_API_BASE; a ficha as le nesta ordem), PF_CADEIRA e PF_CONTA (opcionais, o autor de `ingerir biblioteca ficha`; --autor vale mais), PF_SUJEITO e PF_SESSAO (opcionais, so assinam a varredura de `balde varrer`), DOCKER_HOST (opcional; o padrao e o socket do usuario, de onde `balde varrer` le a credencial do MinIO e fala com o rag-extractor-pg)
 # depende: docker, git, psql
 # substitui: situacao, escada, descobrir, bancada
 #
@@ -498,43 +498,7 @@ conforme() {
     # as arestas de um conceito e as derivacoes de uma obra (Classificar, #3296)
     listar:biblioteca:relacao)    exec "$ATOS/curar" obra --relacoes "$@" ;;
     listar:biblioteca:derivacao)  exec "$ATOS/curar" obra --derivacoes "$@" ;;
-    # o arquivo original da obra, por uuid (inteiro ou prefixo) ou titulo, em --destino (#2856 l.153/96):
-    # precisa de boto3, que so o venv acervo da release tem
-    ler:biblioteca:arquivo)       exec "${PLATAFIRMA_RELEASE:-/opt/platafirma/current}/venv/acervo/bin/python" "$ATOS/objeto" "$@" ;;
-    # o arquivo da obra nunca se chama «objeto»: o nome
-    # velho recusa com exit 2 e nomeia o novo
-    ler:biblioteca:objeto)
-        _recusar_json 2 "valor-fora-da-lista" "acervo ler biblioteca" "objeto" \
-          "verbo:acervo#ler" "" "acervo ler --help" \
-          "campo=entidade" "valor=objeto" "validos=arquivo,obra,ficha,impressao,conceito,indicacao,secao,citacao,posicao,lote" "equivalente=arquivo" ;;
-    # o texto da obra pelo espelho de leitura, por pagina ou capitulo (
-    # §5.4; #3180): cliente fino do serviço do acervo, nunca converte nem renderiza
-    ler:biblioteca:impressao)     exec python3 "$ATOS/impressao" "$@" ;;
-    # a ficha do arquivo da obra, lida do catalogo (acervo.ficha_arquivo)
-    ler:biblioteca:ficha)         exec python3 "$ATOS/ficha" ler "$@" ;;
-    # a obra esta entre as k primeiras da busca pelo titulo, e em que posicao (#4120, item 23)
-    ler:biblioteca:posicao)       exec python3 "$ATOS/posicao" "$@" ;;
-    # o estado da obra e onde ela se lê (`curar --situacao` passa a `ler obra --situacao`;
-    # #3294): servida inteira aponta o arquivo, com impressão servindo aponta também o trecho.
-    # `--situacao` é aceito e não muda nada: a leitura da obra é a situação dela.
-    ler:biblioteca:obra)
-        args=(); for a in "$@"; do [[ "$a" == --situacao ]] || args+=("$a"); done
-        local _prim="${args[0]:-}"
-        if [ -z "$_prim" ]; then
-          _recusar_json 2 "argumento-ausente" "acervo ler biblioteca obra" "(ausente)" \
-            "verbo:acervo#ler" "" "acervo ler --help" \
-            "argumento=<obra>"
-        fi
-        if [[ "$_prim" == -* ]]; then
-          ajuda_recusar_flag acervo ler "$_prim"
-        fi
-        if [[ "$_prim" == *"/"* ]] && [[ ! "$_prim" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-          _recusar_json 2 "forma-invalida" "acervo ler biblioteca obra" "$_prim" \
-            "verbo:acervo#ler" "" "acervo ler --help"
-        fi
-        exec "$ATOS/curar" obra --situacao "${args[@]}" ;;
-    # o estado de um lote de espelhar, obra a obra (Transcrever, #3297)
-    ler:biblioteca:lote)          exec "$ATOS/curar" obra --reextrair --lote --relatorio "$@" ;;
+    # Leituras antigas de biblioteca migraram para leitura_api.py (api:acervo, #5536).
     curar:biblioteca:lote)        avisa "acervo curar biblioteca lote" "acervo empacotar biblioteca obra [dest]" "gramatica"
                                   exec "$ATOS/bancada" "$@" ;;
     # curadoria de UMA obra (#3126): entidade e a FLAG de bin/curar (--situacao, --expurgar,
@@ -838,10 +802,12 @@ forma_velha_retirar() {
   avisa "acervo curar biblioteca $velha" "$nova" "gramatica"
 }
 
-# Partição tesauro: banco novo do tesauro (#4807), sem tocar biblioteca conceito nem exportar legado.
+# Partição tesauro: leitura e verificação vão por api:acervo (#5536); escrita segue em tesauro_novo.py.
 if [ "${1:-}" = "tesauro" ]; then
   case "$ATO" in
-    ler|listar|criar|trocar|renomear|escrever|definir|retirar|relacionar|desrelacionar|apagar|admitir|descartar|ingerir|ensaiar|verificar|exportar)
+    ler|listar|verificar)
+      exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" "$ATO" "$@" ;;
+    criar|trocar|renomear|escrever|definir|retirar|relacionar|desrelacionar|apagar|admitir|descartar|ingerir|ensaiar|exportar)
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/tesauro_novo.py" "$ATO" "$@" ;;
   esac
@@ -912,7 +878,7 @@ case "$ATO" in
         "busca listar shape"
     fi
     case "${1:-}" in
-      conceito|conceitos|indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" ler "$@" ;;
+      indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" ler "$@" ;;
       banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-banco "$@" ;;
       analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-analise "$@" ;;
       execucao)
@@ -928,8 +894,11 @@ case "$ATO" in
       pipeline|pipeline:*)
         _ler_pipeline "$@"
         exit $? ;;
-    esac
-    conforme "$ATO" "$@" ;;
+      casa|registro)
+        conforme "$ATO" "$@" ;;
+      *)
+        exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" ler "$@" ;;
+    esac ;;
 
   listar)
     if [ "${1:-}" = "entidade" ]; then
@@ -942,13 +911,6 @@ case "$ATO" in
       indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" listar "$@" ;;
       banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-banco "$@" ;;
       analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-analise "$@" ;;
-      conceito)
-        case " $* " in
-          *" --desde "*|*" --origem "*) ;;
-          *) exec python3 "$ATOS/tesauro.py" listar "$@" ;;
-        esac
-        avisa "acervo listar <entidade>" "acervo listar <particao> <entidade>"
-        exec "$ATOS/listar" "$@" ;;
       base|bases|resultado|resultados|execucao|execucoes)
         _plural_analise="bases"
         case "${1:-}" in
@@ -965,12 +927,17 @@ case "$ATO" in
           "verbo:acervo §Produção analítica" \
           "acervo listar analise não lista receitas (aceita apenas bases, resultados ou execucoes). Para listar receitas de ambiente da casa, use busca listar receita." \
           "busca listar receita" ;;
-      "") conforme "$ATO" "$@" ;;
-      -*) ajuda_recusar_flag acervo listar "$1" ;;
-      biblioteca|obra|casa|registro) conforme "$ATO" "$@" ;;
+      casa|registro)
+        conforme "$ATO" "$@" ;;
+      biblioteca)
+        case "${2:-}" in
+          metodos|bancada|relacao|derivacao|indicacao|indicacoes)
+            conforme "$ATO" "$@" ;;
+          *)
+            exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" listar "$@" ;;
+        esac ;;
       *)
-        avisa "acervo listar <entidade>" "acervo listar <particao> <entidade>"
-        exec "$ATOS/listar" "$@" ;;
+        exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" listar "$@" ;;
     esac ;;
 
   # gramatica conforme
@@ -1013,8 +980,11 @@ case "$ATO" in
       biblioteca|obra|casa|registro) ;;
     esac
     exec "$ATOS/escada" "$@" ;;
-  baixar)          avisa "acervo baixar \"<titulo>\"" "acervo ler biblioteca arquivo \"<titulo>\""
-                   exec "${PLATAFIRMA_RELEASE:-/opt/platafirma/current}/venv/acervo/bin/python" "$ATOS/objeto" "$@" ;;
+  baixar)
+    _recusar_json 2 "ato-retirado" "acervo baixar" "$*" \
+      "verbo:acervo §ler" \
+      "acervo baixar saiu (#5536); leia a ficha técnica e o endereço do original pela API" \
+      "acervo ler arquivo:<sha256>" ;;
   bancada)
     avisa "acervo bancada" "acervo empacotar biblioteca obra [dest]" "gramatica"
     case "${1:-}" in
@@ -1083,6 +1053,9 @@ case "$ATO" in
     if [ "${1:-}" = "analise" ]; then
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" verificar "$@"
+    fi
+    if [ "${1:-}" = "tesauro" ] || [ "${1:-}" = "guarda" ]; then
+      exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" verificar "$@"
     fi
     _verif_py="$(_pf_ajuda_python)" || exit $?
     _verif_bin="$(dirname "$ATOS")"

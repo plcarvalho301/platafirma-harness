@@ -18,14 +18,11 @@ from cliente_io.recusa import Recusa, escrever_lista
 
 from tesauro_novo_candidato import executar_ato_candidato
 from tesauro_novo_conceito import REGRA_TESAURO, executar_ato_conceito
-from tesauro_novo_conferencia import executar_conferencia
 from tesauro_novo_db import SAIDA_FORMA
 from tesauro_novo_exportar import executar_exportacao
 
 ATOS_SUPORTADOS = frozenset(
     {
-        "ler",
-        "listar",
         "criar",
         "trocar",
         "renomear",
@@ -39,16 +36,12 @@ ATOS_SUPORTADOS = frozenset(
         "descartar",
         "ingerir",
         "ensaiar",
-        "verificar",
         "exportar",
     }
 )
 
 _ENTIDADES_CANDIDATO = frozenset({"candidato", "candidatos"})
 _ATOS_SO_CANDIDATO = frozenset({"admitir", "descartar", "ingerir"})
-_MAX_ACHADOS_TEXTO = 10
-
-
 def _quer_json(args: Sequence[str]) -> bool:
     return any(tok == "--json" or tok.startswith("--json=") for tok in args)
 
@@ -63,27 +56,7 @@ def _formatar_conceito_linha(doc: Mapping[str, Any]) -> str:
     return f"{cod} · {nome} · {estado} · familia={fam} · papeis={papeis}"
 
 
-def _formatar_conferencia_texto(rel: Mapping[str, Any]) -> str:
-    status = "CONFORME" if rel.get("conforme") else "DIVERGENTE"
-    linhas = [
-        f"conferência do tesauro: {status} · bloqueantes={rel.get('total_bloqueantes', 0)} · avisos={rel.get('total_avisos', 0)}",
-    ]
-    confs = rel.get("conferencias") or {}
-    for nome, bloco in confs.items():
-        total = int(bloco.get("total", 0))
-        sev = bloco.get("severidade", "bloqueante")
-        marca = "ok" if total == 0 else f"{total} ({sev})"
-        linhas.append(f"  - {nome}: {marca}")
-        for achado in (bloco.get("achados") or [])[:_MAX_ACHADOS_TEXTO]:
-            linhas.append(f"      * {json.dumps(achado, ensure_ascii=False)}")
-        if total > _MAX_ACHADOS_TEXTO:
-            linhas.append(f"      … (+{total - _MAX_ACHADOS_TEXTO} achados; use --json para ver todos)")
-    return "\n".join(linhas) + "\n"
-
-
 def _formatar_texto(ato: str, dados: Mapping[str, Any]) -> str:
-    if ato == "verificar":
-        return _formatar_conferencia_texto(dados)
     if ato == "exportar":
         return (
             f"exportação concluída ({dados.get('formato')}): {dados.get('total_conceitos', 0)} conceito(s) em "
@@ -111,8 +84,6 @@ def _rotear(
     resto: Sequence[str],
     env: Mapping[str, str] | None,
 ) -> dict[str, Any]:
-    if ato == "verificar":
-        return executar_conferencia(resto, env=env)
     if ato == "exportar":
         return executar_exportacao(resto, env=env)
     if ato in _ATOS_SO_CANDIDATO:
