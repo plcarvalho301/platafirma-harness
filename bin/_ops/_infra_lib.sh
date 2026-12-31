@@ -1044,12 +1044,12 @@ logs() {
   rm -f "$tmp"
 }
 
-# Cache de modelo (#3949, #5447): revisao e digest dos pesos no cache do Hugging Face, so leitura.
-# Percorre os dois volumes de pesos da casa (edm_hf_models e sintonia_pesos, HF_HOME=/models nos
+# Cache de modelo: revisao e digest dos pesos nos volumes locais, so leitura.
+# Percorre os volumes de pesos da casa (conversor_pesos e sintonia_pesos, montados em /models nos
 # conteineres); no docker rootless eles moram na conta, e o ato le os diretorios direto, sem docker.
 # Raiz inexistente e pulada; saida 3 fica para quando nenhuma se le. INFRA_HF_CACHE, quando dado,
-# vale como raiz unica. Revisao = refs/main; digest = nome do blob para onde o .safetensors do
-# snapshot aponta (o sha256 que o hub publica); arquivo que nao e link sai pelo sha256sum dele.
+# vale como raiz unica. No cache Hugging Face, revisao = refs/main e digest vem do blob; nos pesos
+# do Docling (docling/*--*), revisao = manifesto e digest vem do sha256sum de cada .safetensors.
 # Nunca baixa, move nem apaga: rebaixar custa GiB.
 # Exit: 0 todos lidos · 1 algum sem revisao, sem pesos ou sem digest · 2 uso · 3 cache que nao se le.
 cache_modelos() {
@@ -1064,11 +1064,11 @@ cache_modelos() {
     raizes=("$INFRA_HF_CACHE")
   else
     raizes=(
-      "$HOME/.local/share/docker/volumes/edm_hf_models/_data"
+      "$HOME/.local/share/docker/volumes/conversor_pesos/_data"
       "$HOME/.local/share/docker/volumes/sintonia_pesos/_data"
     )
   fi
-  local raiz hub d nome rev snap f alvo dig rel pesos tam lidas=0 falta=0 achou=0 linhas=""
+  local raiz hub docling d nome rev snap f alvo dig rel pesos tam lidas=0 falta=0 achou=0 linhas=""
   for raiz in "${raizes[@]}"; do
     hub="$raiz/hub"
     [ -d "$hub" ] || hub="$raiz"
@@ -1098,6 +1098,26 @@ cache_modelos() {
       case "$pesos" in *"nao lido"*) falta=1 ;; esac
       linhas+="$nome"$'\t'"$rev"$'\t'"$pesos"$'\t'"$tam"$'\n'
     done
+    docling="$raiz/docling"
+    if [ -d "$docling" ] && [ -r "$docling" ] && [ -x "$docling" ]; then
+      for d in "$docling"/*--*; do
+        [ -d "$d" ] || continue
+        achou=1
+        nome="${d##*/}"; nome="${nome/--//}"
+        rev="manifesto"
+        pesos=""; tam=0
+        while IFS= read -r -d '' f; do
+          rel="${f#"$d"/}"
+          dig="$(sha256sum "$f" | cut -c1-64)"
+          [[ "$dig" =~ ^[0-9a-f]{64}$ ]] || dig="nao lido"
+          tam=$(( tam + $(stat -L -c %s "$f" 2>/dev/null || echo 0) ))
+          pesos="${pesos:+$pesos,}$rel=$dig"
+        done < <(find "$d" -name '*.safetensors' -print0 | sort -z)
+        [ -n "$pesos" ] || { pesos="sem pesos"; falta=1; }
+        case "$pesos" in *"nao lido"*) falta=1 ;; esac
+        linhas+="$nome"$'\t'"$rev"$'\t'"$pesos"$'\t'"$tam"$'\n'
+      done
+    fi
   done
   if [ "$lidas" -eq 0 ]; then
     echo "infra cache modelos: nao lido — nenhuma raiz existe ou se le (${raizes[*]})" >&2; exit 3

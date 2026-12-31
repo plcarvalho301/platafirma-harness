@@ -3,7 +3,7 @@
 Remove duas sobras do bench (`motor medir --sombra`):
 1. Pastas `/tmp/sombra-<id>` (com venv) no contêiner da instância quando a sombra já terminou
    (`fim` presente) ou caiu (`vivo` falso). Sombras em curso nunca são removidas.
-2. Pesos de embedders no cache do Hugging Face (`edm_hf_models`) que nenhuma geração `servindo`
+2. Pesos de embedders no cache do Hugging Face (`sintonia_pesos`) que nenhuma geração `servindo`
    ou `em_construcao` em `motor.geracao` usa, restrito aos embedders declarados no catálogo
    (nunca toca rerankers ou outros modelos fora de `embedders.toml`).
 """
@@ -35,10 +35,10 @@ class ModeloCache:
 
 
 def raiz_hf_cache() -> Path:
-    """Resolve o diretório `hub` do cache Hugging Face (`edm_hf_models`)."""
+    """Resolve o diretório `hub` do cache Hugging Face (`sintonia_pesos`)."""
     base = Path(
         os.environ.get("INFRA_HF_CACHE")
-        or os.path.expanduser("~/.local/share/docker/volumes/edm_hf_models/_data")
+        or os.path.expanduser("~/.local/share/docker/volumes/sintonia_pesos/_data")
     )
     hub = base / "hub"
     return hub if hub.is_dir() else base
