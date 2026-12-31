@@ -1,6 +1,6 @@
 """Extração: uma transação REPEATABLE READ só de leitura por banco, fechada antes de calcular.
 
-#4185: a origem é qualquer Postgres de projecoes/current/bancos.json. Cada banco se lê pela role
+A origem é qualquer Postgres de projecoes/current/bancos.json. Cada banco se lê pela role
 analise_leitura (lib/analise/sql/leitura.sql), pelo socket local do contêiner, com
 `docker exec … psql`: não depende de porta publicada nem de senha, e alcança também o banco
 que só vive na rede do compose (rastreador, keycloak). O cruzamento entre bancos é do código

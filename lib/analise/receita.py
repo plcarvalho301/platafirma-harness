@@ -6,7 +6,6 @@ import json
 import os
 import re
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
 from . import Falha, exigir, nome_seguro, relativo
@@ -23,7 +22,6 @@ _CAMINHO_ESQUEMA = (
 )
 
 
-@lru_cache(maxsize=1)
 def _esquema_receita() -> dict:
     try:
         dados = json.loads(_CAMINHO_ESQUEMA.read_text(encoding="utf-8"))
@@ -85,32 +83,23 @@ def carregar_origens(caminho: Path) -> dict[str, dict]:
 
 
 def _tabelas_da_receita(receita: dict) -> list[dict]:
-    saida: list[dict] = []
-    for bloco in receita.get("origens", []):
-        nome_origem = bloco["origem"]
-        substrato = bloco.get("substrato", "")
-        for t in bloco.get("tabelas", []):
-            saida.append(
-                {
-                    "origem": nome_origem,
-                    "substrato": substrato,
-                    "tabela": t["tabela"],
-                    "colunas": t["colunas"],
-                }
-            )
-    return saida
+    return [
+        {
+            "origem": bloco["origem"],
+            "substrato": bloco.get("substrato", ""),
+            "tabela": t["tabela"],
+            "colunas": t["colunas"],
+        }
+        for bloco in receita.get("origens", [])
+        for t in bloco.get("tabelas", [])
+    ]
 
 
-def _carregar_preparacao(
-    pasta: Path,
+def _resolver_origens_preparacao(
     r: dict,
-    origens_arquivo: Path | None,
-) -> None:
-    if origens_arquivo is None:
-        local = pasta / "origens.yaml"
-        origens_arquivo = local if local.is_file() else pasta.parent / "origens.yaml"
-    catalogo_origens = carregar_origens(origens_arquivo)
-    por_substrato = bancos_por_substrato()
+    catalogo_origens: dict[str, dict],
+    por_substrato: dict[str, dict],
+) -> tuple[dict[str, dict], dict[str, str]]:
     declaradas: dict[str, dict] = {}
     substrato_por_origem: dict[str, str] = {}
     for bloco in r["origens"]:
@@ -143,6 +132,10 @@ def _carregar_preparacao(
             oid = origem_id(entrada_tab)
             exigir(oid not in declaradas, "origem-duplicada")
             declaradas[oid] = entrada_tab
+    return declaradas, substrato_por_origem
+
+
+def _validar_corte_preparacao(r: dict, declaradas: dict[str, dict]) -> None:
     r["corte"] = normalizar_corte(r["corte"], declaradas)
     exigir(set(r["corte"]) == set(declaradas), "corte-por-origem-ausente")
     for oid, corte in r["corte"].items():
@@ -164,6 +157,13 @@ def _carregar_preparacao(
             for c in o["colunas"]
         }
         exigir(corte["coluna"] in todas, "coluna-corte-nao-declarada")
+
+
+def _validar_consultas_preparacao(
+    pasta: Path,
+    r: dict,
+    substrato_por_origem: dict[str, str],
+) -> None:
     nomes = set()
     for q in r["consultas"]:
         nome_seguro(q["nome"])
@@ -175,6 +175,21 @@ def _carregar_preparacao(
         q["origem"] = banco_da_consulta(q, sql, r)
         q["substrato"] = substrato_por_origem[q["origem"]]
         validar_sql(sql, r, q["origem"])
+
+
+def _carregar_preparacao(
+    pasta: Path,
+    r: dict,
+    origens_arquivo: Path | None,
+) -> None:
+    if origens_arquivo is None:
+        local = pasta / "origens.yaml"
+        origens_arquivo = local if local.is_file() else pasta.parent / "origens.yaml"
+    declaradas, substrato_por_origem = _resolver_origens_preparacao(
+        r, carregar_origens(origens_arquivo), bancos_por_substrato()
+    )
+    _validar_corte_preparacao(r, declaradas)
+    _validar_consultas_preparacao(pasta, r, substrato_por_origem)
     if r["populacao"]["objeto"] == "turno":
         chave = r.get("chave_do_turno", {})
         exigir(

@@ -473,6 +473,34 @@ def _ato_desfechante(ato: str | None, args_ns: argparse.Namespace | None) -> str
     return mapa.get(ato or "", ato or "consultar")
 
 
+def _recusa_origem_analise(
+    causa_base: str,
+    detalhe: str,
+    onde: str,
+    correcao: str,
+) -> object | None:
+    from cliente_io.recusa import Recusa
+
+    if causa_base == "origem-desconhecida":
+        return Recusa(
+            saida=2,
+            codigo="origem-desconhecida",
+            onde=onde,
+            recebido=detalhe,
+            fatos={"origem": detalhe} if detalhe else {},
+        )
+    if causa_base == "substrato-sem-ficha":
+        return Recusa(
+            saida=2,
+            codigo="substrato-sem-ficha",
+            onde=onde,
+            recebido=detalhe,
+            cura=correcao,
+            fatos={"substrato": detalhe} if detalhe else {},
+        )
+    return None
+
+
 def _recusar_falha_desfechante(
     verbo_desf: str,
     ato: str | None,
@@ -489,24 +517,10 @@ def _recusar_falha_desfechante(
     causa_base, _, detalhe = exc.causa.partition(":")
     alvo = getattr(args_ns, "alvo", None) or ""
     onde = f"{verbo_desf} {ato_desf}"
-    if causa_base == "origem-desconhecida":
-        rec = Recusa(
-            saida=2,
-            codigo="origem-desconhecida",
-            onde=onde,
-            recebido=detalhe,
-            fatos={"origem": detalhe} if detalhe else {},
-        )
-    elif causa_base == "substrato-sem-ficha":
-        rec = Recusa(
-            saida=2,
-            codigo="substrato-sem-ficha",
-            onde=onde,
-            recebido=detalhe,
-            cura=exc.correcao,
-            fatos={"substrato": detalhe} if detalhe else {},
-        )
-    elif causa_base == "sql-invalido":
+    rec_analise = _recusa_origem_analise(causa_base, detalhe, onde, exc.correcao)
+    if rec_analise is not None:
+        return escrever(rec_analise, verbo=verbo_desf, ato=ato_desf)
+    if causa_base == "sql-invalido":
         rec = Recusa(
             saida=2,
             codigo="sql-invalido",
