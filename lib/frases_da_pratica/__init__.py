@@ -120,11 +120,13 @@ class Eventos:
         resultado = self._chamar(ROTA, {"eventos": eventos})
         return sum(1 for r in resultado.get("itens") or [] if r.get("situacao") == "inserido")
 
-    def proxima_chave(self) -> str:
-        chave = str(self._chamar(f"{ROTA}/proxima-chave", None).get("chave") or "")
-        if not chave:
-            raise SemBalde("balde das frases não deu chave")
-        return chave
+    def proximas_chaves(self, quantidade: int) -> list[str]:
+        """Reserva `quantidade` chaves seguidas numa chamada; levanta `SemBalde` se vierem menos."""
+        resposta = self._chamar(f"{ROTA}/proxima-chave?quantidade={quantidade}", None)
+        chaves = [str(c) for c in resposta.get("chaves") or [] if c]
+        if len(chaves) != quantidade:
+            raise SemBalde(f"balde das frases deu {len(chaves)} de {quantidade} chaves")
+        return chaves
 
 
 def pedir_laudo(texto: str) -> dict[str, Any]:
@@ -255,7 +257,9 @@ def gravar(eventos: Eventos, frases: list[Frase], leitura: Leitura) -> int:
     """Grava as frases de um texto e devolve quantas eram novas; levanta `Recusada` ou `SemBalde`."""
     novas = 0
     for comeco in range(0, len(frases), LOTE_MAXIMO):
-        lote = [_evento(eventos.proxima_chave(), frase, leitura) for frase in frases[comeco:comeco + LOTE_MAXIMO]]
+        pedaco = frases[comeco:comeco + LOTE_MAXIMO]
+        chaves = eventos.proximas_chaves(len(pedaco))
+        lote = [_evento(chave, frase, leitura) for chave, frase in zip(chaves, pedaco, strict=True)]
         novas += eventos.admitir(lote)
     return novas
 
