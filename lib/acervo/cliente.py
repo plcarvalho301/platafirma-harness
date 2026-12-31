@@ -499,11 +499,13 @@ class ClienteAcervo:
         base = opcoes or OpcoesRequisicao()
         req = OpcoesRequisicao(
             params=base.params,
-            if_match=base.if_match,
-            if_none_match=base.if_none_match,
-            range_header=base.range_header,
             corpo=corpo if corpo is not None else base.corpo,
+            content_type=base.content_type,
             idempotency_key=base.idempotency_key,
+            if_match=base.if_match,
+            accept=base.accept,
+            texto_cru=base.texto_cru,
+            prefixo_api=base.prefixo_api,
             passo=base.passo,
         )
         return self.requisitar(metodo, caminho, req)
