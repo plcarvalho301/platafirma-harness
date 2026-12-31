@@ -493,10 +493,19 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
             )
     if not recortadas:
         return tokens
+    _exigir_predicados_corte(tokens, aliases, recortadas, com_janela)
+    return tokens
+
+
+def _exigir_predicados_corte(
+    tokens: list[str],
+    aliases: dict[str, str],
+    recortadas: dict[str, dict],
+    com_janela: dict[str, dict],
+) -> None:
     exigir("where" in tokens, "consulta-sem-recorte", 4)
     wi = tokens.index("where")
-    corte_colunas = {v["coluna"] for v in recortadas.values()}
-    for coluna in corte_colunas:
+    for coluna in {v["coluna"] for v in recortadas.values()}:
         tab, col = coluna.rsplit(".", 1)
         achou = any(
             tokens[i : i + 5] == [alias, ".", col, "<", ":corte"]
@@ -507,8 +516,7 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
             for i in range(wi + 1, len(tokens) - 4)
         )
         exigir(achou, "recorte-nao-imposto", 4)
-    janela_colunas = {v["coluna"] for v in com_janela.values()}
-    for coluna in janela_colunas:
+    for coluna in {v["coluna"] for v in com_janela.values()}:
         tab, col = coluna.rsplit(".", 1)
         achou_inicio = any(
             tokens[i : i + 6] == [alias, ".", col, ">", "=", ":inicio"]
@@ -519,7 +527,6 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
             for i in range(wi + 1, len(tokens) - 5)
         )
         exigir(achou_inicio, "recorte-nao-imposto", 4)
-    return tokens
 
 
 def parametros(receita: dict, entradas: list[str]) -> dict:
