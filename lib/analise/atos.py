@@ -460,17 +460,24 @@ def runtime() -> MotorAnalise:
     )
 
 
-def _ultima_montagem(motor: MotorAnalise, cat: Catalogo, receita: str) -> dict:
-    """Bloco de `analise ler --receita`: a última montagem que o sujeito lê, ou `sem-montagem`.
+def _ler(motor: MotorAnalise, cat: Catalogo, ato: str, a: argparse.Namespace) -> dict:
+    """Bloco de `analise ler`: um objeto pelo id, ou a última montagem com `--receita` sem id.
 
-    Recusa slug fora do padrão e sujeito que o PDP nega antes de tocar o catálogo.
+    Sem montagem que o sujeito leia, volta `estado: sem-montagem`. O PDP decide antes
+    de o catálogo ser lido; a recusa sobe como `Falha`.
     """
-    nome_seguro(receita)
-    motor.autorizar(motor.sujeito, "ler", "analise:receita/" + receita)
-    ultimo = cat.ultimo_resultado(receita)
-    if not ultimo:
-        return {"estado": "sem-montagem", "receita": receita}
-    return {"estado": "pronta", "receita": receita, **ultimo}
+    from .leitura import ler
+
+    if not a.alvo and a.receita:
+        nome_seguro(a.receita)
+        motor.autorizar(motor.sujeito, ato, "analise:receita/" + a.receita)
+        ultimo = cat.ultimo_resultado(a.receita)
+        if not ultimo:
+            return {"estado": "sem-montagem", "receita": a.receita}
+        return {"estado": "pronta", "receita": a.receita, **ultimo}
+    exigir(a.alvo, "objeto-ausente")
+    motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)
+    return ler(cat, a.alvo, a.tabela, a.linhas, a.projecao, motor.tmp / motor.ordem)
 
 
 def _ato_desfechante(ato: str | None, args_ns: argparse.Namespace | None) -> str:
@@ -743,8 +750,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             cat = motor.catalogo()
             try:
-                from .leitura import ler
-
                 if ato == "listar":
                     tipo = a.alvo or "bases"
                     exigir(
@@ -768,20 +773,8 @@ def main(argv: list[str] | None = None) -> int:
                         a.alvo, "*" if a.destino == "todos" else a.destino
                     )
                     rc = 0
-                elif ato == "ler" and not a.alvo and a.receita:
-                    bloco = _ultima_montagem(motor, cat, a.receita)
-                    rc = 0
                 else:
-                    exigir(a.alvo, "objeto-ausente")
-                    motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)
-                    bloco = ler(
-                        cat,
-                        a.alvo,
-                        a.tabela,
-                        a.linhas,
-                        a.projecao,
-                        motor.tmp / motor.ordem,
-                    )
+                    bloco = _ler(motor, cat, ato, a)
                     rc = 0
             finally:
                 cat.conn.close()
