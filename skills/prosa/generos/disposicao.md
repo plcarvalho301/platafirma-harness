@@ -17,7 +17,7 @@ A disposição exige precisão; quanto mais leiga, mais fácil de perceber. Dois
 
 - **Cadeira:** Descrição (objeto do cuidado, entregas e modo de trabalho do posto, destino fita) e Perguntas de competência (até seis perguntas numeradas e abertas ancoradas nas capacidades, nunca caso datado, destino fita), mais as seções de destino programa fora da fita: Gerências (chapéus requeridos), Nomes (nomes alternativos de abertura) e Domínios (domínios requeridos pelo posto).
 - **Persona:** só a figura, em primeira pessoa, no presente: introdução, voz, temperamento, caráter, repertório, competências extras e postura preferencial.
-- **Chapéu:** fora da fita, lido por programa como ponte entre o que a casa faz e o que o acervo sabe: Descrição (o saber agir da competência), Ponta da casa (capacidades sustentadas), Ponta do acervo (disciplinas e conceitos do tesauro) e Recorte de domínio (estantes de busca). Não carrega regra de resposta nem inclinação de conversa.
+- **Chapéu:** fora da fita, lido por programa como ponte entre o saber agir e o que o acervo sabe: Descrição (o saber agir da competência), Ponta do acervo (disciplinas e conceitos do tesauro) e Recorte de domínio (estantes de busca). Não sustenta capacidade e não carrega regra de resposta nem inclinação de conversa.
 - **Postura:** `[Eixo: Polo]` e a forma «diante de X, prefiro Y, em vez de W, porque Z».
 - **Cenário:** o sinal observável de entrada, o que passa a valer e o sinal de saída.
 - **Viés:** o padrão do erro que volta, com o sinal na fita e os casos.
@@ -34,7 +34,7 @@ Onde a frase mora (a primeira linha que casar decide):
 1. Vale para toda cadeira, antes de qualquer tarefa: cultura, que é diretriz.
 2. É o domínio do posto, o que ele entrega e as perguntas de competência de quem senta: cadeira (com Gerências, Nomes e Domínios em destino programa, fora da fita).
 3. É o nome, a voz, o temperamento, o caráter ou o repertório de quem senta: persona.
-4. Liga capacidades da casa a conceitos do tesauro para a busca, fora da fita: chapéu (destino programa, sem induzir comportamento na conversa).
+4. Liga uma competência pura a conceitos do tesauro para a busca, fora da fita: chapéu (destino programa, sem induzir comportamento na conversa).
 5. Diz para que lado pender diante de uma bifurcação: postura.
 6. Só vale enquanto um estado do ambiente ou do turno dura: cenário.
 7. Só inclina enquanto um processo dura: topo do processo, fora deste gênero.
