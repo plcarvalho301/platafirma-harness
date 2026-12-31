@@ -62,6 +62,8 @@ if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
 from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
 from busca import catalogo_db as casa_db
 from busca import catalogo_db as resolvedor
+from acervo.cliente import ClienteAcervo
+from busca import acervo as acervo_da_api
 from busca import cards as cards_do_rastreador
 from busca.analitico import executar_ler_analise
 from busca.conceito import (
@@ -1313,6 +1315,9 @@ def _normalizar_chaves_ler(
             itens.append(_ChaveNormalizada(ch, base, secao, _aviso_classe_para_shape(base)))
         return "shape", itens
     for ch in chaves:
+        if acervo_da_api.chave_do_acervo(ch, classe_pos) is not None:
+            itens.append(_ChaveNormalizada(ch, ch, None, None))
+            continue
         base, secao = separar_secao(ch)
         aviso: str | None = None
         if base.startswith("classe:"):
@@ -1481,15 +1486,57 @@ def _itens_do_leitor(resp: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _ler_com_cards(
     envio: _EnvioLer, env: Mapping[str, str], pelo_leitor: Callable[[_EnvioLer], Mapping[str, Any]]
 ) -> Mapping[str, Any]:
-    """Lê card e comentário no rastreador e o resto no leitor, e junta tudo na ordem do pedido."""
-    alvos = [cards_do_rastreador.chave_do_rastreador(ch, envio.classe) for ch in envio.chaves]
-    do_rastreador = [a for a in alvos if a is not None]
-    if not do_rastreador:
+    """Lê cards no rastreador, obras/seções/conceitos na API do acervo e o resto no leitor."""
+    alvos_card = [cards_do_rastreador.chave_do_rastreador(ch, envio.classe) for ch in envio.chaves]
+    alvos_acervo = [
+        None if a_card is not None else acervo_da_api.chave_do_acervo(ch, envio.classe)
+        for ch, a_card in zip(envio.chaves, alvos_card, strict=True)
+    ]
+    do_rastreador = [a for a in alvos_card if a is not None]
+    do_acervo = [a for a in alvos_acervo if a is not None]
+    if not do_rastreador and not do_acervo:
         return pelo_leitor(envio)
-    lidos = iter(cards_do_rastreador.ler(ClienteRastreador(env=env), do_rastreador, envio.seletor))
-    outras = tuple(ch for ch, a in zip(envio.chaves, alvos, strict=True) if a is None)
+
+    def _buscar_ficha_casa(chave_casa: str) -> Mapping[str, Any] | None:
+        try:
+            sel_inteiro = dataclasses.replace(
+                envio.seletor,
+                linhas=None,
+                cauda_linhas=None,
+                offset=None,
+                termo=None,
+                inteiro=True,
+            )
+            sub = dataclasses.replace(envio, chaves=(chave_casa,), classe=None, seletor=sel_inteiro)
+            itens = _itens_do_leitor(pelo_leitor(sub))
+            return itens[0] if itens else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    lidos_card = iter(
+        cards_do_rastreador.ler(ClienteRastreador(env=env), do_rastreador, envio.seletor) if do_rastreador else ()
+    )
+    lidos_acervo = iter(
+        acervo_da_api.ler(
+            ClienteAcervo(env=env),
+            do_acervo,
+            envio.seletor,
+            buscar_ficha_casa=_buscar_ficha_casa,
+        )
+        if do_acervo
+        else ()
+    )
+    outras = tuple(
+        ch
+        for ch, a_c, a_a in zip(envio.chaves, alvos_card, alvos_acervo, strict=True)
+        if a_c is None and a_a is None
+    )
     demais = iter(_itens_do_leitor(pelo_leitor(dataclasses.replace(envio, chaves=outras))) if outras else ())
-    return cards_do_rastreador.montar_resposta([next(lidos if a is not None else demais) for a in alvos])
+    juntos = [
+        next(lidos_card) if a_c is not None else next(lidos_acervo) if a_a is not None else next(demais)
+        for a_c, a_a in zip(alvos_card, alvos_acervo, strict=True)
+    ]
+    return cards_do_rastreador.montar_resposta(juntos)
 
 
 def _executar_via_leitor_ou_local(

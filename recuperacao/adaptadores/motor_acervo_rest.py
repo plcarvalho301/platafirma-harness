@@ -1,96 +1,135 @@
-"""Cliente HTTP das rotas de CATÁLOGO do `motor_acervo`.
+"""Cliente das rotas de catálogo do acervo apoiado em `ClienteAcervo` (`api:acervo`).
 
-Distinto de `AdaptadorAcervo` (fala com o arquétipo CONSULTA — `/acervo/trechos/consulta`
-e as facetas, via a classe `Adaptador`, com carimbo memoizado por sessão): este módulo
-fala com as rotas de GOLDEN RECORD do mesmo `motor_acervo` — situação e descoberta.
-`situacao.py` chama por aqui em vez de ler `ontologia/acervo/*.jsonl`
-do disco, que era o que `acervo_leitor.py::carrega_catalogo` fazia (retrato,
-não vivo). O módulo foi removido; a escada de degraus e o casamento de obra por
-título/arquivo moraram para `motor_acervo/acervo_consulta.py`, do outro lado do HTTP.
-
-Funções, não classe: as duas rotas não compartilham estado entre chamadas — nenhum
-carimbo de sessão a memoizar aqui. `http=` é o ponto de injeção que os testes usam para
-não sair à rede, no mesmo desenho de `AdaptadorAcervo.__init__(http=...)`.
+Substitui chamadas antigas à guarda pelas rotas oficiais `/api/obras`, `/api/arquivos`
+e `/api/tesauro/conceitos`, traduzindo `ErroAPI` para `FonteIndisponivel` para manter a
+assinatura esperada por `recuperacao/situacao.py` e demais chamadores.
 """
-
 from __future__ import annotations
 
-import json
 import os
-import urllib.error
 import urllib.parse
-import urllib.request
+from collections.abc import Mapping
+from typing import Any
 
-from lib import acervo_token, motor_enderecos
+from acervo.cliente import ClienteAcervo, ErroAPI, resolver_url_base
 
 from ..envelope import Causa
 from .base import FonteIndisponivel
 
-# O ambiente vale mais; o último degrau é o endereço da API do acervo no registro das instâncias (#3843, R28).
-BASE = (os.environ.get("MOTOR_ACERVO_URL") or os.environ.get("RAG_API_URL")
-        or motor_enderecos.api_acervo()).rstrip("/")
-TOKEN = acervo_token.ler_token_acervo()
-TIMEOUT_S = float(os.environ.get("RAG_TIMEOUT_S", "10"))
+BASE = resolver_url_base()
+TOKEN = ""
+TIMEOUT_S = float(os.environ.get("ACERVO_TIMEOUT_S", "10"))
+_LIMITE_PAGINA = 200
+_MAX_PAGINAS = 50
 
 
-def _chama_real(rota: str, *, aceita_ausente: bool = False) -> dict | None:
-    req = urllib.request.Request(
-        f"{BASE}{rota}",
-        headers={**({"authorization": f"Bearer {TOKEN}"} if TOKEN else {})})
+def _causa_de_erro_api(exc: ErroAPI) -> Causa:
+    if exc.saida == 4:
+        return Causa.SEM_CONCESSAO
+    causa_txt = str(exc.fatos.get("causa") or "")
+    if causa_txt == "timeout":
+        return Causa.TIMEOUT
+    if causa_txt == "conexao-recusada":
+        return Causa.SEM_ROTA
+    return Causa.FORA_DO_AR
+
+
+def _cliente() -> ClienteAcervo:
+    return ClienteAcervo(prazo_s=TIMEOUT_S)
+
+
+def _paginar(buscar_pagina: Any, params_base: Mapping[str, Any]) -> dict[str, Any]:
+    itens: list[Any] = []
+    cursor: str | None = None
+    for _ in range(_MAX_PAGINAS):
+        params = dict(params_base)
+        params.setdefault("limite", _LIMITE_PAGINA)
+        if cursor is not None:
+            params["cursor"] = cursor
+        try:
+            dados = buscar_pagina(params).dados
+        except ErroAPI as exc:
+            raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+        if not isinstance(dados, Mapping):
+            break
+        itens.extend(dados.get("itens") or ())
+        prox = dados.get("proximo")
+        if prox is None:
+            return {"itens": itens, "proximo": None}
+        cursor = str(prox)
+    return {"itens": itens, "proximo": cursor}
+
+
+def situacao_obra(obra: str, *, http: Any = None) -> dict[str, Any] | None:
+    """Consulta a situação viva de uma obra em `api:acervo`; devolve `None` em 404."""
+    if http is not None:
+        return http(f"/api/obras/{urllib.parse.quote(obra, safe='')}", aceita_ausente=True)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        if aceita_ausente and e.code == 404:
+        dados = _cliente().ler_obra(obra).dados
+    except ErroAPI as exc:
+        if exc.status == 404 or exc.codigo == "obra-inexistente":
             return None
-        corpo = e.read()[:200].decode(errors="replace")
-        if e.code in (401, 403):
-            raise FonteIndisponivel(Causa.SEM_CONCESSAO, corpo) from e
-        if e.code == 503:                          # fonte aquecendo ou Postgres fora do ar
-            raise FonteIndisponivel(Causa.FORA_DO_AR, corpo or "fonte indisponivel") from e
-        raise FonteIndisponivel(Causa.FORA_DO_AR, f"HTTP {e.code}: {corpo}") from e
-    except (urllib.error.URLError, OSError) as e:
-        raise FonteIndisponivel(Causa.SEM_ROTA, f"{BASE}: {e}") from e
-    except TimeoutError as e:
-        raise FonteIndisponivel(Causa.TIMEOUT, BASE) from e
-    except ValueError as e:
-        raise FonteIndisponivel(Causa.FORA_DO_AR, "resposta não é JSON") from e
+        raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+    if not isinstance(dados, Mapping):
+        return None
+    situacao = str(dados.get("situacao") or "")
+    impressao = dados.get("impressao") if isinstance(dados.get("impressao"), Mapping) else {}
+    servivel = situacao == "com-texto" and bool(impressao.get("hash"))
+    return {
+        "servida_inteira": servivel,
+        "servivel": servivel,
+        "desde": str(dados.get("atualizado_em") or dados.get("criado_em") or ""),
+        "impressao_id": str(impressao.get("hash") or ""),
+        "degrau": situacao,
+        "objeto": str(dados.get("arquivo") or dados.get("codigo") or ""),
+        "carimbo": str(dados.get("versao") or ""),
+        "casamento": "exato",
+    }
 
 
-def situacao_obra(obra: str, *, http=None) -> dict | None:
-    """`GET /acervo/obras/{obra_id}/situacao`. `None` = a API respondeu 404 (obra
-    inexistente) — vira envelope vazio no chamador, nunca falha."""
-    chamador = http or _chama_real
-    return chamador(f"/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao",
-                    aceita_ausente=True)
+def obras(campos: list[str], *, http: Any = None) -> dict[str, Any]:
+    """Lista obras de `api:acervo` com projeção de campos."""
+    if http is not None:
+        qs = urllib.parse.urlencode({"campos": ",".join(campos)}) if campos else ""
+        return http(f"/api/obras?{qs}" if qs else "/api/obras")
+    params: dict[str, Any] = {"campos": ",".join(campos)} if campos else {}
+    return _paginar(_cliente().listar_obras, params)
 
 
-def obras(campos: list[str], *, http=None) -> dict:
-    """`GET /acervo/obras?campos=...` — o estado de todas as obras vivas pela regra única do motor
-    (`estado_da_obra`, #3294); coleção `{itens, proximo}`."""
-    chamador = http or _chama_real
-    return chamador(f"/acervo/obras?{urllib.parse.urlencode({'campos': ','.join(campos)})}")
+def baldes_objetos(colecao: str, prefixo: str | None = None, *, http: Any = None) -> dict[str, Any]:
+    """Lista arquivos sob guarda em `api:acervo` via `/api/arquivos`."""
+    del colecao
+    if http is not None:
+        qs = f"?{urllib.parse.urlencode({'prefixo': prefixo})}" if prefixo else ""
+        return http(f"/api/arquivos{qs}")
+    res = _paginar(_cliente().listar_arquivos, {})
+    itens = [
+        {
+            "objeto": str(it.get("sha256") or ""),
+            "bytes": int(it.get("tamanho_bytes") or 0),
+            "modificado_em": str(it.get("criado_em") or ""),
+        }
+        for it in res.get("itens") or ()
+        if isinstance(it, Mapping) and (not prefixo or str(it.get("sha256") or "").startswith(prefixo))
+    ]
+    return {"itens": itens, "proximo": res.get("proximo")}
 
 
-def baldes_objetos(colecao: str, prefixo: str | None = None, *, http=None) -> dict:
-    """`GET /acervo/baldes/{colecao}/objetos?prefixo=` — `{itens: [{objeto, bytes, modificado_em}], proximo}`.
-    A rota corta a listagem em 1000 itens (`lotes.listar_objetos_bucket`, `limite=1000`) e devolve
-    `proximo: null` mesmo cortada: quem precisa do balde inteiro lista por faixa de prefixo e recusa a
-    faixa que chegou a 1000."""
-    chamador = http or _chama_real
-    qs = f"?{urllib.parse.urlencode({'prefixo': prefixo})}" if prefixo else ""
-    return chamador(f"/acervo/baldes/{urllib.parse.quote(colecao, safe='')}/objetos{qs}")
+def descoberta(assunto: str, eixos: list[str], k: int, *, http: Any = None) -> dict[str, Any]:
+    """Pesquisa obras por termo em `api:acervo`."""
+    del eixos
+    if http is not None:
+        qs = urllib.parse.urlencode({"termo": assunto, "limite": k})
+        return http(f"/api/obras?{qs}")
+    try:
+        dados = _cliente().listar_obras({"termo": assunto, "limite": k}).dados
+    except ErroAPI as exc:
+        raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+    return dict(dados) if isinstance(dados, Mapping) else {"itens": [], "proximo": None}
 
 
-def descoberta(assunto: str, eixos: list[str], k: int, *, http=None) -> dict:
-    """`GET /acervo/descoberta?assunto=&eixo=...&k=...`."""
-    chamador = http or _chama_real
-    qs = urllib.parse.urlencode({"assunto": assunto, "k": k})
-    qs += "".join(f"&eixo={urllib.parse.quote(e)}" for e in eixos)
-    return chamador(f"/acervo/descoberta?{qs}")
-
-
-def conceitos(*, http=None) -> dict:
-    """`GET /acervo/conceitos` — coleção `{itens, proximo}` do golden record."""
-    chamador = http or _chama_real
-    return chamador("/acervo/conceitos")
+def conceitos(*, http: Any = None) -> dict[str, Any]:
+    """Lista o catálogo completo de conceitos do tesauro em `api:acervo`."""
+    if http is not None:
+        return http("/api/tesauro/conceitos")
+    return _paginar(_cliente().listar_conceitos, {"campos": "codigo,ficha,nomes,versao,estado"})

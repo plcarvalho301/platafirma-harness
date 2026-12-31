@@ -1,16 +1,10 @@
 """Registro das fontes — derivado da tabela `Fontes da plataforma` do catálogo.
 
-`spec_recuperador.md` §5 (tabela das seis fontes) e §8 (timeout por classe).
-A fonte da verdade é `acervo.ferramental_fonte`, lida
-via GET /acervo/fontes; o seed embutido é contingência de banco-fora-do-ar.
+Resolve a lista de fontes a partir da tabela declarada do catálogo na release, com
+contingência no seed embutido, sem consultar rotas legadas do acervo.
 """
-
 from __future__ import annotations
 
-import json
-import os
-import urllib.error
-import urllib.request
 from enum import StrEnum
 from pathlib import Path
 
@@ -24,57 +18,15 @@ class Classe(StrEnum):
     SEMANTICA = "semantica"
 
 
-def _le_fontes_do_acervo() -> list[FonteInfo] | None:
-    """Lê a tabela de fontes do golden record via API do rag.
-
-    Devolve None em qualquer indisponibilidade (banco fora, API fora, resposta vazia ou
-    malformada) — o chamador cai no seed embutido. Mesma convenção de variáveis de
-    ambiente de `adaptadores/acervo.py` (RAG_API_URL, RAG_API_TOKEN, RAG_TIMEOUT_S).
-    """
-    token = os.environ.get("RAG_API_TOKEN", "")
+def _constroi_fontes(
+    caminho: Path | str | None = None,
+    texto: str | None = None,
+) -> tuple[type[StrEnum], dict[StrEnum, Classe], dict[str, FonteInfo]]:
+    infos: list[FonteInfo] = []
     try:
-        from lib import acervo_token, motor_enderecos  # dentro do try: registro fora do ar também cai no seed
-        if not token:
-            token = acervo_token.ler_token_acervo()
-        base = (os.environ.get("RAG_API_URL") or motor_enderecos.api_acervo()).rstrip("/")
-        req = urllib.request.Request(
-            f"{base}/acervo/fontes",
-            headers={"authorization": f"Bearer {token}"} if token else {})
-        with urllib.request.urlopen(req, timeout=float(os.environ.get("RAG_TIMEOUT_S", "10"))) as r:  # noqa: S310
-            dados = json.loads(r.read())
-    except Exception:
-        return None
-    linhas = dados.get("itens") or []
-    if not linhas:
-        return None
-    try:
-        return [FonteInfo(
-            slug=l["slug"], capacidade=l["capacidade"], dono=l["dono"],
-            transporte=l["transporte"], classe=l["classe"],
-            contrato_de_leitura=l["contrato_de_leitura"], gold=l["gold"],
-            linha_num=l.get("ordem", 0),
-            # Facetas do golden: consumidas aqui, não mais hardcoded abaixo.
-            dominio=l.get("dominio", ""), tipo=l.get("tipo", ""),
-            prefixo_sobre=l.get("prefixo_sobre", ""),
-            prefixo_chave=tuple(l.get("prefixo_chave") or ()),
-            timeout_ms=l.get("timeout_ms", 0) or 0,
-        ) for l in linhas]
-    except (KeyError, TypeError):
-        return None
-
-
-def _constroi_fontes(caminho: Path | str | None = None, texto: str | None = None) -> tuple[type[StrEnum], dict[StrEnum, Classe], dict[str, FonteInfo]]:
-    # 1) golden record via API; 2) tabela do catálogo (.md, se alguém passar
-    # caminho/texto explícito, ou existir na release); 3) seed embutido — banco e API
-    # fora, ou .md ausente/malformado. Nunca estoura no import.
-    infos: list[FonteInfo] | None = None
-    if caminho is None and texto is None:
-        infos = _le_fontes_do_acervo()
-    if not infos:
-        try:
-            infos = le_tabela_fontes(caminho=caminho, texto=texto)
-        except (FileNotFoundError, ErroTabelaFontes):
-            infos = []
+        infos = le_tabela_fontes(caminho=caminho, texto=texto)
+    except (FileNotFoundError, ErroTabelaFontes):
+        infos = []
     if not infos:
         infos = [
             FonteInfo("board", "trabalho", "ti", "HTTP", "exata", "", "", 0),
@@ -82,10 +34,16 @@ def _constroi_fontes(caminho: Path | str | None = None, texto: str | None = None
             FonteInfo("mesa", "memoria", "ia", "postgres", "exata", "", "", 0),
             FonteInfo("registro", "decisao", "gestao-operacional", "git", "exata", "", "", 0),
             FonteInfo("wiki", "conhecimento", "dados", "HTTP", "exata", "", "", 0),
-            # busca é do motor (ia), leitura do conhecimento (dados): papéis na 079
-            FonteInfo("acervo", "conhecimento", "dados", "HTTP", "semantica",
-                      "busca pelo motor (endereço), leitura por acervo ler <particao> secao "
-                      "(texto); papéis em ferramental_fonte_papel", "", 0),
+            FonteInfo(
+                "acervo",
+                "conhecimento",
+                "dados",
+                "HTTP",
+                "semantica",
+                "leitura pela API do acervo (api:acervo) via ClienteAcervo",
+                "",
+                0,
+            ),
         ]
 
     membros = {info.slug.upper().replace("-", "_"): info.slug for info in infos}
@@ -97,11 +55,6 @@ def _constroi_fontes(caminho: Path | str | None = None, texto: str | None = None
 
 Fonte, CLASSE, _INFO = _constroi_fontes()
 
-# §5 — carimbo, domínio, tipo e prefixo de `sobre`, por fonte.
-# A fonte da verdade destas facetas é acervo.ferramental_fonte, lida via GET
-# /acervo/fontes e já preenchida em cada FonteInfo (_le_fontes_do_acervo). Os mapas
-# abaixo são o SEED DE CONTINGÊNCIA — valem só quando a API não respondeu (banco fora) e
-# a FonteInfo veio sem faceta; então DOMINIO/TIPO/PREFIXO_* caem neles pelo slug.
 _DOMINIO_SEED = {
     "board": "plataforma",
     "fila": "mensageria",
@@ -133,15 +86,14 @@ _PREFIXO_CHAVE_SEED = {
     "board": ("item:",),
     "fila": ("caixa:",),
     "mesa": ("mem:",),
-    # Registro setorial cobre arq (canônico) + seg/ont/infra/integracao/org.
     "registro": ("arq:", "seg:", "ont:", "infra:", "integracao:", "org:"),
     "wiki": ("wiki:",),
     "acervo": ("acervo:",),
 }
 
+
 def _faceta(slug: str, campo: str, seed: dict, default):
-    """Faceta do golden (FonteInfo preenchida por _le_fontes_do_acervo) com fallback no
-    seed de contingência pelo slug, e default final. Vazio (""/()/0) conta como ausente."""
+    """Faceta da tabela de fontes com fallback no seed de contingência pelo slug."""
     info = _INFO.get(slug)
     if info is not None:
         valor = getattr(info, campo)
@@ -152,14 +104,13 @@ def _faceta(slug: str, campo: str, seed: dict, default):
 
 DOMINIO: dict[Fonte, str] = {f: _faceta(f.value, "dominio", _DOMINIO_SEED, "plataforma") for f in Fonte}
 TIPO: dict[Fonte, str] = {f: _faceta(f.value, "tipo", _TIPO_SEED, "documento") for f in Fonte}
-PREFIXO_SOBRE: dict[Fonte, str] = {f: _faceta(f.value, "prefixo_sobre", _PREFIXO_SOBRE_SEED, f"{f.value}:") for f in Fonte}
+PREFIXO_SOBRE: dict[Fonte, str] = {
+    f: _faceta(f.value, "prefixo_sobre", _PREFIXO_SOBRE_SEED, f"{f.value}:") for f in Fonte
+}
 PREFIXO_CHAVE: dict[Fonte, tuple[str, ...]] = {
     f: tuple(_faceta(f.value, "prefixo_chave", _PREFIXO_CHAVE_SEED, (f"{f.value}:",))) for f in Fonte
 }
 
-# §8 — timeout por CLASSE. Medido: rag sem rerank 334 ms, com rerank ~660 ms; timeout
-# único de 2 s deixa fonte exata quebrada travar o giro sem ganho. O golden carrega
-# timeout_ms por fonte; o mapa por CLASSE abaixo é o seed de contingência (banco fora).
 _TIMEOUT_SEED: dict[Classe, int] = {
     Classe.EXATA: 250,
     Classe.SEMANTICA: 2000,
@@ -168,8 +119,10 @@ TIMEOUT_MS: dict[Classe, int] = dict(_TIMEOUT_SEED)
 
 
 def classe(fonte: Fonte) -> Classe:
+    """Retorna a classe de consulta (`exata` ou `semantica`) da fonte informada."""
     return CLASSE[Fonte(fonte)]
 
 
 def timeout_ms(fonte: Fonte) -> int:
+    """Retorna o prazo em milissegundos aplicável à classe da fonte informada."""
     return TIMEOUT_MS[classe(fonte)]

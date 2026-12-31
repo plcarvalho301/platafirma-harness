@@ -438,16 +438,15 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
     avisos_conceitos: list[str] = []
     tok = _token_da(inst)
     if conceitos:
-        end_acervo = ((inst.get("enderecos") or {}).get("api_acervo") or "").strip().rstrip("/")
-        if not end_acervo:
-            import motor_enderecos
+        from acervo.cliente import ErroAPI
+        from busca.conceito import catalogo_conceitos_para_motor
 
-            end_acervo = motor_enderecos.api_acervo("rag")
-        catalogo = _http(end_acervo + "/acervo/conceitos", tok, timeout=timeout)
-        if catalogo.get("proximo"):
-            print("buscar: catalogo de conceitos paginado; resolucao incompleta", file=sys.stderr)
-            sys.exit(3)
-        resolvidos, avisos_conceitos = retorno.resolver_conceitos(conceitos, catalogo["itens"])
+        try:
+            itens_conceitos = catalogo_conceitos_para_motor(prazo=timeout)
+        except ErroAPI as exc:
+            print(f"buscar: falha ao listar conceitos na API do acervo: {exc}", file=sys.stderr)
+            sys.exit(exc.saida)
+        resolvidos, avisos_conceitos = retorno.resolver_conceitos(conceitos, itens_conceitos)
         if resolvidos:
             corpo["conceitos"] = resolvidos
         for aviso in avisos_conceitos:

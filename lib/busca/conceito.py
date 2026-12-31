@@ -1,33 +1,30 @@
-"""conceito.py — resolução de conceitos declarados do tesauro para `busca` (DT 1555).
+"""conceito.py — resolução de conceitos declarados do tesauro via `api:acervo`.
 
-Contratos:
-- platafirma-casa@instancias/politica/0001-toda-acao-passa-pela-capacidade-declarada.md
-  (delega ao verbo declarado `acervo`, sem cliente paralelo de banco ou HTTP).
-- platafirma-casa@instancias/politica/0003-uma-fonte-viva-por-dado.md
-  (o tesauro em `acervo.conceito` é a fonte viva; não cria cópia).
-- platafirma-casa@referencias/instancias/verbo/busca.md (normalização única e autorização por classe).
+Consome `ClienteAcervo` (`lib/acervo/cliente.py`) como cliente HTTP único do tesauro,
+sem subprocessos do CLI legado nem abertura direta de banco.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
-import subprocess
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-_RAIZ_HARNESS = Path(__file__).resolve().parents[2]
-_RE_SLUG_OU_UUID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+from acervo.cliente import ClienteAcervo, ErroAPI
+
+_RE_SLUG_OU_CODIGO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+_RE_CODIGO_TESAURO = re.compile(r"^c\d+$", re.IGNORECASE)
 _PRAZO_ACERVO = 4.0
 _SAIDAS_DEPENDENCIA = (3, 5)
 _PREFIXO_CONCEITO = "conceito:"
+_PAGINA_CATALOGO = 200
+_MAX_PAGINAS_CATALOGO = 50
 
 
 class ErroDependenciaConceito(Exception):
-    """Falha de disponibilidade ou prazo ao consultar o verbo `acervo`."""
+    """Falha de disponibilidade ou prazo ao consultar a API do acervo."""
 
     def __init__(self, saida: int, codigo: str, cura: str) -> None:
         super().__init__(cura)
@@ -38,7 +35,7 @@ class ErroDependenciaConceito(Exception):
 
 @dataclass(frozen=True)
 class ConceitoDeclarado:
-    """Conceito declarado resolvido pelo tesauro (`verbo:acervo`)."""
+    """Conceito declarado resolvido pelo tesauro (`api:acervo`)."""
 
     id: str
     slug: str
@@ -73,54 +70,23 @@ def normalizar_termo(texto: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", minusc).strip()
 
 
-def _caminho_acervo(bin_acervo: Path | None = None) -> Path:
-    if bin_acervo is not None:
-        return Path(bin_acervo)
-    env = (os.getenv("PF_ACERVO") or "").strip()
-    return Path(env) if env else (_RAIZ_HARNESS / "bin" / "acervo")
+def _obter_cliente(cliente: ClienteAcervo | None, prazo: float) -> ClienteAcervo:
+    return cliente if cliente is not None else ClienteAcervo(prazo_s=prazo)
 
 
-def _rodar_acervo(
-    args: list[str],
-    *,
-    bin_acervo: Path | None = None,
-    prazo: float = _PRAZO_ACERVO,
-) -> tuple[int, dict[str, Any] | None]:
-    exe = _caminho_acervo(bin_acervo)
-    if not exe.is_file():
-        raise ErroDependenciaConceito(3, "dependencia-indisponivel", "executável do verbo acervo ausente")
-    env_filho = {k: v for k, v in os.environ.items() if k != "PF_DESFECHO_ARQUIVO"}
-    try:
-        proc = subprocess.run(
-            [str(exe), *args],
-            capture_output=True,
-            text=True,
-            timeout=prazo,
-            env=env_filho,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise ErroDependenciaConceito(5, "prazo-estourado", "consulta ao tesauro pelo verbo acervo excedeu o prazo") from None
-    except OSError:
-        raise ErroDependenciaConceito(3, "dependencia-indisponivel", "não foi possível executar o verbo acervo") from None
-
-    if proc.returncode in _SAIDAS_DEPENDENCIA:
-        raise ErroDependenciaConceito(
-            proc.returncode,
-            "prazo-estourado" if proc.returncode == 5 else "dependencia-indisponivel",
-            "não consegui olhar o tesauro pelo verbo acervo",
-        )
-    if proc.returncode != 0:
-        return proc.returncode, None
-    try:
-        dados = json.loads(proc.stdout)
-    except ValueError:
-        raise ErroDependenciaConceito(5, "falha-interna", "o verbo acervo devolveu JSON inválido") from None
-    return 0, dados if isinstance(dados, dict) else None
+def _propagar_dependencia(exc: ErroAPI) -> None:
+    if exc.saida in _SAIDAS_DEPENDENCIA:
+        codigo = "prazo-estourado" if exc.saida == 5 else "dependencia-indisponivel"
+        raise ErroDependenciaConceito(exc.saida, codigo, f"não consegui olhar o tesauro na API do acervo: {exc}") from None
 
 
 def _outros_rotulos_de(bruto: Mapping[str, Any]) -> tuple[str, ...]:
     outros: list[str] = []
+    for item in bruto.get("nomes") or ():
+        if isinstance(item, Mapping) and item.get("tipo") != "preferido":
+            txt = item.get("forma")
+            if isinstance(txt, str) and txt.strip() and txt.strip() not in outros:
+                outros.append(txt.strip())
     for chave in ("rotulos_alternativos", "outros_rotulos"):
         val = bruto.get(chave)
         if isinstance(val, list):
@@ -128,30 +94,35 @@ def _outros_rotulos_de(bruto: Mapping[str, Any]) -> tuple[str, ...]:
                 txt = item.get("rotulo") if isinstance(item, Mapping) else item
                 if isinstance(txt, str) and txt.strip() and txt.strip() not in outros:
                     outros.append(txt.strip())
-    for item in bruto.get("rotulos") or ():
-        if isinstance(item, Mapping) and item.get("papel") != "preferido":
-            txt = item.get("rotulo")
-            if isinstance(txt, str) and txt.strip() and txt.strip() not in outros:
-                outros.append(txt.strip())
     return tuple(outros)
 
 
 def _conceito_de_json(bruto: Mapping[str, Any], *, passo: int = 4) -> ConceitoDeclarado | None:
-    slug = str(bruto.get("slug") or "").strip()
-    if not slug:
+    codigo = str(bruto.get("codigo") or bruto.get("slug") or "").strip()
+    if not codigo:
         return None
+    ficha = bruto.get("ficha") if isinstance(bruto.get("ficha"), Mapping) else {}
+    verbete = bruto.get("verbete") if isinstance(bruto.get("verbete"), Mapping) else {}
+    rotulo = str(ficha.get("nome_preferido") or bruto.get("rotulo") or codigo).strip()
+    definicao = str(
+        verbete.get("abertura") or ficha.get("pergunta_competencia") or bruto.get("definicao") or ""
+    ).strip()
+    pais = bruto.get("pais") if isinstance(bruto.get("pais"), list) else []
+    primeiro_pai = next((p for p in pais if isinstance(p, Mapping) and int(p.get("profundidade") or 1) == 1), None)
+    obras = bruto.get("obras") if isinstance(bruto.get("obras"), list) else []
+    obras_vivas = len(obras) if obras else int(bruto.get("obras_vivas") or bruto.get("obras_ancora") or 0)
     return ConceitoDeclarado(
-        id=str(bruto.get("id") or "").strip(),
-        slug=slug,
-        rotulo=str(bruto.get("rotulo") or slug).strip(),
-        definicao=str(bruto.get("definicao") or "").strip(),
+        id=codigo,
+        slug=codigo,
+        rotulo=rotulo,
+        definicao=definicao,
         versao=str(bruto.get("versao") or "").strip() or "0",
         outros_rotulos=_outros_rotulos_de(bruto),
-        natureza=str(bruto["natureza"]).strip() if bruto.get("natureza") else None,
-        estatuto=str(bruto["estatuto"]).strip() if bruto.get("estatuto") else None,
-        mais_amplo=str(bruto["mais_amplo"]).strip() if bruto.get("mais_amplo") else None,
-        mais_amplo_tipo=str(bruto["mais_amplo_tipo"]).strip() if bruto.get("mais_amplo_tipo") else None,
-        obras_vivas=int(bruto.get("obras_vivas") or bruto.get("obras_ancora") or 0),
+        natureza=str(ficha.get("natureza") or bruto.get("natureza")).strip() if (ficha.get("natureza") or bruto.get("natureza")) else None,
+        estatuto=str(ficha.get("estatuto") or bruto.get("estatuto")).strip() if (ficha.get("estatuto") or bruto.get("estatuto")) else None,
+        mais_amplo=str(primeiro_pai.get("codigo")).strip() if primeiro_pai and primeiro_pai.get("codigo") else None,
+        mais_amplo_tipo=str(primeiro_pai.get("tipo")).strip() if primeiro_pai and primeiro_pai.get("tipo") else None,
+        obras_vivas=obras_vivas,
         passo=passo,
     )
 
@@ -171,21 +142,23 @@ def ler_conceito(
     *,
     bin_acervo: Path | None = None,
     prazo: float = _PRAZO_ACERVO,
+    cliente: ClienteAcervo | None = None,
 ) -> ConceitoDeclarado | None:
-    """Lê um conceito exato do tesauro por `conceito:<slug>`, `<slug>` ou `<uuid>`."""
+    """Lê um conceito exato do tesauro por `conceito:<codigo>` ou `<codigo>` via `api:acervo`."""
+    del bin_acervo
     bruto = (chave_ou_slug or "").strip()
     if bruto.lower().startswith(_PREFIXO_CONCEITO):
         bruto = bruto[len(_PREFIXO_CONCEITO) :].strip()
-    if not bruto or not _RE_SLUG_OU_UUID.fullmatch(bruto):
+    if not bruto or not _RE_SLUG_OU_CODIGO.fullmatch(bruto):
         return None
-    rc, dados = _rodar_acervo(
-        ["ler", "biblioteca", "conceito", bruto, "--json"],
-        bin_acervo=bin_acervo,
-        prazo=prazo,
-    )
-    if rc != 0 or dados is None:
+    cli = _obter_cliente(cliente, prazo)
+    try:
+        resp = cli.ler_conceito(bruto.lower() if _RE_CODIGO_TESAURO.fullmatch(bruto) else bruto)
+    except ErroAPI as exc:
+        _propagar_dependencia(exc)
         return None
-    return _conceito_de_json(dados, passo=4)
+    dados = resp.dados
+    return _conceito_de_json(dados, passo=4) if isinstance(dados, Mapping) else None
 
 
 def buscar_conceitos_por_nome(
@@ -193,37 +166,30 @@ def buscar_conceitos_por_nome(
     *,
     bin_acervo: Path | None = None,
     prazo: float = _PRAZO_ACERVO,
+    cliente: ClienteAcervo | None = None,
 ) -> list[ConceitoDeclarado]:
-    """Resolve `termo` por igualdade normalizada contra slug, rótulo ou variantes do tesauro."""
+    """Resolve `termo` por igualdade normalizada contra código, nome preferido ou variantes do tesauro."""
+    del bin_acervo
     limpo = (termo or "").strip()
     if not limpo:
         return []
 
-    if limpo.lower().startswith(_PREFIXO_CONCEITO):
-        achado = ler_conceito(limpo, bin_acervo=bin_acervo, prazo=prazo)
+    if limpo.lower().startswith(_PREFIXO_CONCEITO) or _RE_CODIGO_TESAURO.fullmatch(limpo):
+        achado = ler_conceito(limpo, prazo=prazo, cliente=cliente)
         return [achado] if achado is not None else []
 
     norm = normalizar_termo(limpo)
     if not norm:
         return []
 
-    slug_norm = norm.replace(" ", "-")
-    for cand_slug in dict.fromkeys(
-        s for s in (limpo, slug_norm) if s and _RE_SLUG_OU_UUID.fullmatch(s)
-    ):
-        direto = ler_conceito(cand_slug, bin_acervo=bin_acervo, prazo=prazo)
-        if direto is not None:
-            passo = _passo_casamento(norm, direto) or 4
-            return [replace(direto, passo=passo)]
-
-    rc, dados = _rodar_acervo(
-        ["listar", "biblioteca", "conceito", "--termo", limpo, "--json"],
-        bin_acervo=bin_acervo,
-        prazo=prazo,
-    )
-    if rc != 0 or dados is None:
+    cli = _obter_cliente(cliente, prazo)
+    try:
+        resp = cli.listar_conceitos({"termo": limpo, "limite": _PAGINA_CATALOGO, "campos": "codigo,ficha,nomes,versao,estado"})
+    except ErroAPI as exc:
+        _propagar_dependencia(exc)
         return []
 
+    dados = resp.dados if isinstance(resp.dados, Mapping) else {}
     itens = dados.get("itens")
     if not isinstance(itens, list):
         return []
@@ -240,11 +206,46 @@ def buscar_conceitos_por_nome(
         if passo is None:
             continue
         vistos.add(parcial.slug)
-        completo = ler_conceito(parcial.slug, bin_acervo=bin_acervo, prazo=prazo) or parcial
+        completo = ler_conceito(parcial.slug, prazo=prazo, cliente=cli) or parcial
         casados.append(replace(completo, passo=passo))
 
     casados.sort(key=lambda c: (c.passo, c.slug))
     return casados
+
+
+def catalogo_conceitos_para_motor(
+    cliente: ClienteAcervo | None = None,
+    *,
+    prazo: float = _PRAZO_ACERVO,
+) -> list[dict[str, Any]]:
+    """Pagina o catálogo de conceitos em `api:acervo` no formato aceito por `retorno.resolver_conceitos`."""
+    cli = _obter_cliente(cliente, prazo)
+    saida: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(_MAX_PAGINAS_CATALOGO):
+        params: dict[str, Any] = {"limite": _PAGINA_CATALOGO, "campos": "codigo,ficha,nomes"}
+        if cursor is not None:
+            params["cursor"] = cursor
+        dados = cli.listar_conceitos(params).dados
+        if not isinstance(dados, Mapping):
+            break
+        for it in dados.get("itens") or ():
+            if not isinstance(it, Mapping):
+                continue
+            cod = str(it.get("codigo") or "").strip()
+            if not cod:
+                continue
+            ficha = it.get("ficha") if isinstance(it.get("ficha"), Mapping) else {}
+            saida.append({
+                "slug": cod,
+                "rotulo": str(ficha.get("nome_preferido") or cod).strip(),
+                "outros_rotulos": list(_outros_rotulos_de(it)),
+            })
+        prox = dados.get("proximo")
+        if prox is None:
+            break
+        cursor = str(prox)
+    return saida
 
 
 def montar_ficha_conceito(

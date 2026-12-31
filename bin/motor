@@ -1743,13 +1743,14 @@ def cmd_buscar(nome_inst, inst, argv, *, timeout=300):
     avisos_conceitos = []
     tok = token_da(inst)
     if conceitos:
-        from lib import motor_enderecos
-        catalogo = http(motor_enderecos.api_acervo(nome_inst) + "/acervo/conceitos", tok)
-        # A coleção é integral hoje. Não resolver contra catálogo parcial em silêncio.
-        if catalogo.get("proximo"):
-            print("buscar: catalogo de conceitos paginado; resolucao incompleta", file=sys.stderr)
-            sys.exit(3)
-        resolvidos, avisos_conceitos = retorno.resolver_conceitos(conceitos, catalogo["itens"])
+        from acervo.cliente import ErroAPI
+        from busca.conceito import catalogo_conceitos_para_motor
+        try:
+            itens_conceitos = catalogo_conceitos_para_motor(prazo=timeout)
+        except ErroAPI as exc:
+            print(f"buscar: falha ao listar conceitos na API do acervo: {exc}", file=sys.stderr)
+            sys.exit(exc.saida)
+        resolvidos, avisos_conceitos = retorno.resolver_conceitos(conceitos, itens_conceitos)
         if resolvidos:
             corpo["conceitos"] = resolvidos
         for aviso in avisos_conceitos:
