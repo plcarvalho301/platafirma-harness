@@ -315,6 +315,15 @@ def _verificar_sessao_orfa(
         chave = f"sessao-orfa:{nome_tab}"
         ap = ("SO0", nome_tab, f"não foi possível consultar {nome_tab}: {motivo}", "confira conexão loopback e permissão de leitura")
         itens.append(item_veredito(chave, "nao-sei", regua.servico, apontamento=ap))
+    if not itens and not erros:
+        itens.append(
+            item_veredito(
+                "sessao-orfa:*",
+                "sim",
+                regua.servico,
+                servido={"tabelas_monitoradas": 0},
+            )
+        )
     return itens
 
 

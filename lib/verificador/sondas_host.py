@@ -1529,7 +1529,7 @@ class SondasHost:
 _RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HTTP_REDIR = 300
 _MAX_LOGS_PDP = 3
-_PORTA_PG_RAG_PADRAO = 5432
+
 _PORTA_PG_EVENTOS_PADRAO = 5438
 _PG_CONNECT_TIMEOUT_S = 5
 _PG_STATEMENT_TIMEOUT_MS_PADRAO = 15000
@@ -1546,56 +1546,9 @@ def _pg_options_ro(prazo_s: float | None = None) -> str:
     )
     return f"-c default_transaction_read_only=on -c statement_timeout={timeout_ms}"
 
-LINHA_DE_BASE_SESSAO_ORFA: Mapping[str, int] = {
-    "acervo.evento_recuperacao": 3,
-    "acervo.voto_humano": 0,
-    "acervo.registro": 0,
-    "acervo.log(sessao_id)": 64,
-    "acervo.log(origem_sessao)": 0,
-}
+LINHA_DE_BASE_SESSAO_ORFA: Mapping[str, int] = {}
 
-TABELAS_SESSAO_ORFA: tuple[tuple[str, str, str], ...] = (
-    (
-        "acervo.evento_recuperacao",
-        "rag",
-        (
-            "SELECT sessao_id::text, count(*) FROM acervo.evento_recuperacao "
-            "WHERE sessao_id IS NOT NULL AND sessao_id::text != '' GROUP BY sessao_id"
-        ),
-    ),
-    (
-        "acervo.voto_humano",
-        "rag",
-        (
-            "SELECT sessao_id::text, count(*) FROM acervo.voto_humano "
-            "WHERE sessao_id IS NOT NULL AND sessao_id::text != '' GROUP BY sessao_id"
-        ),
-    ),
-    (
-        "acervo.registro",
-        "rag",
-        (
-            "SELECT sessao_id::text, count(*) FROM acervo.registro "
-            "WHERE sessao_id IS NOT NULL GROUP BY sessao_id"
-        ),
-    ),
-    (
-        "acervo.log(sessao_id)",
-        "rag",
-        (
-            "SELECT sessao_id::text, count(*) FROM acervo.log "
-            "WHERE sessao_id IS NOT NULL GROUP BY sessao_id"
-        ),
-    ),
-    (
-        "acervo.log(origem_sessao)",
-        "rag",
-        (
-            "SELECT origem_sessao::text, count(*) FROM acervo.log "
-            "WHERE origem_sessao IS NOT NULL GROUP BY origem_sessao"
-        ),
-    ),
-)
+TABELAS_SESSAO_ORFA: tuple[tuple[str, str, str], ...] = ()
 
 
 def servidores_pdp_padrao(instancia_dir: str) -> tuple[dict[str, str], ...]:
@@ -1903,25 +1856,16 @@ def _candidatos_conexao_pg(
     pg_options = _pg_options_ro(prazo_s)
     instancia = Path((env.get("PF_INSTANCIA_DIR") or env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
     cofre = Path((env.get("SEG_SECRETS_DIR") or str(instancia / "segredos")).strip())
-    if banco == "eventos":
-        dsn_env = (env.get("SEG_EVENTOS_PG_DSN") or "").strip()
-        user_env = (env.get("SEG_EVENTOS_PG_USER") or "").strip()
-        pwd_env = (env.get("SEG_EVENTOS_PG_PASSWORD") or "").strip()
-        porta = int(env.get("SEG_EVENTOS_PG_PORT") or env.get("EVENTOS_PG_PORT") or _PORTA_PG_EVENTOS_PADRAO)
-        dbname = (env.get("SEG_EVENTOS_PG_DB") or env.get("EVENTOS_PG_DB") or "eventos").strip()
-        pares_cofre = [
-            ("eventos", cofre / "eventos" / "EVENTOS_DB_PASSWORD"),
-        ]
-    else:
-        dsn_env = (env.get("SEG_RAG_PG_DSN") or "").strip()
-        user_env = (env.get("SEG_RAG_PG_USER") or "").strip()
-        pwd_env = (env.get("SEG_RAG_PG_PASSWORD") or "").strip()
-        porta = int(env.get("SEG_RAG_PG_PORT") or _PORTA_PG_RAG_PADRAO)
-        dbname = (env.get("SEG_RAG_PG_DB") or "rag_extractor").strip()
-        pares_cofre = [
-            ("analise_origem", cofre / "rag" / "ANALISE_ORIGEM_PASSWORD"),
-            ("rag", cofre / "rag" / "POSTGRES_PASSWORD"),
-        ]
+    if banco != "eventos":
+        return [], []
+    dsn_env = (env.get("SEG_EVENTOS_PG_DSN") or "").strip()
+    user_env = (env.get("SEG_EVENTOS_PG_USER") or "").strip()
+    pwd_env = (env.get("SEG_EVENTOS_PG_PASSWORD") or "").strip()
+    porta = int(env.get("SEG_EVENTOS_PG_PORT") or env.get("EVENTOS_PG_PORT") or _PORTA_PG_EVENTOS_PADRAO)
+    dbname = (env.get("SEG_EVENTOS_PG_DB") or env.get("EVENTOS_PG_DB") or "eventos").strip()
+    pares_cofre = [
+        ("eventos", cofre / "eventos" / "EVENTOS_DB_PASSWORD"),
+    ]
 
     candidatos: list[dict[str, Any]] = []
     senhas: list[str] = []
@@ -2019,9 +1963,6 @@ def sondar_sessao_orfa(
     if conn_sessao is None:
         return {"itens": itens, "erros": [("(banco de eventos)", err_sessao)]}
 
-    conn_rag: Any | None = None
-    senhas_rag: list[str] = []
-    err_rag = ""
     try:
         try:
             with conn_sessao.cursor() as cur:
@@ -2030,21 +1971,14 @@ def sondar_sessao_orfa(
         except Exception as exc:  # noqa: BLE001 — erro ao ler negocio.sessao_historico invalida toda a checagem
             return {"itens": itens, "erros": [("negocio.sessao_historico", _sanitizar_erro_pg(exc, senhas_sessao))]}
 
-        precisa_rag = any(banco == "rag" for _, banco, _ in tabelas)
-        if precisa_rag:
-            restante_rag = max(0.5, limite_mono - time.monotonic())
-            conn_rag, senhas_rag, err_rag = _abrir_conexao_ro("rag", amb, prazo_s=restante_rag)
-
         for nome, banco, sql in tabelas:
             if time.monotonic() > limite_mono:
                 erros.append((nome, "tempo esgotado ao consultar banco"))
                 continue
-            conn = conn_sessao if banco == "eventos" else conn_rag
-            senhas = senhas_sessao if banco == "eventos" else senhas_rag
-            if conn is None:
-                erros.append((nome, err_rag or f"banco '{banco}' indisponivel"))
+            if banco != "eventos":
+                erros.append((nome, f"banco '{banco}' fora do escopo da sonda"))
                 continue
-            total, orfaos, err_sql = _consultar_grupos_orfaos(conn, sql, sessoes_validas, senhas)
+            total, orfaos, err_sql = _consultar_grupos_orfaos(conn_sessao, sql, sessoes_validas, senhas_sessao)
             if err_sql:
                 erros.append((nome, err_sql))
                 continue
@@ -2058,7 +1992,5 @@ def sondar_sessao_orfa(
             )
     finally:
         conn_sessao.close()
-        if conn_rag is not None:
-            conn_rag.close()
 
     return {"itens": itens, "erros": erros}
