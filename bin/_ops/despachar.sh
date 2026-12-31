@@ -3,7 +3,7 @@
 
 _ops_slug_operacional_local() {
   case "$1" in
-    backup|restaurar-backup|copiar-lousas|dependencias-coleta|compilar-projecoes|reverter-projecoes|diagrama|despejo-caderno|carga-baldes-legados|posto-gerador|rodador-de-bateria|sintonia|frases-da-pratica|motor) return 0 ;;
+    backup|restaurar-backup|copiar-lousas|dependencias-coleta|compilar-projecoes|reverter-projecoes|diagrama|despejo-caderno|carga-baldes-legados|carga-acervo-obras|posto-gerador|rodador-de-bateria|sintonia|frases-da-pratica|motor) return 0 ;;
     *) return 1 ;;
   esac
 }

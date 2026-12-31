@@ -110,5 +110,16 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5447: instala pesos dos embedders no volume sintonia_pesos, vetoriza por serviço ou contêiner descartável e lê a saúde da stack sintonia"
+  },
+  "carga-acervo-obras": {
+    "dono": "dados",
+    "origem": "release",
+    "dir": "conhecimento",
+    "cwd": ".",
+    "modulo": "acervo.carga.carregar_obras",
+    "pythonpath": ["."],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5534: carga descartável das obras resgatadas da coleção firma e dos originais e espelhos do bucket acervo para banco-acervo e balde-acervo, com relatório de conta fechada e conferência"
   }
 }
