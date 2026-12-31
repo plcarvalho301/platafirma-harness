@@ -30,9 +30,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from stack_declara import stack_por_servico, stacks_por_componente, stacks_por_servico
+
+if TYPE_CHECKING:
+    from .vistas_de_dados import LugarDosRegistros
 
 VERSAO_FORMATO: int = 1
 TETO_GATILHO_CHARS: int = 1024
@@ -76,6 +79,9 @@ _CLASSES_COMPOSTAS = (
     "llm",
     "instrucao",
     "situacao",
+    "vista",
+    "distribuicao",
+    "conjunto-de-dados",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -176,6 +182,26 @@ def _documento_das_frases(arvore_casa: Path | str | None, env: Mapping[str, str]
         arvore = _raiz_producao(os.environ if env is None else env) / "platafirma-casa" / "current"
     documento = arvore.resolve() / CAMINHO_DO_DOCUMENTO
     return documento if documento.is_file() else None
+
+
+def _lugar_dos_registros(
+    arvore_harness: Path | None,
+    arvore_core: Path | str | None,
+    arvore_casa: Path | str | None,
+    env: Mapping[str, str] | None,
+) -> LugarDosRegistros:
+    """Árvores dos registros de vista: as pedidas e, para os outros repositórios, a release corrente."""
+    from .vistas_de_dados import LugarDosRegistros
+
+    pedidas = {
+        "platafirma-harness": arvore_harness,
+        "platafirma-core": arvore_core,
+        "platafirma-casa": arvore_casa,
+    }
+    return LugarDosRegistros(
+        raiz_producao=_raiz_producao(os.environ if env is None else env),
+        arvores={repo: Path(arvore) for repo, arvore in pedidas.items() if arvore is not None},
+    )
 
 
 def dir_current(
@@ -1443,6 +1469,7 @@ class _ContextoCompostos:
     base_projecoes: Path | None = None
     pasta_baldes: Path | None = None
     documento_frases: Path | None = None
+    lugar_registros: LugarDosRegistros | None = None
 
 
 def _compilar_artefatos_compostos(
@@ -1550,6 +1577,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_vistas_canal_composto(ctx, por_classe))
     extras.update(_compilar_rastreador_composto(ctx, por_classe))
     extras.update(_compilar_frases_da_fala_composto(ctx))
+    extras.update(_compilar_vistas_de_dados_composto(ctx, por_classe))
     return extras
 
 
@@ -1811,6 +1839,40 @@ def _compilar_frases_da_fala_composto(ctx: _ContextoCompostos) -> dict[str, dict
         "frases_da_fala": {
             "arquivo": "frases-da-fala.json",
             "ficha": [FICHA_DA_LISTA],
+            "digest": proc["digest"],
+        }
+    }
+
+
+def _compilar_vistas_de_dados_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """Grava a cópia das fichas de vista e escreve no erro padrão cada aviso, sem barrar."""
+    if ctx.lugar_registros is None:
+        return {}
+    from .vistas_de_dados import FICHAS_DA_PROJECAO, REGISTRO_DAS_RECEITAS, compilar_vistas_de_dados
+
+    conteudo = compilar_vistas_de_dados(por_classe, ctx.lugar_registros)
+    for aviso in conteudo["avisos"]:
+        sys.stderr.write(f"vistas-de-dados: aviso [{aviso['vista'] or REGISTRO_DAS_RECEITAS}] {aviso['aviso']}\n")
+
+    fichas_proc = list(FICHAS_DA_PROJECAO)
+    proc = _construir_procedencia(
+        fichas=fichas_proc,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    _gravar_json_canonico(
+        ctx.estagio / "vistas-de-dados.json",
+        {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo},
+    )
+    return {
+        "vistas_de_dados": {
+            "arquivo": "vistas-de-dados.json",
+            "ficha": fichas_proc,
             "digest": proc["digest"],
         }
     }
@@ -2130,12 +2192,15 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
     pasta_baldes = _pasta_dos_baldes(arvore_core, env)
     documento_frases = _documento_das_frases(arvore_casa, env) if incluir_compostos else None
+    lugar_registros = _lugar_dos_registros(arvore_path, arvore_core, arvore_casa, env)
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
         cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
         if digest_fontes:
+            from .vistas_de_dados import digest_dos_registros
+
             digest_textos = _anexar_textos_instrucao(por_classe)
             digest_fontes = _digest_canonico(
                 [
@@ -2143,6 +2208,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
                     digest_textos,
                     _digest_dos_baldes(pasta_baldes),
                     _digest_do_documento(documento_frases),
+                    digest_dos_registros(por_classe.get("vista", ()), lugar_registros),
                 ]
             )
     except ErroLeitorIndisponivel as exc:
@@ -2178,6 +2244,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
             compilado_em=ts,
             pasta_baldes=pasta_baldes,
             documento_frases=documento_frases,
+            lugar_registros=lugar_registros,
         )
         if incluir_compostos and arvore_path is not None
         else None

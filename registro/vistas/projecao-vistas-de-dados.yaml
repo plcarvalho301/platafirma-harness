@@ -1,0 +1,73 @@
+nome: projecao-vistas-de-dados
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/vistas-de-dados.json (Política 0012, versao_formato = 1) com uma linha por ficha de classe vista, as origens lidas das fichas de distribuição e de conjunto de dados, e os avisos de origem e de receita da última publicação da casa.
+lugar: "projecoes/current/vistas-de-dados.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/vistas_de_dados.py"
+  - "platafirma-harness@lib/projecoes/compilador.py"
+origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
+leitor:
+  - "verbo:busca"
+  - "tela:casa"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa e na do harness.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/vistas-de-dados.json."
+  - "busca ler projecao:vistas-de-dados [--json]"
+exemplo: "busca ler projecao:vistas-de-dados --json"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/vistas-de-dados.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e procedencia.digest antes de usar.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: vistas
+      tipo: array
+      significado: Uma linha por ficha de classe vista, ordenada pela chave, com chave, rotulo, recorte, publico, necessidade, raio, decisoes_que_informa, receitas, conta, conferida_em, conferida_contra, defeito, origens (distribuicao, conjunto_de_dados, substrato, existe_desde e lacunas), onde_ler e registro. Campo ausente na ficha vem nulo ou como lista vazia.
+      pode_faltar: false
+    - nome: avisos
+      tipo: array
+      significado: Um item por conferência que não passou, com vista (nulo quando o aviso é do registro das receitas) e aviso, o texto que a promoção também escreve no erro padrão.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em vistas-de-dados.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/vistas-de-dados.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato vistas-de-dados.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.
