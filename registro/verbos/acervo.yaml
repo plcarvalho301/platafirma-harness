@@ -136,7 +136,7 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem do acervo
-    resumo: lista obras, seções, agentes, tags, arquivos, conceitos, candidatos, conferências, mudanças, listas, bancos ou análises
+    resumo: lista obras, lotes, seções, agentes, tags, arquivos, tesauro, listas, bancos ou análises
     uso:
       - "acervo listar [obra|secao <obra>|agente|tag|arquivo|conceito|candidato|conferencia|lista|lote] [filtros] [--json]"
       - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
@@ -519,7 +519,7 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     operacao: a remoção definitiva no acervo
-    resumo: expurga obra (motivo na entrada padrão), remove seção derivada, conceito, valor de lista ou análise
+    resumo: expurga obra, encerra lote ou remove seção derivada, conceito, lista ou análise
     uso:
       - "acervo apagar <obra> [--pedido <uuid>] [--json]"
       - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
@@ -542,7 +542,7 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     operacao: o encerramento de lote no acervo
-    resumo: encerra um lote de entrada ou reextração e apaga seus itens sem tocar nas obras
+    resumo: encerra lote e apaga seus itens sem apagar obras
     uso:
       - "acervo encerrar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
     flags:
@@ -668,7 +668,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a criação no acervo ou da tabela de análise
-    resumo: cria obra, seção derivada, agente, conceito ou candidato pela API (documento na entrada padrão), ou tabela de análise
+    resumo: cria obra, lote, seção, agente, conceito, candidato ou tabela de análise
     uso:
       - "acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]"
       - "acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]"
@@ -702,7 +702,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a alteração no acervo
-    resumo: altera obra, seção derivada, agente, conceito, verbete, candidato ou valor de lista pela API (documento na entrada padrão)
+    resumo: altera obra, seção, agente, conceito, verbete, candidato, lista ou item de lote
     uso:
       - "acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>|lote:<n>.<pos>> [--se-hash <h>] [--pedido <uuid>] [--json]"
     flags:
