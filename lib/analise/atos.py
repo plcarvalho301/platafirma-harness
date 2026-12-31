@@ -589,16 +589,44 @@ def _recusa_consulta_analise(
     return None
 
 
+def _recusa_uso_analise(
+    verbo_desf: str,
+    ato_desf: str,
+    causa_base: str,
+    alvo: str,
+    onde: str,
+) -> object | None:
+    from ajuda.servir import (
+        construir_recusa_argumento_ausente,
+        construir_recusa_valor_fora_da_lista,
+    )
+
+    if causa_base == "banco-ausente":
+        return construir_recusa_argumento_ausente(verbo_desf, ato_desf, "<banco>", onde=onde)
+    if causa_base == "sql-ausente":
+        return construir_recusa_argumento_ausente(
+            verbo_desf, ato_desf, "--sql", formato='"SELECT ..."', onde=onde
+        )
+    if causa_base == "lista-invalida":
+        return construir_recusa_valor_fora_da_lista(
+            verbo_desf, ato_desf, "<tipo>", alvo, ("bases", "resultados", "execucoes"), onde=onde
+        )
+    if causa_base in {"objeto-ausente", "receita-ausente", "execucao-ausente"}:
+        nome_arg = {
+            "objeto-ausente": "<id>",
+            "receita-ausente": "<receita>",
+            "execucao-ausente": "<execucao_id>",
+        }[causa_base]
+        return construir_recusa_argumento_ausente(verbo_desf, ato_desf, nome_arg, onde=onde)
+    return None
+
+
 def _recusar_falha_desfechante(
     verbo_desf: str,
     ato: str | None,
     args_ns: argparse.Namespace | None,
     exc: Falha,
 ) -> int:
-    from ajuda.servir import (
-        construir_recusa_argumento_ausente,
-        construir_recusa_valor_fora_da_lista,
-    )
     from cliente_io.recusa import Recusa, escrever
 
     ato_desf = _ato_desfechante(ato, args_ns)
@@ -606,25 +634,14 @@ def _recusar_falha_desfechante(
     alvo = getattr(args_ns, "alvo", None) or ""
     onde = f"{verbo_desf} {ato_desf}"
     rec_analise = _recusa_origem_analise(causa_base, detalhe, onde, exc.correcao)
-    rec_consulta = _recusa_consulta_analise(causa_base, detalhe, onde, exc.correcao)
-    if rec_analise is not None:
-        return escrever(rec_analise, verbo=verbo_desf, ato=ato_desf)
-    if rec_consulta is not None:
-        return escrever(rec_consulta, verbo=verbo_desf, ato=ato_desf)
-    if causa_base == "banco-ausente":
-        rec = construir_recusa_argumento_ausente(verbo_desf, ato_desf, "<banco>", onde=onde)
-    elif causa_base == "sql-ausente":
-        rec = construir_recusa_argumento_ausente(
-            verbo_desf, ato_desf, "--sql", formato='"SELECT ..."', onde=onde
-        )
-    elif causa_base == "lista-invalida":
-        rec = construir_recusa_valor_fora_da_lista(
-            verbo_desf, ato_desf, "<tipo>", alvo, ("bases", "resultados", "execucoes"), onde=onde
-        )
-    elif causa_base in {"objeto-ausente", "receita-ausente", "execucao-ausente"}:
-        nome_arg = {"objeto-ausente": "<id>", "receita-ausente": "<receita>", "execucao-ausente": "<execucao_id>"}[causa_base]
-        rec = construir_recusa_argumento_ausente(verbo_desf, ato_desf, nome_arg, onde=onde)
-    elif causa_base in {"banco-indisponivel", "leitura-sem-role", "docker-ausente", "registro-ausente", "receita-ausente-na-release"}:
+    rec = (
+        rec_analise
+        or _recusa_consulta_analise(causa_base, detalhe, onde, exc.correcao)
+        or _recusa_uso_analise(verbo_desf, ato_desf, causa_base, alvo, onde)
+    )
+    if rec is not None:
+        return escrever(rec, verbo=verbo_desf, ato=ato_desf)
+    if causa_base in {"banco-indisponivel", "leitura-sem-role", "docker-ausente", "registro-ausente", "receita-ausente-na-release"}:
         rec = Recusa(saida=3, codigo="dependencia-indisponivel", onde=onde, recebido=detalhe or causa_base)
     elif causa_base in {"consulta-recusada", "identidade-ausente", "acesso-negado"}:
         rec = Recusa(saida=4, codigo="acesso-negado", onde=onde, recebido=detalhe or causa_base)
