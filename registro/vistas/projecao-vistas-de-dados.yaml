@@ -1,5 +1,5 @@
 nome: projecao-vistas-de-dados
-versao: "1.0.0"
+versao: "1.1.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
@@ -43,11 +43,11 @@ contrapartida:
       pode_faltar: false
     - nome: vistas
       tipo: array
-      significado: Uma linha por ficha de classe vista, ordenada pela chave, com chave, rotulo, recorte, publico, necessidade, raio, decisoes_que_informa, receitas, conta, conferida_em, conferida_contra, defeito, origens (distribuicao, conjunto_de_dados, substrato, existe_desde e lacunas), onde_ler e registro. Campo ausente na ficha vem nulo ou como lista vazia.
+      significado: Uma linha por ficha de classe vista, ordenada pela chave, com chave, rotulo, recorte, publico, necessidade, raio, decisoes_que_informa, receitas, caso_por_receita (de cada receita da ficha que está no registro, o caso que o receita.yaml dela declara e declarado verdadeiro, ou instrucao-cumprida com declarado falso quando ele não declara), conta, conferida_em, conferida_contra, defeito, origens (distribuicao, conjunto_de_dados, substrato, existe_desde e lacunas), onde_ler e registro. Campo ausente na ficha vem nulo ou como lista vazia.
       pode_faltar: false
     - nome: avisos
       tipo: array
-      significado: Um item por conferência que não passou, com vista (nulo quando o aviso é do registro das receitas) e aviso, o texto que a promoção também escreve no erro padrão.
+      significado: Um item por conferência que não passou ou receita.yaml que não se leu, com vista (nulo quando o aviso é do registro das receitas) e aviso, o texto que a promoção também escreve no erro padrão.
       pode_faltar: false
   muda: nada
   repeticao: so-le

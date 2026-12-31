@@ -36,6 +36,11 @@ _RE_CAMINHO_DO_REGISTRO = re.compile(
     r"@(?P<arquivo>registro/vistas/[a-z0-9]+(?:-[a-z0-9]+)*\.yaml)$"
 )
 _CAMPOS_DA_ORIGEM: tuple[str, ...] = ("conjunto_de_dados", "distribuicao", "substrato")
+# O caso que o leitor das receitas aplica quando `receita.yaml` não declara `caso`
+# (`CASO_PADRAO` em lib/analise/receita.py); a cópia mostra o mesmo valor.
+CASO_PADRAO = "instrucao-cumprida"
+_RE_PASTA_DA_RECEITA = re.compile(r"^analise/[a-z0-9][a-z0-9_-]*$")
+_RE_REPOSITORIO = re.compile(r"^platafirma-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +103,8 @@ def _ler_registro(ficha: Mapping[str, Any], lugar: LugarDosRegistros) -> _Regist
     return _Registro(endereco, conteudo, "")
 
 
-def _ler_receitas(lugar: LugarDosRegistros) -> tuple[frozenset[str] | None, str]:
+def _ler_receitas(lugar: LugarDosRegistros) -> tuple[dict[str, Mapping[str, Any]] | None, str]:
+    """O registro das receitas, de nome para a entrada dele (tipo, repositório e pasta), ou o motivo da falha."""
     arquivo = lugar.arvore_de(_REPOSITORIO_HARNESS) / REGISTRO_DAS_RECEITAS
     try:
         documento = json.loads(arquivo.read_text(encoding="utf-8"))
@@ -106,20 +112,80 @@ def _ler_receitas(lugar: LugarDosRegistros) -> tuple[frozenset[str] | None, str]
         return None, f"o registro das receitas não se lê em {arquivo}: {exc}"
     if not isinstance(documento, Mapping):
         return None, f"o registro das receitas em {arquivo} não é um mapa de receitas"
-    return frozenset(str(nome) for nome in documento), ""
+    return {
+        str(nome): (entrada if isinstance(entrada, Mapping) else {})
+        for nome, entrada in documento.items()
+    }, ""
+
+
+def _arquivo_da_receita(entrada: Mapping[str, Any], lugar: LugarDosRegistros) -> Path | None:
+    """O `receita.yaml` da entrada do registro, ou None quando repositório ou pasta saem da forma."""
+    repositorio = str(entrada.get("repositorio") or "")
+    pasta = str(entrada.get("caminho") or "")
+    if not (_RE_REPOSITORIO.fullmatch(repositorio) and _RE_PASTA_DA_RECEITA.fullmatch(pasta)):
+        return None
+    return lugar.arvore_de(repositorio) / pasta / "receita.yaml"
+
+
+def _caso_da_receita(
+    nome: str, entrada: Mapping[str, Any] | None, lugar: LugarDosRegistros
+) -> tuple[dict[str, Any] | None, str]:
+    """O caso que a receita declara, `{caso, declarado}`, ou o aviso de não ter lido `receita.yaml`.
+
+    Sem o campo `caso`, vale `CASO_PADRAO` com `declarado: false`. A receita fora do registro
+    fica sem caso, porque o aviso dela já sai na conferência da vista.
+    """
+    if entrada is None:
+        return None, ""
+    arquivo = _arquivo_da_receita(entrada, lugar)
+    if arquivo is None:
+        return None, f"o receita.yaml de {nome} não se lê: o registro não aponta <repositorio> e analise/<slug>"
+    try:
+        conteudo = yaml.safe_load(arquivo.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return None, f"o receita.yaml de {nome} não se lê em {arquivo}: {exc}"
+    if not isinstance(conteudo, Mapping):
+        return None, f"o receita.yaml de {nome} em {arquivo} não é um mapa"
+    caso = str(conteudo.get("caso") or "").strip()
+    return ({"caso": caso, "declarado": True} if caso else {"caso": CASO_PADRAO, "declarado": False}), ""
+
+
+def _casos_da_vista(
+    ficha: Mapping[str, Any],
+    receitas: Mapping[str, Mapping[str, Any]] | None,
+    lugar: LugarDosRegistros,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """O caso de cada receita da ficha e o aviso de cada `receita.yaml` que não se leu."""
+    casos: dict[str, dict[str, Any]] = {}
+    avisos: list[str] = []
+    if receitas is None:
+        return casos, avisos
+    for nome in _lista_texto(_primeiro_campo(ficha, "receita-de-analise")):
+        caso, aviso = _caso_da_receita(nome, receitas.get(nome), lugar)
+        if caso is not None:
+            casos[nome] = caso
+        if aviso:
+            avisos.append(aviso)
+    return casos, avisos
 
 
 def digest_dos_registros(fichas: Sequence[Mapping[str, Any]], lugar: LugarDosRegistros) -> str:
-    """Digest dos registros de vista e do registro das receitas.
+    """Digest dos registros de vista, do registro das receitas e do `receita.yaml` de cada receita citada.
 
     O registro de outro repositório muda sem trocar a fornada nem as fontes do harness: sem este
     digest, a cópia seria reaproveitada com o conteúdo antigo.
     """
     lidos = {REGISTRO_DAS_RECEITAS: lugar.arvore_de(_REPOSITORIO_HARNESS) / REGISTRO_DAS_RECEITAS}
+    receitas, _ = _ler_receitas(lugar)
     for ficha in fichas_de_vista(fichas):
         endereco = _endereco_do_registro(ficha)
         if endereco is not None:
             lidos[endereco] = _arquivo_do_registro(endereco, lugar)
+        for nome in _lista_texto(_primeiro_campo(ficha, "receita-de-analise")):
+            entrada = (receitas or {}).get(nome)
+            arquivo = _arquivo_da_receita(entrada, lugar) if entrada is not None else None
+            if arquivo is not None:
+                lidos[f"receita:{nome}"] = arquivo
     h = hashlib.sha256()
     for rotulo, arquivo in sorted(lidos.items()):
         h.update(rotulo.encode("utf-8"))
@@ -193,6 +259,7 @@ def _linha_da_vista(
     registro: _Registro,
     distribuicoes: Mapping[str, Mapping[str, Any]],
     conjuntos: Mapping[str, Mapping[str, Any]],
+    caso_por_receita: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     return {
         "chave": str(ficha.get("chave")),
@@ -203,6 +270,7 @@ def _linha_da_vista(
         "raio": _texto(ficha, "raio"),
         "decisoes_que_informa": _lista_texto(_primeiro_campo(ficha, "decisoes-que-informa")),
         "receitas": _lista_texto(_primeiro_campo(ficha, "receita-de-analise")),
+        "caso_por_receita": {nome: dict(caso) for nome, caso in caso_por_receita.items()},
         "conta": _texto(ficha, "conta"),
         "conferida_em": _texto(ficha, "conferida-em"),
         "conferida_contra": _texto(ficha, "conferida-contra"),
@@ -286,7 +354,7 @@ def _conferir_vista(
     ficha: Mapping[str, Any],
     registro: _Registro,
     distribuicoes: Mapping[str, Mapping[str, Any]],
-    receitas: frozenset[str] | None,
+    receitas: Mapping[str, Mapping[str, Any]] | None,
 ) -> list[str]:
     avisos = _conferir_registro(ficha, registro, distribuicoes)
     if not _alvos_ligacao(ficha, "deriva-de"):
@@ -314,10 +382,11 @@ def compilar_vistas_de_dados(
     vistas: list[dict[str, Any]] = []
     for ficha in fichas_de_vista(por_classe.get("vista", ())):
         registro = _ler_registro(ficha, lugar)
-        vistas.append(_linha_da_vista(ficha, registro, distribuicoes, conjuntos))
+        casos, avisos_de_caso = _casos_da_vista(ficha, receitas, lugar)
+        vistas.append(_linha_da_vista(ficha, registro, distribuicoes, conjuntos, casos))
         chave = str(ficha.get("chave"))
         avisos.extend(
             {"vista": chave, "aviso": texto}
-            for texto in _conferir_vista(ficha, registro, distribuicoes, receitas)
+            for texto in [*_conferir_vista(ficha, registro, distribuicoes, receitas), *avisos_de_caso]
         )
     return {"vistas": vistas, "avisos": avisos}
