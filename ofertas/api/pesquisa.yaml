@@ -1,54 +1,63 @@
 openapi: 3.1.0
 info:
   title: API HTTP do serviço de pesquisa isolada
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     Contrato das rotas HTTP do serviço de pesquisa que roda na conta isolada pf-coleta, dentro do
     namespace de rede pf-coleta. É o único ponto de entrada entre a conta da casa e a conta isolada,
     pelo enlace ponto a ponto veth-coleta-h e veth-coleta-n. A forma canônica é
-    platafirma-harness@pesquisa/servico.py. Toda resposta, de sucesso ou de recusa, é o envelope
-    JSON do serviço, com ok, ato, trabalho e, na recusa, a causa.
+    platafirma-harness@pesquisa/servico.py. Respostas de sucesso devolvem o envelope JSON com ok,
+    ato e trabalho; recusas e erros devolvem application/problem+json (RFC 9457) com type, status,
+    title, detail e instance, além da causa, ato e trabalho.
 servers:
   - url: http://10.250.0.2:8890
     description: Endereço do serviço no enlace ponto a ponto da conta pf-coleta.
 x-pf-leitura-entrada: ignora-o-desconhecido
 x-pf-codigos:
   - codigo: uso-invalido
+    type: urn:platafirma:erro:pesquisa:uso-invalido
     status_http: 400
     classe: corrigir
-    diagnostico: "O corpo não é objeto JSON, passa de 8 MiB ou falta o parâmetro que o ato exige; a causa no envelope nomeia o que falhou."
+    diagnostico: "O corpo não é objeto JSON, passa de 8 MiB ou falta o parâmetro que o ato exige; detail e causa nomeiam o que falhou."
     cura: "Corrija o corpo conforme a causa e repita; nada foi gravado."
   - codigo: ato-desconhecido
+    type: urn:platafirma:erro:pesquisa:ato-desconhecido
     status_http: 400
     classe: corrigir
     diagnostico: "O nome em /ato/{nome} não está entre os atos do serviço."
     cura: "Use um dos atos listados na descrição de /ato/{nome}."
   - codigo: rota-inexistente
+    type: urn:platafirma:erro:pesquisa:rota-inexistente
     status_http: 404
     classe: corrigir
     diagnostico: "O caminho ou o método não existe no serviço."
     cura: "Use uma das rotas deste contrato."
   - codigo: recurso-inexistente
+    type: urn:platafirma:erro:pesquisa:recurso-inexistente
     status_http: 404
     classe: corrigir
     diagnostico: "O trabalho, a tarefa ou o arquivo bruto pedido não existe no depósito."
     cura: "Confira o trabalho e o arquivo pela listagem de trabalhos ou pelo manifesto e repita."
   - codigo: trabalho-ocupado
+    type: urn:platafirma:erro:pesquisa:trabalho-ocupado
     status_http: 409
     classe: repetir
     diagnostico: "O trabalho está em uso por outra operação ou a fila de tarefas assíncronas está cheia."
     cura: "Espere a tarefa em curso terminar e repita o mesmo pedido."
   - codigo: fonte-falhou
+    type: urn:platafirma:erro:pesquisa:fonte-falhou
     status_http: 422
     classe: parar
-    diagnostico: "A fonte externa, o SearXNG ou a guarda de rede recusou ou falhou; a causa no envelope diz qual."
+    diagnostico: "A fonte externa, o SearXNG ou a guarda de rede recusou ou falhou; detail e causa dizem qual."
     cura: "Leia a causa: troque o alvo se a guarda de rede bloqueou o destino, ou repita mais tarde se a fonte caiu."
   - codigo: erro-interno
+    type: urn:platafirma:erro:pesquisa:erro-interno
     status_http: 500
     classe: parar
-    diagnostico: "O serviço levantou exceção não prevista; o envelope traz o tipo e até 200 caracteres do detalhe."
+    diagnostico: "O serviço levantou exceção não prevista; o problema traz o tipo em causa e até 200 caracteres em detail."
     cura: "Pare e leia o registro de pf-coleta-pesquisa antes de repetir."
   - codigo: servico-indisponivel
+    type: urn:platafirma:erro:pesquisa:servico-indisponivel
     status_http: 503
     classe: repetir
     diagnostico: "A bancada isolada está indisponível ou o serviço está em encerramento."
@@ -262,12 +271,42 @@ components:
         type: string
   responses:
     Erro:
-      description: Envelope de recusa com ok falso e a causa; o status HTTP diz o código de x-pf-codigos.
+      description: Recusa ou erro no formato application/problem+json (RFC 9457); o status HTTP corresponde a x-pf-codigos.
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: "#/components/schemas/Envelope"
+            $ref: "#/components/schemas/Problema"
   schemas:
+    Problema:
+      type: object
+      required: [type, status, title, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Identificador do tipo de erro conforme x-pf-codigos.
+        status:
+          type: integer
+          description: Código de status HTTP da recusa.
+        title:
+          type: string
+          description: Resumo curto do tipo de erro.
+        detail:
+          type: string
+          description: Detalhe específico desta ocorrência.
+        instance:
+          type: string
+          format: uri-reference
+          description: Caminho da requisição que gerou a recusa.
+        causa:
+          type: string
+          description: Código fino da causa na camada de pesquisa.
+        ato:
+          type: string
+          description: Ato acionado na requisição.
+        trabalho:
+          type: string
+          description: Trabalho do depósito, ou - quando o ato não usa trabalho.
     Envelope:
       type: object
       required: [ok, ato, trabalho]

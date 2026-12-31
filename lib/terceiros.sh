@@ -79,12 +79,43 @@ materializar_terceiros_em() {
     fi
     conteudo="$cache"; posto="$pino"
     if [ -n "$membro" ]; then
+      local tar_err tar_rc tentativa err_msg lista
       conteudo="$(mktemp "$cache_dir/.extraindo.XXXXXX")"
-      if ! tar -xzOf "$cache" -- "$membro" >"$conteudo" || [ ! -s "$conteudo" ]; then
+      tar_err="$(mktemp "$cache_dir/.tar-err.XXXXXX")"
+      tar_rc=0
+      for tentativa in 1 2; do
+        : >"$conteudo"
+        : >"$tar_err"
+        if tar -xzOf "$cache" -- "$membro" >"$conteudo" 2>"$tar_err"; then
+          tar_rc=0
+          [ -s "$conteudo" ] && break
+        else
+          tar_rc=$?
+        fi
+        [ "$tentativa" -lt 2 ] || break
+        # só repete quando o membro consta no pacote (falha passageira)
+        if ! tar -tzf "$cache" 2>/dev/null | grep -Fxq -- "$membro"; then
+          break
+        fi
+      done
+      if [ "$tar_rc" -ne 0 ]; then
+        err_msg="$(tr '\n' ' ' <"$tar_err" | sed 's/[[:space:]]\+$//')"
+        rm -f "$conteudo" "$tar_err"
+        if lista="$(tar -tzf "$cache" 2>/dev/null)" && ! printf '%s\n' "$lista" | grep -Fxq -- "$membro"; then
+          printf '%s: recusa: o pacote do terceiro %s não tem o membro %s (tar saiu %d: %s) — current intacto; ele traz: %s\n' \
+            "$pfx" "$nome" "$membro" "$tar_rc" "${err_msg:-sem saída de erro}" "$(printf '%s\n' "$lista" | sed -n '1,20p' | tr '\n' ' ')" >&2
+          return 4
+        fi
+        printf '%s: indeterminável: tar falhou ao extrair membro %s de %s (saída %d: %s) — current intacto\n' \
+          "$pfx" "$nome" "$membro" "$tar_rc" "${err_msg:-sem saída de erro}" >&2
+        return 5
+      fi
+      rm -f "$tar_err"
+      if [ ! -s "$conteudo" ]; then
         rm -f "$conteudo"
-        printf '%s: recusa: o pacote do terceiro %s não tem o membro %s — current intacto; ele traz: %s\n' \
-          "$pfx" "$nome" "$membro" "$(tar -tzf "$cache" 2>/dev/null | sed -n '1,20p' | tr '\n' ' ')" >&2
-        return 4
+        printf '%s: indeterminável: extração do membro %s de %s saiu vazia (0 bytes) — current intacto\n' \
+          "$pfx" "$nome" "$membro" >&2
+        return 5
       fi
       posto="$(sha256_de "$conteudo")"
       if [ -f "$alvo" ] && [ "$(sha256_de "$alvo")" = "$posto" ]; then

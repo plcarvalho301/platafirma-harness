@@ -54,7 +54,7 @@ def _chamar_servico(
 ) -> dict[str, Any]:
     url = _url_servico(base_url) + caminho
     dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8") if corpo is not None else None
-    cabecalhos = {"Accept": "application/json"}
+    cabecalhos = {"Accept": "application/json, application/problem+json"}
     if dados is not None:
         cabecalhos["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=dados, headers=cabecalhos, method=metodo)
@@ -69,13 +69,13 @@ def _chamar_servico(
             payload = json.loads(bruto_err) if bruto_err.strip() else {}
         except ValueError:
             payload = {}
-        causa = str(payload.get("causa") or f"servico-http-{err.code}")
+        causa = str(payload.get("causa") or payload.get("detail") or f"servico-http-{err.code}")
         if err.code == _HTTP_BAD_REQUEST:
             raise UsoInvalido(causa) from err
         extra = {
             k: v
             for k, v in payload.items()
-            if k not in ("ok", "ato", "trabalho", "tipo", "causa")
+            if k not in ("ok", "ato", "trabalho", "tipo", "causa", "type", "status", "title", "detail", "instance")
         }
         raise FalhaFonte(causa, **extra) from err
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
