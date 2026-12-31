@@ -1,5 +1,5 @@
 verbo: acervo
-versao: "2.0.0"
+versao: "2.1.0"
 resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
 atendente: servico:verbos:acervo
 capacidades:
@@ -473,23 +473,21 @@ operacoes:
   - nome: reparar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Põe obra quebrada em reparo por até 7 dias e tira a impressão dela de serviço.
+    resumo: Tira a obra de serviço por reparo, lendo o motivo na entrada padrão.
     forma:
-      - 'acervo reparar biblioteca obra <obra> --motivo <m> [--dias <1..7>] [--apply] [--json]'
-    exemplo: 'acervo reparar biblioteca obra <id> --motivo <m> --apply'
+      - 'acervo reparar <obra> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo reparar 73eaf549'
     obrigacao:
       manda:
-        - {nome: obra, tipo: string, significado: 'Obra em reparo.', pode_faltar: false}
-        - {nome: motivo, tipo: string, significado: 'O que quebrou.', pode_faltar: false}
-        - {nome: dias, tipo: integer, limites: '1 a 7', significado: 'Prazo do reparo.', pode_faltar: true, se_faltar: 'Vale 7.'}
+        - {nome: obra, tipo: string, significado: 'Código ou prefixo da obra.', pode_faltar: false}
       credencial: 'Concessão de escrita sobre obra.'
-      antes: ['Conferir o plano sem --apply.']
+      antes: []
     contrapartida:
       volta:
-        - {nome: plano, tipo: object, significado: 'Reparo previsto ou aberto.', pode_faltar: false}
-      muda: 'Com --apply, tira a impressão de serviço até o fim do reparo.'
+        - {nome: reparo, tipo: object, significado: 'Reparo aberto com motivo e autor.', pode_faltar: false}
+      muda: 'Põe a obra em reparo e bloqueia leitura do texto e das seções até a restauração.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [forma-invalida, chave-inexistente, campo-ausente, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: retirar
     ato_catalogo: escrever
     modo: escrita
@@ -513,42 +511,162 @@ operacoes:
   - nome: restaurar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Devolve à circulação uma revisão da wiki.
+    resumo: Devolve obra em reparo ao serviço ou restaura revisão da wiki.
     forma:
+      - 'acervo restaurar <obra> [--pedido <uuid>] [--json]'
       - 'acervo restaurar casa revisao <revid>... --motivo <m> [--apply]'
-    exemplo: 'acervo restaurar casa revisao <revid> --motivo "volta ao histórico"'
+    exemplo: 'acervo restaurar 73eaf549'
     obrigacao:
       manda:
-        - {nome: revid, tipo: string, significado: 'Revisão restaurada.', pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: 'Obra ou revisão restaurada.', pode_faltar: false}
       credencial: 'Concessão de escrita no acervo.'
       antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'Revisão em circulação.', pode_faltar: false}
-      muda: 'Volta a servir a revisão.'
+        - {nome: recibo, tipo: object, significado: 'Obra devolvida ao serviço ou revisão restaurada.', pode_faltar: false}
+      muda: 'Remove o reparo da obra ou restaura a revisão.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [forma-invalida, chave-inexistente, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: apagar
     ato_catalogo: apagar
     modo: escrita
-    resumo: Expurga obra com registro de auditoria, descarta objeto analítico ou apaga conceito do tesauro.
+    resumo: Expurga obra (motivo na entrada padrão), remove seção derivada, conceito, valor de lista ou análise.
     forma:
-      - 'acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]'
+      - 'acervo apagar <obra> [--pedido <uuid>] [--json]'
+      - 'acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]'
+      - 'acervo apagar <conceito> [--json]'
+      - 'acervo apagar lista:<nome>.<chave> [--json]'
       - 'acervo apagar analise <id>'
-      - 'acervo apagar tesauro conceito <codigo> --motivo <m> [--json]'
-    exemplo: 'acervo apagar biblioteca obra <id> --motivo <m> --apply'
+    exemplo: 'acervo apagar 73eaf549'
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: 'Obra, objeto ou conceito apagado.', pode_faltar: false}
-        - {nome: motivo, tipo: string, significado: 'Razão gravada na auditoria, em obra e conceito.', pode_faltar: true}
+        - {nome: alvo, tipo: string, significado: 'Obra, seção derivada, conceito, valor de lista ou objeto analítico.', pode_faltar: false}
       credencial: 'Concessão de escrita no acervo.'
-      antes: ['Em obra, conferir o plano sem --apply.']
+      antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'O que foi ou seria apagado.', pode_faltar: false}
-      muda: 'Remove o alvo sem volta; em obra, só com --apply.'
+        - {nome: recibo, tipo: object, significado: 'Resultado da remoção ou do expurgo.', pode_faltar: false}
+      muda: 'Remove sem volta; obra com conceito volta obra-sustenta-conceito.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [forma-invalida, chave-inexistente, obra-sustenta-conceito, valor-em-uso, impressao-substituida, campo-ausente, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: ligar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cria ou atualiza uma ligação entre dois conceitos no tesauro (frase na entrada padrão).
+    forma:
+      - 'acervo ligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo ligar c00120 travessia c00053'
+    obrigacao:
+      manda:
+        - {nome: origem, tipo: string, significado: 'Conceito de origem.', pode_faltar: false}
+        - {nome: tipo, tipo: string, significado: 'Tipo de ligação controlada.', pode_faltar: false}
+        - {nome: destino, tipo: string, significado: 'Conceito de destino.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: ligacao, tipo: object, significado: 'Ligação gravada.', pode_faltar: false}
+      muda: 'Grava a ligação e publica ligar no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, campo-ausente, regra-violada, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: desligar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove uma ligação entre dois conceitos no tesauro.
+    forma:
+      - 'acervo desligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo desligar c00120 travessia c00053'
+    obrigacao:
+      manda:
+        - {nome: origem, tipo: string, significado: 'Conceito de origem.', pode_faltar: false}
+        - {nome: tipo, tipo: string, significado: 'Tipo de ligação.', pode_faltar: false}
+        - {nome: destino, tipo: string, significado: 'Conceito de destino.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Confirmação da remoção.', pode_faltar: false}
+      muda: 'Remove a ligação e publica desligar no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: lastrear
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Põe ou atualiza o lastro de uma obra num conceito (frase ou YAML na entrada padrão).
+    forma:
+      - 'acervo lastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo lastrear 73eaf549 adota c00007'
+    obrigacao:
+      manda:
+        - {nome: obra, tipo: string, significado: 'Obra que sustenta o conceito.', pode_faltar: false}
+        - {nome: tipo, tipo: string, significado: 'Tipo de lastro.', pode_faltar: false}
+        - {nome: conceito, tipo: string, significado: 'Conceito lastreado.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: lastro, tipo: object, significado: 'Lastro gravado.', pode_faltar: false}
+      muda: 'Grava o lastro e publica lastrear no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, campo-ausente, regra-violada, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: deslastrear
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove o lastro de uma obra num conceito.
+    forma:
+      - 'acervo deslastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo deslastrear 73eaf549 adota c00007'
+    obrigacao:
+      manda:
+        - {nome: obra, tipo: string, significado: 'Obra do lastro.', pode_faltar: false}
+        - {nome: tipo, tipo: string, significado: 'Tipo de lastro.', pode_faltar: false}
+        - {nome: conceito, tipo: string, significado: 'Conceito do lastro.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Confirmação da remoção.', pode_faltar: false}
+      muda: 'Remove o lastro e publica deslastrear no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: evidenciar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Registra uma prova de garantia num conceito (texto ou YAML na entrada padrão).
+    forma:
+      - 'acervo evidenciar <conceito> [<garantia>] [--pedido <uuid>] [--json]'
+    exemplo: 'acervo evidenciar c00007 literaria'
+    obrigacao:
+      manda:
+        - {nome: conceito, tipo: string, significado: 'Conceito evidenciado.', pode_faltar: false}
+        - {nome: garantia, tipo: string, significado: 'Tipo de garantia.', pode_faltar: true}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: evidencia, tipo: object, significado: 'Evidência gravada com id.', pode_faltar: false}
+      muda: 'Registra a evidência e publica evidenciar no tesauro.'
+      repeticao: repete-com-a-mesma-chave
+    recusas: [forma-invalida, chave-inexistente, campo-ausente, regra-violada, sem-sujeito, origem-estranha, acervo-indisponivel]
+  - nome: desevidenciar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Remove uma prova de garantia de um conceito.
+    forma:
+      - 'acervo desevidenciar <conceito> <evidencia_id> [--pedido <uuid>] [--json]'
+    exemplo: 'acervo desevidenciar c00007 42'
+    obrigacao:
+      manda:
+        - {nome: conceito, tipo: string, significado: 'Conceito alvo.', pode_faltar: false}
+        - {nome: evidencia_id, tipo: string, significado: 'Identificador numérico da evidência.', pode_faltar: false}
+      credencial: 'Concessão de escrita sobre conceito.'
+      antes: []
+    contrapartida:
+      volta:
+        - {nome: recibo, tipo: object, significado: 'Confirmação da remoção.', pode_faltar: false}
+      muda: 'Remove a evidência e publica desevidenciar no tesauro.'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: extrato
     ato_catalogo: ler
     modo: leitura
@@ -606,43 +724,41 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria conceito no tesauro ou carrega tabela de pouso analítico.
+    resumo: Cria obra, seção derivada, agente, conceito ou candidato pela API, ou tabela de análise.
     forma:
-      - 'acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]'
+      - 'acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]'
+      - 'acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]'
       - 'acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]'
-      - 'acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<args>...] [--json]'
-    exemplo: 'acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao <t> --natureza modelo --estatuto doutrinario'
+    exemplo: 'acervo criar obra'
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: 'Conceito ou tabela nova.', pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: 'Classe do objeto novo (documento na entrada padrão).', pode_faltar: false}
       credencial: 'Concessão de escrita no acervo.'
       antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'Conceito ou tabela criada.', pode_faltar: false}
-      muda: 'Cria o conceito ou carrega a tabela.'
+        - {nome: recibo, tipo: object, significado: 'Objeto criado com o código e quem gravou.', pode_faltar: false}
+      muda: 'Cria o objeto na API do acervo ou carrega a tabela de análise.'
       repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, campo-ausente, campo-exigido-pelo-tipo, regra-violada, impressao-substituida, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Atualiza atributos ou rótulos de um conceito conferindo a versão.
+    resumo: Altera obra, seção derivada, agente, conceito, verbete, candidato ou valor de lista pela API.
     forma:
-      - 'acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--rotulo <texto>] [--lingua <iso>] [--definicao <texto>] [--natureza <n>] [--estatuto <e>] [--endereco <texto>] [--pai <slug>] [--sem-pai] [--tipo <t>] [--garantia <g>] [--lastro <obra>] [--rotulo-alt <lingua|rotulo>] [--sem-rotulo-alt <rotulo>] [--filhos-exclusivos] [--sem-filhos-exclusivos] [--pedido <uuid7>] [--autor <slug>] [--json]'
-      - 'acervo trocar tesauro conceito <codigo> [--comunidade <slug>] [--pergunta <texto>] [--pergunta-competencia <texto>] [--familia <slug>] [--nota-historica <texto>] [--sujeito <slug>] [--cadeira <slug>] [<args>...] [--json]'
-    exemplo: 'acervo trocar biblioteca conceito exemplo <versao> --motivo ajuste'
+      - 'acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>> [--se-hash <h>] [--pedido <uuid>] [--json]'
+    exemplo: 'acervo trocar 73eaf549'
     obrigacao:
       manda:
-        - {nome: conceito, tipo: string, significado: 'Conceito alterado.', pode_faltar: false}
-        - {nome: versao, tipo: string, significado: 'Versão lida do conceito, na biblioteca.', pode_faltar: true}
-      credencial: 'Concessão de escrita sobre conceito.'
-      antes: ['Ler o conceito para obter a versão vigente.']
+        - {nome: alvo, tipo: string, significado: 'Endereço do objeto alterado (documento na entrada padrão).', pode_faltar: false}
+      credencial: 'Concessão de escrita no acervo.'
+      antes: []
     contrapartida:
       volta:
-        - {nome: recibo, tipo: object, significado: 'Conceito com a versão nova.', pode_faltar: false}
-      muda: 'Troca só os atributos enviados.'
-      repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+        - {nome: recibo, tipo: object, significado: 'Objeto atualizado.', pode_faltar: false}
+      muda: 'Troca os campos enviados (em obra, manda à API só a diferença das tags).'
+      repeticao: repete-sem-efeito-novo
+    recusas: [forma-invalida, chave-inexistente, campo-ausente, campo-exigido-pelo-tipo, regra-violada, impressao-substituida, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: renomear
     ato_catalogo: escrever
     modo: escrita
@@ -704,22 +820,21 @@ operacoes:
   - nome: ensaiar
     ato_catalogo: ler
     modo: leitura
-    resumo: Ensaia operação de escrita do tesauro sem gravar.
+    resumo: Executa uma escrita em transação revertida pela API e mostra o que ela faria, sem gravar.
     forma:
-      - 'acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]'
-      - 'acervo ensaiar tesauro <ato> [<args>...] [--json]'
-    exemplo: 'acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo'
+      - 'acervo ensaiar <criar|trocar|reparar|restaurar|ligar|desligar|lastrear|deslastrear|evidenciar|desevidenciar|apagar> [<args>...] [--se-hash <h>] [--json]'
+    exemplo: 'acervo ensaiar trocar 73eaf549'
     obrigacao:
       manda:
-        - {nome: ato, tipo: string, significado: 'Escrita ensaiada, com os argumentos dela.', pode_faltar: false}
-      credencial: 'Concessão de leitura sobre conceito.'
+        - {nome: ato, tipo: string, significado: 'Palavra de escrita ensaiada, com o alvo e a entrada padrão dela.', pode_faltar: false}
+      credencial: 'Concessão de leitura no acervo.'
       antes: []
     contrapartida:
       volta:
-        - {nome: resultado, tipo: object, significado: 'O que mudaria ou o que impede a escrita.', pode_faltar: false}
+        - {nome: resultado, tipo: object, significado: 'Resposta que a escrita daria, sem persistir.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [forma-invalida, chave-inexistente, obra-sustenta-conceito, campo-ausente, campo-exigido-pelo-tipo, regra-violada, ensaio-fora-do-alcance, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: despachar
     ato_catalogo: despachar
     modo: escrita
@@ -959,8 +1074,88 @@ codigos:
   - codigo: acervo-indisponivel
     classe_saida: quebra
     saida: 3
-    atos: [ler, listar, verificar]
+    atos: [ler, listar, verificar, criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
     diagnostico: "O serviço do acervo não respondeu."
     cura: "Verifique a saúde da stack acervo."
     proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: obra-sustenta-conceito
+    classe_saida: engano
+    saida: 1
+    atos: [apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "A obra sustenta conceito no tesauro; fatos traz lastros e evidencias."
+    cura: "Retire os lastros e evidências pelo tesauro antes de expurgar."
+    proximo: "acervo deslastrear <obra> <tipo> <conceito>"
+  - codigo: valor-em-uso
+    classe_saida: engano
+    saida: 1
+    atos: [apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O valor de lista ainda está em uso."
+    cura: "Remova o uso citado em fatos antes de apagar."
+    proximo: "acervo listar lista"
+  - codigo: ancora-repetida
+    classe_saida: engano
+    saida: 1
+    atos: [criar, trocar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Duas seções usam a mesma âncora."
+    cura: "Use âncoras distintas e repita."
+    proximo: "acervo listar secao <obra>"
+  - codigo: campo-ausente
+    classe_saida: erro
+    saida: 2
+    atos: [criar, trocar, reparar, ligar, lastrear, evidenciar, apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Falta um campo exigido pela operação."
+    cura: "Preencha os campos citados em fatos e repita."
+    proximo: "acervo criar --help"
+  - codigo: campo-exigido-pelo-tipo
+    classe_saida: erro
+    saida: 2
+    atos: [criar, trocar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O tipo de documento exige ou veda emissor, data ou identificador."
+    cura: "Ajuste o documento ao tipo escolhido."
+    proximo: "acervo ler lista:tipos-de-documento"
+  - codigo: assinatura-divergente
+    classe_saida: erro
+    saida: 2
+    atos: [criar, trocar]
+    regra: "api:acervo"
+    diagnostico: "A assinatura SHA-256 não confere com os bytes enviados."
+    cura: "Recalcule a assinatura e repita."
+    proximo: "acervo ler --help"
+  - codigo: pedido-com-conteudo-diferente
+    classe_saida: erro
+    saida: 2
+    atos: [criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A chave Idempotency-Key já foi usada com outro conteúdo."
+    cura: "Use uma nova chave em --pedido."
+    proximo: "acervo criar --help"
+  - codigo: ensaio-fora-do-alcance
+    classe_saida: erro
+    saida: 2
+    atos: [ensaiar]
+    regra: "api:acervo"
+    diagnostico: "A operação pedida fica fora do ensaio."
+    cura: "Ensaie apenas operações de escrita em JSON."
+    proximo: "acervo ensaiar --help"
+  - codigo: sem-sujeito
+    classe_saida: acesso
+    saida: 4
+    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A escrita chegou sem pessoa declarada no cabeçalho."
+    cura: "Chame pela porta da casa com sessão ativa."
+    proximo: "acervo ler --help"
+  - codigo: origem-estranha
+    classe_saida: acesso
+    saida: 4
+    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A escrita traz cabeçalho de navegador na entrada interna."
+    cura: "Execute pelo verbo ou cliente interno."
+    proximo: "acervo ler --help"

@@ -21,24 +21,7 @@ from tesauro_novo_conceito import REGRA_TESAURO, executar_ato_conceito
 from tesauro_novo_db import SAIDA_FORMA
 from tesauro_novo_exportar import executar_exportacao
 
-ATOS_SUPORTADOS = frozenset(
-    {
-        "criar",
-        "trocar",
-        "renomear",
-        "escrever",
-        "definir",
-        "retirar",
-        "relacionar",
-        "desrelacionar",
-        "apagar",
-        "admitir",
-        "descartar",
-        "ingerir",
-        "ensaiar",
-        "exportar",
-    }
-)
+ATOS_SUPORTADOS = frozenset({"ingerir", "exportar"})
 
 _ENTIDADES_CANDIDATO = frozenset({"candidato", "candidatos"})
 _ATOS_SO_CANDIDATO = frozenset({"admitir", "descartar", "ingerir"})

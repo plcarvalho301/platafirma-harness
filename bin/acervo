@@ -4,7 +4,7 @@
 # dono: dados
 # classe: B
 # use para: incorporar item, «põe essa obra no acervo», «ingere o repo de docs»; classificar item, «cataloga essa obra», «de que domínio ela é?»; definir e relacionar conceitos no tesauro, «o que é o conceito X?», «como X se liga a Y?»; selar impressão, pôr item em serviço, retirar e restaurar item; publicar página de wiki
-# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), reparar (escrita, curadoria), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro), despachar (escrita, analise), verificar (leitura, analise), consultar (leitura, analise), entregar (escrita, analise)
+# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), reparar (escrita, curadoria), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), ligar (escrita, tesauro), desligar (escrita, tesauro), lastrear (escrita, tesauro), deslastrear (escrita, tesauro), evidenciar (escrita, tesauro), desevidenciar (escrita, tesauro), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, acervo), trocar (escrita, acervo), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, acervo), despachar (escrita, analise), verificar (leitura, analise), consultar (leitura, analise), entregar (escrita, analise)
 # forma: texto
 # le: pipeline=repo,acervo.obra
 # le: ler=acervo.obra,acervo.registro,repo
@@ -30,6 +30,12 @@
 # le: retirar=acervo.obra
 # le: restaurar=acervo.obra
 # le: apagar=acervo.obra,minio
+# le: ligar=acervo.obra
+# le: desligar=acervo.obra
+# le: lastrear=acervo.obra
+# le: deslastrear=acervo.obra
+# le: evidenciar=acervo.obra
+# le: desevidenciar=acervo.obra
 # le: extrato=acervo.*
 # le: exportar=acervo.*,repo
 # le: balde=acervo.*,minio
@@ -67,6 +73,12 @@
 # escreve: retirar=acervo.obra,motor,repo
 # escreve: restaurar=acervo.obra,repo
 # escreve: apagar=acervo.obra,motor,minio
+# escreve: ligar=acervo.obra
+# escreve: desligar=acervo.obra
+# escreve: lastrear=acervo.obra
+# escreve: deslastrear=acervo.obra
+# escreve: evidenciar=acervo.obra
+# escreve: desevidenciar=acervo.obra
 # escreve: extrato=arquivo-local
 # escreve: exportar=repo
 # escreve: balde=acervo.obra,minio
@@ -802,12 +814,12 @@ forma_velha_retirar() {
   avisa "acervo curar biblioteca $velha" "$nova" "gramatica"
 }
 
-# Partição tesauro: leitura e verificação vão por api:acervo; escrita segue em tesauro_novo.py.
+# Partição tesauro: leitura/verificação vão por leitura_api.py; apenas exportar e ingerir seguem em tesauro_novo.py.
 if [ "${1:-}" = "tesauro" ]; then
   case "$ATO" in
     ler|listar|verificar)
       exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" "$ATO" "$@" ;;
-    criar|trocar|renomear|escrever|definir|retirar|relacionar|desrelacionar|apagar|admitir|descartar|ingerir|ensaiar|exportar)
+    exportar|ingerir)
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/tesauro_novo.py" "$ATO" "$@" ;;
   esac
@@ -819,7 +831,14 @@ case "$ATO" in
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" criar "$@"
     fi
-    exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
+    exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" criar "$@" ;;
+  trocar|ensaiar|reparar|ligar|desligar|lastrear|deslastrear|evidenciar|desevidenciar)
+    exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" "$ATO" "$@" ;;
+  restaurar)
+    if [ "${1:-}" = "casa" ] && [ "${2:-}" = "revisao" ]; then
+      retirada "$ATO" "$@"
+    fi
+    exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" restaurar "$@" ;;
   descartar)
     case "${1:-}" in
       bs-*|rs-*)
@@ -834,7 +853,7 @@ case "$ATO" in
           "acervo apagar analise ${2:-<id>}" ;;
     esac
     exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
-  trocar|renomear|gravar|admitir|ensaiar)
+  renomear|gravar|admitir)
     exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
   catalogar)
     if [ "${1:-}" = "lote" ]; then
@@ -861,8 +880,11 @@ case "$ATO" in
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" apagar "$@"
     fi
-    retirada "$ATO" "$@" ;;
-  reparar|retirar|restaurar|recolher|repor) retirada "$ATO" "$@" ;;
+    if [ "${1:-}" = "biblioteca" ] && [ "${2:-}" = "espelho" ]; then
+      retirada "$ATO" "$@"
+    fi
+    exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" apagar "$@" ;;
+  retirar|recolher|repor) retirada "$ATO" "$@" ;;
 
   resolver)
     _recusar_json 2 "ato-retirado" "acervo resolver" "$*" \

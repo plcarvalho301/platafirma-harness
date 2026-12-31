@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -92,14 +93,22 @@ def montar_cabecalhos(
     if_match: str | None = None,
     accept: str = "application/json",
     tem_corpo: bool = False,
+    content_type: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, str]:
-    """Monta cabeçalhos HTTP internos de autoria, sessão, rastreio e `If-Match`."""
+    """Monta cabeçalhos HTTP internos de autoria, sessão, rastreio, `If-Match` e `Idempotency-Key`."""
     headers = _montar_cabecalhos_base(env, tem_corpo=tem_corpo)
     headers["Accept"] = accept
+    if content_type:
+        headers["Content-Type"] = content_type
     if if_match:
         etag = _ascii_limpo(if_match).strip('"')
         if etag:
             headers["If-Match"] = f'"{etag}"'
+    if idempotency_key:
+        chave = _ascii_limpo(idempotency_key)
+        if chave:
+            headers["Idempotency-Key"] = chave
     return headers
 
 
@@ -108,6 +117,10 @@ class OpcoesRequisicao:
     """Parâmetros opcionais de uma chamada HTTP em `ClienteAcervo.requisitar`."""
 
     params: Mapping[str, Any] | None = None
+    corpo: Any = None
+    corpo_bytes: bytes | None = None
+    content_type: str | None = None
+    idempotency_key: str | None = None
     if_match: str | None = None
     accept: str = "application/json"
     texto_cru: bool = False
@@ -159,7 +172,7 @@ def _decodificar_erro_http(status: int, corpo: str, headers: Mapping[str, str], 
         403: "origem-estranha",
         404: "endereco-inexistente",
         405: "metodo-nao-permitido",
-        409: "obra-sem-texto",
+        409: "conflito",
         412: "impressao-substituida",
         422: "argumento-invalido",
         503: "acervo-indisponivel",
@@ -256,16 +269,34 @@ class ClienteAcervo:
         return self._montar_url(f"/arquivos/{urllib.parse.quote(sha256, safe='')}/conteudo", None, prefixo_api=True)
 
     def requisitar(self, metodo: str, caminho: str, opcoes: OpcoesRequisicao | None = None) -> RespostaAPI:
-        """Executa uma requisição HTTP contra `api:acervo` com retry seguro em leitura."""
+        """Executa uma requisição HTTP contra `api:acervo` com corpo JSON ou bytes e retry só em leitura."""
         op = opcoes or OpcoesRequisicao()
         metodo_up = metodo.upper()
         url = self._montar_url(caminho, op.params, prefixo_api=op.prefixo_api)
         passo = op.passo or f"{metodo_up} {caminho}"
-        headers = montar_cabecalhos(self.env, if_match=op.if_match, accept=op.accept)
+        data: bytes | None = None
+        content_type = op.content_type
+        if op.corpo_bytes is not None:
+            data = op.corpo_bytes
+            content_type = content_type or "application/octet-stream"
+        elif op.corpo is not None:
+            data = json.dumps(op.corpo, ensure_ascii=False).encode("utf-8")
+            content_type = content_type or "application/json"
+        idem = op.idempotency_key
+        if idem is None and metodo_up == "POST" and not caminho.rstrip("/").endswith("/ensaios"):
+            idem = str(uuid.uuid4())
+        headers = montar_cabecalhos(
+            self.env,
+            if_match=op.if_match,
+            accept=op.accept,
+            tem_corpo=data is not None,
+            content_type=content_type,
+            idempotency_key=idem,
+        )
         tentativas = _TENTATIVAS_LEITURA if metodo_up in ("GET", "HEAD") else 1
 
         for idx in range(tentativas):
-            req = urllib.request.Request(url, headers=headers, method=metodo_up)
+            req = urllib.request.Request(url, data=data, headers=headers, method=metodo_up)
             try:
                 with urllib.request.urlopen(req, timeout=self.prazo_s) as resp:
                     bruto = resp.read().decode("utf-8", errors="replace")
@@ -456,3 +487,64 @@ class ClienteAcervo:
     def listar_mudancas_tesauro(self, params: Mapping[str, Any] | None = None) -> RespostaAPI:
         """Lista mudanças do registro do tesauro posteriores a `desde`."""
         return self.requisitar("GET", "/tesauro/mudancas", OpcoesRequisicao(params=params, passo="listar mudanças do tesauro"))
+
+    def escrever(
+        self,
+        metodo: str,
+        caminho: str,
+        corpo: Any = None,
+        *,
+        if_match: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        idempotency_key: str | None = None,
+        passo: str = "",
+    ) -> RespostaAPI:
+        """Executa escrita JSON (`POST`, `PUT`, `PATCH` ou `DELETE`) contra `api:acervo`."""
+        return self.requisitar(
+            metodo,
+            caminho,
+            OpcoesRequisicao(
+                params=params,
+                corpo=corpo,
+                if_match=if_match,
+                idempotency_key=idempotency_key,
+                passo=passo,
+            ),
+        )
+
+    def enviar_bytes(
+        self,
+        caminho: str,
+        dados: bytes,
+        *,
+        params: Mapping[str, Any] | None = None,
+        content_type: str = "application/octet-stream",
+        passo: str = "",
+    ) -> RespostaAPI:
+        """Envia bytes crus em `PUT` (original ou espelho) contra `api:acervo`."""
+        return self.requisitar(
+            "PUT",
+            caminho,
+            OpcoesRequisicao(
+                params=params,
+                corpo_bytes=dados,
+                content_type=content_type,
+                passo=passo,
+            ),
+        )
+
+    def ensaiar(
+        self,
+        metodo: str,
+        endereco: str,
+        corpo: Mapping[str, Any] | None = None,
+        *,
+        if_match: str | None = None,
+    ) -> RespostaAPI:
+        """Envia escrita descrita para `POST /api/ensaios` sem gravar."""
+        payload: dict[str, Any] = {"metodo": metodo.upper(), "endereco": endereco}
+        if corpo is not None:
+            payload["corpo"] = dict(corpo)
+        if if_match:
+            payload["cabecalhos"] = {"If-Match": f'"{if_match.strip().strip(chr(34))}"'}
+        return self.requisitar("POST", "/ensaios", OpcoesRequisicao(corpo=payload, passo=f"ensaiar {metodo.upper()} {endereco}"))

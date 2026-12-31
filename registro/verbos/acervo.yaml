@@ -475,19 +475,15 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: o reparo da obra
-    resumo: coloca obra quebrada em reparo temporário (até 7 dias) e tira sua impressão de serviço
+    resumo: tira a obra de serviço por reparo, lendo o motivo na entrada padrão
     uso:
-      - "acervo reparar biblioteca obra <obra> --motivo <m> [--dias <1..7>] [--apply] [--json]"
+      - "acervo reparar <obra> [--pedido <uuid>] [--json]"
     flags:
-      - flag: "--motivo <texto>"
-        resumo: motivo do reparo da obra
-      - flag: "--dias <n>"
-        resumo: prazo em dias (1 a 7, padrão 7)
-      - flag: "--apply"
-        resumo: aplica a entrada em reparo (sem ela mostra o plano)
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
       - flag: "--json"
-        resumo: emite o retorno em JSON
-    exemplo: "acervo reparar biblioteca obra <id> --motivo \"conversor quebrou\" --apply"
+        resumo: retorno em JSON
+    exemplo: "acervo reparar 73eaf549"
 
   - nome: retirar
     ato_catalogo: escrever
@@ -503,31 +499,121 @@ operacoes:
   - nome: restaurar
     ato_catalogo: escrever
     escrita: true
-    operacao: a restauração da revisão da wiki
-    resumo: restaura revisão da wiki (obra não tem estado retirado)
+    operacao: a restauração da obra ou revisão
+    resumo: devolve obra em reparo ao serviço ou restaura revisão da wiki
     uso:
+      - "acervo restaurar <obra> [--pedido <uuid>] [--json]"
       - "acervo restaurar casa revisao <revid>... --motivo <m> [--apply]"
-    exemplo: "acervo restaurar casa revisao <revid> --motivo \"volta ao histórico\""
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo restaurar 73eaf549"
 
   - nome: apagar
     ato_catalogo: apagar
     escrita: true
-    operacao: a remoção definitiva da obra ou da análise
-    resumo: expurga obra da biblioteca com registro de auditoria ou descarta objeto analítico
+    operacao: a remoção definitiva no acervo
+    resumo: expurga obra (motivo na entrada padrão), remove seção derivada, conceito, valor de lista ou análise
     uso:
-      - "acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]"
+      - "acervo apagar <obra> [--pedido <uuid>] [--json]"
+      - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
+      - "acervo apagar <conceito> [--json]"
+      - "acervo apagar lista:<nome>.<chave> [--json]"
       - "acervo apagar analise <id>"
-      - "acervo apagar tesauro conceito <codigo> --motivo <m> [--json]"
     flags:
-      - flag: "--motivo <texto>"
-        resumo: motivo obrigatório gravado em acervo.obra_expurgo
-      - flag: "--confirmar-derivacoes"
-        resumo: confirma expurgo quando há derivações dependentes
-      - flag: "--apply"
-        resumo: executa o expurgo (sem ela mostra o plano)
+      - flag: "--se-hash <h>"
+        resumo: If-Match da impressão
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
       - flag: "--json"
-        resumo: emite o retorno em JSON
-    exemplo: "acervo apagar biblioteca obra <id> --motivo \"duplicata\" --apply"
+        resumo: retorno em JSON
+    exemplo: "acervo apagar 73eaf549"
+
+  - nome: ligar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a ligação entre dois conceitos
+    resumo: cria ou atualiza ligação entre dois conceitos no tesauro (frase na entrada padrão)
+    uso:
+      - "acervo ligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo ligar c00120 travessia c00053"
+
+  - nome: desligar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de ligação entre dois conceitos
+    resumo: remove ligação entre dois conceitos no tesauro
+    uso:
+      - "acervo desligar <origem> <tipo> <destino> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo desligar c00120 travessia c00053"
+
+  - nome: lastrear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o lastro de uma obra num conceito
+    resumo: põe ou atualiza o lastro de uma obra num conceito (frase ou YAML na entrada padrão)
+    uso:
+      - "acervo lastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo lastrear 73eaf549 adota c00007"
+
+  - nome: deslastrear
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de lastro
+    resumo: remove o lastro de uma obra num conceito
+    uso:
+      - "acervo deslastrear <obra> <tipo> <conceito> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo deslastrear 73eaf549 adota c00007"
+
+  - nome: evidenciar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: o registro de prova de garantia
+    resumo: registra prova de garantia num conceito (texto ou YAML na entrada padrão)
+    uso:
+      - "acervo evidenciar <conceito> [<garantia>] [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo evidenciar c00007 literaria"
+
+  - nome: desevidenciar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a remoção de prova de garantia
+    resumo: remove uma prova de garantia de um conceito
+    uso:
+      - "acervo desevidenciar <conceito> <evidencia_id> [--pedido <uuid>] [--json]"
+    flags:
+      - flag: "--pedido <uuid>"
+        resumo: chave de idempotência
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo desevidenciar c00007 42"
 
   - nome: extrato
     ato_catalogo: ler
@@ -561,132 +647,37 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    operacao: a criação do conceito ou da tabela de análise
-    resumo: cria conceito no tesauro ou carrega tabela de pouso analítico
+    operacao: a criação no acervo ou da tabela de análise
+    resumo: cria obra, seção derivada, agente, conceito ou candidato pela API (documento na entrada padrão), ou tabela de análise
     uso:
-      - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
+      - "acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]"
+      - "acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]"
       - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
-      - "acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<args>...] [--json]"
     flags:
+      - {flag: "--se-hash <h>", resumo: "If-Match da impressão na criação de seção"}
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência da gravação"}
       - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
     subcomandos:
-      - biblioteca
-      - tesauro
+      - obra
+      - secao
+      - agente
+      - conceito
+      - candidato
       - analise
-    subcomandos_detalhe:
-      - nome: biblioteca
-        resumo: cria conceito na biblioteca
-        uso:
-          - "acervo criar biblioteca conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
-        flags:
-          - {flag: "--rotulo <t>", resumo: "nome preferido do conceito"}
-          - {flag: "--definicao <t>", resumo: "definição do conceito"}
-          - {flag: "--natureza <n>", resumo: "natureza do conceito"}
-          - {flag: "--estatuto <e>", resumo: "estatuto do conceito"}
-          - {flag: "--lingua <iso>", resumo: "língua do rótulo, em duas letras"}
-          - {flag: "--rotulo-alt <l|r>", resumo: "rótulo alternativo com a língua; repetível"}
-          - {flag: "--pai <slug>", resumo: "conceito mais amplo"}
-          - {flag: "--tipo <t>", resumo: "tipo da ligação com o pai"}
-          - {flag: "--garantia <g>", resumo: "garantia da ligação"}
-          - {flag: "--motivo <t>", resumo: "motivo da criação"}
-          - {flag: "--lastro <obra>", resumo: "obra que sustenta a ligação"}
-          - {flag: "--endereco <t>", resumo: "endereço do conceito"}
-          - {flag: "--trata-de <t>", resumo: "assunto de que o conceito trata"}
-          - {flag: "--filhos-exclusivos", resumo: "declara que os filhos se excluem"}
-          - {flag: "--sem-hermit", resumo: "dispensa o raciocinador na conferência"}
-          - {flag: "--pedido <uuid7>", resumo: "chave de idempotência da gravação"}
-          - {flag: "--autor <slug>", resumo: "autor do registro"}
-          - {flag: "--json", resumo: "devolve o recibo em JSON"}
-        exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
-      - nome: tesauro
-        resumo: cria conceito no tesauro ou lhe acrescenta rótulo, papel, lastro ou evidência
-        uso:
-          - "acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<codigo>] [<args>...] [--json]"
-        flags:
-          - {flag: "--preferido <t>", resumo: "nome preferido"}
-          - {flag: "--rotulo <t>", resumo: "o mesmo nome"}
-          - {flag: "--lingua <iso>", resumo: "língua do nome"}
-          - {flag: "--garantia-nome <g>", resumo: "garantia do nome"}
-          - {flag: "--variante <t>", resumo: "nome variante; repetível"}
-          - {flag: "--codigo <c>", resumo: "código do conceito novo"}
-          - {flag: "--comunidade <c>", resumo: "comunidade de uso"}
-          - {flag: "--pergunta <t>", resumo: "pergunta de competência"}
-          - {flag: "--familia <f>", resumo: "família do conceito"}
-          - {flag: "--natureza <n>", resumo: "natureza"}
-          - {flag: "--estatuto <e>", resumo: "estatuto"}
-          - {flag: "--nota-historica <t>", resumo: "nota histórica"}
-          - {flag: "--forma <t>", resumo: "forma do rótulo"}
-          - {flag: "--tipo <t>", resumo: "tipo do rótulo ou lastro"}
-          - {flag: "--garantia <g>", resumo: "garantia do registro"}
-          - {flag: "--papel <p>", resumo: "papel do conceito"}
-          - {flag: "--camada <c>", resumo: "camada do papel"}
-          - {flag: "--obra <o>", resumo: "obra citada"}
-          - {flag: "--frase <t>", resumo: "frase da obra"}
-          - {flag: "--secao <s>", resumo: "seção da obra"}
-          - {flag: "--rotulo-na-obra <t>", resumo: "nome usado na obra"}
-          - {flag: "--definicao-na-obra <t>", resumo: "definição da obra"}
-          - {flag: "--eh-origem", resumo: "obra de origem"}
-          - {flag: "--id <i>", resumo: "id da evidência"}
-          - {flag: "--texto <t>", resumo: "texto da evidência"}
-          - {flag: "--endereco <t>", resumo: "endereço da evidência"}
-          - {flag: "--evento <e>", resumo: "evento da evidência"}
-          - {flag: "--sujeito <s>", resumo: "sujeito que assina"}
-          - {flag: "--cadeira <c>", resumo: "cadeira que assina"}
-          - {flag: "--json", resumo: "recibo em JSON"}
-        exemplo: "acervo criar tesauro rotulo c00001 --forma Exemplo --lingua pt"
-    alvo:
-      - {argumentos: [conceito, "<chave>"], classe: conceito}
-      - {argumentos: [biblioteca, conceito, "<chave>"], classe: conceito}
-      - argumentos: [tesauro, conceito]
-        classe: conceito
-        opcoes:
-          - {opcao: "--codigo", valores: ["<chave>"]}
-      - {argumentos: [tesauro, rotulo, "<chave>"], classe: conceito}
-      - {argumentos: [tesauro, papel, "<chave>"], classe: conceito}
-      - {argumentos: [tesauro, lastro, "<chave>"], classe: conceito}
-      - {argumentos: [tesauro, evidencia, "<chave>"], classe: conceito}
-    exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
+    exemplo: "acervo criar obra"
 
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    operacao: a alteração do conceito
-    resumo: atualiza atributos ou rótulos de conceito conferindo a versão
+    operacao: a alteração no acervo
+    resumo: altera obra, seção derivada, agente, conceito, verbete, candidato ou valor de lista pela API (documento na entrada padrão)
     uso:
-      - "acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--json]"
-      - "acervo trocar tesauro conceito <codigo> [<args>...] [--json]"
+      - "acervo trocar <obra|obra#ancora|agente:<cod>|conceito|conceito.verbete|candidato:<id>|lista:<nome>.<chave>> [--se-hash <h>] [--pedido <uuid>] [--json]"
     flags:
-      - {flag: "--motivo <texto>", resumo: "motivo da mudança"}
-      - {flag: "--rotulo <texto>", resumo: "novo rótulo preferido"}
-      - {flag: "--lingua <iso>", resumo: "língua do rótulo, em duas letras"}
-      - {flag: "--definicao <texto>", resumo: "nova definição"}
-      - {flag: "--natureza <n>", resumo: "nova natureza"}
-      - {flag: "--estatuto <e>", resumo: "novo estatuto"}
-      - {flag: "--endereco <texto>", resumo: "novo endereço do conceito"}
-      - {flag: "--pai <slug>", resumo: "novo conceito mais amplo"}
-      - {flag: "--tipo <t>", resumo: "tipo da ligação com o pai"}
-      - {flag: "--garantia <g>", resumo: "garantia da ligação"}
-      - {flag: "--lastro <obra>", resumo: "obra que sustenta a ligação"}
-      - {flag: "--rotulo-alt <lingua|rotulo>", resumo: "acrescenta rótulo alternativo; repetível"}
-      - {flag: "--sem-rotulo-alt <rotulo>", resumo: "tira rótulo alternativo; repetível"}
-      - {flag: "--filhos-exclusivos", resumo: "declara que os filhos se excluem"}
-      - {flag: "--sem-filhos-exclusivos", resumo: "desfaz a exclusão entre os filhos"}
-      - {flag: "--sem-pai", resumo: "tira o conceito mais amplo"}
-      - {flag: "--pedido <uuid7>", resumo: "chave de idempotência da gravação"}
-      - {flag: "--autor <slug>", resumo: "autor do registro"}
-      - {flag: "--sujeito <slug>", resumo: "sujeito que assina a escrita no tesauro"}
-      - {flag: "--cadeira <slug>", resumo: "cadeira que assina a escrita no tesauro"}
-      - {flag: "--comunidade <slug>", resumo: "comunidade que usa o conceito"}
-      - {flag: "--pergunta <texto>", resumo: "pergunta de competência que o conceito responde"}
-      - {flag: "--pergunta-competencia <texto>", resumo: "o mesmo que --pergunta"}
-      - {flag: "--familia <slug>", resumo: "família do conceito"}
-      - {flag: "--nota-historica <texto>", resumo: "nota sobre a história do conceito"}
+      - {flag: "--se-hash <h>", resumo: "If-Match da impressão na alteração de seção"}
+      - {flag: "--pedido <uuid>", resumo: "chave de idempotência da gravação"}
       - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
-    alvo:
-      - {argumentos: [conceito, "<chave>", "<livre>"], classe: conceito}
-      - {argumentos: [biblioteca, conceito, "<chave>", "<livre>"], classe: conceito}
-      - {argumentos: [tesauro, conceito, "<chave>"], classe: conceito}
-    exemplo: "acervo trocar biblioteca conceito exemplo <versao> --motivo \"ajuste\""
+    exemplo: "acervo trocar 73eaf549"
 
   - nome: renomear
     ato_catalogo: escrever
@@ -721,12 +712,16 @@ operacoes:
   - nome: ensaiar
     ato_catalogo: ler
     escrita: false
-    operacao: o ensaio da mudança no tesauro
-    resumo: ensaia operação de escrita do tesauro sem gravar
+    operacao: o ensaio de escrita no acervo
+    resumo: executa uma escrita em transação revertida e mostra o que ela faria, sem gravar
     uso:
-      - "acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]"
-      - "acervo ensaiar tesauro <ato> [<args>...] [--json]"
-    exemplo: "acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo"
+      - "acervo ensaiar <criar|trocar|reparar|restaurar|ligar|desligar|lastrear|deslastrear|evidenciar|desevidenciar|apagar> [<args>...] [--se-hash <h>] [--json]"
+    flags:
+      - flag: "--se-hash <h>"
+        resumo: If-Match da impressão
+      - flag: "--json"
+        resumo: retorno em JSON
+    exemplo: "acervo ensaiar trocar 73eaf549"
 
   - nome: despachar
     ato_catalogo: despachar
@@ -1330,8 +1325,78 @@ codigos:
   - codigo: acervo-indisponivel
     situacao: parte-da-casa-falhou
     dispara: "parada:anomalia"
-    atos: [ler, listar, verificar]
+    atos: [ler, listar, verificar, criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "api:acervo"
     diagnostico: "O serviço da API do acervo não respondeu."
     cura: "Verifique a saúde da stack acervo e repita."
     proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: obra-sustenta-conceito
+    situacao: estado-nao-permite
+    atos: [apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "A obra sustenta conceito no tesauro; fatos traz lastros e evidencias."
+    cura: "Retire os lastros e evidências pelo tesauro antes de expurgar."
+    proximo: "acervo deslastrear <obra> <tipo> <conceito>"
+  - codigo: valor-em-uso
+    situacao: estado-nao-permite
+    atos: [apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O valor de lista ainda está em uso."
+    cura: "Remova o uso citado em fatos antes de apagar."
+    proximo: "acervo listar lista"
+  - codigo: ancora-repetida
+    situacao: estado-nao-permite
+    atos: [criar, trocar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Duas seções usam a mesma âncora."
+    cura: "Use âncoras distintas e repita."
+    proximo: "acervo listar secao <obra>"
+  - codigo: campo-ausente
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, reparar, ligar, lastrear, evidenciar, apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Falta um campo exigido pela operação."
+    cura: "Preencha os campos citados em fatos e repita."
+    proximo: "acervo criar --help"
+  - codigo: campo-exigido-pelo-tipo
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O tipo de documento exige ou veda emissor, data ou identificador."
+    cura: "Ajuste o documento ao tipo escolhido."
+    proximo: "acervo ler lista:tipos-de-documento"
+  - codigo: assinatura-divergente
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar]
+    regra: "api:acervo"
+    diagnostico: "A assinatura SHA-256 não confere com os bytes enviados."
+    cura: "Recalcule a assinatura e repita."
+    proximo: "acervo ler --help"
+  - codigo: pedido-com-conteudo-diferente
+    situacao: nao-cumpre-a-regra
+    atos: [criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A chave Idempotency-Key já foi usada com outro conteúdo."
+    cura: "Use uma nova chave em --pedido."
+    proximo: "acervo criar --help"
+  - codigo: ensaio-fora-do-alcance
+    situacao: nao-cumpre-a-regra
+    atos: [ensaiar]
+    regra: "api:acervo"
+    diagnostico: "A operação pedida fica fora do ensaio."
+    cura: "Ensaie apenas operações de escrita em JSON."
+    proximo: "acervo ensaiar --help"
+  - codigo: sem-sujeito
+    situacao: acesso-negado
+    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A escrita chegou sem pessoa declarada no cabeçalho."
+    cura: "Chame pela porta da casa com sessão ativa."
+    proximo: "acervo ler --help"
+  - codigo: origem-estranha
+    situacao: acesso-negado
+    atos: [criar, trocar, ensaiar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
+    regra: "api:acervo"
+    diagnostico: "A escrita traz cabeçalho de navegador na entrada interna."
+    cura: "Execute pelo verbo ou cliente interno."
+    proximo: "acervo ler --help"
