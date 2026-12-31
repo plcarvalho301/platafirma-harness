@@ -640,7 +640,7 @@ operacoes:
           significado: Lista, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
           pode_faltar: false
       muda: As formas ler, listar, resumo e exigidos não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta.
-      repeticao: nao-repete
+      repeticao: repete-sem-efeito-novo
     recusas:
       - argumento-ausente
       - argumento-excedente
