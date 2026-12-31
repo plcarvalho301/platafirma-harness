@@ -168,42 +168,28 @@ operacoes:
         resumo: códigos separados por vírgula
       - flag: "--campos <l>"
         resumo: campos projetados
-      - flag: "--codigos <l>"
-        resumo: códigos de conceito
-      - flag: "--papel <p>"
-        resumo: papel do conceito
-      - flag: "--obra <o>"
-        resumo: obra vinculada
-      - flag: "--rascunho"
-        resumo: inclui rascunhos
-      - flag: "--destino <d>"
-        resumo: destino do candidato
-      - flag: "--pendentes"
-        resumo: só pendentes
-      - flag: "--origem <o>"
-        resumo: origem do candidato
       - flag: "--conferencia <c>"
-        resumo: resultado da guarda
+        resumo: guarda
       - flag: "--formato <f>"
-        resumo: formato digital
+        resumo: formato
       - flag: "--recorte <r>"
-        resumo: declarado ou derivado
+        resumo: recorte
       - flag: "--texto"
-        resumo: inclui texto da seção
+        resumo: texto
       - flag: "--nivel <n>"
-        resumo: nível da seção
+        resumo: nível
       - flag: "--se-hash <h>"
-        resumo: If-Match da impressão
+        resumo: If-Match
       - flag: "--registro <r>"
-        resumo: acervo ou tesauro
+        resumo: acervo|tesauro
       - flag: "--desde <n>"
-        resumo: número inicial
+        resumo: desde
       - flag: "--limite <n>"
-        resumo: página (1..200)
+        resumo: página
       - flag: "--cursor <c>"
-        resumo: próxima página
+        resumo: cursor
       - flag: "--json"
-        resumo: saída em JSON
+        resumo: JSON
     subcomandos:
       - biblioteca
       - casa
@@ -236,15 +222,31 @@ operacoes:
             resumo: emite a listagem em JSON
         exemplo: "acervo listar casa topologia"
       - nome: tesauro
-        resumo: lista conceitos, candidatos, mudanças ou listas do tesauro
+        resumo: lista conceitos, candidatos, conferências, mudanças ou listas do tesauro
         uso:
-          - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+          - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--json]"
+          - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--json]"
+          - "acervo listar mudanca --registro tesauro [--desde <n>] [--rascunho] [--limite <n>] [--json]"
         flags:
-          - flag: "--termo <texto>"
-            resumo: filtra itens pelo termo informado
+          - flag: "--codigos <l>"
+            resumo: códigos de conceito
+          - flag: "--termo <t>"
+            resumo: termo
+          - flag: "--papel <p>"
+            resumo: papel
+          - flag: "--obra <o>"
+            resumo: obra vinculada
+          - flag: "--rascunho"
+            resumo: inclui rascunhos
+          - flag: "--destino <d>"
+            resumo: destino do candidato
+          - flag: "--pendentes"
+            resumo: só pendentes
+          - flag: "--origem <o>"
+            resumo: origem do candidato
           - flag: "--json"
-            resumo: emite a listagem em JSON
-        exemplo: "acervo listar tesauro conceito"
+            resumo: JSON
+        exemplo: "acervo listar conceito"
       - nome: banco
         resumo: lista os bancos declarados para consulta somente leitura
         uso:
