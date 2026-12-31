@@ -2,6 +2,7 @@
 
     python -m frases_da_pratica [--prazo-s <segundos>]
     python -m frases_da_pratica --bateria
+    python -m frases_da_pratica --coladas [--verificar]
 
 Com --bateria, leva ao balde os casos da bateria da fala, e a conta fecha em
 casos = com fala + sem fala.
@@ -24,6 +25,7 @@ from . import (
     Recusada,
     SemBalde,
     bateria,
+    coladas,
     cortar_ou_estacionar,
     laudo_por_soquete,
 )
@@ -96,13 +98,27 @@ def _carregar_bateria() -> int:
     return 0 if conta["com_fala"] + conta["sem_fala"] == conta["casos"] else 5
 
 
+def _carregar_coladas(verificar: bool) -> int:
+    try:
+        conta = coladas.carregar(Eventos(), verificar=verificar)
+    except (SemBalde, Recusada, laudo_por_soquete.SemLaudo, laudo_por_soquete.PedidoRecusado) as exc:
+        sys.stderr.write(f"frases-da-pratica: coladas paradas ({type(exc).__name__}: {exc})\n")
+        return 3
+    print(json.dumps(conta, ensure_ascii=False))
+    return 0 if not conta["erros"] else 5
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frases_da_pratica", description=__doc__.splitlines()[0])
     parser.add_argument("--prazo-s", type=float, default=PRAZO_PADRAO_S)
     parser.add_argument("--bateria", action="store_true", help="leva os casos da bateria da fala ao balde")
+    parser.add_argument("--coladas", action="store_true", help="carrega as frases recuperadas das falas coladas (#5530)")
+    parser.add_argument("--verificar", action="store_true", help="confere âncoras e recorte sem gravar no balde")
     args = parser.parse_args(argv)
     if args.bateria:
         return _carregar_bateria()
+    if args.coladas:
+        return _carregar_coladas(args.verificar)
     try:
         conta = carregar(args.prazo_s)
     except SemBalde as exc:

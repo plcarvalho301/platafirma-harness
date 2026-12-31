@@ -227,6 +227,8 @@ class Leitura:
     origem: str = "fala-do-dono"
     uso: str = "ensina"
     caso: str | None = None
+    descricao_da_colagem: str | None = None
+    procedencia_da_colagem: str | None = None
 
 
 def _evento(chave: str, frase: Frase, leitura: Leitura) -> dict[str, Any]:
@@ -244,6 +246,8 @@ def _evento(chave: str, frase: Frase, leitura: Leitura) -> dict[str, Any]:
         "rotulos": frase.rotulos,
         "procedencia_dos_rotulos": frase.procedencia,
         "versao_da_lista": versao or None,
+        "descricao_da_colagem": leitura.descricao_da_colagem,
+        "procedencia_da_colagem": leitura.procedencia_da_colagem,
     }
     onde = f"balde:falas-do-dono:{fala}" if fala else f"bateria:motor-da-fala#{leitura.caso}"
     return {
