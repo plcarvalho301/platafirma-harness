@@ -530,6 +530,65 @@ def _recusa_origem_analise(
     return None
 
 
+def _recusa_consulta_analise(
+    causa_base: str,
+    detalhe: str,
+    onde: str,
+    correcao: str | None,
+) -> object | None:
+    from cliente_io.recusa import Recusa
+
+    if causa_base == "sql-invalido":
+        return Recusa(
+            saida=2,
+            codigo="sql-invalido",
+            onde=onde,
+            recebido=detalhe,
+            fatos={k: v for k, v in (("banco", detalhe), ("motivo", correcao)) if v},
+        )
+    if causa_base == "banco-fora-do-registro":
+        return Recusa(
+            saida=1,
+            codigo="banco-inexistente",
+            onde=onde,
+            recebido=detalhe,
+            fatos={"banco": detalhe} if detalhe else {},
+        )
+    if causa_base == "banco-fora-da-consulta":
+        return Recusa(
+            saida=2,
+            codigo="banco-fora-da-consulta",
+            onde=onde,
+            recebido=detalhe,
+            regra="verbo:acervo#o-que-trava",
+            cura=(
+                "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, "
+                "com acervo despachar analise preparar <receita>."
+            ),
+            proximo="tarefas listar",
+            fatos={"banco": detalhe},
+        )
+    if causa_base == "tabela-fora-da-superficie":
+        return Recusa(
+            saida=2,
+            codigo="tabela-fora-da-superficie",
+            onde=onde,
+            recebido=detalhe,
+            fatos={k: v for k, v in (("banco", detalhe), ("alvo", correcao)) if v},
+        )
+    if causa_base == "consulta-estourou-prazo":
+        from .consulta import PRAZO_CONSULTA_S
+
+        return Recusa(
+            saida=2,
+            codigo="consulta-estourou-prazo",
+            onde=onde,
+            recebido=detalhe,
+            fatos={k: v for k, v in (("banco", detalhe), ("prazo_s", str(PRAZO_CONSULTA_S))) if v},
+        )
+    return None
+
+
 def _recusar_falha_desfechante(
     verbo_desf: str,
     ato: str | None,
@@ -547,47 +606,12 @@ def _recusar_falha_desfechante(
     alvo = getattr(args_ns, "alvo", None) or ""
     onde = f"{verbo_desf} {ato_desf}"
     rec_analise = _recusa_origem_analise(causa_base, detalhe, onde, exc.correcao)
+    rec_consulta = _recusa_consulta_analise(causa_base, detalhe, onde, exc.correcao)
     if rec_analise is not None:
         return escrever(rec_analise, verbo=verbo_desf, ato=ato_desf)
-    if causa_base == "sql-invalido":
-        rec = Recusa(
-            saida=2,
-            codigo="sql-invalido",
-            onde=onde,
-            recebido=detalhe,
-            fatos={k: v for k, v in (("banco", detalhe), ("motivo", exc.correcao)) if v},
-        )
-    elif causa_base == "banco-fora-do-registro":
-        rec = Recusa(
-            saida=1,
-            codigo="banco-inexistente",
-            onde=onde,
-            recebido=detalhe,
-            fatos={"banco": detalhe} if detalhe else {},
-        )
-    elif causa_base == "banco-fora-da-consulta":
-        rec = Recusa(
-            saida=2,
-            codigo="banco-fora-da-consulta",
-            onde=onde,
-            recebido=detalhe,
-            regra="verbo:acervo#o-que-trava",
-            cura=(
-                "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, "
-                "com acervo despachar analise preparar <receita>."
-            ),
-            proximo="tarefas listar",
-            fatos={"banco": detalhe},
-        )
-    elif causa_base == "tabela-fora-da-superficie":
-        rec = Recusa(
-            saida=2,
-            codigo="tabela-fora-da-superficie",
-            onde=onde,
-            recebido=detalhe,
-            fatos={k: v for k, v in (("banco", detalhe), ("alvo", exc.correcao)) if v},
-        )
-    elif causa_base == "banco-ausente":
+    if rec_consulta is not None:
+        return escrever(rec_consulta, verbo=verbo_desf, ato=ato_desf)
+    if causa_base == "banco-ausente":
         rec = construir_recusa_argumento_ausente(verbo_desf, ato_desf, "<banco>", onde=onde)
     elif causa_base == "sql-ausente":
         rec = construir_recusa_argumento_ausente(
@@ -604,16 +628,6 @@ def _recusar_falha_desfechante(
         rec = Recusa(saida=3, codigo="dependencia-indisponivel", onde=onde, recebido=detalhe or causa_base)
     elif causa_base in {"consulta-recusada", "identidade-ausente", "acesso-negado"}:
         rec = Recusa(saida=4, codigo="acesso-negado", onde=onde, recebido=detalhe or causa_base)
-    elif causa_base == "consulta-estourou-prazo":
-        from .consulta import PRAZO_CONSULTA_S
-
-        rec = Recusa(
-            saida=2,
-            codigo="consulta-estourou-prazo",
-            onde=onde,
-            recebido=detalhe,
-            fatos={k: v for k, v in (("banco", detalhe), ("prazo_s", str(PRAZO_CONSULTA_S))) if v},
-        )
     elif causa_base in {"consulta-excedeu-teto", "consulta-incompleta"}:
         rec = Recusa(saida=5, codigo="indeterminavel", onde=onde, recebido=detalhe)
     elif causa_base in {"objeto-nao-encontrado", "execucao-nao-encontrada", "base-nao-encontrada"}:
