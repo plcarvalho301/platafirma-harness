@@ -2,8 +2,8 @@
   "versao_formato": 1,
   "bancos": {
     "acervo": {
-      "familia": "platafirma-harness",
-      "pasta": "bin/_acervo/tesauro_ddl",
+      "familia": "platafirma-conhecimento",
+      "pasta": "acervo/init",
       "arquivos_legados_duplicados": []
     },
     "casa": {
