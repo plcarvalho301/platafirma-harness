@@ -44,6 +44,8 @@ _VERSAO_MAIOR_SINTONIA = "1"
 _CHAVE_EXECUTOR_PADRAO = "servico:sintonia:sintonia"
 _LIMITE_PADRAO = 5
 _TIMEOUT_EVENTOS_S = 30.0
+_HTTP_OK = 200
+_HTTP_ERRO_SERVIDOR = 500
 _METODOS_LEGADOS = frozenset({"hnsw", "gin"})
 _EXTENSOES_RECEITA = frozenset({".yaml", ".yml"})
 _RE_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -71,8 +73,8 @@ def carregar_biblioteca_sintonia(arvore_motor: Path) -> ModuleType:
     """Importa `biblioteca:sintonia` da árvore do motor e confere `VERSAO_CONTRATO` maior 1.
 
     Usa `importlib.util.spec_from_file_location` com `submodule_search_locations`, limpa
-    `sintonia` e `sintonia.*` de `sys.modules` no `finally` e mantém o módulo em cache pelo
-    caminho resolvido no processo.
+    `sintonia` e `sintonia.*` de `sys.modules` no `finally` e reaproveita o módulo já carregado
+    para o mesmo caminho no processo.
     """
     alvo = arvore_motor / "sintonia" / "__init__.py"
     try:
@@ -80,9 +82,9 @@ def carregar_biblioteca_sintonia(arvore_motor: Path) -> ModuleType:
     except OSError as exc:
         raise ErroCompilacaoProjecao(f"biblioteca:sintonia ausente em {alvo}: {exc}") from exc
 
-    cache = _MODULOS_SINTONIA.get(caminho)
-    if cache is not None:
-        return cache
+    carregado = _MODULOS_SINTONIA.get(caminho)
+    if carregado is not None:
+        return carregado
 
     nome = "sintonia"
     spec = importlib.util.spec_from_file_location(
@@ -119,6 +121,13 @@ def carregar_biblioteca_sintonia(arvore_motor: Path) -> ModuleType:
     return modulo
 
 
+def _ler_hash_arquivo(caminho: Path) -> str | None:
+    try:
+        return hashlib.sha256(caminho.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def digest_das_receitas(arvore_motor: Path | None) -> str:
     """Calcula o digest determinístico das receitas de índice e do registro de embedders."""
     if arvore_motor is None:
@@ -127,12 +136,18 @@ def digest_das_receitas(arvore_motor: Path | None) -> str:
     pasta = raiz / "registro" / "receitas-de-indice"
     embedders = raiz / "rag" / "motor_acervo" / "config" / "embedders.toml"
     partes: dict[str, str] = {}
-    if pasta.is_dir():
-        for arq in sorted(pasta.iterdir()):
-            if arq.is_file() and arq.suffix.lower() in _EXTENSOES_RECEITA:
-                partes[f"receitas/{arq.name}"] = hashlib.sha256(arq.read_bytes()).hexdigest()
-    if embedders.is_file():
-        partes["embedders.toml"] = hashlib.sha256(embedders.read_bytes()).hexdigest()
+    try:
+        candidatos = sorted(pasta.iterdir())
+    except OSError:
+        candidatos = []
+    for arq in candidatos:
+        if arq.suffix.lower() in _EXTENSOES_RECEITA:
+            digest = _ler_hash_arquivo(arq)
+            if digest is not None:
+                partes[f"receitas/{arq.name}"] = digest
+    digest_emb = _ler_hash_arquivo(embedders)
+    if digest_emb is not None:
+        partes["embedders.toml"] = digest_emb
     if not partes:
         return ""
     canonico = json.dumps(partes, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -172,23 +187,51 @@ def compilar_sintonias(
     desvios.extend(_conferir_origens_no_catalogo(leitura.origens, catalogo))
     desvios.extend(_conferir_receitas_no_catalogo(leitura.receitas, catalogo, pasta_receitas))
 
-    receitas_frases = [r for r in leitura.receitas if _eh_origem_frases(r, leitura.origens)]
-    frases: _FrasesDoBalde | None = None
-    if receitas_frases:
-        ler = leitor_balde if leitor_balde is not None else _criar_leitor_eventos(env)
-        try:
-            frases = _carregar_frases_do_balde(ler)
-        except ErroLeitorIndisponivel:
-            if desvios:
-                raise ErroCompilacaoProjecao(_formatar_desvios(desvios)) from None
-            raise
+    frases = _carregar_frases_para_receitas(
+        leitura.receitas, leitura.origens, desvios, env=env, leitor_balde=leitor_balde
+    )
+    sintonias, desvios_montagem = _montar_sintonias_validas(
+        leitura.receitas, leitura.origens, catalogo.indices, frases
+    )
+    desvios.extend(desvios_montagem)
 
+    if desvios:
+        raise ErroCompilacaoProjecao(_formatar_desvios(desvios))
+    return {"sintonias": sintonias}
+
+
+def _carregar_frases_para_receitas(
+    receitas: Sequence[Mapping[str, Any]],
+    origens: Mapping[str, Mapping[str, str]],
+    desvios_previos: Sequence[Mapping[str, Any]],
+    *,
+    env: Mapping[str, str] | None,
+    leitor_balde: LeitorBalde | None,
+) -> _FrasesDoBalde | None:
+    if not any(_eh_origem_frases(r, origens) for r in receitas):
+        return None
+    ler = leitor_balde if leitor_balde is not None else _criar_leitor_eventos(env)
+    try:
+        return _carregar_frases_do_balde(ler)
+    except ErroLeitorIndisponivel:
+        if desvios_previos:
+            raise ErroCompilacaoProjecao(_formatar_desvios(desvios_previos)) from None
+        raise
+
+
+def _montar_sintonias_validas(
+    receitas: Sequence[Mapping[str, Any]],
+    origens: Mapping[str, Mapping[str, str]],
+    indices: Mapping[str, Mapping[str, Any]],
+    frases: _FrasesDoBalde | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     sintonias: list[dict[str, Any]] = []
-    for receita in sorted(leitura.receitas, key=lambda r: str(r.get("indice") or "")):
-        ficha = catalogo.indices.get(str(receita["indice"]))
+    desvios: list[dict[str, Any]] = []
+    for receita in sorted(receitas, key=lambda r: str(r.get("indice") or "")):
+        ficha = indices.get(str(receita["indice"]))
         if ficha is None:
             continue
-        if not _eh_origem_frases(receita, leitura.origens):
+        if not _eh_origem_frases(receita, origens):
             desvios.append(
                 _desvio(
                     str(receita["arquivo"]),
@@ -201,15 +244,12 @@ def compilar_sintonias(
             continue
         if frases is None:
             continue
-        sintonia, erro_unidades = _montar_sintonia(receita, ficha, frases)
-        if erro_unidades is not None:
-            desvios.append(erro_unidades)
+        sintonia, erro = _montar_sintonia(receita, ficha, frases)
+        if erro is not None:
+            desvios.append(erro)
         elif sintonia is not None:
             sintonias.append(sintonia)
-
-    if desvios:
-        raise ErroCompilacaoProjecao(_formatar_desvios(desvios))
-    return {"sintonias": sintonias}
+    return sintonias, desvios
 
 
 def _indexar(fichas: Sequence[Mapping[str, Any]], classe: str) -> dict[str, Mapping[str, Any]]:
@@ -233,11 +273,9 @@ def _conferir_origens_no_catalogo(
 ) -> list[dict[str, Any]]:
     desvios: list[dict[str, Any]] = []
     for nome, corpo in sorted(origens.items()):
-        conj, dist, sub = (
-            str(corpo.get("conjunto_de_dados") or ""),
-            str(corpo.get("distribuicao") or ""),
-            str(corpo.get("substrato") or ""),
-        )
+        conj = str(corpo.get("conjunto_de_dados") or "")
+        dist = str(corpo.get("distribuicao") or "")
+        sub = str(corpo.get("substrato") or "")
         if conj not in catalogo.conjuntos:
             desvios.append(_desvio("origens.yaml", f"origens.{nome}.conjunto_de_dados", conj, "referencia-inexistente", f"Crie ou corrija conjunto-de-dados:{conj}."))
         ficha_dist = catalogo.distribuicoes.get(dist)
@@ -335,9 +373,9 @@ def _criar_leitor_eventos(env: Mapping[str, str] | None) -> LeitorBalde:
             raise ErroLeitorIndisponivel(f"API de eventos indisponível em {rota}: {exc}") from exc
         finally:
             conn.close()
-        if status >= 500:
+        if status >= _HTTP_ERRO_SERVIDOR:
             raise ErroLeitorIndisponivel(f"API de eventos respondeu {status} em {rota}")
-        if status != 200:
+        if status != _HTTP_OK:
             raise ErroCompilacaoProjecao(f"API de eventos recusou leitura em {alvo} (HTTP {status})")
         try:
             doc = json.loads(bruto.decode("utf-8"))
@@ -424,6 +462,50 @@ def _extrair_prazo_ms(ficha: Mapping[str, Any]) -> int | None:
     return None
 
 
+def _frase_elegivel(
+    item: Mapping[str, Any],
+    frases: _FrasesDoBalde,
+    recorte: Sequence[Mapping[str, Any]],
+) -> tuple[str, Mapping[str, Any]] | None:
+    chave_item = str(item.get("chave") or "").strip()
+    dados = item.get("dados")
+    if not chave_item or not isinstance(dados, Mapping) or dados.get("exemplo") != "sim":
+        return None
+    if dados.get("uso") == "prova" or chave_item in frases.chaves_de_prova:
+        return None
+    fala = str(dados.get("fala") or "").strip()
+    if fala and fala in frases.falas_de_prova:
+        return None
+    if not _frase_cumpre_recorte(dados, recorte):
+        return None
+    return chave_item, dados
+
+
+def _selecionar_unidades(
+    frases: _FrasesDoBalde,
+    recorte: Sequence[Mapping[str, Any]],
+    atributos: Sequence[str],
+    rotulos_ao_lado: Sequence[str],
+) -> list[dict[str, Any]]:
+    por_chave: dict[str, dict[str, Any]] = {}
+    for item in frases.exemplos:
+        elegivel = _frase_elegivel(item, frases, recorte)
+        if elegivel is None:
+            continue
+        chave_item, dados = elegivel
+        rotulos = _extrair_rotulos(dados, rotulos_ao_lado)
+        for attr in atributos:
+            bruto_txt = _valor_campo_frase(dados, attr)
+            if bruto_txt is None and (attr in ("texto", "oracao", "frase") or len(atributos) == 1):
+                bruto_txt = item.get("texto")
+            texto = str(bruto_txt or "").strip()
+            if not texto:
+                continue
+            chave_u = chave_item if len(atributos) == 1 else f"{chave_item}#{attr}"
+            por_chave[chave_u] = {"chave": chave_u, "atributo": attr, "texto": texto, "rotulos": rotulos}
+    return [por_chave[k] for k in sorted(por_chave)]
+
+
 def _montar_sintonia(
     receita: Mapping[str, Any],
     ficha: Mapping[str, Any],
@@ -436,34 +518,10 @@ def _montar_sintonia(
         return None, _desvio(arquivo, "vira_vetor.atributos", receita.get("vira_vetor"), "recorte-vazio", "Informe ao menos um atributo textual em vira_vetor.atributos para frases-da-pratica.")
 
     rotulos_ao_lado = _lista_texto(_primeiro_campo(ficha, "rotulos-ao-lado"))
-    unidades_por_chave: dict[str, dict[str, Any]] = {}
-    for item in frases.exemplos:
-        chave_item = str(item.get("chave") or "").strip()
-        dados = item.get("dados")
-        if not chave_item or not isinstance(dados, Mapping) or dados.get("exemplo") != "sim":
-            continue
-        if dados.get("uso") == "prova" or chave_item in frases.chaves_de_prova:
-            continue
-        fala = str(dados.get("fala") or "").strip()
-        if fala and fala in frases.falas_de_prova:
-            continue
-        if not _frase_cumpre_recorte(dados, recorte):
-            continue
-        rotulos = _extrair_rotulos(dados, rotulos_ao_lado)
-        for attr in atributos:
-            bruto_txt = _valor_campo_frase(dados, attr)
-            if bruto_txt is None and (attr in ("texto", "oracao", "frase") or len(atributos) == 1):
-                bruto_txt = item.get("texto")
-            texto = str(bruto_txt or "").strip()
-            if not texto:
-                continue
-            chave_u = chave_item if len(atributos) == 1 else f"{chave_item}#{attr}"
-            unidades_por_chave[chave_u] = {"chave": chave_u, "atributo": attr, "texto": texto, "rotulos": rotulos}
-
-    if not unidades_por_chave:
+    unidades = _selecionar_unidades(frases, recorte, atributos, rotulos_ao_lado)
+    if not unidades:
         return None, _desvio(arquivo, "recorte", receita.get("recorte"), "recorte-vazio", f"O recorte de {slug} devolveu zero unidades elegíveis fora da prova.")
 
-    unidades = [unidades_por_chave[k] for k in sorted(unidades_por_chave)]
     receita_digest = str(receita["receita_digest"])
     geracao_canon = json.dumps({"receita_digest": receita_digest, "unidades": unidades}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     geracao = hashlib.sha256(geracao_canon.encode("utf-8")).hexdigest()[:16]
