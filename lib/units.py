@@ -18,8 +18,9 @@ Contrato (bin/_ops/rotina_cli.py e `release conferir jobs` leem este arquivo; a 
   dirs_candidatas()         lista de Path de todas as moradas possíveis (PF_UNITS_DIR, ~/.config e
                             $XDG_DATA_HOME, em systemd/user); quem desfaz procura em todas
   dir_wants(alvo)           Path do <alvo>.wants (padrão timers.target) onde o symlink habilita
-                            a unit: ~/.config/systemd/user/<alvo>.wants, ou PF_UNITS_DIR/<alvo>.wants
-                            sob o override de teste; só o .wants de ~/.config conta como enabled
+                            a unit: o <alvo>.wants da mesma morada de dir_units(), porque o boot
+                            puxa o .wants de qualquer pasta de units da conta e o ~/.config do
+                            host é do root (a mesma regra de deploy-harness/instalar)
   sh(args, timeout=None)    (rc, stdout, stderr) sem shell; rc 127 se não executa, 124 no timeout
   systemctl_show(unit, props)
                             ({prop: valor}, None) ou (None, motivo); lê `systemctl --user show`
@@ -170,8 +171,8 @@ def dirs_candidatas():
 
 
 def dir_wants(alvo="timers.target"):
-    forcado = os.environ.get("PF_UNITS_DIR", "").strip()
-    return (Path(forcado) if forcado else _conf_systemd()) / f"{alvo}.wants"
+    # Na mesma morada da unit: onde o ~/.config nao grava, a unit cai em $XDG_DATA_HOME e o .wants vai junto.
+    return dir_units() / f"{alvo}.wants"
 
 
 def le_unit(caminho):
