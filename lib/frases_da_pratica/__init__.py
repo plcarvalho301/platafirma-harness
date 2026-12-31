@@ -26,7 +26,7 @@ _MOTOR = Path(__file__).resolve().parents[2] / "bin" / "_motor"
 if str(_MOTOR) not in sys.path:
     sys.path.insert(0, str(_MOTOR))
 
-import laudo_por_soquete  # noqa: E402
+import laudo_por_soquete
 
 API_PADRAO = "http://127.0.0.1:8111"
 BALDE = "frases-da-pratica"
@@ -197,7 +197,18 @@ def frases_do_laudo(laudo: dict[str, Any], dia: str) -> tuple[list[Frase], str]:
     return frases, versao
 
 
-def _evento(chave: str, fala: str, frase: Frase, versao: str, medido_em: str, agora: datetime) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Leitura:
+    """O que vale para todas as frases de uma fala: a chave dela, a lista que a leu e as datas."""
+
+    fala: str
+    versao: str
+    medido_em: str
+    agora: datetime
+
+
+def _evento(chave: str, frase: Frase, leitura: _Leitura) -> dict[str, Any]:
+    fala, versao, medido_em, agora = leitura.fala, leitura.versao, leitura.medido_em, leitura.agora
     evento_id = _uuid_v7(agora)
     dados: dict[str, Any] = {
         "origem": "fala-do-dono",
@@ -239,10 +250,11 @@ def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int
     """
     agora = datetime.now(timezone.utc)
     frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
+    leitura = _Leitura(fala=fala, versao=versao, medido_em=medido_em, agora=agora)
     novas = 0
     for comeco in range(0, len(frases), LOTE_MAXIMO):
         lote = [
-            _evento(eventos.proxima_chave(), fala, frase, versao, medido_em, agora)
+            _evento(eventos.proxima_chave(), frase, leitura)
             for frase in frases[comeco:comeco + LOTE_MAXIMO]
         ]
         novas += eventos.admitir(lote)

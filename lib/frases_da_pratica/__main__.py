@@ -14,19 +14,23 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from frases_da_pratica import ROTA_FALAS, Eventos, Recusada, SemBalde, cortar, laudo_por_soquete
+from . import ROTA_FALAS, Eventos, Recusada, SemBalde, cortar, laudo_por_soquete
 
 # Abaixo do teto da peça, para a conta sair antes de o executor matar o processo.
 PRAZO_PADRAO_S = 540.0
+_TAMANHO_DA_DATA = len("AAAA-MM-DD")
 
 
 def _medido_em(item: dict) -> str:
     dados = item.get("dados") if isinstance(item.get("dados"), dict) else {}
     dita_em = str(dados.get("dita_em") or "")
-    return dita_em[:10] if len(dita_em) >= 10 else datetime.now(timezone.utc).date().isoformat()
+    if len(dita_em) >= _TAMANHO_DA_DATA:
+        return dita_em[:_TAMANHO_DA_DATA]
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def carregar(prazo_s: float) -> dict[str, int]:
+    """Corta as falas sem frase até o prazo e devolve a conta da rodada; levanta `SemBalde`."""
     fim = time.monotonic() + prazo_s
     eventos = Eventos()
     ja_cortadas = eventos.falas_ja_cortadas()
