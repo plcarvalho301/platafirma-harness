@@ -1,0 +1,649 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.local/esquemas/receita-de-analise.schema.json",
+  "title": "ReceitaDeAnalise",
+  "description": "Esquema JSON Schema 2020-12 das receitas de análise (platafirma-conhecimento@analise/<slug>/receita.yaml) e, em #/$defs/arquivo_das_origens, do arquivo único de origens (platafirma-conhecimento@analise/origens.yaml). Leitura permissiva (ignora-o-desconhecido): nenhum nível declara additionalProperties: false.",
+  "type": "object",
+  "required": [
+    "tipo",
+    "pergunta",
+    "populacao",
+    "metodo",
+    "saidas",
+    "serializacao",
+    "codigo",
+    "pilha"
+  ],
+  "properties": {
+    "tipo": {
+      "description": "Se a receita prepara uma base a partir dos bancos da casa ou monta uma análise sobre uma base.",
+      "type": "string",
+      "enum": ["preparacao", "analise"]
+    },
+    "pergunta": {
+      "description": "A pergunta que a tabela ou projeção publicada responde.",
+      "type": "string",
+      "minLength": 1
+    },
+    "populacao": {
+      "description": "O que cada linha conta e, na preparação, quantos objetos se esperam para o pré-voo de memória.",
+      "type": "object",
+      "required": ["objeto"],
+      "properties": {
+        "objeto": {
+          "type": "string",
+          "minLength": 1
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "caso": {
+      "description": "O que a vista conta como um; quando ausente, o leitor aplica o caso padrão instrucao-cumprida (a instrução com o laço que a fecha).",
+      "default": "instrucao-cumprida",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "instrucao-cumprida",
+            "processo-corrido",
+            "tarefa",
+            "card"
+          ]
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "etapa_do_processo": {
+      "description": "Nome da etapa de procedimento ou da manobra de missão que a conta usa.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "medida": {
+      "description": "Parametrização da fatia de agregação que sobe ao painel.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/item_de_medida"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/item_de_medida"
+          }
+        }
+      ]
+    },
+    "le_fala_do_dono": {
+      "description": "Declara se a receita lê a fala do dono; quando ausente, o leitor aplica false.",
+      "type": "boolean",
+      "default": false
+    },
+    "metodo": {
+      "description": "Classe de memória usada no pré-voo.",
+      "type": "string",
+      "enum": ["linear", "agrupamento-hierarquico"]
+    },
+    "origens": {
+      "description": "Origens do arquivo único de origens e tabelas lidas em cada uma (somente em receitas de preparação).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["origem", "tabelas"],
+        "properties": {
+          "origem": {
+            "$ref": "#/$defs/slug"
+          },
+          "tabelas": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["tabela", "colunas"],
+              "properties": {
+                "tabela": {
+                  "$ref": "#/$defs/tabela_qualificada"
+                },
+                "colunas": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]*$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "consultas": {
+      "description": "Arquivos SQL de extração; cada consulta lê uma única origem (somente em receitas de preparação).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["nome", "arquivo"],
+        "properties": {
+          "nome": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arquivo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "origem": {
+            "$ref": "#/$defs/slug"
+          }
+        }
+      }
+    },
+    "corte": {
+      "description": "Instante ou chave em que cada tabela de origem para de ser lida (somente em receitas de preparação).",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/chave_de_corte"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/corte"
+      }
+    },
+    "chave_do_turno": {
+      "description": "Declaração da chave do turno quando populacao.objeto é turno.",
+      "type": "object",
+      "properties": {
+        "chave": {
+          "type": "string",
+          "minLength": 1
+        },
+        "equivalencia": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reconstruido": {
+          "type": "object",
+          "required": ["metodo", "chave"],
+          "properties": {
+            "metodo": {
+              "type": "string",
+              "minLength": 1
+            },
+            "chave": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "base": {
+      "description": "Receitas de preparação e tabelas aceitas como entrada (somente em receitas de análise).",
+      "type": "object",
+      "required": ["receitas", "tabelas"],
+      "properties": {
+        "receitas": {
+          "$ref": "#/$defs/nomes"
+        },
+        "tabelas": {
+          "$ref": "#/$defs/nomes"
+        }
+      }
+    },
+    "saidas": {
+      "description": "Tabelas e projeções gráficas produzidas pela receita.",
+      "type": "object",
+      "minProperties": 1,
+      "anyOf": [
+        {
+          "required": ["tabelas"]
+        },
+        {
+          "required": ["projecoes"]
+        }
+      ],
+      "properties": {
+        "tabelas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tabela"
+          }
+        },
+        "projecoes": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": ["nome"],
+                "properties": {
+                  "nome": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "serializacao": {
+      "description": "Convenções determinísticas de serialização antes do cálculo do digest.",
+      "type": "object",
+      "required": ["datas", "nulo", "nan", "decimais"],
+      "properties": {
+        "datas": {
+          "type": "string",
+          "const": "utc"
+        },
+        "nulo": {},
+        "nan": {},
+        "decimais": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        }
+      }
+    },
+    "parametros": {
+      "description": "Parâmetros nomeados aceitos na chamada.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["nome", "tipo"],
+        "properties": {
+          "nome": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "texto",
+              "inteiro",
+              "real",
+              "decimal",
+              "booleano",
+              "instante"
+            ]
+          }
+        }
+      }
+    },
+    "reprovacoes": {
+      "description": "Códigos de reprovação que o script pode gravar ao encerrar com saída 1.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["codigo", "quando"],
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quando": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "guarda": {
+      "description": "Prazo de retenção em dias ou retenção até descarte com motivo; quando ausente, o leitor aplica 7 dias.",
+      "default": {
+        "dias": 7
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["dias"],
+          "properties": {
+            "dias": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["ate_descarte"],
+          "properties": {
+            "ate_descarte": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "entrega": {
+      "description": "Visibilidade inicial do objeto publicado; quando ausente, o leitor aplica todos.",
+      "type": "string",
+      "enum": ["todos", "privada"],
+      "default": "todos"
+    },
+    "semente": {
+      "description": "Semente inteira fixa quando o código usa sorteio.",
+      "type": "integer"
+    },
+    "codigo": {
+      "description": "Caminho relativo do script Python executado pelo motor.",
+      "type": "string",
+      "minLength": 1
+    },
+    "pilha": {
+      "description": "Arquivo de trava de dependências da receita.",
+      "type": "string",
+      "const": "uv.lock"
+    }
+  },
+  "if": {
+    "properties": {
+      "tipo": {
+        "const": "preparacao"
+      }
+    },
+    "required": ["tipo"]
+  },
+  "then": {
+    "required": ["origens", "consultas", "corte"],
+    "properties": {
+      "populacao": {
+        "required": ["n"]
+      },
+      "base": false
+    }
+  },
+  "else": {
+    "required": ["base"],
+    "properties": {
+      "origens": false,
+      "consultas": false,
+      "corte": false
+    }
+  },
+  "examples": [
+    {
+      "tipo": "preparacao",
+      "pergunta": "Quantas chamadas ocorreram por verbo e desfecho em cada instrução cumprida?",
+      "caso": "instrucao-cumprida",
+      "etapa_do_processo": "trabalhar",
+      "medida": {
+        "fatia": "dia",
+        "agregacao": "contagem"
+      },
+      "le_fala_do_dono": false,
+      "populacao": {
+        "objeto": "turno",
+        "n": 20000
+      },
+      "metodo": "linear",
+      "origens": [
+        {
+          "origem": "telemetria",
+          "tabelas": [
+            {
+              "tabela": "vista.chamada",
+              "colunas": ["sinal_id", "ts", "sessao", "turno", "ato", "exit_code"]
+            }
+          ]
+        }
+      ],
+      "consultas": [
+        {
+          "nome": "chamadas",
+          "arquivo": "chamadas.sql",
+          "origem": "telemetria"
+        }
+      ],
+      "corte": {
+        "vista.chamada": {
+          "por": "instante",
+          "coluna": "ts",
+          "margem": "15min",
+          "margem_estimada": true,
+          "garantia": "detectavel"
+        }
+      },
+      "chave_do_turno": {
+        "chave": "ordem_id"
+      },
+      "saidas": {
+        "tabelas": [
+          {
+            "nome": "chamadas",
+            "colunas": [
+              {"nome": "turno", "tipo": "texto"},
+              {"nome": "ato", "tipo": "texto"},
+              {"nome": "exit_code", "tipo": "inteiro"}
+            ],
+            "ordem": ["turno", "ato"]
+          }
+        ]
+      },
+      "serializacao": {
+        "datas": "utc",
+        "nulo": "",
+        "nan": "NaN",
+        "decimais": 3
+      },
+      "guarda": {
+        "dias": 7
+      },
+      "entrega": "todos",
+      "codigo": "preparar.py",
+      "pilha": "uv.lock"
+    },
+    {
+      "tipo": "analise",
+      "pergunta": "Qual é a taxa diária de recusa por verbo?",
+      "populacao": {
+        "objeto": "turno"
+      },
+      "metodo": "linear",
+      "base": {
+        "receitas": ["populacao-de-turnos"],
+        "tabelas": ["chamadas"]
+      },
+      "saidas": {
+        "tabelas": [
+          {
+            "nome": "recusas_por_dia",
+            "colunas": [
+              {"nome": "dia", "tipo": "data"},
+              {"nome": "ato", "tipo": "texto"},
+              {"nome": "recusas", "tipo": "inteiro"}
+            ],
+            "ordem": ["dia", "ato"]
+          }
+        ]
+      },
+      "serializacao": {
+        "datas": "utc",
+        "nulo": "",
+        "nan": "NaN",
+        "decimais": 3
+      },
+      "codigo": "montar.py",
+      "pilha": "uv.lock"
+    }
+  ],
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "tabela_qualificada": {
+      "description": "Nome qualificado de tabela ou vista no formato <schema>.<tabela>, sem apelido de banco.",
+      "type": "string",
+      "pattern": "^[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*$"
+    },
+    "chave_de_corte": {
+      "description": "<schema>.<tabela> ou <origem>/<schema>.<tabela> quando duas origens têm tabela de mesmo nome.",
+      "type": "string",
+      "pattern": "^([a-z0-9]+(-[a-z0-9]+)*/)?[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*$"
+    },
+    "item_de_medida": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1
+        }
+      ]
+    },
+    "arquivo_das_origens": {
+      "description": "Esquema do arquivo único de origens analíticas (platafirma-conhecimento@analise/origens.yaml).",
+      "type": "object",
+      "required": ["versao_esquema", "origens"],
+      "properties": {
+        "versao_esquema": {
+          "type": "integer",
+          "const": 1
+        },
+        "origens": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/slug"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["conjunto_de_dados", "distribuicao", "substrato"],
+            "properties": {
+              "conjunto_de_dados": {
+                "$ref": "#/$defs/slug"
+              },
+              "distribuicao": {
+                "$ref": "#/$defs/slug"
+              },
+              "substrato": {
+                "$ref": "#/$defs/slug"
+              }
+            }
+          }
+        }
+      }
+    },
+    "nomes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "corte": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["por"],
+          "properties": {
+            "por": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "garantia": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "margem_estimada": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["por", "coluna", "margem", "margem_estimada", "garantia"],
+          "properties": {
+            "por": {
+              "type": "string",
+              "enum": ["instante", "chave"]
+            },
+            "coluna": {
+              "type": "string",
+              "minLength": 1
+            },
+            "margem": {},
+            "margem_estimada": {
+              "type": "boolean"
+            },
+            "garantia": {
+              "type": "string",
+              "enum": ["fechado", "detectavel"]
+            }
+          }
+        }
+      ]
+    },
+    "tabela": {
+      "type": "object",
+      "required": ["nome", "colunas", "ordem"],
+      "properties": {
+        "nome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "colunas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["nome", "tipo"],
+            "properties": {
+              "nome": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tipo": {
+                "type": "string",
+                "enum": [
+                  "texto",
+                  "inteiro",
+                  "real",
+                  "decimal",
+                  "booleano",
+                  "instante",
+                  "data",
+                  "uuid"
+                ]
+              }
+            }
+          }
+        },
+        "ordem": {
+          "$ref": "#/$defs/nomes"
+        }
+      }
+    }
+  }
+}

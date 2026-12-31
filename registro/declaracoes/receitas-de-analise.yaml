@@ -1,0 +1,148 @@
+nome: receitas-de-analise
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: ignora-o-desconhecido
+resumo: Formulário das receitas de análise e do arquivo único de origens em platafirma-conhecimento, lidos pelo motor analítico do harness para extrair, calcular e publicar bases e resultados.
+lugar: "platafirma-conhecimento@analise/<slug>/receita.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/receita-de-analise.schema.json"
+forma:
+  - "Arquivo único de origens em platafirma-conhecimento@analise/origens.yaml validado contra registro/esquemas/receita-de-analise.schema.json#/$defs/arquivo_das_origens."
+  - "Cabeçalho da receita em platafirma-conhecimento@analise/<slug>/receita.yaml validado contra registro/esquemas/receita-de-analise.schema.json."
+exemplo: "tipo: preparacao\npergunta: Quantas chamadas ocorreram por verbo?\ncaso: instrucao-cumprida\nle_fala_do_dono: false\npopulacao: {objeto: turno, n: 20000}\nmetodo: linear\norigens:\n  - origem: telemetria\n    tabelas:\n      - {tabela: vista.chamada, colunas: [sinal_id, ts, ato]}\nconsultas:\n  - {nome: chamadas, arquivo: chamadas.sql}\ncorte:\n  vista.chamada: {por: instante, coluna: ts, margem: 15min, margem_estimada: true, garantia: detectavel}\nsaidas:\n  tabelas:\n    - nome: chamadas\n      colunas: [{nome: ato, tipo: texto}]\n      ordem: [ato]\nserializacao: {datas: utc, nulo: \"\", nan: NaN, decimais: 3}\ncodigo: preparar.py\npilha: uv.lock"
+invariantes:
+  - "Toda origem citada em receita.yaml consta em platafirma-conhecimento@analise/origens.yaml."
+  - "O substrato de cada origem citada consta na projeção compilada projecoes/current/bancos.json."
+  - "Cada tabela em origens[].tabelas escreve-se como <schema>.<tabela> sem apelido de banco, e o corte usa <schema>.<tabela> ou <origem>/<schema>.<tabela>."
+  - "Campos opcionais ausentes assumem padrão no leitor: caso = instrucao-cumprida, le_fala_do_dono = false, entrega = todos e guarda = {dias: 7}."
+  - "Campos desconhecidos são ignorados pelo leitor; nenhuma regra geral recusa chave extra."
+obrigacao:
+  manda:
+    - nome: tipo
+      tipo: string
+      significado: Define se a receita prepara uma base ou monta uma análise sobre uma base.
+      valores: ["preparacao", "analise"]
+      pode_faltar: false
+    - nome: pergunta
+      tipo: string
+      significado: Pergunta que a tabela ou projeção publicada responde.
+      pode_faltar: false
+    - nome: populacao
+      tipo: object
+      significado: O que cada linha conta (objeto) e, na preparação, o tamanho esperado (n) para o pré-voo de memória.
+      pode_faltar: false
+    - nome: caso
+      tipo: string
+      significado: O que a vista conta como um (enumerado aberto com instrucao-cumprida, processo-corrido, tarefa, card ou outro texto não vazio).
+      pode_faltar: true
+      se_faltar: "O leitor aplica instrucao-cumprida (a instrução com o laço que a fecha)."
+    - nome: etapa_do_processo
+      tipo: string
+      significado: Nome da etapa de procedimento ou da manobra de missão usada na conta (texto não vazio ou lista não vazia de textos).
+      pode_faltar: true
+    - nome: medida
+      tipo: object
+      significado: Parametrização da fatia de agregação que sobe ao painel (texto não vazio, objeto não vazio ou lista não vazia desses dois).
+      pode_faltar: true
+    - nome: le_fala_do_dono
+      tipo: boolean
+      significado: Declara se a receita lê a fala do dono.
+      pode_faltar: true
+      se_faltar: "O leitor aplica false."
+    - nome: origens
+      tipo: array
+      significado: Lista de origens de analise/origens.yaml e tabelas (<schema>.<tabela>) com colunas lidas (obrigatório na preparação, proibido na análise).
+      pode_faltar: true
+    - nome: consultas
+      tipo: array
+      significado: Arquivos SQL de extração, cada um sobre uma única origem (obrigatório na preparação, proibido na análise).
+      pode_faltar: true
+    - nome: corte
+      tipo: object
+      significado: Critério de corte por tabela de origem (obrigatório na preparação, proibido na análise).
+      pode_faltar: true
+    - nome: base
+      tipo: object
+      significado: Receitas de preparação e tabelas aceitas como entrada (obrigatório na análise, proibido na preparação).
+      pode_faltar: true
+    - nome: metodo
+      tipo: string
+      significado: Classe de memória para o pré-voo.
+      valores: ["linear", "agrupamento-hierarquico"]
+      pode_faltar: false
+    - nome: saidas
+      tipo: object
+      significado: Tabelas (com nome, colunas, tipos e ordem) e projeções produzidas.
+      pode_faltar: false
+    - nome: serializacao
+      tipo: object
+      significado: Regras determinísticas de serialização (datas utc, nulo, nan e decimais).
+      pode_faltar: false
+    - nome: guarda
+      tipo: object
+      significado: Prazo de retenção em dias ou até descarte com motivo.
+      pode_faltar: true
+      se_faltar: "O leitor aplica 7 dias."
+    - nome: entrega
+      tipo: string
+      significado: Visibilidade inicial do objeto publicado.
+      valores: ["todos", "privada"]
+      pode_faltar: true
+      se_faltar: "O leitor aplica todos."
+    - nome: codigo
+      tipo: string
+      significado: Arquivo Python executado pelo motor.
+      pode_faltar: false
+    - nome: pilha
+      tipo: string
+      significado: Trava de dependências fechada por hash (uv.lock).
+      valores: ["uv.lock"]
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-conhecimento e autorização no ponto de decisão de acesso para cada origem e tabela."
+  antes:
+    - "Validar platafirma-conhecimento@analise/origens.yaml contra registro/esquemas/receita-de-analise.schema.json#/$defs/arquivo_das_origens."
+    - "Validar platafirma-conhecimento@analise/<slug>/receita.yaml contra registro/esquemas/receita-de-analise.schema.json."
+contrapartida:
+  volta: []
+  muda: "Publica versão de base ou resultado no schema analise do banco analise, com manifesto, origens, corte e digest de cada tabela."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - cabecalho-ausente-ou-invalido
+  - origem-desconhecida
+  - substrato-sem-ficha
+  - origem-nao-declarada
+  - banco-indisponivel
+  - pre-voo-memoria
+codigos:
+  - codigo: cabecalho-ausente-ou-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "Cabeçalho YAML ilegível, campo obrigatório ausente ou valor fora do esquema receita-de-analise.schema.json."
+    correcao: "Corrija o arquivo no campo apontado pelo esquema."
+  - codigo: origem-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "A receita cita uma origem que não consta em platafirma-conhecimento@analise/origens.yaml."
+    correcao: "Acrescente a origem em analise/origens.yaml ou corrija o nome citado na receita."
+  - codigo: substrato-sem-ficha
+    classe: corrigir
+    saida: 2
+    diagnostico: "A origem aponta um substrato ausente nas fichas compiladas de projecoes/current/bancos.json."
+    correcao: "caso o banco exista e não esteja fichado, fiche-o e tente novamente"
+  - codigo: origem-nao-declarada
+    classe: corrigir
+    saida: 4
+    diagnostico: "A consulta SQL lê tabela ou coluna fora do bloco origens da receita."
+    correcao: "Declare a tabela e as colunas na receita ou remova a leitura da consulta."
+  - codigo: banco-indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: "Banco de origem, destino analítico ou dependência declarada fora do alcance."
+    correcao: "Pare e registre incidente antes de repetir."
+  - codigo: pre-voo-memoria
+    classe: parar
+    saida: 5
+    diagnostico: "Estimativa de memória do método acima do teto reservado para a execução."
+    correcao: "Reduza a população ou troque o método."
