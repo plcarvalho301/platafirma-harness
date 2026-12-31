@@ -72,7 +72,7 @@ operacoes:
       - "acervo listar <banco|analise|casa> [<args>...] [--json]"
     flags:
       - {flag: "--termo <t>", resumo: "termo"}
-      - {flag: "--sobre <t>", resumo: "assunto ou conceito"}
+      - {flag: "--sobre <t>", resumo: "assunto"}
       - {flag: "--conceito <c>", resumo: "conceito"}
       - {flag: "--tipo <t>", resumo: "tipo"}
       - {flag: "--tag <t>", resumo: "tag"}
@@ -80,29 +80,29 @@ operacoes:
       - {flag: "--lingua <l>", resumo: "língua"}
       - {flag: "--vinculacao <v>", resumo: "vinculação"}
       - {flag: "--agente <a>", resumo: "agente"}
-      - {flag: "--identificador <i>", resumo: "identificador"}
+      - {flag: "--identificador <i>", resumo: "id"}
       - {flag: "--confianca <c>", resumo: "confiança"}
-      - {flag: "--documento-da-casa", resumo: "só documentos da casa"}
-      - {flag: "--chaves <l>", resumo: "códigos separados por vírgula"}
-      - {flag: "--campos <l>", resumo: "campos projetados"}
+      - {flag: "--documento-da-casa", resumo: "da casa"}
+      - {flag: "--chaves <l>", resumo: "códigos"}
+      - {flag: "--campos <l>", resumo: "campos"}
       - {flag: "--conferencia <c>", resumo: "guarda"}
       - {flag: "--formato <f>", resumo: "formato"}
       - {flag: "--recorte <r>", resumo: "recorte"}
       - {flag: "--texto", resumo: "texto"}
       - {flag: "--nivel <n>", resumo: "nível"}
       - {flag: "--se-hash <h>", resumo: "If-Match"}
-      - {flag: "--registro <r>", resumo: "acervo|tesauro"}
+      - {flag: "--registro <r>", resumo: "registro"}
       - {flag: "--desde <n>", resumo: "desde"}
-      - {flag: "--codigos <l>", resumo: "códigos de conceito"}
-      - {flag: "--papel <p>", resumo: "papel do conceito"}
-      - {flag: "--obra <o>", resumo: "obra vinculada"}
-      - {flag: "--rascunho", resumo: "inclui rascunhos"}
-      - {flag: "--destino <d>", resumo: "destino do candidato"}
-      - {flag: "--pendentes", resumo: "só pendentes"}
-      - {flag: "--origem <o>", resumo: "origem do candidato"}
-      - {flag: "--estado <e>", resumo: "estado do lote"}
-      - {flag: "--receita <r>", resumo: "receita analítica"}
-      - {flag: "--limite <n>", resumo: "página"}
+      - {flag: "--codigos <l>", resumo: "códigos"}
+      - {flag: "--papel <p>", resumo: "papel"}
+      - {flag: "--obra <o>", resumo: "obra"}
+      - {flag: "--rascunho", resumo: "rascunhos"}
+      - {flag: "--destino <d>", resumo: "destino"}
+      - {flag: "--pendentes", resumo: "pendentes"}
+      - {flag: "--origem <o>", resumo: "origem"}
+      - {flag: "--estado <e>", resumo: "estado"}
+      - {flag: "--receita <r>", resumo: "receita"}
+      - {flag: "--limite <n>", resumo: "limite"}
       - {flag: "--cursor <c>", resumo: "cursor"}
       - {flag: "--json", resumo: "JSON"}
     subcomandos:
