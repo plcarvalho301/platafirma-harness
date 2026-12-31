@@ -1345,6 +1345,49 @@ codigos:
     diagnostico: "A obra sustenta conceito no tesauro; fatos traz lastros e evidencias."
     cura: "Retire os lastros e evidências pelo tesauro antes de expurgar."
     proximo: "acervo deslastrear <obra> <tipo> <conceito>"
+    fatos:
+      obra:
+        obrigatorio: false
+        significado: "Código da obra."
+      lastros:
+        obrigatorio: false
+        significado: "Lastros no tesauro que a obra sustenta."
+      evidencias:
+        obrigatorio: false
+        significado: "Provas no tesauro que citam a obra."
+    moldes:
+      - id: obra-sustenta-conceito-com-lastros
+        atos: [apagar, ensaiar]
+        exige_fatos: [obra, lastros]
+        cura: "A obra {obra} sustenta lastros ({lastros}); retire-os pelo tesauro antes de expurgar."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "deslastrear"
+          args: ["{obra}", "<tipo>", "<conceito>"]
+      - id: obra-sustenta-conceito-com-evidencias
+        atos: [apagar, ensaiar]
+        exige_fatos: [obra, evidencias]
+        cura: "A obra {obra} é citada em provas ({evidencias}); retire-as pelo tesauro antes de expurgar."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "desevidenciar"
+          args: ["<conceito>", "<evidencia_id>"]
+  - codigo: valor-fora-do-registro
+    situacao: nao-cumpre-a-regra
+    atos: [ler, listar, criar, trocar, reparar, ligar, lastrear, evidenciar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O valor enviado não consta na lista controlada correspondente."
+    cura: "Escolha um valor listado em acervo listar lista e repita."
+    proximo: "acervo listar lista"
+  - codigo: argumento-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [ler, listar, criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Um campo ou parâmetro enviado tem formato inválido ou desconhecido."
+    cura: "Corrija os campos indicados conforme a ajuda do ato e repita."
+    proximo: "acervo criar --help"
   - codigo: valor-em-uso
     situacao: estado-nao-permite
     atos: [apagar, ensaiar]

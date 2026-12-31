@@ -438,14 +438,40 @@ def _proximo_para_erro(erro: ErroAPI, fatos: Mapping[str, Any]) -> str:
     return _PROXIMO_POR_CODIGO.get(erro.codigo, "")
 
 
+def _achatar_item(chave: str, item: Any) -> str | bool | int | float | None:
+    if item is None or isinstance(item, (str, bool, int, float)):
+        return item
+    if isinstance(item, Mapping):
+        if chave == "lastros" and "conceito" in item and "tipo" in item:
+            return f"{item['conceito']} ({item['tipo']})"
+        if chave == "evidencias" and "conceito" in item and "id" in item:
+            return f"{item['conceito']}#{item['id']} ({item.get('garantia', '')})"
+        if chave == "errors" and "codigo" in item:
+            return f"{item.get('pointer') or '/'}: {item['codigo']}"
+        return json.dumps(dict(item), ensure_ascii=False)
+    return str(item)
+
+
+def _achatar_fatos(brutos: Mapping[str, Any]) -> dict[str, Any]:
+    saida: dict[str, Any] = {}
+    for chave, valor in brutos.items():
+        if isinstance(valor, (list, tuple)):
+            itens = [_achatar_item(chave, it) for it in valor]
+            if itens:
+                saida[chave] = itens
+        else:
+            saida[chave] = _achatar_item(chave, valor)
+    return saida
+
+
 def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> list[Recusa]:
-    fatos = dict(erro.fatos)
-    extras = {"passo": erro.passo, "retry_after": erro.retry_after}
-    for chave, valor in extras.items():
+    brutos: dict[str, Any] = dict(erro.fatos)
+    for chave, valor in (("passo", erro.passo), ("retry_after", erro.retry_after)):
         if valor:
-            fatos.setdefault(chave, valor)
+            brutos.setdefault(chave, valor)
     if erro.errors:
-        fatos["errors"] = erro.errors
+        brutos["errors"] = erro.errors
+    fatos = _achatar_fatos(brutos)
     recusa = Recusa(
         saida=erro.saida,
         codigo=erro.codigo,

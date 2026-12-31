@@ -1103,6 +1103,22 @@ codigos:
     diagnostico: "Duas seções usam a mesma âncora."
     cura: "Use âncoras distintas e repita."
     proximo: "acervo listar secao <obra>"
+  - codigo: valor-fora-do-registro
+    classe_saida: erro
+    saida: 2
+    atos: [ler, listar, criar, trocar, reparar, ligar, lastrear, evidenciar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "O valor enviado não consta na lista controlada correspondente."
+    cura: "Escolha um valor listado em acervo listar lista."
+    proximo: "acervo listar lista"
+  - codigo: argumento-invalido
+    classe_saida: erro
+    saida: 2
+    atos: [ler, listar, criar, trocar, reparar, restaurar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar, ensaiar]
+    regra: "api:acervo"
+    diagnostico: "Um campo ou parâmetro enviado tem formato inválido ou desconhecido."
+    cura: "Corrija os campos indicados e repita."
+    proximo: "acervo criar --help"
   - codigo: campo-ausente
     classe_saida: erro
     saida: 2
