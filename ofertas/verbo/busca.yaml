@@ -179,13 +179,13 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
-    resumo: Lê base publicada, resultado ou execução de análise.
+    resumo: Lê base publicada, resultado ou execução de análise, ou a última montagem de uma receita.
     forma:
-      - 'busca ler-analise <base:<id>|resultado:<id>|execucao:<id>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
+      - 'busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|receita:<slug>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
     exemplo: 'busca ler-analise base:bs-0001'
     obrigacao:
       manda:
-        - {nome: chave, tipo: string, significado: 'Objeto de análise. Card é recusado, aberto ou fechado.', pode_faltar: false}
+        - {nome: chave, tipo: string, significado: 'Objeto de análise, ou receita:<slug> para a última montagem que a conta lê (estado pronta com resultado:<id> e terminada_em, ou sem-montagem). Card é recusado, aberto ou fechado.', pode_faltar: false}
       credencial: 'Concessão (ler, <classe>).'
       antes: []
     contrapartida:

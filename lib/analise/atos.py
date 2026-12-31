@@ -460,6 +460,19 @@ def runtime() -> MotorAnalise:
     )
 
 
+def _ultima_montagem(motor: MotorAnalise, cat: Catalogo, receita: str) -> dict:
+    """Bloco de `analise ler --receita`: a última montagem que o sujeito lê, ou `sem-montagem`.
+
+    Recusa slug fora do padrão e sujeito que o PDP nega antes de tocar o catálogo.
+    """
+    nome_seguro(receita)
+    motor.autorizar(motor.sujeito, "ler", "analise:receita/" + receita)
+    ultimo = cat.ultimo_resultado(receita)
+    if not ultimo:
+        return {"estado": "sem-montagem", "receita": receita}
+    return {"estado": "pronta", "receita": receita, **ultimo}
+
+
 def _ato_desfechante(ato: str | None, args_ns: argparse.Namespace | None) -> str:
     if ato == "bancos":
         return "ler" if (args_ns is not None and getattr(args_ns, "alvo", None)) else "listar"
@@ -756,14 +769,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     rc = 0
                 elif ato == "ler" and not a.alvo and a.receita:
-                    nome_seguro(a.receita)
-                    motor.autorizar(motor.sujeito, ato, "analise:receita/" + a.receita)
-                    ultimo = cat.ultimo_resultado(a.receita)
-                    bloco = (
-                        {"estado": "pronta", "receita": a.receita, **ultimo}
-                        if ultimo
-                        else {"estado": "sem-montagem", "receita": a.receita}
-                    )
+                    bloco = _ultima_montagem(motor, cat, a.receita)
                     rc = 0
                 else:
                     exigir(a.alvo, "objeto-ausente")

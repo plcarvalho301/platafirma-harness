@@ -147,13 +147,15 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê tabela ou projeção de uma base ou de um resultado.
+    resumo: Lê tabela ou projeção de uma base ou de um resultado, ou a última montagem de uma receita.
     forma:
       - 'analise ler <id> [--tabela <nome>] [--linhas <a-b>] [--projecao <nome>]'
+      - 'analise ler --receita <receita>'
     exemplo: 'analise ler base_01 --linhas 1-20'
     obrigacao:
       manda:
-        - {nome: id, tipo: string, significado: 'Base ou resultado lido.', pode_faltar: false}
+        - {nome: id, tipo: string, significado: 'Base ou resultado lido.', pode_faltar: true, se_faltar: 'Exige --receita, e volta a última montagem dela.'}
+        - {nome: receita, tipo: string, significado: 'Receita cuja última montagem que o sujeito lê volta, com resultado_id e terminada_em, ou estado sem-montagem.', pode_faltar: true}
         - {nome: linhas, tipo: string, significado: 'Faixa de linhas.', pode_faltar: true, se_faltar: 'Vale 1-50.'}
       credencial: 'Concessão de leitura sobre conjunto-de-dados.'
       antes: []

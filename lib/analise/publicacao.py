@@ -147,7 +147,11 @@ class Catalogo:
         return ex
 
     def ultimo_resultado(self, receita: str) -> dict | None:
-        """O resultado vivo mais recente da receita que este sujeito lê, pela regra de `objeto`."""
+        """Resultado vivo mais recente da receita que o sujeito lê, ou None.
+
+        Lê pela mesma regra de `objeto`: gerado pelo sujeito ou entregue a ele ou a
+        todos. Volta resultado_id, terminada_em da execução, expires_at e manifesto.
+        """
         from psycopg.rows import dict_row
 
         with self.conn.cursor(row_factory=dict_row) as cur:
