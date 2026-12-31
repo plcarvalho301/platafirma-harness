@@ -38,7 +38,7 @@ _REGRA_ACERVO = "ato:verificar §Como o veredito se forma?"
 _SAIDA_INDETERMINAVEL = 5
 _SAIDA_FORMA = 2
 _SUBSTRATOS_COPIA = ("banco", "indice", "balde")
-_ROTAS_CONTRATO = (
+ROTAS_CONTRATO_ACERVO = (
     "/health",
     "/api/obras",
     "/api/arquivos",
@@ -60,12 +60,13 @@ def _recusa_indisponivel(onde: str, recebido: str, detalhe: str, proximo: str) -
     )
 
 
-def _caminho_contrato() -> Path | None:
+def caminho_contrato_acervo(raiz_release: Path | None = None) -> Path | None:
+    """Localiza `ofertas/api/acervo.yaml` na release vigente de `platafirma-conhecimento`."""
     override = (os.environ.get("PF_CONTRATO_ACERVO") or "").strip()
     if override:
         p = Path(override)
         return p if p.is_file() else None
-    base = release()
+    base = raiz_release or release()
     for cand in (
         base / "conhecimento" / "ofertas" / "api" / "acervo.yaml",
         base / "platafirma-conhecimento" / "ofertas" / "api" / "acervo.yaml",
@@ -76,19 +77,24 @@ def _caminho_contrato() -> Path | None:
     return None
 
 
-def _carregar_contrato(onde: str, alvo: str, proximo: str) -> Mapping[str, Any]:
-    arq = _caminho_contrato()
+def ler_contrato_acervo(raiz_release: Path | None = None) -> dict[str, Any]:
+    """Lê e valida a estrutura básica do contrato OpenAPI em `ofertas/api/acervo.yaml`."""
+    arq = caminho_contrato_acervo(raiz_release)
     if arq is None:
-        raise _recusa_indisponivel(onde, alvo, "contrato ofertas/api/acervo.yaml ausente na release", proximo)
-    try:
-        import yaml
+        raise OSError("contrato ofertas/api/acervo.yaml ausente na release")
+    import yaml
 
-        doc = yaml.safe_load(arq.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
-        raise _recusa_indisponivel(onde, alvo, f"contrato {arq} ilegível: {exc}", proximo) from exc
+    doc = yaml.safe_load(arq.read_text(encoding="utf-8"))
     if not isinstance(doc, Mapping) or not isinstance(doc.get("paths"), Mapping):
-        raise _recusa_indisponivel(onde, alvo, f"contrato {arq} sem seção paths", proximo)
-    return doc
+        raise ValueError(f"contrato {arq} sem seção paths")
+    return dict(doc)
+
+
+def _carregar_contrato(onde: str, alvo: str, proximo: str) -> Mapping[str, Any]:
+    try:
+        return ler_contrato_acervo()
+    except Exception as exc:
+        raise _recusa_indisponivel(onde, alvo, f"contrato api:acervo ilegível: {exc}", proximo) from exc
 
 
 def _montar_item_acervo(
@@ -157,7 +163,7 @@ def _verificar_acervo(
         )
 
     paths = contrato.get("paths") if isinstance(contrato.get("paths"), Mapping) else {}
-    faltando = [r for r in _ROTAS_CONTRATO if r not in paths]
+    faltando = [r for r in ROTAS_CONTRATO_ACERVO if r not in paths]
     if faltando:
         apontamentos.append(
             Apontamento(

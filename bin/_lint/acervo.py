@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """acervo — lint da lista antipadroes-do-acervo exclusivamente via `api:acervo`.
 
 Consome obras, lista `tipo-documento` e conceitos através de `ClienteAcervo`
@@ -19,7 +20,7 @@ _LIB_DIR = _HARNESS_DIR / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from acervo.cliente import ClienteAcervo, ErroAPI  # noqa: E402
+from acervo.cliente import ClienteAcervo, ErroAPI
 
 from .lista import resolver_lista
 
@@ -475,13 +476,12 @@ def relatorio(medida: dict[str, Any], rev: Any, como_json: bool = False, resumo:
         c = crit[cid]
         nota = f" ({c['nota']})" if c.get("nota") else ""
         linhas.append(f"    {cid:<3} {c['severidade']:<10} {c['n']:>5}  {c['o_que_fere']} — cura {c['cura']}{nota}")
-    for x in medida["nao_rodou"]:
-        linhas.append(f"    {x['id']:<3} nao rodou: {x['motivo']}")
+    linhas.extend(f"    {x['id']:<3} nao rodou: {x['motivo']}" for x in medida["nao_rodou"])
     if bloq_sem_medida:
         linhas.append(f"indeterminavel: bloqueante sem medida ({', '.join(bloq_sem_medida)})")
     if not resumo:
-        for a in sorted(medida["apontamentos"], key=lambda a: (_ordem(a["id"]), a["descricao"])):
-            linhas.append(f"    {a['id']}: {a['descricao']}")
+        ordenados = sorted(medida["apontamentos"], key=lambda a: (_ordem(a["id"]), a["descricao"]))
+        linhas.extend(f"    {a['id']}: {a['descricao']}" for a in ordenados)
     sys.stdout.write("\n".join(linhas) + "\n")
     return rc
 

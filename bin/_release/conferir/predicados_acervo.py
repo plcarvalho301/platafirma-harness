@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """predicados_acervo — `release conferir acervo`: confere a saúde e o contrato de `api:acervo`.
 
 Substitui o acesso direto ao banco antigo do acervo pela leitura de `GET /health` e das
@@ -7,7 +8,6 @@ contrato devolve `Indeterminavel` (saída 5), nunca conforme.
 """
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -20,15 +20,11 @@ _LIB_DIR = _HARNESS_DIR / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from acervo.cliente import ClienteAcervo, ErroAPI  # noqa: E402
-from raizes import release, release_raiz  # noqa: E402
-
-ROTAS_OBRIGATORIAS = (
-    "/health",
-    "/api/obras",
-    "/api/tesauro/conceitos",
-    "/api/tesauro/mudancas",
-    "/api/tesauro/conferencias",
+from acervo.cliente import ClienteAcervo, ErroAPI
+from verificador.executores.producao_acervo import (
+    ROTAS_CONTRATO_ACERVO,
+    caminho_contrato_acervo,
+    ler_contrato_acervo,
 )
 
 
@@ -36,38 +32,12 @@ class Indeterminavel(Exception):
     """Dependência fora do ar ou contrato ilegível — a conferência não se declara conforme."""
 
 
-def caminho_contrato_acervo(raiz_release: Path | None = None) -> Path | None:
-    """Localiza `ofertas/api/acervo.yaml` na release vigente de `platafirma-conhecimento`."""
-    override = (os.environ.get("PF_CONTRATO_ACERVO") or "").strip()
-    if override:
-        p = Path(override)
-        return p if p.is_file() else None
-    base = raiz_release or release()
-    candidatos = (
-        base / "conhecimento" / "ofertas" / "api" / "acervo.yaml",
-        base / "platafirma-conhecimento" / "ofertas" / "api" / "acervo.yaml",
-        release_raiz() / "platafirma-conhecimento" / "current" / "ofertas" / "api" / "acervo.yaml",
-    )
-    for cand in candidatos:
-        if cand.is_file():
-            return cand
-    return None
-
-
 def ler_contrato_publicado(raiz_release: Path | None = None) -> dict[str, Any]:
     """Lê o contrato OpenAPI publicado em `ofertas/api/acervo.yaml`."""
-    arq = caminho_contrato_acervo(raiz_release)
-    if arq is None:
-        raise Indeterminavel("contrato ofertas/api/acervo.yaml não encontrado na release")
     try:
-        import yaml  # noqa: PLC0415
-
-        doc = yaml.safe_load(arq.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
-        raise Indeterminavel(f"contrato {arq} ilegível: {exc}") from exc
-    if not isinstance(doc, Mapping) or not isinstance(doc.get("paths"), Mapping):
-        raise Indeterminavel(f"contrato {arq} sem seção 'paths'")
-    return dict(doc)
+        return ler_contrato_acervo(raiz_release)
+    except Exception as exc:
+        raise Indeterminavel(str(exc)) from exc
 
 
 def avaliar_saude_e_contrato(
@@ -86,7 +56,7 @@ def avaliar_saude_e_contrato(
 
     saude = saude_raw if isinstance(saude_raw, Mapping) else {}
     paths = contrato.get("paths") if isinstance(contrato.get("paths"), Mapping) else {}
-    faltando = [r for r in ROTAS_OBRIGATORIAS if r not in paths]
+    faltando = [r for r in ROTAS_CONTRATO_ACERVO if r not in paths]
 
     versao_esquema = str(saude.get("versao_esquema") or "").strip()
     guarda_ok = bool(saude["guarda_ok"]) if "guarda_ok" in saude else bool((saude.get("guarda") or {}).get("ok"))
@@ -137,7 +107,11 @@ def avaliar_saude_e_contrato(
     return itens, avisos, detalhes
 
 
-def medir(cliente: ClienteAcervo | None = None, *, raiz_release: Path | None = None) -> tuple[list[tuple[str, resultado.Veredito]], list[str], list[str]]:
+def medir(
+    cliente: ClienteAcervo | None = None,
+    *,
+    raiz_release: Path | None = None,
+) -> tuple[list[tuple[str, resultado.Veredito]], list[str], list[str]]:
     """Mede saúde, contrato publicado e conferências da `api:acervo` sem abrir banco."""
     try:
         itens, avisos, _ = avaliar_saude_e_contrato(cliente, raiz_release=raiz_release)
@@ -149,8 +123,8 @@ def medir(cliente: ClienteAcervo | None = None, *, raiz_release: Path | None = N
 def conferir_acervo(
     alvo: str,
     sha_release: str,
-    como_json: bool = False,
     *,
+    como_json: bool = False,
     cliente: ClienteAcervo | None = None,
     raiz_release: Path | None = None,
 ) -> int:
@@ -158,3 +132,14 @@ def conferir_acervo(
     itens, avisos, pendencias = medir(cliente, raiz_release=raiz_release)
     extra = {"avisos": avisos, "pendencias": pendencias}
     return resultado.relatorio("acervo", alvo, itens, sha_release, como_json=como_json, extra=extra)
+
+
+__all__ = [
+    "ROTAS_CONTRATO_ACERVO",
+    "Indeterminavel",
+    "avaliar_saude_e_contrato",
+    "caminho_contrato_acervo",
+    "conferir_acervo",
+    "ler_contrato_publicado",
+    "medir",
+]
