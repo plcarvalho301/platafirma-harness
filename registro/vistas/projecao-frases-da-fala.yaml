@@ -3,7 +3,7 @@ versao: "1.1.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as frases e os moldes com que o meta-motor lê a fala, por parte do laudo.
+resumo: Projeção transitória em depreciação (sucessora biblioteca:meta-motor) compilada em projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as frases e os moldes do meta-motor enquanto o serviço antigo atende a porta.
 lugar: "projecoes/current/frases-da-fala.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/frases_da_fala.py"
