@@ -664,6 +664,12 @@ operacoes:
       - conceito
       - candidato
       - analise
+    alvo:
+      - {argumentos: [obra], classe: obra}
+      - {argumentos: [secao, "<chave>"], classe: obra}
+      - {argumentos: [agente], classe: agente}
+      - {argumentos: [conceito], classe: conceito}
+      - {argumentos: [candidato], classe: conceito}
     exemplo: "acervo criar obra"
 
   - nome: trocar
@@ -677,6 +683,8 @@ operacoes:
       - {flag: "--se-hash <h>", resumo: "If-Match da impressão na alteração de seção"}
       - {flag: "--pedido <uuid>", resumo: "chave de idempotência da gravação"}
       - {flag: "--json", resumo: "devolve o recibo estruturado em JSON"}
+    alvo:
+      - {argumentos: ["<chave>"], classe: conceito}
     exemplo: "acervo trocar 73eaf549"
 
   - nome: renomear
