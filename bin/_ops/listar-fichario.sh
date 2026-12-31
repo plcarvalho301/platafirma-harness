@@ -37,7 +37,7 @@ def _fmt_modelos(item):
 
 
 def _fmt_parametros(item):
-    return ", ".join(item.get("parametros_obrigatorios") or ["tarefa"])
+    return ", ".join(item.get("parametros_obrigatorios") or ()) or "—"
 
 
 def _eh_senior(item):

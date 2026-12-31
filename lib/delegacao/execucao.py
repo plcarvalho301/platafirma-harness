@@ -83,8 +83,12 @@ def _tarefa_da_cadeirinha(projecao: Mapping[str, Any], tarefa: str) -> str:
     try:
         dados = json.loads(tarefa)
     except ValueError:
+        if "tarefa" in obrigatorios:
+            return "Faça o trabalho da instrução com os parâmetros recebidos nela."
         return tarefa
     if not isinstance(dados, dict):
+        if "tarefa" in obrigatorios:
+            return "Faça o trabalho da instrução com os parâmetros recebidos nela."
         return tarefa
     extras = {k: v for k, v in dados.items() if k not in obrigatorios}
     if extras:

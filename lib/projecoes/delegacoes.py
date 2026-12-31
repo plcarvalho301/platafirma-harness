@@ -699,7 +699,7 @@ def _ler_encargo(
     parametros = [str(p).strip() for p in _valores(ficha, "parametros-obrigatorios") if str(p).strip()]
     instrucoes = _alvos_da_classe(ficha, "usa", "instrucao")
     if slug in CADEIRINHAS_SEM_INSTRUCAO and not instrucoes:
-        return "", "", parametros, []
+        return "", "", parametros or ["tarefa"], []
     erros: list[ErroDelegacaoItem] = []
     if not parametros:
         erros.append(ErroDelegacaoItem(slug, "parametros-obrigatorios", REGRA_FONTE, "ficha sem parâmetro obrigatório"))

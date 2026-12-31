@@ -17,6 +17,10 @@ junior_e_pleno:
       modelo_execucao: gemini-helium-high
       preco: {entrada: 1.50, saida: 7.50, cache: 0.075, lido_em: "2026-12-23"}
       conta_pagadora: {id: conta-google, regime: plano}
+    - modelo: claude-haiku
+      executor: claude-cli
+      modelo_execucao: haiku
+      conta_pagadora: {id: agente-consultado, regime: federacao}
   teto:
     turnos: 60
     chamadas: 300
@@ -34,10 +38,6 @@ senior:
     - modelo: claude-sonnet
       executor: claude-cli
       modelo_execucao: sonnet
-      conta_pagadora: {id: agente-consultado, regime: federacao}
-    - modelo: claude-haiku
-      executor: claude-cli
-      modelo_execucao: haiku
       conta_pagadora: {id: agente-consultado, regime: federacao}
   teto:
     turnos: 60
