@@ -82,6 +82,7 @@ _CLASSES_COMPOSTAS = (
     "vista",
     "distribuicao",
     "conjunto-de-dados",
+    "indice",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -184,10 +185,20 @@ def _documento_das_frases(arvore_casa: Path | str | None, env: Mapping[str, str]
     return documento if documento.is_file() else None
 
 
+def _arvore_do_motor(arvore_motor: Path | str | None, env: Mapping[str, str] | None) -> Path | None:
+    """Árvore do motor pedida ou, sem ela, a release corrente de platafirma-motor com biblioteca:sintonia."""
+    if arvore_motor is not None:
+        return Path(arvore_motor)
+    candidata = _raiz_producao(os.environ if env is None else env) / "platafirma-motor" / "current"
+    resolvida = candidata.resolve()
+    return resolvida if (resolvida / "sintonia" / "__init__.py").is_file() else None
+
+
 def _lugar_dos_registros(
     arvore_harness: Path | None,
     arvore_core: Path | str | None,
     arvore_casa: Path | str | None,
+    arvore_motor: Path | str | None,
     env: Mapping[str, str] | None,
 ) -> LugarDosRegistros:
     """Árvores dos registros de vista: as pedidas e, para os outros repositórios, a release corrente."""
@@ -197,6 +208,7 @@ def _lugar_dos_registros(
         "platafirma-harness": arvore_harness,
         "platafirma-core": arvore_core,
         "platafirma-casa": arvore_casa,
+        "platafirma-motor": arvore_motor,
     }
     return LugarDosRegistros(
         raiz_producao=_raiz_producao(os.environ if env is None else env),
@@ -1470,6 +1482,8 @@ class _ContextoCompostos:
     pasta_baldes: Path | None = None
     documento_frases: Path | None = None
     lugar_registros: LugarDosRegistros | None = None
+    arvore_motor: Path | None = None
+    conteudo_sintonias: Mapping[str, Any] | None = None
 
 
 def _compilar_artefatos_compostos(
@@ -1542,6 +1556,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_rastreador_composto(ctx, por_classe))
     extras.update(_compilar_frases_da_fala_composto(ctx))
     extras.update(_compilar_vistas_de_dados_composto(ctx, por_classe))
+    extras.update(_compilar_sintonias_composto(ctx, por_classe))
     return extras
 
 
@@ -1891,6 +1906,53 @@ def _compilar_vistas_de_dados_composto(
     }
 
 
+def _preparar_sintonias(
+    por_classe: Mapping[str, list[dict[str, Any]]],
+    pasta_motor: Path | None,
+    arvore_path: Path | None,
+    env: Mapping[str, str] | None,
+) -> tuple[dict[str, Any] | None, str, str]:
+    if pasta_motor is None or arvore_path is None:
+        return None, "", ""
+    from .sintonias import compilar_sintonias, digest_das_receitas
+
+    conteudo = compilar_sintonias(por_classe, arvore_motor=pasta_motor, env=env)
+    return conteudo, digest_das_receitas(pasta_motor), _digest_canonico(conteudo)
+
+
+def _compilar_sintonias_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    from .sintonias import FICHAS_DA_PROJECAO, compilar_sintonias
+
+    if ctx.conteudo_sintonias is not None:
+        conteudo = dict(ctx.conteudo_sintonias)
+    elif ctx.arvore_motor is not None:
+        conteudo = compilar_sintonias(por_classe, arvore_motor=ctx.arvore_motor)
+    else:
+        return {}
+    fichas_proc = list(FICHAS_DA_PROJECAO)
+    proc = _construir_procedencia(
+        fichas=fichas_proc,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    _gravar_json_canonico(
+        ctx.estagio / "sintonias.json",
+        {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo},
+    )
+    return {
+        "sintonias": {
+            "arquivo": "sintonias.json",
+            "ficha": fichas_proc,
+            "digest": proc["digest"],
+        }
+    }
+
+
 def _validar_artefatos_do_manifesto(alvo_dir: Path, manifesto: Mapping[str, Any]) -> None:
     projecoes = manifesto.get("projecoes")
     if not isinstance(projecoes, Mapping):
@@ -2188,6 +2250,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     arvore_harness: Path | str | None = None,
     arvore_core: Path | str | None = None,
     arvore_casa: Path | str | None = None,
+    arvore_motor: Path | str | None = None,
     revisao: str = "local",
     leitor: Any = None,
     ativar: bool = False,
@@ -2205,12 +2268,16 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
     pasta_baldes = _pasta_dos_baldes(arvore_core, env)
     documento_frases = _documento_das_frases(arvore_casa, env) if incluir_compostos else None
-    lugar_registros = _lugar_dos_registros(arvore_path, arvore_core, arvore_casa, env)
+    pasta_motor = _arvore_do_motor(arvore_motor, env) if incluir_compostos else None
+    lugar_registros = _lugar_dos_registros(arvore_path, arvore_core, arvore_casa, arvore_motor, env)
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
         cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
+        conteudo_sintonias, digest_receitas, digest_sintonias = _preparar_sintonias(
+            por_classe, pasta_motor, arvore_path, env
+        )
         if digest_fontes:
             from .vistas_de_dados import digest_dos_registros
 
@@ -2222,6 +2289,8 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
                     _digest_dos_baldes(pasta_baldes),
                     _digest_do_documento(documento_frases),
                     digest_dos_registros(por_classe.get("vista", ()), lugar_registros),
+                    digest_receitas,
+                    digest_sintonias,
                 ]
             )
     except ErroLeitorIndisponivel as exc:
@@ -2258,6 +2327,8 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
             pasta_baldes=pasta_baldes,
             documento_frases=documento_frases,
             lugar_registros=lugar_registros,
+            arvore_motor=pasta_motor,
+            conteudo_sintonias=conteudo_sintonias,
         )
         if incluir_compostos and arvore_path is not None
         else None
@@ -2296,6 +2367,7 @@ def _cmd_compilar(ns: argparse.Namespace) -> int:
             arvore_harness=ns.arvore,
             arvore_core=ns.arvore_core,
             arvore_casa=ns.arvore_casa,
+            arvore_motor=ns.arvore_motor,
             revisao=ns.revisao,
             ativar=ns.ativar,
             ensaio=ns.ensaio,
@@ -2404,6 +2476,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_comp.add_argument("--arvore", default=None)
     p_comp.add_argument("--arvore-core", default=None)
     p_comp.add_argument("--arvore-casa", default=None)
+    p_comp.add_argument("--arvore-motor", default=None)
     p_comp.add_argument("--revisao", default="local")
     p_comp.add_argument("--ativar", action="store_true")
     p_comp.add_argument("--ensaio", action="store_true")

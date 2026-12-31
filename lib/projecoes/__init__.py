@@ -42,6 +42,7 @@ from .compilador import (
     reverter_projecao,
     validar_versao_formato,
 )
+from .sintonias import compilar_sintonias, digest_das_receitas
 
 __all__ = [
     "SAIDA_COMPILACAO",
@@ -66,9 +67,11 @@ __all__ = [
     "compilar_gatilhos",
     "compilar_manifesto_porta",
     "compilar_projecoes",
+    "compilar_sintonias",
     "compilar_stacks",
     "compilar_telas",
     "compilar_terceiros",
+    "digest_das_receitas",
     "dir_anterior",
     "dir_current",
     "ler_manifesto",

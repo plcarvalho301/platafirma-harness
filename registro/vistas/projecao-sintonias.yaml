@@ -1,0 +1,73 @@
+nome: projecao-sintonias
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada em projecoes/current/sintonias.json (Política 0012, versao_formato = 1) com as sintonias e unidades elegíveis derivadas das receitas de índice, das fichas de índice da Olaria e do balde frases-da-pratica fora da prova.
+lugar: "projecoes/current/sintonias.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/sintonias.py"
+origens:
+  frases-da-pratica:
+    conjunto_de_dados: frases-da-pratica
+    distribuicao: frases-da-pratica
+    substrato: eventos
+leitor:
+  - "servico:sintonia:sintonia"
+  - "biblioteca:sintonia"
+  - "verbo:busca"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção do harness, do motor e do core, e sob demanda pelo pipeline compilar-projecoes.
+  falha_fechada: true
+forma:
+  - "Leitura direta somente leitura de projecoes/current/sintonias.json."
+  - "busca ler projecao:sintonias [--json]"
+exemplo: "busca ler projecao:sintonias --json"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/sintonias.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de carregar as sintonias.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest canônico do conteúdo de sintonias.json.
+      pode_faltar: false
+    - nome: sintonias
+      tipo: array
+      significado: >-
+        Lista de sintonias compiladas, ordenada por slug. Cada item traz slug, chave, artefato,
+        indice, geracao, receita (digest, embedder, dimensao e lado_da_entrada), limite_padrao,
+        prazo_ms quando declarado na ficha e unidades ordenadas por chave com rótulos textuais.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em sintonias.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/sintonias.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato sintonias.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.
