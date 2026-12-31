@@ -46,6 +46,7 @@ if __package__:
         chave_vinculo_sessao,
         chaves_sessao_canonicas,
         chaves_sessao_limpeza,
+        normalizar_conceitos_citados,
     )
     from .sessao_valkey import (
         chave_sessao as chave_sessao_legada,
@@ -58,6 +59,7 @@ else:
         chave_vinculo_sessao,
         chaves_sessao_canonicas,
         chaves_sessao_limpeza,
+        normalizar_conceitos_citados,
     )
     from cliente_io.sessao_valkey import (
         chave_sessao as chave_sessao_legada,
@@ -587,23 +589,6 @@ class SecaoRoteiro:
         )
 
 
-def _tupla_conceitos_citados(bruto: Any) -> tuple[dict[str, str], ...]:
-    if bruto is None or isinstance(bruto, (str, bytes)) or not isinstance(bruto, Iterable):
-        return ()
-    saida: list[dict[str, str]] = []
-    vistos: set[str] = set()
-    for item in bruto:
-        if not isinstance(item, Mapping):
-            continue
-        codigo = str(item.get("codigo") or "").strip()
-        nome = str(item.get("nome") or item.get("nome-preferido") or "").strip()
-        if not codigo or not nome or codigo in vistos:
-            continue
-        vistos.add(codigo)
-        saida.append({"codigo": codigo, "nome": nome})
-    return tuple(saida)
-
-
 @dataclass(frozen=True)
 class CopiaDoChapeu:
     """Cópia do chapéu vestido no estado da sessão (`sessao:{<sessao_id>}:chapeu`, EX 48 h)."""
@@ -617,7 +602,7 @@ class CopiaDoChapeu:
         chapeu_norm = (self.chapeu or "").strip()
         if not chapeu_norm:
             raise ValueError("chapeu da cópia de sessão não pode ser vazio")
-        citados = _tupla_conceitos_citados(self.conceitos_citados)
+        citados = tuple(normalizar_conceitos_citados(self.conceitos_citados))
         conceitos = _tupla_textos(self.conceitos)
         if not conceitos and citados:
             conceitos = tuple(item["nome"] for item in citados)
@@ -636,7 +621,7 @@ class CopiaDoChapeu:
 
     @classmethod
     def de_dict(cls, dado: Mapping[str, Any]) -> CopiaDoChapeu:
-        citados = _tupla_conceitos_citados(dado.get("conceitos_citados"))
+        citados = tuple(normalizar_conceitos_citados(dado.get("conceitos_citados")))
         conceitos = _tupla_textos(dado.get("conceitos"))
         if not conceitos and citados:
             conceitos = tuple(item["nome"] for item in citados)

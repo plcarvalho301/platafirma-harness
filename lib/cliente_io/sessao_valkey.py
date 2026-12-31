@@ -454,8 +454,9 @@ def _ordenar_giros(bruto: Mapping[str, str]) -> dict[int, dict[str, Any]]:
     return saida
 
 
-def _normalizar_conceitos_citados(bruto: Any) -> list[dict[str, str]]:
-    if not isinstance(bruto, (list, tuple)):
+def normalizar_conceitos_citados(bruto: Any) -> list[dict[str, str]]:
+    """Normaliza e deduplica pares `{codigo, nome}` das citações de conceito do chapéu."""
+    if bruto is None or isinstance(bruto, (str, bytes)) or not isinstance(bruto, Iterable):
         return []
     saida: list[dict[str, str]] = []
     vistos: set[str] = set()
@@ -472,7 +473,7 @@ def _normalizar_conceitos_citados(bruto: Any) -> list[dict[str, str]]:
 
 
 def _normalizar_copia_chapeu(copia: Mapping[str, Any]) -> dict[str, Any]:
-    citados = _normalizar_conceitos_citados(copia.get("conceitos_citados"))
+    citados = normalizar_conceitos_citados(copia.get("conceitos_citados"))
     conceitos = [str(x).strip() for x in (copia.get("conceitos") or ()) if str(x).strip()]
     if not conceitos and citados:
         conceitos = [item["nome"] for item in citados]
