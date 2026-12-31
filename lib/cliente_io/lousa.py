@@ -587,38 +587,63 @@ class SecaoRoteiro:
         )
 
 
+def _tupla_conceitos_citados(bruto: Any) -> tuple[dict[str, str], ...]:
+    if bruto is None or isinstance(bruto, (str, bytes)) or not isinstance(bruto, Iterable):
+        return ()
+    saida: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    for item in bruto:
+        if not isinstance(item, Mapping):
+            continue
+        codigo = str(item.get("codigo") or "").strip()
+        nome = str(item.get("nome") or item.get("nome-preferido") or "").strip()
+        if not codigo or not nome or codigo in vistos:
+            continue
+        vistos.add(codigo)
+        saida.append({"codigo": codigo, "nome": nome})
+    return tuple(saida)
+
+
 @dataclass(frozen=True)
 class CopiaDoChapeu:
     """Cópia do chapéu vestido no estado da sessão (`sessao:{<sessao_id>}:chapeu`, EX 48 h)."""
 
     chapeu: str
     conceitos: tuple[str, ...] = ()
-    recorte_dominio: tuple[str, ...] = ()
+    conceitos_citados: tuple[dict[str, str], ...] = ()
     versao_ficha: str = ""
 
     def __post_init__(self) -> None:
         chapeu_norm = (self.chapeu or "").strip()
         if not chapeu_norm:
             raise ValueError("chapeu da cópia de sessão não pode ser vazio")
+        citados = _tupla_conceitos_citados(self.conceitos_citados)
+        conceitos = _tupla_textos(self.conceitos)
+        if not conceitos and citados:
+            conceitos = tuple(item["nome"] for item in citados)
         object.__setattr__(self, "chapeu", chapeu_norm)
-        object.__setattr__(self, "conceitos", _tupla_textos(self.conceitos))
-        object.__setattr__(self, "recorte_dominio", _tupla_textos(self.recorte_dominio))
+        object.__setattr__(self, "conceitos", conceitos)
+        object.__setattr__(self, "conceitos_citados", citados)
         object.__setattr__(self, "versao_ficha", str(self.versao_ficha or "").strip())
 
     def como_dict(self) -> dict[str, Any]:
         return {
             "chapeu": self.chapeu,
             "conceitos": list(self.conceitos),
-            "recorte_dominio": list(self.recorte_dominio),
+            "conceitos_citados": [dict(item) for item in self.conceitos_citados],
             "versao_ficha": self.versao_ficha,
         }
 
     @classmethod
     def de_dict(cls, dado: Mapping[str, Any]) -> CopiaDoChapeu:
+        citados = _tupla_conceitos_citados(dado.get("conceitos_citados"))
+        conceitos = _tupla_textos(dado.get("conceitos"))
+        if not conceitos and citados:
+            conceitos = tuple(item["nome"] for item in citados)
         return cls(
             chapeu=str(dado.get("chapeu") or ""),
-            conceitos=_tupla_textos(dado.get("conceitos")),
-            recorte_dominio=_tupla_textos(dado.get("recorte_dominio")),
+            conceitos=conceitos,
+            conceitos_citados=citados,
             versao_ficha=str(dado.get("versao_ficha") or ""),
         )
 

@@ -17,7 +17,7 @@ A disposição exige precisão; quanto mais leiga, mais fácil de perceber. Dois
 
 - **Cadeira:** Descrição (objeto do cuidado, entregas e modo de trabalho do posto, destino fita) e Perguntas de competência (até seis perguntas numeradas e abertas ancoradas nas capacidades, nunca caso datado, destino fita), mais as seções de destino programa fora da fita: Gerências (chapéus requeridos), Nomes (nomes alternativos de abertura) e Domínios (domínios requeridos pelo posto).
 - **Persona:** só a figura, em primeira pessoa, no presente: introdução, voz, temperamento, caráter, repertório, competências extras e postura preferencial.
-- **Chapéu:** fora da fita, lido por programa como ponte entre o saber agir e o que o acervo sabe: Descrição (o saber agir da competência), Ponta do acervo (disciplinas e conceitos do tesauro) e Recorte de domínio (estantes de busca). Não sustenta capacidade e não carrega regra de resposta nem inclinação de conversa.
+- **Chapéu:** fora da fita, lido por programa como ponte entre o saber agir e o que o acervo sabe: Descrição (o saber agir da competência) e Ponta do acervo (disciplinas e conceitos do tesauro alinhados à ligação `trata-de`). Não sustenta capacidade e não carrega regra de resposta nem inclinação de conversa.
 - **Postura:** `[Eixo: Polo]` e a forma «diante de X, prefiro Y, em vez de W, porque Z».
 - **Cenário:** o sinal observável de entrada, o que passa a valer e o sinal de saída.
 - **Viés:** o padrão do erro que volta, com o sinal na fita e os casos.

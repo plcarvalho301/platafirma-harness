@@ -454,13 +454,32 @@ def _ordenar_giros(bruto: Mapping[str, str]) -> dict[int, dict[str, Any]]:
     return saida
 
 
+def _normalizar_conceitos_citados(bruto: Any) -> list[dict[str, str]]:
+    if not isinstance(bruto, (list, tuple)):
+        return []
+    saida: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    for item in bruto:
+        if not isinstance(item, Mapping):
+            continue
+        codigo = str(item.get("codigo") or "").strip()
+        nome = str(item.get("nome") or item.get("nome-preferido") or "").strip()
+        if not codigo or not nome or codigo in vistos:
+            continue
+        vistos.add(codigo)
+        saida.append({"codigo": codigo, "nome": nome})
+    return saida
+
+
 def _normalizar_copia_chapeu(copia: Mapping[str, Any]) -> dict[str, Any]:
+    citados = _normalizar_conceitos_citados(copia.get("conceitos_citados"))
+    conceitos = [str(x).strip() for x in (copia.get("conceitos") or ()) if str(x).strip()]
+    if not conceitos and citados:
+        conceitos = [item["nome"] for item in citados]
     return {
         "chapeu": str(copia.get("chapeu") or "").strip(),
-        "conceitos": [str(x).strip() for x in (copia.get("conceitos") or ()) if str(x).strip()],
-        "recorte_dominio": [
-            str(x).strip() for x in (copia.get("recorte_dominio") or ()) if str(x).strip()
-        ],
+        "conceitos": conceitos,
+        "conceitos_citados": citados,
         "versao_ficha": str(copia.get("versao_ficha") or "").strip(),
     }
 
