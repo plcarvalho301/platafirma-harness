@@ -52,7 +52,6 @@ _CLASSES_EXCECAO_PROCEDENCIA = frozenset({"binario-de-terceiro"})
 _PAPEIS_FORA_DA_PORTA = frozenset({"especialista", "interno"})
 _SETUPS_UNIT_CHECK: Mapping[str, tuple[str, str]] = {
     "leitor": ("leitor-escritor", "deploy/setup-leitor.sh"),
-    "prior-secao": ("conhecimento", "rag/deploy/setup-prior-secao.sh"),
 }
 _PREFIXO_DEPENDENCIA_HOST = "dependencia-externa:host:"
 _ORIGEM_APT = "apt:"
