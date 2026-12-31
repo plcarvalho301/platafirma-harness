@@ -16,16 +16,6 @@
       "origem": "https://controle.platafirma.org"
     },
     {
-      "id": "platafirma-conhecimento/acervo-api/Dockerfile",
-      "repositorio": "platafirma-conhecimento",
-      "dockerfile": "acervo-api/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "lugar-unico",
-      "origem": null,
-      "stack": "acervo-api",
-      "servico": "acervo-api"
-    },
-    {
       "id": "platafirma-ui/landing/Dockerfile",
       "repositorio": "platafirma-ui",
       "dockerfile": "landing/Dockerfile",

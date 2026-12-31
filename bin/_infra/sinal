@@ -72,10 +72,8 @@ POR_HEALTHCHECK = {
     "keycloak": "keycloak",
     "keycloak-db": "keycloak-db",
     "landing": "landing",
-    # a busca (platafirma-motor) e a API do acervo servem no lugar do rag-extractor-api, que saiu da stack rag (#3844, #3897)
     "motor-busca": "motor-busca",
-    "acervo-guarda": "acervo-guarda",
-    "acervo-api": "acervo-api",
+    "acervo": "acervo",
     "casa-db": "casa-db",
     "analise-db": "analise-db",
     "olaria": "olaria",

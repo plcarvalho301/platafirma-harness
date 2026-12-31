@@ -1,11 +1,11 @@
-"""Resolução de `RAG_API_TOKEN` pelo ambiente ou pelo armário de chaves da release (regra 4406.r2).
+"""Resolução de `RAG_API_TOKEN` pelo ambiente ou pelo armário de chaves da release.
 
-A porta não carrega `EnvironmentFile` nem repassa segredos no ambiente dos verbos filhos
-(4406.r2). Os clientes HTTP da API do acervo resolvem o token por aqui:
+A porta não carrega `EnvironmentFile` nem repassa segredos no ambiente dos verbos filhos.
+Os clientes legados do motor resolvem o token por aqui:
   1. `RAG_API_TOKEN` no ambiente (vale mais — testes e terminal via `bin/pf`);
   2. primeiro segredo legível declarado em `$PLATAFIRMA_RELEASE/core/deploy/armario-de-chaves.yaml`,
-     resolvido sob `$PLATAFIRMA_INSTANCIA`, na ordem `acervo-guarda/RAG_API_TOKEN`,
-     `rag/RAG_API_TOKEN`, `busca/RAG_API_TOKEN`, `conhecimento/RAG_API_TOKEN`.
+     resolvido sob `$PLATAFIRMA_INSTANCIA`, na ordem `rag/RAG_API_TOKEN`,
+     `busca/RAG_API_TOKEN`, `conhecimento/RAG_API_TOKEN`.
 Sem ambiente nem armário legível, devolve `""` sem levantar exceção.
 """
 from __future__ import annotations
@@ -19,7 +19,6 @@ except ImportError:
     import pegar_chave_do_armario as _armario_mod  # type: ignore[no-redef]
 
 SEGREDOS_TOKEN_ACERVO = (
-    "acervo-guarda/RAG_API_TOKEN",
     "rag/RAG_API_TOKEN",
     "busca/RAG_API_TOKEN",
     "conhecimento/RAG_API_TOKEN",

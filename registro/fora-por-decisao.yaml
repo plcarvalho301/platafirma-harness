@@ -7,12 +7,6 @@ pecas:
   - peca: motor-busca
     desde: 2026-12-28
     motivo: Busca da biblioteca espera a volta do acervo e o driver da placa liberado ao Docker.
-  - peca: acervo-guarda
-    desde: 2026-12-28
-    motivo: Acervo ainda não remontado depois da queda de 26/12/2026.
-  - peca: acervo-api
-    desde: 2026-12-28
-    motivo: Acervo ainda não remontado depois da queda de 26/12/2026.
   - peca: analise-db
     desde: 2026-12-28
     motivo: Banco das análises ainda não restaurado depois da queda de 26/12/2026.

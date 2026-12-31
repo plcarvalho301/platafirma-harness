@@ -1,15 +1,8 @@
-"""motor_enderecos — os dois endereços do motor, lidos da ficha de `motor` pelo leitor único.
+"""motor_enderecos — endereços da busca e da API do acervo (`api:acervo`).
 
-Quem chama a BUSCA (o `/search` e as rotas `/motor/...`) e quem chama a API do ACERVO (as rotas `/acervo/...`)
-são dois grupos, e cada um lê o seu endereço da ficha do motor, no atributo `enderecos`: `busca` e `api_acervo`.
-Nenhum chamador do harness guarda porta literal. Desde a virada da #3844 a busca é o motor-busca (8101) e a API
-do acervo é a acervo-guarda (8102); antes, os dois eram o rag-extractor-api (8100).
-
-O ambiente de cada chamador (MOTOR_ACERVO_URL, RAG_API_URL, RAG_API_BASE) continua valendo mais que a ficha:
-é o degrau que o teste e a bancada usam. Este módulo só responde o último degrau, o que antes era o literal.
-
-Leitor fora do ar, ficha ausente ou sem a chave: `EnderecoNaoDeclarado`, com a causa. Nunca um default calado,
-nunca arquivo local (política 0012).
+O endereço da busca sai da ficha de `motor` pelo leitor único (`enderecos.busca`).
+O endereço da API do acervo resolve `ACERVO_URL` (padrão `http://127.0.0.1:8105`) pela
+função única `lib/acervo/cliente.py::resolver_url_base`.
 """
 from __future__ import annotations
 
@@ -18,13 +11,14 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fichas_operacionais  # noqa: E402  (a lib da árvore: este módulo também entra como `lib.motor_enderecos`)
+import fichas_operacionais
+from acervo.cliente import ErroAPI, resolver_url_base
 
 INSTANCIA = "rag"
 
 
 class EnderecoNaoDeclarado(RuntimeError):
-    """A ficha do motor não declara o endereço pedido (ou o leitor está fora): sem ele não há onde chamar."""
+    """A ficha do motor não declara o endereço pedido ou o leitor está fora do ar."""
 
 
 def _endereco(chave: str, instancia: str) -> str:
@@ -47,5 +41,9 @@ def busca(instancia: str = INSTANCIA) -> str:
 
 
 def api_acervo(instancia: str = INSTANCIA) -> str:
-    """Base de quem chama a API do acervo: `/acervo/...`."""
-    return _endereco("api_acervo", instancia)
+    """Base da API do acervo (`api:acervo`), resolvida via `ACERVO_URL` (`http://127.0.0.1:8105`)."""
+    del instancia
+    try:
+        return resolver_url_base()
+    except ErroAPI as exc:
+        raise EnderecoNaoDeclarado(str(exc)) from exc
