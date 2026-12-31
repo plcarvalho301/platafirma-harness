@@ -7,8 +7,11 @@ resumo: Projeção compilada projecoes/current/desfechos.json (Política 0012, v
 lugar: "projecoes/current/desfechos.json"
 forma_canonica:
   - "platafirma-harness@registro/esquemas/projecao-desfechos.schema.json"
-deriva_de:
-  - "distribuicao:casa-fichario"
+origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
 leitor:
   - "biblioteca:desfechante"
   - "verbo:busca"

@@ -7,8 +7,11 @@ resumo: Projeção compilada projecoes/current/frases-da-fala.json (Política 00
 lugar: "projecoes/current/frases-da-fala.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/frases_da_fala.py"
-deriva_de:
-  - "distribuicao:casa-fichario"
+origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
 leitor:
   - "motor:meta-motor:meta-motor"
   - "verbo:busca"

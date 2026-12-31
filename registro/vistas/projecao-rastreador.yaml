@@ -7,8 +7,11 @@ resumo: Projeção compilada projecoes/current/rastreador.json (Política 0012, 
 lugar: "projecoes/current/rastreador.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/rastreador.py"
-deriva_de:
-  - "distribuicao:casa-fichario"
+origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
 leitor:
   - "stack:rastreador"
   - "platafirma-harness"
