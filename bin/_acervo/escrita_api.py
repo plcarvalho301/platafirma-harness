@@ -17,8 +17,9 @@ for _caminho in (str(_RAIZ / "lib"), str(_PASTA_LOCAL)):
     if _caminho not in sys.path:
         sys.path.insert(0, _caminho)
 
-from acervo.cliente import ClienteAcervo, ErroAPI, OpcoesRequisicao, RespostaAPI  # noqa: E402
-from escrita_doc import (  # noqa: E402
+from acervo.cliente import ClienteAcervo, ErroAPI, OpcoesRequisicao, RespostaAPI
+from cliente_io.recusa import Recusa, escrever_lista
+from escrita_doc import (
     eh_conceito,
     formatar_linha_escrita,
     ler_documento,
@@ -28,8 +29,7 @@ from escrita_doc import (  # noqa: E402
     parse_verbete_markdown,
     resolver_lista_e_chave,
 )
-from leitura_atos import analisar_opcoes, recusa_forma  # noqa: E402
-from retorno import Recusa, escrever_lista  # noqa: E402
+from leitura_atos import analisar_opcoes, recusa_forma
 
 _FLAGS_COM_VALOR = frozenset({"--se-hash", "--pedido"})
 _FLAGS_SEM_VALOR = frozenset({"--json"})
