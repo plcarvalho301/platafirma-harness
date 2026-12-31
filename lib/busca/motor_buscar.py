@@ -438,8 +438,8 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
     avisos_conceitos: list[str] = []
     tok = _token_da(inst)
     if conceitos:
-        from acervo.cliente import ErroAPI  # noqa: PLC0415
-        from busca.conceito import catalogo_conceitos_para_motor  # noqa: PLC0415
+        from acervo.cliente import ErroAPI
+        from busca.conceito import catalogo_conceitos_para_motor
 
         try:
             itens_conceitos = catalogo_conceitos_para_motor(prazo=timeout)
