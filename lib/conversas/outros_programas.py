@@ -16,8 +16,8 @@ FORMATOS = {"codex.jsonl": ("codex", "codex"), "openclaw.jsonl": ("openclaw", "o
 # O Codex comprime a conversa antiga, que só se abre com o arquivo inteiro.
 COMPRIMIDO = ".zst"
 _PRAZO_PARA_ABRIR_S = 60
-# O Codex manda como do usuário o ambiente e as instruções do repositório.
-_NAO_E_FALA = ("<", "# AGENTS.md")
+# O Codex manda como do usuário o ambiente, as instruções do repositório e o pedido automático de revisão.
+_NAO_E_FALA = ("<", "# AGENTS.md", "The following is the Codex agent history")
 
 
 def _texto(conteudo: Any) -> str:

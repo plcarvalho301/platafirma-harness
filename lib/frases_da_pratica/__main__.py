@@ -8,7 +8,7 @@ casos = com fala + sem fala.
 
 A carga para de pegar fala nova quando o prazo acaba, e a rodada seguinte retoma pelas falas que
 ficaram sem frase. A saída é a conta da rodada, sem texto de fala:
-lidas = cortadas + já cortadas + sem oração + recusadas + sem laudo + não alcançadas.
+lidas = cortadas + estacionadas + já cortadas + sem oração + recusadas + sem laudo + não alcançadas.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from . import (
     Recusada,
     SemBalde,
     bateria,
-    cortar,
+    cortar_ou_estacionar,
     laudo_por_soquete,
 )
 
@@ -45,11 +45,11 @@ def carregar(prazo_s: float) -> dict[str, int]:
     """Corta as falas sem frase até o prazo e devolve a conta da rodada; levanta `SemBalde`."""
     fim = time.monotonic() + prazo_s
     eventos = Eventos()
-    ja_cortadas = eventos.falas_ja_cortadas()
+    ja_cortadas = eventos.falas_ja_cortadas() | eventos.falas_em_espera()
     falas = eventos.itens(ROTA_FALAS, parte="fala")
     conta = {
-        "lidas": len(falas), "cortadas": 0, "ja_cortadas": 0, "sem_oracao": 0, "recusadas": 0,
-        "sem_laudo": 0, "nao_alcancadas": 0, "frases_novas": 0,
+        "lidas": len(falas), "cortadas": 0, "estacionadas": 0, "ja_cortadas": 0, "sem_oracao": 0,
+        "recusadas": 0, "sem_laudo": 0, "nao_alcancadas": 0, "frases_novas": 0,
     }
     for item in falas:
         chave, texto = str(item.get("chave") or ""), item.get("texto")
@@ -63,7 +63,7 @@ def carregar(prazo_s: float) -> dict[str, int]:
             conta["sem_oracao"] += 1
             continue
         try:
-            oracoes, novas = cortar(eventos, chave, texto, _medido_em(item))
+            oracoes, novas, motivo = cortar_ou_estacionar(eventos, chave, texto, _medido_em(item))
         except laudo_por_soquete.PedidoRecusado:
             conta["recusadas"] += 1
             sys.stderr.write(f"frases-da-pratica: o meta-motor recusou a fala {chave}\n")
@@ -78,6 +78,8 @@ def carregar(prazo_s: float) -> dict[str, int]:
             continue
         if oracoes == 0:
             conta["sem_oracao"] += 1
+        elif motivo is not None:
+            conta["estacionadas"] += 1
         else:
             conta["cortadas"] += 1
             conta["frases_novas"] += novas

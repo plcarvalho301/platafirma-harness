@@ -28,10 +28,13 @@ if str(_MOTOR) not in sys.path:
 
 import laudo_por_soquete
 
+from .filtro import motivo_de_espera
+
 API_PADRAO = "http://127.0.0.1:8111"
 BALDE = "frases-da-pratica"
 ROTA = f"/eventos/baldes/{BALDE}"
 ROTA_FALAS = "/eventos/baldes/falas-do-dono"
+ROTA_EM_ESPERA = "/eventos/frases-em-espera"
 TIPO = "mensageria.transicao.servico:eventos:eventos-api"
 QUEM = "componente:carga-das-frases-da-pratica"
 QUEM_ROTULA = "motor:meta-motor:meta-motor"
@@ -115,10 +118,20 @@ class Eventos:
             if isinstance(i.get("dados"), dict) and i["dados"].get("fala")
         }
 
+    def falas_em_espera(self) -> set[str]:
+        """As chaves das falas estacionadas na tabela provisória `negocio.frase_em_espera`."""
+        falas = self._chamar(f"{ROTA_EM_ESPERA}?apenas_falas=true", None, "GET").get("falas") or []
+        return {str(fala) for fala in falas if fala}
+
     def admitir(self, eventos: list[dict[str, Any]]) -> int:
         """Grava o lote e devolve quantas frases eram novas."""
         resultado = self._chamar(ROTA, {"eventos": eventos})
         return sum(1 for r in resultado.get("itens") or [] if r.get("situacao") == "inserido")
+
+    def estacionar(self, frases: list[dict[str, Any]]) -> int:
+        """Grava o lote em `negocio.frase_em_espera` e devolve quantas frases eram novas."""
+        resultado = self._chamar(ROTA_EM_ESPERA, {"frases": frases})
+        return int(resultado.get("inseridas") or 0)
 
     def proximas_chaves(self, quantidade: int) -> list[str]:
         """Reserva `quantidade` chaves seguidas numa chamada; levanta `SemBalde` se vierem menos."""
@@ -253,6 +266,25 @@ def _evento(chave: str, frase: Frase, leitura: Leitura) -> dict[str, Any]:
     }
 
 
+def _frase_em_espera(frase: Frase, leitura: Leitura, motivo: str) -> dict[str, Any]:
+    return {
+        "chave_original": None,
+        "fala": leitura.fala,
+        "inicio": frase.inicio,
+        "fim": frase.fim,
+        "texto": frase.texto,
+        "origem": leitura.origem,
+        "uso": leitura.uso,
+        "espera": "nada" if frase.rotulos else "rotulo",
+        "negada": "sim" if frase.negada else "nao",
+        "rotulos": frase.rotulos,
+        "procedencia_dos_rotulos": frase.procedencia,
+        "versao_da_lista": leitura.versao or None,
+        "medido_em": leitura.medido_em,
+        "motivo": motivo,
+    }
+
+
 def gravar(eventos: Eventos, frases: list[Frase], leitura: Leitura) -> int:
     """Grava as frases de um texto e devolve quantas eram novas; levanta `Recusada` ou `SemBalde`."""
     novas = 0
@@ -264,13 +296,39 @@ def gravar(eventos: Eventos, frases: list[Frase], leitura: Leitura) -> int:
     return novas
 
 
+def estacionar(eventos: Eventos, frases: list[Frase], leitura: Leitura, motivo: str) -> int:
+    """Grava as frases de uma fala em `negocio.frase_em_espera` e devolve quantas eram novas."""
+    novas = 0
+    for comeco in range(0, len(frases), LOTE_MAXIMO):
+        pedaco = frases[comeco:comeco + LOTE_MAXIMO]
+        lote = [_frase_em_espera(frase, leitura, motivo) for frase in pedaco]
+        novas += eventos.estacionar(lote)
+    return novas
+
+
+def cortar_ou_estacionar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int, str | None]:
+    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde, motivo).
+
+    Falas que casam uma regra de espera ou passam de 20 orações fora das exceções do dono vão para
+    `negocio.frase_em_espera` e devolvem zero em frases novas no balde.
+    """
+    agora = datetime.now(timezone.utc)
+    frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
+    if not frases:
+        return 0, 0, None
+    leitura = Leitura(fala=fala, versao=versao, medido_em=medido_em, agora=agora)
+    motivo = motivo_de_espera(fala, texto, len(frases))
+    if motivo is not None:
+        estacionar(eventos, frases, leitura, motivo)
+        return len(frases), 0, motivo
+    return len(frases), gravar(eventos, frases, leitura), None
+
+
 def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int]:
-    """Corta uma fala e grava as frases dela; devolve (orações, frases novas).
+    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde).
 
     Levanta `laudo_por_soquete.SemLaudo`, `laudo_por_soquete.PedidoRecusado`, `Recusada` ou
     `SemBalde`. A mesma fala cortada de novo devolve zero frases novas.
     """
-    agora = datetime.now(timezone.utc)
-    frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
-    leitura = Leitura(fala=fala, versao=versao, medido_em=medido_em, agora=agora)
-    return len(frases), gravar(eventos, frases, leitura)
+    oracoes, novas, _ = cortar_ou_estacionar(eventos, fala, texto, medido_em)
+    return oracoes, novas
