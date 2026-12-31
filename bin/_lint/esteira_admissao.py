@@ -27,6 +27,7 @@ from .esteira import (
     RetornoPredicado,
 )
 from .esteira_ofertas import oferta_fora_do_esquema
+from .esteira_receitas import receita_de_indice_fora_do_contrato
 from .lista_portao import ler_linha, listas_de_portao
 
 _PASTAS_FORA = frozenset(
@@ -557,4 +558,5 @@ PREDICADOS_ADMISSAO: dict[str, PredicadoEsteira] = {
     "FICHA_SEM_ARQUIVO_COLETADO": ficha_sem_arquivo_coletado,
     "TESTE_SILENCIADO_CALADO": teste_silenciado_calado,
     "OFERTA_FORA_DO_ESQUEMA": oferta_fora_do_esquema,
+    "RECEITA_DE_INDICE_FORA_DO_CONTRATO": receita_de_indice_fora_do_contrato,
 }
