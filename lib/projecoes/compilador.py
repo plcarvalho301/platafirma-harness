@@ -1534,43 +1534,7 @@ def _compilar_artefatos_compostos(
             "digest": _digest_canonico({a.slug: a.digest for a in res_pip}),
         }
 
-    dir_verbos = ctx.arvore_harness / "registro" / "verbos"
-    if dir_verbos.is_dir() and por_classe.get("verbo"):
-        from ajuda import gerar as gerar_ajuda
-
-        verbos = _indexar_por_slug("verbo", por_classe.get("verbo", ()))
-        atos = _indexar_por_slug("ato", por_classe.get("ato", ()))
-        gatilhos = _indexar_por_slug("gatilho", por_classe.get("gatilho", ()))
-        dados_ajuda = gerar_ajuda.DadosFicharioAjuda(
-            fornada=ctx.fornada,
-            verbos=verbos,
-            atos=atos,
-            gatilhos=gatilhos,
-        )
-        dir_ajuda = ctx.estagio / "ajuda"
-        dir_ajuda.mkdir(parents=True, exist_ok=True)
-        try:
-            gerar_ajuda.compilar_ajuda(
-                arvore=ctx.arvore_harness,
-                sha=ctx.revisao,
-                saida_dir=dir_ajuda,
-                consultar_fichario=lambda: dados_ajuda,
-                pasta_baldes=ctx.pasta_baldes,
-            )
-        except gerar_ajuda.FalhaCompilacaoAjuda as exc:
-            raise ErroCompilacaoProjecao(str(exc)) from exc
-        digests_ajuda: dict[str, str] = {}
-        for arq_yaml in sorted(dir_ajuda.glob("*.yaml")):
-            doc_y = _carregar_yaml(arq_yaml.read_text(encoding="utf-8"))
-            proc_y = doc_y.get("procedencia") if isinstance(doc_y, Mapping) else None
-            dig_y = str(proc_y.get("digest") or "") if isinstance(proc_y, Mapping) else ""
-            digests_ajuda[arq_yaml.stem] = dig_y
-        extras["ajuda"] = {
-            "arquivo": "ajuda",
-            "ficha": ["classe:verbo", "classe:ato", "classe:gatilho"],
-            "digest": _digest_canonico(digests_ajuda),
-        }
-
+    extras.update(_compilar_ajuda_composto(ctx, por_classe))
     extras.update(_compilar_delegacoes_composto(ctx, por_classe))
     extras.update(_compilar_desfechos_composto(ctx, por_classe))
     extras.update(_compilar_porta_composto(ctx, por_classe))
@@ -1579,6 +1543,51 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_frases_da_fala_composto(ctx))
     extras.update(_compilar_vistas_de_dados_composto(ctx, por_classe))
     return extras
+
+
+def _compilar_ajuda_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    dir_verbos = ctx.arvore_harness / "registro" / "verbos"
+    if not dir_verbos.is_dir() or not por_classe.get("verbo"):
+        return {}
+    from ajuda import gerar as gerar_ajuda
+
+    verbos = _indexar_por_slug("verbo", por_classe.get("verbo", ()))
+    atos = _indexar_por_slug("ato", por_classe.get("ato", ()))
+    gatilhos = _indexar_por_slug("gatilho", por_classe.get("gatilho", ()))
+    dados_ajuda = gerar_ajuda.DadosFicharioAjuda(
+        fornada=ctx.fornada,
+        verbos=verbos,
+        atos=atos,
+        gatilhos=gatilhos,
+    )
+    dir_ajuda = ctx.estagio / "ajuda"
+    dir_ajuda.mkdir(parents=True, exist_ok=True)
+    try:
+        gerar_ajuda.compilar_ajuda(
+            arvore=ctx.arvore_harness,
+            sha=ctx.revisao,
+            saida_dir=dir_ajuda,
+            consultar_fichario=lambda: dados_ajuda,
+            pasta_baldes=ctx.pasta_baldes,
+        )
+    except gerar_ajuda.FalhaCompilacaoAjuda as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+    digests_ajuda: dict[str, str] = {}
+    for arq_yaml in sorted(dir_ajuda.glob("*.yaml")):
+        doc_y = _carregar_yaml(arq_yaml.read_text(encoding="utf-8"))
+        proc_y = doc_y.get("procedencia") if isinstance(doc_y, Mapping) else None
+        dig_y = str(proc_y.get("digest") or "") if isinstance(proc_y, Mapping) else ""
+        digests_ajuda[arq_yaml.stem] = dig_y
+    return {
+        "ajuda": {
+            "arquivo": "ajuda",
+            "ficha": ["classe:verbo", "classe:ato", "classe:gatilho"],
+            "digest": _digest_canonico(digests_ajuda),
+        }
+    }
 
 
 def _compilar_delegacoes_composto(
@@ -1851,7 +1860,11 @@ def _compilar_vistas_de_dados_composto(
     """Grava a cópia das fichas de vista e escreve no erro padrão cada aviso, sem barrar."""
     if ctx.lugar_registros is None:
         return {}
-    from .vistas_de_dados import FICHAS_DA_PROJECAO, REGISTRO_DAS_RECEITAS, compilar_vistas_de_dados
+    from .vistas_de_dados import (
+        FICHAS_DA_PROJECAO,
+        REGISTRO_DAS_RECEITAS,
+        compilar_vistas_de_dados,
+    )
 
     conteudo = compilar_vistas_de_dados(por_classe, ctx.lugar_registros)
     for aviso in conteudo["avisos"]:

@@ -1,4 +1,4 @@
-"""Compilador da projeção `vistas-de-dados.json` a partir das fichas de `vista` (#5521).
+"""Compilador da projeção `vistas-de-dados.json` a partir das fichas de `vista`.
 
 Monta uma linha por ficha de classe exatamente `vista`, com o que a ficha declara, as origens
 que ela aponta pela ligação `deriva-de` (o conjunto e o substrato lidos na ficha de cada
@@ -20,7 +20,13 @@ from typing import Any
 
 import yaml
 
-from .compilador import _alvos_ligacao, _escalar, _lista_texto, _primeiro_campo, _slug_da_ficha
+from .compilador import (
+    _alvos_ligacao,
+    _escalar,
+    _lista_texto,
+    _primeiro_campo,
+    _slug_da_ficha,
+)
 
 FICHAS_DA_PROJECAO: tuple[str, ...] = ("classe:vista", "classe:distribuicao", "classe:conjunto-de-dados")
 REGISTRO_DAS_RECEITAS = "registro/analise-receitas.json"
@@ -45,6 +51,8 @@ class LugarDosRegistros:
 
 @dataclass(frozen=True, slots=True)
 class _Registro:
+    """O registro de uma vista: o endereço `<repositorio>@<arquivo>`, o conteúdo lido ou o motivo de não ter lido."""
+
     endereco: str | None
     conteudo: Mapping[str, Any] | None
     falha: str
