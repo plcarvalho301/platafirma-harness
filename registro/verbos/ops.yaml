@@ -75,7 +75,7 @@ operacoes:
       - execucao
     subcomandos_detalhe:
       - nome: telemetria
-        resumo: lê logs publicados, cache, medição de host ou telemetria da porta
+        resumo: lê logs, cache, host ou telemetria da porta
         uso:
           - "ops ler telemetria <alvo> [--linhas <n>] [--json]"
           - "ops ler telemetria <cache|hardware|gpu|limites|rede|ram|vram|cpu> [--json]"
@@ -87,15 +87,15 @@ operacoes:
           - flag: "--linhas <faixa>"
             resumo: fatia linhas de log
           - flag: "--termo <padrao>"
-            resumo: só linhas do log que casam
+            resumo: linhas do log que casam
           - flag: "--literal"
             resumo: termo como texto exato
           - flag: "--offset <bytes>"
-            resumo: desloca a leitura do log
+            resumo: desloca leitura do log
           - flag: "--max-bytes <n>"
-            resumo: limita os bytes do log
+            resumo: limita bytes do log
           - flag: "--desde <data>"
-            resumo: início da janela (AAAA-MM-DD)
+            resumo: início (AAAA-MM-DD)
           - flag: "--ate <data>"
             resumo: fim da janela
           - flag: "--resumo"
