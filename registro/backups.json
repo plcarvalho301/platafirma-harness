@@ -63,7 +63,7 @@
         "conteiner": "analise-db",
         "schema": "analise"
       },
-      "_nota": "platafirma-conhecimento:analise-db/backup-db.sh (#4287, #4402, #5523). O piso repete o PISO_BYTES do script (4 KiB): o banco renasceu vazio em 31/12/2026, e a primeira cópia, com o schema e uma base, mediu 455047 bytes; os dois números andam juntos."
+      "_nota": "platafirma-conhecimento:analise-db/backup-db.sh (#4287, #4402, #5523). O piso repete o PISO_BYTES do script (4 KiB): pega o dump truncado sem barrar o banco recém-criado, e uma cópia com o schema e uma base mediu 455047 bytes; os dois números andam juntos."
     },
     "rag-minio": {
       "o_que": "object storage do acervo",
