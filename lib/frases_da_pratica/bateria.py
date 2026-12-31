@@ -1,9 +1,9 @@
 """Leva os casos da bateria da fala ao balde de frases, separados entre o que ensina e o que prova.
 
 Cada caso se procura no balde das falas do dono pelo texto. Achada a fala, as orações dela entram
-com a chave da fala; sem a fala, as orações do próprio caso entram sem ela. O rótulo de todas as
-orações de um caso é o esperado do caso, dado pela cadeira que montou a bateria. O caso da fatia
-de ajuste ensina, e o da fatia de avaliação prova.
+com a chave da fala; sem a fala, as orações do próprio caso entram sem ela. O rótulo do caso da
+bateria vale para a fala inteira e não se copia para as orações; cada oração entra sem rótulo, à
+espera de quem a leia sozinha. O caso da fatia de ajuste ensina, e o da fatia de avaliação prova.
 """
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from rodador_de_bateria.fala import carregar_bateria_fala
 
 from . import (
-    PROCEDENCIA_MAX,
     ROTA_FALAS,
     Eventos,
     Leitura,
@@ -23,19 +22,12 @@ from . import (
 )
 
 BATERIA = "bateria:motor-da-fala"
-QUEM_ROTULA_CASO = "cadeira:ia"
-ROTULO_SEM_PEDIDO = "nenhum-pedido"
 _USO_POR_FATIA = {"ajuste": "ensina", "avaliacao": "prova"}
 _RE_ESPACO = re.compile(r"\s+")
 
 
 def _normalizar(texto: str) -> str:
     return _RE_ESPACO.sub(" ", texto).strip()
-
-
-def rotulo_do_caso(esperado: str) -> str:
-    """O valor da lista de rótulos que o esperado do caso nomeia."""
-    return ROTULO_SEM_PEDIDO if esperado == "nenhuma" else esperado
 
 
 def carregar(eventos: Eventos) -> dict[str, int]:
@@ -57,10 +49,9 @@ def carregar(eventos: Eventos) -> dict[str, int]:
         fala, texto = falas.get(_normalizar(caso.fala), (None, caso.fala))
         conta["com_fala" if fala else "sem_fala"] += 1
         frases, versao = frases_do_laudo(pedir_laudo(texto), dia)
-        rotulo = rotulo_do_caso(caso.esperado)
-        procedencia = f"{rotulo} · {QUEM_ROTULA_CASO} · {BATERIA}#{caso.id} · {dia}"[:PROCEDENCIA_MAX]
+        # O rótulo do caso da bateria vale para a fala inteira; cada oração espera leitura própria.
         for frase in frases:
-            frase.rotulos, frase.procedencia = [rotulo], [procedencia]
+            frase.rotulos, frase.procedencia = [], []
         leitura = Leitura(
             fala=fala, versao=versao, medido_em=dia, agora=agora,
             origem="bateria", uso=_USO_POR_FATIA[caso.fatia], caso=caso.id,
