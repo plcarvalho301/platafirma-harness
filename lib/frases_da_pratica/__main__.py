@@ -16,8 +16,8 @@ from datetime import datetime, timezone
 
 from . import ROTA_FALAS, Eventos, Recusada, SemBalde, cortar, laudo_por_soquete
 
-# Abaixo do teto da peça, para a conta sair antes de o executor matar o processo.
-PRAZO_PADRAO_S = 540.0
+# A porta interrompe a chamada da peça aos 300 s; a conta tem de sair antes disso.
+PRAZO_PADRAO_S = 240.0
 _TAMANHO_DA_DATA = len("AAAA-MM-DD")
 
 
