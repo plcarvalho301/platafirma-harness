@@ -17,7 +17,6 @@ from cliente_io.vedacao import eh_segredo
 
 from .catalogo_db import CLASSE_DAS_CLASSES, casa_na_release
 
-_CLASSE_SEGREDO = "segredo"
 _LINHAS_DO_COMECO = 200                  # o título abre o documento; o resto do arquivo não se lê
 _CERCAS_DE_CODIGO = ("```", "~~~")
 _LIMITE_DOS_METADADOS = "---"
@@ -108,9 +107,6 @@ def titulos_dos_documentos(classe: str, chaves: Iterable[str], release: Path) ->
         return titulos
     for chave in chaves:
         slug = chave.partition(":")[2] or chave
-        dona = slug if classe == CLASSE_DAS_CLASSES else classe
-        if dona == _CLASSE_SEGREDO:
-            continue
         documento = _achar_documento(pastas, slug)
         if documento is None or eh_segredo(documento.relative_to(casa)):
             continue

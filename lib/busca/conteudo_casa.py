@@ -37,7 +37,6 @@ LIMITE_MAXIMO = 100
 
 _LARGURA_TRECHO = 160
 _REPO_CASA = "platafirma-casa"
-_CLASSE_SEGREDO = "segredo"
 _EXTENSOES_DE_TEXTO = frozenset(
     {".csv", ".html", ".json", ".jsonl", ".md", ".sql", ".svg", ".toml", ".txt", ".yaml", ".yml"}
 )
@@ -252,7 +251,7 @@ def levantar_documentos(current: Path, moldes: Mapping[str, Sequence[str]]) -> l
         )
     unicos: dict[str, Documento] = {}
     for doc in (*_documentos_da_casa(casa), *_documentos_de_fora(current, moldes)):
-        if doc.classe_autorizada == _CLASSE_SEGREDO or eh_segredo(doc.endereco):
+        if eh_segredo(doc.endereco):
             continue
         unicos.setdefault(os.path.realpath(doc.caminho), doc)
     return sorted(unicos.values(), key=lambda d: (d.chave, d.repositorio, d.endereco))
@@ -388,7 +387,7 @@ def procurar(sessao: casa_db.SessaoLeitura, pedido: Pedido, release: Path) -> di
     avisos.extend(ilegiveis)
 
     desfecho: str | None = None
-    classes = [c for c in moldes if permitida[c] and c != _CLASSE_SEGREDO]
+    classes = [c for c in moldes if permitida[c]]
     try:
         das_fichas, contagem = procurar_nas_fichas(frase, sessao.textos_das_fichas(classes), pedido.limite)
         achados.extend(das_fichas)

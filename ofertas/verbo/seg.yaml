@@ -573,16 +573,11 @@ operacoes:
   - nome: segredo
     ato_catalogo: escrever
     modo: leitura|escrita
-    resumo: Lê, lista, resume, grava, gera, importa, rotaciona, confere e apaga segredos do cofre, e cuida das fichas deles no fichário.
+    resumo: Lê, lista, resume, grava, gera, importa, rotaciona, confere e apaga segredos do cofre da instância.
     forma:
       - "seg segredo ler <stack>/<nome>|<nome>"
       - "seg segredo listar [<stack>]"
       - "seg segredo resumo [<stack>]"
-      - "seg segredo fichas [--json]"
-      - "seg segredo ficha <chave|stack:nome> [--json]"
-      - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
-      - "seg segredo fichar transitar <chave|stack:nome> <estado> [--pedido <uuid7>] [--json]"
-      - "seg segredo fichar apagar <chave|stack:nome> <motivo> [--pedido <uuid7>] [--json]"
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
@@ -618,57 +613,34 @@ operacoes:
       - opcao: "--confirmar"
         resumo: Apaga de vez o que apagar apontou.
         se_nao_mandar: Só mostra o que seria apagado.
-      - opcao: "--pedido <uuid7>"
-        resumo: Chave que deixa repetir fichar sem gravar a ficha duas vezes.
-        se_nao_mandar: O verbo gera uma chave para a chamada.
-      - opcao: "--json"
-        resumo: Devolve em JSON o resultado de fichas, ficha e fichar.
-        se_nao_mandar: Devolve texto.
     exemplo: "seg segredo exigidos"
     obrigacao:
       manda:
         - nome: forma
           tipo: string
-          significado: O que fazer com o segredo ou com a ficha dele.
-          valores: [ler, listar, resumo, fichas, ficha, fichar, gravar, gerar, importar, rotacionar, exigidos, apagar]
+          significado: O que fazer com o segredo no cofre.
+          valores: [ler, listar, resumo, gravar, gerar, importar, rotacionar, exigidos, apagar]
           pode_faltar: false
         - nome: alvo
           tipo: string
-          significado: Segredo como stack/nome, stack inteira ou chave da ficha, conforme a forma.
+          significado: Segredo como stack/nome ou stack inteira, conforme a forma.
           pode_faltar: true
-          se_faltar: As formas listar, resumo, fichas e exigidos valem para todas as stacks; as outras recusam a chamada, e fichar toma a chave do YAML.
+          se_faltar: As formas listar, resumo e exigidos valem para todas as stacks; as outras recusam a chamada.
         - nome: conteudo
           tipo: string
-          significado: Valor do segredo em gravar, ou YAML com os metadados da ficha em fichar, pela entrada padrão.
+          significado: Valor do segredo em gravar, pela entrada padrão.
           pode_faltar: true
-          se_faltar: As formas gravar e fichar com criar, trocar ou ensaiar recusam a chamada.
-        - nome: estado
-          tipo: string
-          significado: Estado para o qual fichar transitar leva a ficha.
-          valores: [vigente, exposto, destruido]
-          pode_faltar: true
-          se_faltar: A forma fichar transitar recusa a chamada.
-        - nome: motivo
-          tipo: string
-          significado: Por que a ficha sai do fichário, em fichar apagar.
-          pode_faltar: true
-          se_faltar: A forma fichar apagar recusa a chamada.
-        - nome: pedido
-          tipo: string
-          formato: uuid7
-          significado: Chave de repetição de fichar.
-          pode_faltar: true
-          se_faltar: O verbo gera uma chave para a chamada.
+          se_faltar: A forma gravar recusa a chamada.
       credencial: "Concessão de escrita em controles; o valor de um segredo só se lê de dentro do processo que o usa."
       antes: []
     contrapartida:
       volta:
         - nome: resultado
           tipo: string
-          significado: Lista, ficha, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
+          significado: Lista, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
           pode_faltar: false
-      muda: As formas ler, listar, resumo, fichas, ficha, exigidos e fichar ensaiar não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta. A forma fichar grava só metadados, e só ela aceita a chave de repetição; fichar apagar tira a ficha do fichário e não mexe no cofre.
-      repeticao: repete-com-a-mesma-chave
+      muda: As formas ler, listar, resumo e exigidos não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta.
+      repeticao: nao-repete
     recusas:
       - argumento-ausente
       - argumento-excedente
@@ -689,26 +661,7 @@ operacoes:
       - leitura-em-tty-proibida
       - leitura-pela-porta-proibida
       - sem-sujeito
-      - chave-inexistente
-      - alvo-inexistente
-      - chave-invalida
-      - classe-fora-do-verbo
-      - conteudo-vazio
-      - conteudo-parcial
-      - conteudo-recusado
-      - yaml-invalido
-      - arquivo-ilegivel
-      - pedido-invalido
-      - pedido-com-conteudo-diferente
-      - em-curso
-      - versao-ausente
-      - versao-invalida
-      - versao-divergente
-      - ja-existe
-      - ficha-estado-fora-da-transicao
-      - segredo-recusado
       - dependencia-indisponivel
-      - resposta-perdida
       - acesso-negado
       - indeterminavel
 variantes_flag:
@@ -875,115 +828,6 @@ codigos:
     regra: "verbo:seg#como-se-confere"
     diagnostico: "A medição do isolamento parou antes do fim."
     cura: "Repita a medição; ela só lê."
-  - codigo: chave-inexistente
-    classe_saida: engano
-    saida: 1
-    regra: "verbo:seg"
-    diagnostico: "A ficha de segredo pedida não existe no fichário."
-    cura: "Procure a chave em seg segredo fichas."
-  - codigo: alvo-inexistente
-    classe_saida: engano
-    saida: 1
-    regra: "servico:olaria:olaria#erros-de-ficha"
-    diagnostico: "A ficha apontada na chamada ou numa ligação do YAML não existe no fichário."
-    cura: "Confira a chave da ficha de segredo e a das fichas que ela aponta."
-  - codigo: chave-invalida
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "A chave da ficha foge da forma de uma ficha de segredo."
-    cura: "Escreva a chave como segredo:<stack>:<nome>, em minúsculas."
-  - codigo: classe-fora-do-verbo
-    classe_saida: engano
-    saida: 1
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "O YAML traz ficha de outra classe, e seg só grava fichas de segredo."
-    cura: "Grave fichas de outras classes pelo verbo casa."
-  - codigo: conteudo-vazio
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "A chamada não trouxe nenhuma ficha de segredo no YAML."
-    cura: "Envie o YAML da ficha pela entrada padrão ou por arquivo."
-  - codigo: conteudo-parcial
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "O YAML enviado está marcado como recorte parcial de leitura."
-    cura: "Leia a ficha inteira e envie o YAML completo."
-  - codigo: conteudo-recusado
-    classe_saida: engano
-    saida: 1
-    regra: "servico:olaria:olaria#erros-de-ficha"
-    diagnostico: "A Olaria recusou o YAML ou uma condição da ficha; nada foi alterado."
-    cura: "Ajuste a ficha pelo código e pela regra da Olaria, que voltam na recusa."
-  - codigo: yaml-invalido
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "O YAML enviado tem erro de sintaxe ou não descreve uma ficha."
-    cura: "Conserte o YAML no ponto que a recusa aponta."
-  - codigo: arquivo-ilegivel
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "O arquivo YAML informado não pôde ser lido."
-    cura: "Confira o caminho e a permissão do arquivo, ou envie o YAML pela entrada padrão."
-  - codigo: pedido-invalido
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "O valor de --pedido não é um UUIDv7."
-    cura: "Informe um UUIDv7 em --pedido ou omita a opção."
-  - codigo: pedido-com-conteudo-diferente
-    classe_saida: erro
-    saida: 2
-    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
-    diagnostico: "O mesmo --pedido já gravou outra mudança."
-    cura: "Use outro --pedido para esta mudança ou reenvie a original sem alterar nada."
-  - codigo: em-curso
-    classe_saida: indeterminavel
-    saida: 5
-    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
-    diagnostico: "Uma chamada anterior com o mesmo --pedido ainda está gravando."
-    cura: "Leia a ficha. Se a mudança não entrou, repita com o mesmo --pedido."
-  - codigo: versao-ausente
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "Trocar uma ficha de segredo exige a versão lida."
-    cura: "Leia a ficha com seg segredo ficha e informe a versão da primeira linha."
-  - codigo: versao-invalida
-    classe_saida: erro
-    saida: 2
-    regra: "verbo:seg#forma-canonica-e-oferta"
-    diagnostico: "A versão informada não tem a forma da versão de uma ficha."
-    cura: "Copie a versão da primeira linha de seg segredo ficha."
-  - codigo: versao-divergente
-    classe_saida: erro
-    saida: 2
-    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
-    diagnostico: "A ficha mudou depois da versão informada."
-    cura: "Leia a ficha de novo, refaça a mudança sobre ela e envie com a versão nova."
-  - codigo: ja-existe
-    classe_saida: erro
-    saida: 2
-    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
-    diagnostico: "Já existe uma ficha de segredo com essa chave."
-    cura: "Escolha outra chave, ou leia a ficha existente e use seg segredo fichar trocar com a versão dela."
-  - codigo: ficha-estado-fora-da-transicao
-    classe_saida: erro
-    saida: 2
-    regra: "servico:olaria:olaria#erros-de-ficha"
-    diagnostico: "A classe segredo não tem transição do estado atual da ficha para o estado pedido; nada foi alterado."
-    cura: "Veja as transições em busca ler shape:segredo e passe a ficha a um estado que o atual alcança."
-  - codigo: segredo-recusado
-    classe_saida: bloqueio
-    saida: 4
-    dispara: parada:negacao-expressa
-    regra: "verbo:seg#o-que-e"
-    diagnostico: "A ficha trouxe um campo de valor de segredo, e a ficha guarda só metadados."
-    cura: "Tire o valor do YAML da ficha; o valor se grava no cofre, com seg segredo gravar."
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     saida: 3
@@ -991,12 +835,6 @@ codigos:
     regra: "verbo:seg#o-que-trava"
     diagnostico: "Um serviço de que o ato depende não respondeu; nada foi alterado."
     cura: "Confira o serviço em ops listar instancia antes de repetir."
-  - codigo: resposta-perdida
-    classe_saida: indeterminavel
-    saida: 5
-    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
-    diagnostico: "A gravação da ficha foi enviada, e a resposta não voltou."
-    cura: "Leia a ficha. Se a mudança não entrou, repita com o mesmo --pedido."
   - codigo: indeterminavel
     classe_saida: indeterminavel
     saida: 5

@@ -1388,6 +1388,6 @@ codigos:
   - codigo: segredo-recusado
     situacao: politica-negou
     regra: "verbo:casa#o-que-trava"
-    diagnostico: "A ficha da classe segredo não pode ser gravada pelo verbo casa."
-    cura: "Use seg segredo fichar para criar, trocar, ensaiar, transitar ou apagar ficha de segredo na Olaria, ou seg segredo gravar para o valor no cofre."
-    proximo: "seg segredo fichar --help"
+    diagnostico: "Valor de segredo não pode ser gravado pelo verbo casa."
+    cura: "Grave valores de segredo no cofre com seg segredo gravar; prescrições de custódia entram na classe custodia-de-segredo sem valor secreto."
+    proximo: "seg segredo --help"
