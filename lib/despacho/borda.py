@@ -260,6 +260,30 @@ def _resolver_prazo_espera(verbo: str, amb: AmbienteBordaDespachar) -> float:
             )
         return prazo
 
+    bruto_espera = (os.environ.get("PF_PRAZO_ESPERA_S") or "").strip()
+    if bruto_espera:
+        try:
+            espera_env = float(bruto_espera)
+        except ValueError as exc:
+            raise Recusa(
+                SAIDA_USO,
+                "parametro-invalido",
+                onde=f"{verbo} despachar/PF_PRAZO_ESPERA_S",
+                recebido=bruto_espera,
+                regra=REGRA_FORMA_DESPACHAR,
+                cura="defina PF_PRAZO_ESPERA_S com número positivo em segundos",
+            ) from exc
+        if not math.isfinite(espera_env) or espera_env <= 0:
+            raise Recusa(
+                SAIDA_USO,
+                "parametro-invalido",
+                onde=f"{verbo} despachar/PF_PRAZO_ESPERA_S",
+                recebido=bruto_espera,
+                regra=REGRA_FORMA_DESPACHAR,
+                cura="defina PF_PRAZO_ESPERA_S com número maior que zero",
+            )
+        return max(ESPERA_MINIMA_S, espera_env)
+
     bruto_env = (os.environ.get("PF_PRAZO_S") or "").strip()
     if not bruto_env:
         return PRAZO_ESPERA_PADRAO_S
