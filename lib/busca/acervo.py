@@ -9,27 +9,35 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from acervo.cliente import ClienteAcervo, ErroAPI, RespostaAPI
 from cliente_io.fatiar import ORCAMENTO_MAX, le_memoria
 from cliente_io.recusa import Recusa
 
-from .secao import dobrar_texto
+from .cards import _faixa, _linhas_do_termo, _parte, _proximo
+from .conceito import normalizar_termo
 
 REGRA_LER = "interface-de-verbo:busca#leitura-pela-chave"
 CLASSES_DO_ACERVO = frozenset({"obra", "secao", "conceito"})
 _RE_CODIGO_CONCEITO = re.compile(r"^c\d+$", re.IGNORECASE)
 _STATUS_AUSENTE = frozenset({404, 410})
 _LIMITE_BUSCA_CONCEITO = 100
+_SAIDA_ENGANO = 1
+_SAIDA_FORMA = 2
+_SAIDA_INDISPONIVEL = 3
+_SAIDA_ACESSO = 4
+_SAIDA_FALHA = 5
 
 
-def _normalizar_nome(texto: str) -> str:
-    decomp = unicodedata.normalize("NFD", texto or "")
-    sem_marcas = "".join(ch for ch in decomp if not (0x0300 <= ord(ch) <= 0x036F))
-    return re.sub(r"[^a-z0-9]+", " ", sem_marcas.lower()).strip()
+@dataclass(frozen=True, slots=True)
+class _MetaLeitura:
+    chave: str
+    classe: str
+    chave_canonica: str
+    versao: str
 
 
 def chave_do_acervo(chave: str, classe: str | None = None) -> tuple[str, str] | None:
@@ -47,9 +55,9 @@ def chave_do_acervo(chave: str, classe: str | None = None) -> tuple[str, str] | 
 
 def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
     proximo = f"acervo listar {'conceito' if classe == 'conceito' else 'obra'}"
-    if exc.saida == 3:
+    if exc.saida == _SAIDA_INDISPONIVEL:
         return Recusa(
-            3,
+            _SAIDA_INDISPONIVEL,
             "dependencia-indisponivel",
             onde="acervo",
             recebido=chave,
@@ -57,9 +65,9 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
             cura=f"a API do acervo não respondeu ({exc})",
             proximo="ops listar instancia",
         )
-    if exc.saida == 4:
+    if exc.saida == _SAIDA_ACESSO:
         return Recusa(
-            4,
+            _SAIDA_ACESSO,
             "acesso-negado",
             onde="acervo",
             recebido=chave,
@@ -69,7 +77,7 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
         )
     if exc.status in _STATUS_AUSENTE:
         return Recusa(
-            1,
+            _SAIDA_ENGANO,
             "chave-inexistente",
             onde="acervo",
             recebido=chave,
@@ -78,9 +86,9 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
             proximo=proximo,
             fatos={"chave": chave},
         )
-    if exc.saida == 1:
+    if exc.saida == _SAIDA_ENGANO:
         return Recusa(
-            1,
+            _SAIDA_ENGANO,
             exc.codigo or "chave-inexistente",
             onde="acervo",
             recebido=chave,
@@ -89,9 +97,9 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
             proximo=proximo,
             fatos=dict(exc.fatos),
         )
-    if exc.saida == 2:
+    if exc.saida == _SAIDA_FORMA:
         return Recusa(
-            2,
+            _SAIDA_FORMA,
             exc.codigo or "chave-mal-formada",
             onde="chave",
             recebido=chave,
@@ -101,7 +109,7 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
             fatos=dict(exc.fatos),
         )
     return Recusa(
-        5,
+        _SAIDA_FALHA,
         "falha-interna",
         onde="acervo",
         recebido=chave,
@@ -111,66 +119,26 @@ def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
     )
 
 
-def _linhas_do_termo(texto: str, termo: str) -> tuple[str, int]:
-    alvo = dobrar_texto(termo)
-    achadas = [f"L{n}: {ln}" for n, ln in enumerate(texto.splitlines(), 1) if alvo in dobrar_texto(ln)]
-    return "".join(f"{ln}\n" for ln in achadas), len(achadas)
-
-
-def _parte(fatia: Mapping[str, Any]) -> str:
-    sufixo = " (parcial)" if fatia.get("parcial") else ""
-    if fatia.get("linhas"):
-        ini, fim = fatia["linhas"]
-        return f"linhas {ini}-{fim} de {fatia['linhas_total']}{sufixo}"
-    ini, fim = fatia["bytes"]
-    return f"bytes {ini}-{fim} de {fatia['bytes_total']}{sufixo}"
-
-
-def _faixa(seletor: Any) -> str | None:
-    if seletor.cauda_linhas is not None:
-        return f"-{seletor.cauda_linhas}"
-    if seletor.linhas is None:
-        return None
-    ini, fim = seletor.linhas
-    return f"{ini}-{'' if fim is None else fim}"
-
-
-def _proximo(fatia: Mapping[str, Any]) -> str | None:
-    if not fatia.get("parcial"):
-        return None
-    linhas, fim_bytes = fatia.get("linhas"), fatia["bytes"][1]
-    if not linhas or not str(fatia["conteudo"]).endswith("\n"):
-        return f"--offset {fim_bytes}"
-    return f"--linhas {linhas[1] + 1}-"
-
-
-def _montar_leitura(
-    chave: str,
-    classe: str,
-    chave_canonica: str,
-    versao: str,
-    objeto: Mapping[str, Any],
-    seletor: Any,
-) -> dict[str, Any]:
+def _montar_leitura(meta: _MetaLeitura, objeto: Mapping[str, Any], seletor: Any) -> dict[str, Any]:
     if seletor.modo != "texto":
         raise Recusa(
-            2,
+            _SAIDA_FORMA,
             "flag-invalida",
             onde="--modo",
             recebido=str(seletor.modo),
             regra=REGRA_LER,
             cura="obra, seção e conceito do acervo se leem em --modo texto",
-            proximo=f"busca ler {shlex.quote(chave)}",
+            proximo=f"busca ler {shlex.quote(meta.chave)}",
         )
-    if seletor.versao_pedida and seletor.versao_pedida != versao:
+    if seletor.versao_pedida and seletor.versao_pedida != meta.versao:
         raise Recusa(
-            2,
+            _SAIDA_FORMA,
             "versao-divergente",
             onde="--versao",
             recebido=seletor.versao_pedida,
             regra=REGRA_LER,
-            cura=f"a versão atual no acervo é {versao}",
-            proximo=f"busca ler {shlex.quote(chave)}",
+            cura=f"a versão atual no acervo é {meta.versao}",
+            proximo=f"busca ler {shlex.quote(meta.chave)}",
         )
     texto = json.dumps(objeto, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
     rotulo_do_termo = ""
@@ -187,22 +155,22 @@ def _montar_leitura(
     )
     if "conteudo" not in fatia:
         raise Recusa(
-            2,
+            _SAIDA_FORMA,
             "flag-invalida",
             onde="--linhas" if seletor.offset is None else "--offset",
             recebido=str(_faixa(seletor) if seletor.offset is None else seletor.offset),
             regra=REGRA_LER,
             cura=str(fatia.get("erro") or "faixa além do fim"),
-            proximo=f"busca ler {shlex.quote(chave)}",
+            proximo=f"busca ler {shlex.quote(meta.chave)}",
         )
     parte = " · ".join(p for p in (rotulo_do_termo, _parte(fatia) if fatia.get("parcial") else "") if p) or _parte(fatia)
     return {
-        "cabecalho": f"{chave} · versão {versao} · {parte}",
-        "chave": chave,
-        "chave_canonica": chave_canonica,
-        "classe": classe,
+        "cabecalho": f"{meta.chave} · versão {meta.versao} · {parte}",
+        "chave": meta.chave,
+        "chave_canonica": meta.chave_canonica,
+        "classe": meta.classe,
         "morada": "acervo",
-        "versao": versao,
+        "versao": meta.versao,
         "parte": parte,
         "parcial": bool(fatia.get("parcial")),
         "avisos": [],
@@ -231,10 +199,12 @@ def _extrair_ligacoes_casa(item_casa: Mapping[str, Any] | None) -> Mapping[str, 
 
 
 def _buscar_codigo_conceito_por_nome(cliente: ClienteAcervo, ref: str) -> str | None:
-    norm = _normalizar_nome(ref)
+    norm = normalizar_termo(ref)
     if not norm:
         return None
-    dados = cliente.listar_conceitos({"termo": ref, "limite": _LIMITE_BUSCA_CONCEITO, "campos": "codigo,ficha,nomes"}).dados
+    dados = cliente.listar_conceitos(
+        {"termo": ref, "limite": _LIMITE_BUSCA_CONCEITO, "campos": "codigo,ficha,nomes"}
+    ).dados
     itens = dados.get("itens") if isinstance(dados, Mapping) else None
     if not isinstance(itens, list):
         return None
@@ -244,11 +214,13 @@ def _buscar_codigo_conceito_por_nome(cliente: ClienteAcervo, ref: str) -> str | 
             continue
         cod = str(it.get("codigo") or "").strip()
         ficha = it.get("ficha") if isinstance(it.get("ficha"), Mapping) else {}
-        candidatos = [cod, str(ficha.get("nome_preferido") or "")]
-        for nome in it.get("nomes") or ():
-            if isinstance(nome, Mapping) and nome.get("forma"):
-                candidatos.append(str(nome["forma"]))
-        if any(_normalizar_nome(c) == norm for c in candidatos if c):
+        nomes_alt = [
+            str(nome["forma"])
+            for nome in (it.get("nomes") or ())
+            if isinstance(nome, Mapping) and nome.get("forma")
+        ]
+        candidatos = [cod, str(ficha.get("nome_preferido") or ""), *nomes_alt]
+        if any(normalizar_termo(c) == norm for c in candidatos if c):
             casados.append(cod)
     return casados[0] if len(casados) == 1 else None
 
@@ -257,7 +229,7 @@ def _ler_secao(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> di
     obra_ref, sep, ancora = ref.partition("#")
     if not sep or not obra_ref.strip() or not ancora.strip():
         raise Recusa(
-            2,
+            _SAIDA_FORMA,
             "chave-mal-formada",
             onde="chave",
             recebido=chave,
@@ -270,7 +242,8 @@ def _ler_secao(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> di
     ref_obj = dados.get("referencia") if isinstance(dados.get("referencia"), Mapping) else {}
     obra_canon = str(ref_obj.get("obra") or obra_ref.strip())
     versao = resp.etag or str(ref_obj.get("impressao") or "")
-    return _montar_leitura(chave, "secao", f"secao:{obra_canon}#{ancora.strip()}", versao, dados, seletor)
+    meta = _MetaLeitura(chave, "secao", f"secao:{obra_canon}#{ancora.strip()}", versao)
+    return _montar_leitura(meta, dados, seletor)
 
 
 def _ler_obra(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> dict[str, Any]:
@@ -280,7 +253,7 @@ def _ler_obra(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> dic
     dados = resp.dados if isinstance(resp.dados, Mapping) else {}
     codigo = str(dados.get("codigo") or ref)
     versao = str(dados.get("versao") or resp.etag or "")
-    return _montar_leitura(chave, "obra", f"obra:{codigo}", versao, dados, seletor)
+    return _montar_leitura(_MetaLeitura(chave, "obra", f"obra:{codigo}", versao), dados, seletor)
 
 
 def _ler_conceito(
@@ -296,7 +269,7 @@ def _ler_conceito(
         if isinstance(item_casa, Mapping) and int(item_casa.get("exit_code") or 0) == 0:
             return dict(item_casa)
         raise Recusa(
-            1,
+            _SAIDA_ENGANO,
             "chave-inexistente",
             onde="acervo",
             recebido=chave,
@@ -313,7 +286,7 @@ def _ler_conceito(
         if ligacoes is not None:
             dados["ligacoes"] = ligacoes
     versao = str(dados.get("versao") or resp.etag or "")
-    return _montar_leitura(chave, "conceito", f"conceito:{cod_real}", versao, dados, seletor)
+    return _montar_leitura(_MetaLeitura(chave, "conceito", f"conceito:{cod_real}", versao), dados, seletor)
 
 
 def _ler_um(

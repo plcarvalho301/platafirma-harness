@@ -17,7 +17,9 @@ from acervo.cliente import ClienteAcervo, ErroAPI
 _RE_SLUG_OU_CODIGO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 _RE_CODIGO_TESAURO = re.compile(r"^c\d+$", re.IGNORECASE)
 _PRAZO_ACERVO = 4.0
-_SAIDAS_DEPENDENCIA = (3, 5)
+_SAIDA_INDISPONIVEL = 3
+_SAIDA_INDETERMINAVEL = 5
+_SAIDAS_DEPENDENCIA = (_SAIDA_INDISPONIVEL, _SAIDA_INDETERMINAVEL)
 _PREFIXO_CONCEITO = "conceito:"
 _PAGINA_CATALOGO = 200
 _MAX_PAGINAS_CATALOGO = 50
@@ -76,7 +78,7 @@ def _obter_cliente(cliente: ClienteAcervo | None, prazo: float) -> ClienteAcervo
 
 def _propagar_dependencia(exc: ErroAPI) -> None:
     if exc.saida in _SAIDAS_DEPENDENCIA:
-        codigo = "prazo-estourado" if exc.saida == 5 else "dependencia-indisponivel"
+        codigo = "prazo-estourado" if exc.saida == _SAIDA_INDETERMINAVEL else "dependencia-indisponivel"
         raise ErroDependenciaConceito(exc.saida, codigo, f"não consegui olhar o tesauro na API do acervo: {exc}") from None
 
 

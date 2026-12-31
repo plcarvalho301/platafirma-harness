@@ -18,13 +18,24 @@ from .base import FonteIndisponivel
 
 BASE = resolver_url_base()
 TOKEN = ""
-TIMEOUT_S = float(os.environ.get("ACERVO_TIMEOUT_S", "10"))
+_TIMEOUT_PADRAO_S = 10.0
 _LIMITE_PAGINA = 200
 _MAX_PAGINAS = 50
+_SAIDA_ACESSO = 4
+_HTTP_NAO_ENCONTRADO = 404
 
 
-def _causa_de_erro_api(exc: ErroAPI) -> Causa:
-    if exc.saida == 4:
+def timeout_padrao_s() -> float:
+    """Resolve `ACERVO_TIMEOUT_S` na chamada, com padrão de 10 segundos."""
+    try:
+        return float(os.environ.get("ACERVO_TIMEOUT_S", str(_TIMEOUT_PADRAO_S)))
+    except ValueError:
+        return _TIMEOUT_PADRAO_S
+
+
+def causa_de_erro_api(exc: ErroAPI) -> Causa:
+    """Traduz `ErroAPI` de `ClienteAcervo` para `Causa` do envelope de recuperação."""
+    if exc.saida == _SAIDA_ACESSO:
         return Causa.SEM_CONCESSAO
     causa_txt = str(exc.fatos.get("causa") or "")
     if causa_txt == "timeout":
@@ -35,7 +46,7 @@ def _causa_de_erro_api(exc: ErroAPI) -> Causa:
 
 
 def _cliente() -> ClienteAcervo:
-    return ClienteAcervo(prazo_s=TIMEOUT_S)
+    return ClienteAcervo(prazo_s=timeout_padrao_s())
 
 
 def _paginar(buscar_pagina: Any, params_base: Mapping[str, Any]) -> dict[str, Any]:
@@ -49,7 +60,7 @@ def _paginar(buscar_pagina: Any, params_base: Mapping[str, Any]) -> dict[str, An
         try:
             dados = buscar_pagina(params).dados
         except ErroAPI as exc:
-            raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+            raise FonteIndisponivel(causa_de_erro_api(exc), str(exc)) from exc
         if not isinstance(dados, Mapping):
             break
         itens.extend(dados.get("itens") or ())
@@ -67,9 +78,9 @@ def situacao_obra(obra: str, *, http: Any = None) -> dict[str, Any] | None:
     try:
         dados = _cliente().ler_obra(obra).dados
     except ErroAPI as exc:
-        if exc.status == 404 or exc.codigo == "obra-inexistente":
+        if exc.status == _HTTP_NAO_ENCONTRADO or exc.codigo == "obra-inexistente":
             return None
-        raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+        raise FonteIndisponivel(causa_de_erro_api(exc), str(exc)) from exc
     if not isinstance(dados, Mapping):
         return None
     situacao = str(dados.get("situacao") or "")
@@ -124,7 +135,7 @@ def descoberta(assunto: str, eixos: list[str], k: int, *, http: Any = None) -> d
     try:
         dados = _cliente().listar_obras({"termo": assunto, "limite": k}).dados
     except ErroAPI as exc:
-        raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+        raise FonteIndisponivel(causa_de_erro_api(exc), str(exc)) from exc
     return dict(dados) if isinstance(dados, Mapping) else {"itens": [], "proximo": None}
 
 

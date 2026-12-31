@@ -1,7 +1,7 @@
 """Adaptador do acervo — busca semântica e leitura de seções pela `api:acervo`.
 
-A busca pelo sentido (quando ativa) devolve endereços de seção, e a leitura do texto
-passa exclusivamente por `ClienteAcervo.ler_secao` (`lib/acervo/cliente.py`), sem chamar
+A busca pelo sentido devolve endereços de seção, e a leitura do texto passa
+exclusivamente por `ClienteAcervo.ler_secao` (`lib/acervo/cliente.py`), sem chamar
 rotas da guarda antiga.
 """
 from __future__ import annotations
@@ -17,13 +17,14 @@ from acervo.cliente import ClienteAcervo, ErroAPI, resolver_url_base
 from ..envelope import Casamento, Causa, Cobertura, Item, Procedencia, Sinal, Versao, VersaoTipo
 from ..fontes import Fonte
 from .base import Adaptador, FonteIndisponivel
-
-BASE = (os.environ.get("ACERVO_URL") or resolver_url_base()).rstrip("/")
-TIMEOUT_S = float(os.environ.get("ACERVO_TIMEOUT_S", "10"))
-CHAVE_CURTA = os.environ.get("PF_ACERVO_CHAVE_CURTA") == "1"
+from .motor_acervo_rest import causa_de_erro_api, timeout_padrao_s
 
 FORMATO_COMPLETO = "completo-v1"
 ROTA_BUSCA = "/acervo/trechos/consulta"
+_HTTP_NAO_ENCONTRADO = 404
+_HTTP_INDISPONIVEL = 503
+_STATUS_SEM_CONCESSAO = (401, 403)
+_SAIDA_ENGANO = 1
 
 COBERTURA = {
     "boa": Cobertura.COBERTA,
@@ -31,17 +32,6 @@ COBERTURA = {
     "ausente": Cobertura.AUSENTE,
     "vazia": Cobertura.VAZIA,
 }
-
-
-def _causa_de_erro_api(exc: ErroAPI) -> Causa:
-    if exc.saida == 4:
-        return Causa.SEM_CONCESSAO
-    causa_txt = str(exc.fatos.get("causa") or "")
-    if causa_txt == "timeout":
-        return Causa.TIMEOUT
-    if causa_txt == "conexao-recusada":
-        return Causa.SEM_ROTA
-    return Causa.FORA_DO_AR
 
 
 class AdaptadorAcervo(Adaptador):
@@ -52,24 +42,20 @@ class AdaptadorAcervo(Adaptador):
 
     def __init__(
         self,
-        base: str = BASE,
+        base: str | None = None,
         token: str = "",
-        timeout_s: float = TIMEOUT_S,
-        chave_curta: bool = CHAVE_CURTA,
+        timeout_s: float | None = None,
+        *,
+        chave_curta: bool | None = None,
         http: Any = None,
-        cliente_acervo: ClienteAcervo | None = None,
     ) -> None:
-        self.base, self.token, self.timeout_s = base, token, timeout_s
-        self.chave_curta = chave_curta
+        self.base = (base or resolver_url_base()).rstrip("/")
+        self.token = token
+        self.timeout_s = timeout_padrao_s() if timeout_s is None else timeout_s
+        self.chave_curta = (os.environ.get("PF_ACERVO_CHAVE_CURTA") == "1") if chave_curta is None else chave_curta
         self._http = http or self._chama
-        self._cliente_acervo = cliente_acervo
         self._ultimo: dict[str, Any] = {}
         self._carimbo_cache: str = ""
-
-    def _obter_cliente_acervo(self) -> ClienteAcervo:
-        if self._cliente_acervo is not None:
-            return self._cliente_acervo
-        return ClienteAcervo(url_base=self.base, prazo_s=self.timeout_s)
 
     def _chama(self, rota: str, corpo: dict[str, Any] | None = None) -> dict[str, Any]:
         dados = json.dumps(corpo).encode() if corpo is not None else None
@@ -87,9 +73,9 @@ class AdaptadorAcervo(Adaptador):
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             corpo_erro = e.read()[:200].decode(errors="replace")
-            if e.code in (401, 403):
+            if e.code in _STATUS_SEM_CONCESSAO:
                 raise FonteIndisponivel(Causa.SEM_CONCESSAO, corpo_erro) from e
-            if e.code == 503:
+            if e.code == _HTTP_INDISPONIVEL:
                 raise FonteIndisponivel(Causa.FORA_DO_AR, "aquecendo") from e
             raise FonteIndisponivel(Causa.FORA_DO_AR, f"HTTP {e.code}: {corpo_erro}") from e
         except (urllib.error.URLError, OSError) as e:
@@ -110,9 +96,9 @@ class AdaptadorAcervo(Adaptador):
             self._carimbo_cache = f"acervo:{sha[:12]}"
             return self._carimbo_cache
         try:
-            saude = self._obter_cliente_acervo().saude().dados
+            saude = ClienteAcervo(url_base=self.base, prazo_s=self.timeout_s).saude().dados
         except ErroAPI as exc:
-            raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+            raise FonteIndisponivel(causa_de_erro_api(exc), str(exc)) from exc
         versao = str((saude if isinstance(saude, dict) else {}).get("versao_esquema") or "").strip()
         if not versao:
             raise FonteIndisponivel(Causa.SEM_INDICE, "/health sem versao_esquema")
@@ -146,7 +132,11 @@ class AdaptadorAcervo(Adaptador):
         fontes = d.get("fontes") or []
         textos: dict[str, str] = {}
         if texto != "nenhum" and fontes:
-            ids = [str(f["secao_id"] or f.get("section_id") or "") for f in fontes if f.get("secao_id") or f.get("section_id")]
+            ids = [
+                str(f.get("secao_id") or f.get("section_id") or "")
+                for f in fontes
+                if f.get("secao_id") or f.get("section_id")
+            ]
             textos = self._le_secoes(ids)
         return [
             self._item(
@@ -162,7 +152,7 @@ class AdaptadorAcervo(Adaptador):
         """Lê o texto de cada seção (`<obra>#<ancora>`) via `ClienteAcervo.ler_secao`."""
         if not ids:
             return {}
-        cli = self._obter_cliente_acervo()
+        cli = ClienteAcervo(url_base=self.base, prazo_s=self.timeout_s)
         saida: dict[str, str] = {}
         for sid in dict.fromkeys(ids):
             obra_ref, sep, ancora = sid.partition("#")
@@ -171,9 +161,9 @@ class AdaptadorAcervo(Adaptador):
             try:
                 resp = cli.ler_secao(obra_ref, ancora)
             except ErroAPI as exc:
-                if exc.status == 404 or exc.saida == 1:
+                if exc.status == _HTTP_NAO_ENCONTRADO or exc.saida == _SAIDA_ENGANO:
                     continue
-                raise FonteIndisponivel(_causa_de_erro_api(exc), str(exc)) from exc
+                raise FonteIndisponivel(causa_de_erro_api(exc), str(exc)) from exc
             corpo = resp.dados.get("texto") if isinstance(resp.dados, dict) else None
             if isinstance(corpo, str):
                 saida[sid.lower()] = corpo

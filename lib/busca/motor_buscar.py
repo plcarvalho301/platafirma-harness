@@ -438,13 +438,13 @@ def _cmd_buscar_rag(inst: dict[str, Any], argv: list[str], *, timeout: float) ->
     avisos_conceitos: list[str] = []
     tok = _token_da(inst)
     if conceitos:
-        from acervo.cliente import ErroAPI
-        from busca.conceito import catalogo_conceitos_para_motor
+        from acervo.cliente import ErroAPI  # noqa: PLC0415
+        from busca.conceito import catalogo_conceitos_para_motor  # noqa: PLC0415
 
         try:
             itens_conceitos = catalogo_conceitos_para_motor(prazo=timeout)
         except ErroAPI as exc:
-            print(f"buscar: falha ao listar conceitos na API do acervo: {exc}", file=sys.stderr)
+            sys.stderr.write(f"buscar: falha ao listar conceitos na API do acervo: {exc}\n")
             sys.exit(exc.saida)
         resolvidos, avisos_conceitos = retorno.resolver_conceitos(conceitos, itens_conceitos)
         if resolvidos:
