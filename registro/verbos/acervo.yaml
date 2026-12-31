@@ -24,6 +24,8 @@ operacoes:
       - {flag: "--limite <n>", resumo: "teto da página"}
       - {flag: "--esperar <s>", resumo: "aguarda fim do lote"}
       - {flag: "--cursor <c>", resumo: "próxima página"}
+      - {flag: "--tabela <t>", resumo: "tabela do objeto analítico"}
+      - {flag: "--projecao <p>", resumo: "projeção do objeto analítico"}
       - {flag: "--json", resumo: "saída em JSON"}
     subcomandos:
       - biblioteca
@@ -91,6 +93,15 @@ operacoes:
       - {flag: "--se-hash <h>", resumo: "If-Match"}
       - {flag: "--registro <r>", resumo: "acervo|tesauro"}
       - {flag: "--desde <n>", resumo: "desde"}
+      - {flag: "--codigos <l>", resumo: "códigos de conceito"}
+      - {flag: "--papel <p>", resumo: "papel do conceito"}
+      - {flag: "--obra <o>", resumo: "obra vinculada"}
+      - {flag: "--rascunho", resumo: "inclui rascunhos"}
+      - {flag: "--destino <d>", resumo: "destino do candidato"}
+      - {flag: "--pendentes", resumo: "só pendentes"}
+      - {flag: "--origem <o>", resumo: "origem do candidato"}
+      - {flag: "--estado <e>", resumo: "estado do lote"}
+      - {flag: "--receita <r>", resumo: "receita analítica"}
       - {flag: "--limite <n>", resumo: "página"}
       - {flag: "--cursor <c>", resumo: "cursor"}
       - {flag: "--json", resumo: "JSON"}
