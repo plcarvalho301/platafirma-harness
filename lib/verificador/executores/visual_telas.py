@@ -832,6 +832,35 @@ _JS_MEDIR_TELA = r"""
     }
   }
 
+  // Faixas presas (fixed ou sticky) de fundo opaco cobrem o texto que rola por baixo delas.
+  // Esse texto não aparece na tela, e o encontro com ele não conta como sobreposição.
+  const faixasPresas = todosElementos.filter((el) => {
+    if (!ehVisivel(el)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+    return parseCor(cs.backgroundColor)[3] >= 0.999 || cs.backgroundImage !== 'none';
+  });
+  const dentroDe = (el, faixa) => temAncestral(el, (c) => c === faixa);
+  const topoEm = (x, y) => {
+    let topo = document.elementFromPoint(x, y);
+    while (topo && topo.shadowRoot) {
+      const interno = topo.shadowRoot.elementFromPoint(x, y);
+      if (!interno || interno === topo) break;
+      topo = interno;
+    }
+    return topo;
+  };
+  const encobertoPorFaixa = (a, b, ra, rb) => {
+    if (!faixasPresas.length) return false;
+    const x = (Math.max(ra.left, rb.left) + Math.min(ra.right, rb.right)) / 2;
+    const y = (Math.max(ra.top, rb.top) + Math.min(ra.bottom, rb.bottom)) / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    const topo = topoEm(x, y);
+    if (!topo) return false;
+    const faixa = faixasPresas.find((f) => dentroDe(topo, f));
+    return Boolean(faixa) && !(dentroDe(a.el, faixa) && dentroDe(b.el, faixa));
+  };
+
   const ancestralComum = (a, b) => a === b || a.contains(b) || b.contains(a);
   const mesmoGrupoInline = (a, b) => {
     const pa = a.parentElement;
@@ -856,6 +885,7 @@ _JS_MEDIR_TELA = r"""
           const iw = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
           const ih = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
           if (iw > 4 && ih > 4) {
+            if (encobertoPorFaixa(a, b, ra, rb)) continue;
             vb5.push({
               elemento: `${seletorCurto(a.el)} × ${seletorCurto(b.el)}`,
               medida: `sobreposição de caixas de texto (${Math.round(iw)}x${Math.round(ih)}px) entre "${a.texto}" e "${b.texto}"`,
