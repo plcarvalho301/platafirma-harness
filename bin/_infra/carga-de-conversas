@@ -8,11 +8,20 @@
 # exportação já juntada e é chamado por esta mesma entrada, em processo separado. A lógica mora em
 # lib/conversas/.
 #
+# O ato `atender` fica ligado e responde a um pedido atrás do outro. Cada pedido é uma linha de JSON
+# com `ato` (posicao ou parte), `programa`, `conversa`, `arquivo`, `tamanho`, `inicio` e `bytes`,
+# seguida dos bytes da parte. A resposta é uma linha com `codigo`, da tabela abaixo, e `resposta`. Quem
+# chama lê a resposta antes de mandar o pedido seguinte.
+#
 # exit: 0 ok · 1 conta não fechou · 2 uso · 3 API, banco ou balde fora · 4 token recusado · 5 indeterminável
 import argparse
 import json
 import os
+import select
 import sys
+import traceback
+from dataclasses import dataclass
+from typing import Any, BinaryIO
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(_RAIZ, "lib"))
@@ -20,10 +29,26 @@ sys.path.insert(0, os.path.join(_RAIZ, "lib"))
 from conversas.carga import Arquivo, Carga
 from telemetria_porta import Falha
 
+PRAZO_SEM_PEDIDO_S = 600.0
+SAIDA_USO = 2
+SAIDA_INDETERMINAVEL = 5
+
+
+@dataclass(frozen=True, slots=True)
+class Pedido:
+    """Uma consulta de posição ou uma parte recebida."""
+
+    ato: str
+    arquivo: Arquivo
+    tamanho: int | None
+    inicio: int = 0
+    dados: bytes = b""
+
 
 def _ler_argumentos(argv: list[str]) -> argparse.Namespace:
     leitor = argparse.ArgumentParser(prog="carga-de-conversas")
     atos = leitor.add_subparsers(dest="ato", required=True)
+    atos.add_parser("atender")
     for nome in ("posicao", "parte", "carregar"):
         ato = atos.add_parser(nome)
         ato.add_argument("--programa", required=True)
@@ -35,20 +60,93 @@ def _ler_argumentos(argv: list[str]) -> argparse.Namespace:
     return leitor.parse_args(argv)
 
 
+def _registrar_falha(arquivo: Arquivo, motivo: str) -> None:
+    sys.stderr.write(f"carga-de-conversas: {arquivo.endereco}: {motivo}\n")
+
+
+def responder(pedido: Pedido) -> dict[str, Any]:
+    """Devolve a posição confirmada ou o que a casa fez da parte.
+
+    A `Carga` nasce a cada pedido, para a credencial trocada no cofre valer no pedido seguinte.
+    """
+    carga = Carga(pedido.arquivo)
+    if pedido.ato == "posicao":
+        return {"posicao": carga.posicao(pedido.tamanho)}
+    return carga.receber(pedido.inicio, pedido.dados, pedido.tamanho)
+
+
+def _receber_pedido(entrada: BinaryIO) -> Pedido | None:
+    """Espera o próximo pedido; devolve vazio com a entrada fechada, cortada ou calada além do prazo.
+
+    `ValueError`, `KeyError` ou `TypeError` dizem que o cabeçalho não segue o contrato.
+    """
+    # O `select` só enxerga o que ainda está no cano. Nada fica guardado em `entrada` neste ponto,
+    # porque quem chama espera a resposta antes de mandar outro pedido.
+    pronta, _, _ = select.select([entrada], [], [], PRAZO_SEM_PEDIDO_S)
+    cabecalho = entrada.readline() if pronta else b""
+    if not cabecalho.endswith(b"\n"):
+        return None
+    campos = json.loads(cabecalho)
+    if campos["ato"] not in ("posicao", "parte"):
+        raise ValueError("ato fora do contrato")
+    dados = entrada.read(campos["bytes"])
+    if len(dados) < campos["bytes"]:
+        return None
+    arquivo = Arquivo(campos["programa"], campos["conversa"], campos["arquivo"])
+    return Pedido(campos["ato"], arquivo, campos["tamanho"], campos["inicio"], dados)
+
+
+def atender(entrada: BinaryIO, saida: BinaryIO) -> int:
+    """Responde aos pedidos até a entrada fechar ou calar; a falha de um pedido não derruba os seguintes."""
+    while True:
+        try:
+            pedido = _receber_pedido(entrada)
+        except (ValueError, KeyError, TypeError) as erro:
+            # Sem o tamanho certo não se sabe onde começa o pedido seguinte.
+            sys.stderr.write(f"carga-de-conversas: cabeçalho fora do contrato ({type(erro).__name__})\n")
+            return SAIDA_USO
+        if pedido is None:
+            return 0
+        codigo, resposta = 0, None
+        try:
+            resposta = responder(pedido)
+        except Falha as falha:
+            codigo = falha.codigo
+            _registrar_falha(pedido.arquivo, str(falha))
+        except Exception as erro:  # noqa: BLE001 — o erro de um pedido não pode parar os outros
+            codigo = SAIDA_INDETERMINAVEL
+            # A mensagem do erro pode trazer texto da conversa: só o tipo e o lugar vão ao registro.
+            lugar = traceback.extract_tb(erro.__traceback__)[-1]
+            nome = os.path.basename(lugar.filename)
+            _registrar_falha(pedido.arquivo, f"{type(erro).__name__} em {nome}:{lugar.lineno}")
+        saida.write(json.dumps({"codigo": codigo, "resposta": resposta}).encode() + b"\n")
+        saida.flush()
+
+
+def _separar_saida() -> BinaryIO:
+    """Guarda a saída padrão para as respostas e manda ao registro o que mais o processo imprimir."""
+    saida = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    return saida
+
+
 def main(argv: list[str]) -> int:
-    """Responde à porta a posição confirmada ou o que fez da parte recebida."""
+    """Responde à porta, por um pedido só ou ligado, ou carrega a exportação já juntada."""
     args = _ler_argumentos(argv)
+    if args.ato == "atender":
+        return atender(sys.stdin.buffer, _separar_saida())
+    arquivo = Arquivo(args.programa, args.conversa, args.arquivo)
     try:
-        carga = Carga(Arquivo(args.programa, args.conversa, args.arquivo))
         if args.ato == "carregar":
-            carga.carregar_exportacao()
+            Carga(arquivo).carregar_exportacao()
             return 0
         if args.ato == "posicao":
-            resposta = {"posicao": carga.posicao(args.tamanho)}
+            pedido = Pedido(args.ato, arquivo, args.tamanho)
         else:
-            resposta = carga.receber(args.inicio, sys.stdin.buffer.read(), args.tamanho)
+            pedido = Pedido(args.ato, arquivo, args.tamanho, args.inicio, sys.stdin.buffer.read())
+        resposta = responder(pedido)
     except Falha as falha:
-        sys.stderr.write(f"carga-de-conversas: {args.programa}/{args.conversa}/{args.arquivo}: {falha}\n")
+        _registrar_falha(arquivo, str(falha))
         return falha.codigo
     sys.stdout.write(json.dumps(resposta) + "\n")
     return 0
