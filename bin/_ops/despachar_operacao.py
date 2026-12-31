@@ -35,8 +35,8 @@ SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
 SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
 SLUGS_PECA = frozenset(
     {
-        "diagrama", "despejo-caderno", "carga-baldes-legados", "carga-acervo-obras", "posto-gerador",
-        "rodador-de-bateria", "sintonia", "frases-da-pratica",
+        "diagrama", "despejo-caderno", "carga-baldes-legados", "carga-acervo-obras",
+        "carga-acervo-tesauro", "posto-gerador", "rodador-de-bateria", "sintonia", "frases-da-pratica",
     }
 )
 # O verbo motor fica fora da lista de tools da porta, e é por aqui que a cadeira o chama.
@@ -449,7 +449,7 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     if args_peca:
         cmd.append("--")
         cmd.extend(args_peca)
-    if slug not in {"rodador-de-bateria", "sintonia", "carga-acervo-obras"}:
+    if slug not in {"rodador-de-bateria", "sintonia", "carga-acervo-obras", "carga-acervo-tesauro"}:
         return _rodar_subprocesso(cmd)
     return _executar_peca_estruturada(slug, cmd)
 
