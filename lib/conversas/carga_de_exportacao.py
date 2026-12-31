@@ -4,14 +4,13 @@ from __future__ import annotations
 import hashlib
 import time
 import zipfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import IO, Protocol
 
 import oplog_extracao
-import raizes
 from telemetria_porta import ClienteTelemetria, Falha
 
 from conversas import contar_uma_vez, exportacoes, exportacoes_outras, pares
@@ -400,39 +399,3 @@ def carregar_arquivo(
         gravador.fechar_conta(fonte_id, conta_final)
         estado.total = conta_final
     return estado.total, dedup.em_duvida, pares_ligados
-
-
-def carregar_guardados(
-    api: ClienteTelemetria,
-    banco: Banco,
-    so: Sequence[str] = (),
-    *,
-    opcoes: OpcoesCarga | None = None,
-) -> Iterator[str]:
-    """Carrega pacotes antigos guardados na instância, apagando a cópia de passagem após fechar a conta."""
-    cfg = opcoes or OpcoesCarga()
-    raiz = raizes.instancia() / "var" / "carga-de-conversas" / exportacoes.PROGRAMA
-    pasta = exportacoes.PASTA_DO_PACOTE_ANTIGO.rstrip("/")
-    pacotes = sorted(raiz.glob(f"*/{pasta}/*.zip"), key=lambda c: c.name)
-    selecionados = [c for c in pacotes if not so or c.name in so]
-    if not selecionados:
-        yield "nenhum pacote antigo encontrado para carregar"
-        return
-    cfg_com_release = replace(cfg, release=cfg.release or oplog_extracao.versao_do_extrator())
-    for caminho in selecionados:
-        with exportacoes.sem_outra_carga(caminho) as livre:
-            if not livre or not caminho.exists():
-                yield f"{caminho.name}: já em carga por outra instância"
-                continue
-            if not zipfile.is_zipfile(caminho):
-                raise Falha(1, f"{caminho.name}: pacote incompleto ({caminho.stat().st_size} bytes)")
-            chave = caminho.parents[1].name
-            tamanho = caminho.stat().st_size
-            endereco = f"{exportacoes.PROGRAMA}/{chave}/{exportacoes.PASTA_DO_PACOTE_ANTIGO}{caminho.name}#0-{tamanho}"
-            conta, em_duvida, pares_ligados = carregar_arquivo(
-                caminho, endereco, api, banco, opcoes=cfg_com_release
-            )
-            if cfg.amostra is None:
-                caminho.unlink()
-            modo = f"amostra={cfg.amostra} " if cfg.amostra is not None else ""
-            yield f"{caminho.name}: {modo}{conta} em_duvida={em_duvida} pares_ligados={pares_ligados}"

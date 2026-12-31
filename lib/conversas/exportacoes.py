@@ -50,13 +50,6 @@ _PEDIDO_GEMINI = "Prompted"
 _MOTIVO_SEM_SESSAO_CLAUDE = "a conversa não chamou a casa"
 _MOTIVO_SEM_SESSAO_GEMINI = "o Gemini não chama a casa"
 _RE_ABRE_OBJETO_LISTA = re.compile(r'^\{\s*"[^"]+"\s*:\s*\[')
-# Pasta, no nome do arquivo, do pacote de fonte antiga: a casa o guarda e não o carrega ao chegar.
-PASTA_DO_PACOTE_ANTIGO = "antiga/"
-
-
-def pacote_antigo(nome: str) -> bool:
-    """Se o arquivo chegou com a marca de fonte antiga."""
-    return nome.startswith(PASTA_DO_PACOTE_ANTIGO)
 
 
 def posicao_guardada(guardado: int, tamanho: int | None) -> int:
