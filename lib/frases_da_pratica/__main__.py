@@ -18,7 +18,15 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from . import ROTA_FALAS, Eventos, Recusada, SemBalde, bateria, cortar, laudo_por_soquete
+from . import (
+    ROTA_FALAS,
+    Eventos,
+    Recusada,
+    SemBalde,
+    bateria,
+    cortar,
+    laudo_por_soquete,
+)
 
 # A porta interrompe a chamada da peça aos 300 s; a conta tem de sair antes disso.
 PRAZO_PADRAO_S = 240.0

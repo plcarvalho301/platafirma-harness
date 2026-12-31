@@ -12,7 +12,15 @@ from datetime import datetime, timezone
 
 from rodador_de_bateria.fala import carregar_bateria_fala
 
-from . import PROCEDENCIA_MAX, ROTA_FALAS, Eventos, Leitura, frases_do_laudo, gravar, pedir_laudo
+from . import (
+    PROCEDENCIA_MAX,
+    ROTA_FALAS,
+    Eventos,
+    Leitura,
+    frases_do_laudo,
+    gravar,
+    pedir_laudo,
+)
 
 BATERIA = "bateria:motor-da-fala"
 QUEM_ROTULA_CASO = "cadeira:ia"
