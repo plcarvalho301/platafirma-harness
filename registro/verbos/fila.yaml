@@ -225,6 +225,7 @@ operacoes:
             processo: desvio de processo ou instrução
             fracassos-da-fita: registro livre dos fracassos da fita, gravado no descanso
             falas-do-dono: registro das falas do dono, como ele as disse
+            frases-da-pratica: registro das frases das falas, com o que cada uma pede
           formas:
             raio: "<repo>@<caminho>"
             stack: "<stack>"
