@@ -513,6 +513,7 @@ _ESTADOS_EXECUCAO_LEGIVEIS = {"ativa": "em andamento"}
 
 
 def _linhas_estado_execucao(alvo: AlvoAnalitico, dados: Mapping[str, Any]) -> list[str]:
+    """Linhas do estado de uma execução no resumo em texto; nenhuma para base e resultado."""
     estado = str(dados.get("estado") or "").strip()
     if alvo.classe != "execucao" or not estado:
         return []

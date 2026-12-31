@@ -121,7 +121,7 @@ class Catalogo:
         return {"estado": "entregue", "expires_at": obj["expires_at"]}
 
     def execucao_registrada(self, id: str) -> dict:
-        """A execução como está gravada, em qualquer estado, sem abrir a base nem o resultado."""
+        """A execução gravada, em qualquer estado; recusa a de outro sujeito (4) e a vencida (5)."""
         from psycopg.rows import dict_row
 
         with self.conn.cursor(row_factory=dict_row) as cur:
