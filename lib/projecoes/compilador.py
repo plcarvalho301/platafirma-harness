@@ -559,6 +559,9 @@ def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, 
             "base": base,
             "dono": dono,
         }
+        slug_ficha = _slug_da_ficha(ficha, "substrato")
+        if slug_ficha:
+            entrada["substrato"] = slug_ficha
         porta = _escalar(_primeiro_campo(ficha, "porta", "porta-banco", "porta_banco"), None)
         if isinstance(porta, int) and not isinstance(porta, bool):
             entrada["porta"] = porta
