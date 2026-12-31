@@ -11,15 +11,13 @@ O gate é determinístico e mora aqui, não em quem chama:
      peça (cwd e pythonpath) tem de ser igual a origin/main, sem arquivo fora do git; senão 4.
      Quem roda o que não subiu não sabe o que rodou: commit e sincronizar antes;
   3. origem=release: a árvore da release no ar, que é imutável.
-A credencial do banco vem do cofre pelo mesmo caminho de `acervo exportar` e não é impressa: só
-os nomes das variáveis saem no stderr.
+A credencial de banco ou serviço vem do cofre na instância e não é impressa: só os nomes das
+variáveis saem no stderr.
 
 Saída: a da peça quando ela roda (o stderr diz «peça saiu N»); 2 uso; 3 dependência (bancada,
 python, fetch, registro); 4 peça não declarada ou caminho diferente de origin/main; 5 estourou o
 teto ou não abriu.
 """
-import importlib.machinery
-import importlib.util
 import json
 import os
 import subprocess
@@ -27,6 +25,12 @@ import sys
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
+_LIB = AQUI.parents[1] / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+import raizes  # noqa: E402
+
 REG = Path(os.environ.get("INFRA_PECAS") or (AQUI.parents[1] / "registro" / "pecas.json"))
 TETO_PADRAO_S = 600
 OLARIA_URL = "http://127.0.0.1:8103"      # a stack olaria (story 4213) publica a porta só no loopback do host
@@ -39,22 +43,32 @@ def morre(msg: str, cod: int = 3):
     sys.exit(cod)
 
 
-def _exportar():
-    """O `acervo exportar` é dono da escolha da bancada, do python do rag e do ambiente do banco
-    pelo cofre; este ato os reusa, com o repositório da peça e as mensagens de erro daqui."""
-    caminho = AQUI.parent / "_acervo" / "exportar"
-    loader = importlib.machinery.SourceFileLoader("acervo_exportar_do_infra", str(caminho))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    mod.morre = morre
-    return mod
+def _python_do_rag() -> str:
+    py_env = os.environ.get("PYTHON_RAG", "").strip()
+    if py_env:
+        caminho = Path(py_env)
+    else:
+        caminho = raizes.release() / "venv" / "rag" / "bin" / "python"
+    if not caminho.is_file():
+        morre(f"python do venv rag ausente em {caminho}", 3)
+    return str(caminho)
 
 
-def ambiente_do_banco_casa(ex) -> dict:
+def _bancada_do_repo(repo: str, chave: str) -> Path:
+    try:
+        base = raizes.bancada()
+    except (raizes.BancadaNaoDeclarada, raizes.BancadaProibida) as exc:
+        morre(str(exc), getattr(exc, "saida", 3))
+    alvo = base / repo / chave if chave else base / repo
+    if not alvo.is_dir():
+        morre(f"bancada de {repo} não existe em {alvo}", 3)
+    return alvo
+
+
+def ambiente_do_banco_casa() -> dict:
     """O ambiente do banco próprio da casa: lê segredos/casa-db/POSTGRES_PASSWORD do cofre
     e injeta CASA_PG_* e POSTGRES_* para 127.0.0.1:5439/casa sem imprimir a credencial."""
-    arquivo = ex.raizes.instancia() / "segredos" / "casa-db" / "POSTGRES_PASSWORD"
+    arquivo = raizes.instancia() / "segredos" / "casa-db" / "POSTGRES_PASSWORD"
     try:
         senha = arquivo.read_text(encoding="utf-8").strip()
     except OSError as e:
@@ -77,10 +91,10 @@ def ambiente_do_banco_casa(ex) -> dict:
     return env
 
 
-def ambiente_da_olaria(ex) -> dict:
+def ambiente_da_olaria() -> dict:
     """O ambiente do verbo olaria: o endereço do serviço e a chave de serviço, lida do cofre
-    (segredos/olaria/OLARIA_CHAVE, pelo mesmo caminho do banco-rag) e nunca impressa: só os nomes saem no stderr."""
-    arquivo = ex.raizes.instancia() / "segredos" / "olaria" / "OLARIA_CHAVE"
+    (segredos/olaria/OLARIA_CHAVE) e nunca impressa: só os nomes saem no stderr."""
+    arquivo = raizes.instancia() / "segredos" / "olaria" / "OLARIA_CHAVE"
     try:
         chave = arquivo.read_text(encoding="utf-8").strip()
     except OSError as e:
@@ -194,16 +208,15 @@ def rodar(argv: list) -> int:
     modulo = p.get("modulo") or ""
     if not modulo:
         morre(f"peça {nome} sem modulo no registro", 3)
-    ex = _exportar()
     origem = p.get("origem")
     if origem == "espelho":
-        ex.REPO = p.get("repo") or morre(f"peça {nome} sem repo no registro", 3)
-        raiz = ex.bancada_do_repo(chave)
+        repo = p.get("repo") or morre(f"peça {nome} sem repo no registro", 3)
+        raiz = _bancada_do_repo(repo, chave)
         caminhos = sorted({p.get("cwd") or "."} | set(p.get("pythonpath") or []))
-        sha = gate_origin_main(raiz, caminhos, ex.REPO)
-        procedencia = f"{ex.REPO}@{sha[:12]} (origin/main) na bancada {raiz}"
+        sha = gate_origin_main(raiz, caminhos, repo)
+        procedencia = f"{repo}@{sha[:12]} (origin/main) na bancada {raiz}"
     elif origem == "release":
-        raiz = ex.raizes.release() / (p.get("dir") or morre(f"peça {nome} sem dir no registro", 3))
+        raiz = raizes.release() / (p.get("dir") or morre(f"peça {nome} sem dir no registro", 3))
         procedencia = f"release {raiz.resolve()}"
     else:
         morre(f"peça {nome} com origem desconhecida: {origem!r} (espelho ou release)", 3)
@@ -211,17 +224,15 @@ def rodar(argv: list) -> int:
         morre(f"{raiz} não existe", 3)
     if p.get("python") != "rag":
         morre(f"peça {nome}: python {p.get('python')!r} não servido (só rag)", 3)
-    py = ex.python_do_rag()
+    py = _python_do_rag()
     env = dict(os.environ)
     ambiente = p.get("ambiente") or ""
-    if ambiente == "banco-rag":
-        env.update(ex.ambiente_da_ingestao())
-    elif ambiente == "banco-casa":
-        env.update(ambiente_do_banco_casa(ex))
+    if ambiente == "banco-casa":
+        env.update(ambiente_do_banco_casa())
     elif ambiente == "olaria":
-        env.update(ambiente_da_olaria(ex))
+        env.update(ambiente_da_olaria())
     elif ambiente:
-        morre(f"peça {nome}: ambiente {ambiente!r} não servido (banco-rag, banco-casa ou olaria)", 3)
+        morre(f"peça {nome}: ambiente {ambiente!r} não servido (banco-casa ou olaria)", 3)
     env["PYTHONPATH"] = os.pathsep.join(str(raiz / c) for c in (p.get("pythonpath") or []))
     env["PF_PECA"] = nome
     # o bytecode gravado na bancada fazia o gate recusar a chamada seguinte (fora do git).

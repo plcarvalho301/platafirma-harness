@@ -35,8 +35,7 @@ SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
 SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
 SLUGS_PECA = frozenset(
     {
-        "diagrama", "despejo-caderno", "carga-baldes-legados", "carga-acervo-obras",
-        "carga-acervo-tesauro", "carga-acervo-leitura", "corte-acervo", "posto-gerador",
+        "diagrama", "despejo-caderno", "carga-baldes-legados", "corte-acervo", "posto-gerador",
         "rodador-de-bateria", "sintonia", "frases-da-pratica",
     }
 )
@@ -453,9 +452,6 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     if slug not in {
         "rodador-de-bateria",
         "sintonia",
-        "carga-acervo-obras",
-        "carga-acervo-tesauro",
-        "carga-acervo-leitura",
         "corte-acervo",
     }:
         return _rodar_subprocesso(cmd)

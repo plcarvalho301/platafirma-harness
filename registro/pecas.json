@@ -1,5 +1,5 @@
 {
-  "_sobre": "Peças de código que `infra rodar <peca>` executa (bin/_infra/rodar-peca). Só roda o que está aqui: declarar é PR neste arquivo. origem=release roda a árvore da release no ar, que é imutável e é o que foi promovido; é a origem das peças da casa nova (dir casa). origem=espelho roda o código da bancada da sessão no repositório nomeado, e só se os caminhos da peça forem iguais a origin/main (commit e sincronizar antes); nenhuma peça a usa hoje, porque amarra o verbo à cópia de trabalho da cadeira e roda o que subiu e ainda não foi promovido. python=rag é o venv do rag da release. ambiente=banco-rag dá o banco do acervo pelo cofre, sem imprimir a credencial. ambiente=banco-casa dá o banco próprio da casa (casa-db, 127.0.0.1:5439/casa) pelo cofre, sem imprimir a credencial, e só para as peças que escrevem ou operam o banco (peça casa); a peça que só lê o fichário (persona, casa-leitura) não declara ambiente e lê pelo leitor único. ambiente=olaria dá o endereço do serviço da Olaria e a chave de serviço pelo cofre, sem imprimir a chave. A peça é `python -m <modulo> <args>` com cwd e PYTHONPATH relativos à raiz da árvore.",
+  "_sobre": "Peças de código que `infra rodar <peca>` executa (bin/_infra/rodar-peca). Só roda o que está aqui: declarar é PR neste arquivo. origem=release roda a árvore da release no ar, que é imutável e é o que foi promovido; é a origem das peças da casa nova (dir casa). origem=espelho roda o código da bancada da sessão no repositório nomeado, e só se os caminhos da peça forem iguais a origin/main (commit e sincronizar antes); nenhuma peça a usa hoje, porque amarra o verbo à cópia de trabalho da cadeira e roda o que subiu e ainda não foi promovido. python=rag é o venv do rag da release. ambiente=banco-casa dá o banco próprio da casa (casa-db, 127.0.0.1:5439/casa) pelo cofre, sem imprimir a credencial, e só para as peças que escrevem ou operam o banco (peça casa); a peça que só lê o fichário (persona, casa-leitura) não declara ambiente e lê pelo leitor único. ambiente=olaria dá o endereço do serviço da Olaria e a chave de serviço pelo cofre, sem imprimir a chave. A peça é `python -m <modulo> <args>` com cwd e PYTHONPATH relativos à raiz da árvore.",
   "casa": {
     "dono": "dados",
     "origem": "release",
@@ -110,39 +110,6 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5447: instala pesos dos embedders no volume sintonia_pesos, vetoriza por serviço ou contêiner descartável e lê a saúde da stack sintonia"
-  },
-  "carga-acervo-obras": {
-    "dono": "dados",
-    "origem": "release",
-    "dir": "conhecimento",
-    "cwd": ".",
-    "modulo": "acervo.carga.carregar_obras",
-    "pythonpath": ["."],
-    "python": "rag",
-    "teto_s": 600,
-    "motivo": "S5534: carga descartável das obras resgatadas da coleção firma e dos originais e espelhos do bucket acervo para banco-acervo e balde-acervo, com relatório de conta fechada e conferência"
-  },
-  "carga-acervo-tesauro": {
-    "dono": "dados",
-    "origem": "release",
-    "dir": "conhecimento",
-    "cwd": ".",
-    "modulo": "acervo.carga.carregar_tesauro",
-    "pythonpath": ["."],
-    "python": "rag",
-    "teto_s": 600,
-    "motivo": "S5535: carga descartável do tesauro resgatado para o schema tesauro em banco-acervo, com relatório de conta fechada, recortes e conferência de travas e vistas"
-  },
-  "carga-acervo-leitura": {
-    "dono": "dados",
-    "origem": "release",
-    "dir": "conhecimento",
-    "cwd": ".",
-    "modulo": "acervo.carga.preparar_leitura",
-    "pythonpath": ["."],
-    "python": "rag",
-    "teto_s": 600,
-    "motivo": "S5536: prepara o endereçamento dos textos fiéis na guarda sob espelho/<espelho_sha256>, confere a conta e prova o original e a troca de impressão na API"
   },
   "corte-acervo": {
     "dono": "dados",
