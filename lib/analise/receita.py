@@ -157,6 +157,12 @@ def _validar_corte_preparacao(r: dict, declaradas: dict[str, dict]) -> None:
             for c in o["colunas"]
         }
         exigir(corte["coluna"] in todas, "coluna-corte-nao-declarada")
+        if "janela" in corte:
+            m = re.fullmatch(r"(\d+)(s|min|h|d)", str(corte["janela"]))
+            exigir(
+                corte.get("por") == "instante" and bool(m) and int(m[1]) >= 1,
+                "janela-invalida",
+            )
 
 
 def _validar_consultas_preparacao(
@@ -271,7 +277,7 @@ def carregar(
 # linguagem arbitrária com expressões regulares: recusa subconsultas, funções,
 # operadores de escape, literais de identificador e comandos compostos.
 _TOKEN = re.compile(
-    r"\s+|--[^\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|:corte\b|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|[.,;()<>=*+-]"
+    r"\s+|--[^\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|:(?:corte|inicio)\b|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|[.,;()<>=*+-]"
 )
 _PALAVRAS = set(
     [
@@ -444,8 +450,11 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
         for tab, c in cortes.items()
         if tab in usadas_aqui and c.get("por") != "snapshot"
     }
+    com_janela = {tab: c for tab, c in recortadas.items() if c.get("janela")}
     if recortadas:
         exigir(":corte" in tokens, "consulta-sem-corte")
+    if com_janela:
+        exigir(":inicio" in tokens, "consulta-sem-inicio")
     aliases, usados = {}, set()
     for i, t in enumerate(tokens):
         if t in {"from", "join"}:
@@ -467,7 +476,7 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
             )
             aliases[alias] = tabela
     exigir(bool(usados), "origem-ausente")
-    permitidas = _PALAVRAS | {":corte"} | set(aliases)
+    permitidas = _PALAVRAS | {":corte", ":inicio"} | set(aliases)
     for tabela, cols in declaradas.items():
         permitidas.update(tabela.split("."))
         permitidas.update(cols)
@@ -498,6 +507,18 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
             for i in range(wi + 1, len(tokens) - 4)
         )
         exigir(achou, "recorte-nao-imposto", 4)
+    janela_colunas = {v["coluna"] for v in com_janela.values()}
+    for coluna in janela_colunas:
+        tab, col = coluna.rsplit(".", 1)
+        achou_inicio = any(
+            tokens[i : i + 6] == [alias, ".", col, ">", "=", ":inicio"]
+            and tokens[i - 1] in {"where", "and"}
+            and (i + 6 == len(tokens) or tokens[i + 6] in {"and", "order"})
+            for alias, t in aliases.items()
+            if t == tab
+            for i in range(wi + 1, len(tokens) - 5)
+        )
+        exigir(achou_inicio, "recorte-nao-imposto", 4)
     return tokens
 
 

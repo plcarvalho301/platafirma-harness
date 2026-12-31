@@ -110,11 +110,71 @@ def resolver_corte(receita: dict, valor: object) -> datetime:
     return agora() - timedelta(seconds=max(margens))
 
 
-def _roteiro(consultas: list[tuple[dict, str]], corte: datetime, marca: str) -> str:
+def _duracao_segundos(valor: object, codigo: str) -> int:
+    m = re.fullmatch(r"(\d+)(s|min|h|d)", str(valor))
+    exigir(bool(m) and int(m[1]) >= 1, codigo)
+    return int(m[1]) * {"s": 1, "min": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+def resolver_inicio(
+    receita: dict,
+    corte: datetime,
+    params: dict | None = None,
+    valor: object = None,
+) -> datetime | None:
+    """Resolve o limite inferior de extração (`:inicio`) a partir de valor, parâmetros ou janela."""
+    if valor:
+        if isinstance(valor, datetime):
+            dt = valor
+        else:
+            try:
+                dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+            except ValueError:
+                raise Falha(2, "inicio-invalido") from None
+        exigir(dt.tzinfo is not None, "inicio-sem-fuso")
+        exigir(dt < corte, "inicio-invalido")
+        return dt
+    p = params or {}
+    desde = p.get("desde")
+    if desde is not None and desde != "":
+        try:
+            dt = datetime.fromisoformat(str(desde).replace("Z", "+00:00"))
+        except ValueError:
+            raise Falha(2, "inicio-invalido") from None
+        exigir(dt.tzinfo is not None, "inicio-sem-fuso")
+        exigir(dt < corte, "inicio-invalido")
+        return dt
+    dias = p.get("dias")
+    if dias is not None:
+        exigir(
+            isinstance(dias, int) and not isinstance(dias, bool) and dias >= 1,
+            "inicio-invalido",
+        )
+        return corte - timedelta(days=dias)
+    janelas = [
+        _duracao_segundos(c["janela"], "janela-invalida")
+        for c in receita.get("corte", {}).values()
+        if c.get("janela")
+    ]
+    if janelas:
+        return corte - timedelta(seconds=max(janelas))
+    return None
+
+
+def _roteiro(
+    consultas: list[tuple[dict, str]],
+    corte: datetime,
+    marca: str,
+    inicio: datetime | None = None,
+) -> str:
     linhas = [
         "\\set ON_ERROR_STOP 1",
-        # O valor é um datetime validado: isoformat não tem aspa nem barra invertida.
+        # Os valores são datetimes validados: isoformat não tem aspa nem barra invertida.
         "\\set corte '" + corte.isoformat() + "'",
+    ]
+    if inicio is not None:
+        linhas.append("\\set inicio '" + inicio.isoformat() + "'")
+    linhas += [
         "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;",
         "SET LOCAL statement_timeout = '120s';",
         "SET LOCAL lock_timeout = '2s';",
@@ -127,8 +187,10 @@ def _roteiro(consultas: list[tuple[dict, str]], corte: datetime, marca: str) -> 
     ]
     for q, sql in consultas:
         corpo = sql.rstrip().rstrip(";")
-        # Só o token conhecido vira a variável do psql, que o psql cita como literal.
+        # Só os tokens conhecidos viram variáveis do psql, que o psql cita como literais.
         corpo = re.sub(r":corte\b", ":'corte'", corpo)
+        if inicio is not None:
+            corpo = re.sub(r":inicio\b", ":'inicio'", corpo)
         linhas += [
             "\\echo " + marca + " q " + q["nome"],
             "COPY (\n" + corpo + "\n) TO STDOUT WITH (FORMAT csv, HEADER true);",
@@ -180,9 +242,10 @@ def _extrair_banco(
     entrada: Path,
     corte: datetime,
     prazo: float,
+    inicio: datetime | None = None,
 ) -> tuple[str, dict]:
     marca = "--analise-" + uuid.uuid4().hex + "--"
-    roteiro = _roteiro(consultas, corte, marca)
+    roteiro = _roteiro(consultas, corte, marca, inicio=inicio)
     abertos: dict[str, Path] = {}
     atual = None
     destino = None
@@ -264,6 +327,7 @@ def extrair(
     corte: datetime,
     prazo: float = 300,
     bancos: dict | None = None,
+    inicio: datetime | None = None,
 ) -> dict:
     """Extrai cada consulta em transação só de leitura agrupada por substrato.
 
@@ -298,6 +362,7 @@ def extrair(
             entrada,
             corte,
             prazo,
+            inicio=inicio,
         )
         for q, _, nome_origem in consultas:
             arquivo = arquivos[q["nome"]]
@@ -315,7 +380,7 @@ def extrair(
                 for b in receita["origens"]
                 if b["origem"] == nome_origem
             ]
-            metadados[q["nome"]] = {
+            meta = {
                 "sha256": hash_arquivo(arquivo),
                 "linhas": _linhas(arquivo),
                 "bytes": arquivo.stat().st_size,
@@ -328,4 +393,7 @@ def extrair(
                 "origens": origens_resolvidas,
                 "garantia": receita["corte"],
             }
+            if inicio is not None:
+                meta["inicio"] = str(inicio)
+            metadados[q["nome"]] = meta
     return metadados

@@ -600,6 +600,11 @@
             "garantia": {
               "type": "string",
               "enum": ["fechado", "detectavel"]
+            },
+            "janela": {
+              "description": "Largura opcional da janela retroativa de extração a partir do corte (ex.: 28d).",
+              "type": "string",
+              "pattern": "^\\d+(s|min|h|d)$"
             }
           }
         }

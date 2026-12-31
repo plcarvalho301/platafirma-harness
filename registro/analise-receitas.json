@@ -103,5 +103,10 @@
     "tipo": "analise",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/vista-das-recusas"
+  },
+  "historia-do-trabalho": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/historia-do-trabalho"
   }
 }

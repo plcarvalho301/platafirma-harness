@@ -28,7 +28,7 @@ from . import (
     nome_seguro,
     relativo,
 )
-from .extrator import conectar, extrair, resolver_corte
+from .extrator import conectar, extrair, resolver_corte, resolver_inicio
 from .manifesto import fase, identidade_receita
 from .materializacao import materializar
 from .publicacao import Catalogo, novo
@@ -118,6 +118,7 @@ class MotorAnalise:
         abriu = False
         try:
             original = None
+            inicio = None
             if origem:
                 catalogo = self.catalogo()
                 original = catalogo.execucao(origem)
@@ -138,6 +139,7 @@ class MotorAnalise:
                 )
                 parametros_resolvidos = old["parametros"]
                 corte = old.get("corte")
+                inicio = old.get("inicio")
             else:
                 pasta, r, reg = self.receita(slug, ato)
                 parametros_resolvidos = parametros(r, params)
@@ -162,6 +164,7 @@ class MotorAnalise:
             else:
                 pre_voo(r)
                 corte = resolver_corte(r, corte)
+                inicio = resolver_inicio(r, corte, parametros_resolvidos, inicio)
             # Construção não vê origem, destino, credencial ou dado.
             amb, amb_ident = self.construtor(pasta, self.cache)
             catalogo = catalogo or self.catalogo()
@@ -214,6 +217,7 @@ class MotorAnalise:
                     "ordem": self.ordem,
                     "trabalho": str(work),
                     "corte": str(corte) if corte else None,
+                    "inicio": str(inicio) if inicio else None,
                     "base_consumida": base_id,
                     "fases": {},
                 }
@@ -256,7 +260,12 @@ class MotorAnalise:
                             shutil.copy2(arq, entrada / arq.name)
                     else:
                         entradas = extrair(
-                            self.conexao("origem"), r, snapshot, entrada, corte
+                            self.conexao("origem"),
+                            r,
+                            snapshot,
+                            entrada,
+                            corte,
+                            inicio=inicio,
                         )
                     manifesto["entradas"] = entradas
                     medida["bytes"] = sum(m["bytes"] for m in entradas.values())
