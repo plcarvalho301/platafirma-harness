@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from rastreador.cliente import ErroAPI as _ErroAPIBase
 from rastreador.cliente import montar_cabecalhos as _montar_cabecalhos_base
 
 ACERVO_URL_PADRAO = "http://127.0.0.1:8105"
@@ -129,26 +130,7 @@ class RespostaAPI:
         return (self.cabecalhos.get("etag") or "").strip().removeprefix("W/").strip().strip('"')
 
 
-@dataclass
-class ErroAPI(Exception):
-    """Erro RFC 9457 ou falha de transporte ao consultar `api:acervo`."""
-
-    saida: int
-    codigo: str
-    status: int = 0
-    title: str = ""
-    detail: str = ""
-    fatos: dict[str, Any] = field(default_factory=dict)
-    errors: list[dict[str, Any]] = field(default_factory=list)
-    retry_after: str = ""
-    passo: str = ""
-    efeito: str = "nenhum"
-
-    def __post_init__(self) -> None:
-        Exception.__init__(self, self.codigo)
-
-    def __str__(self) -> str:
-        return self.detail or self.title or self.codigo
+ErroAPI = _ErroAPIBase
 
 
 def _saida_http(status: int) -> int:
@@ -217,19 +199,21 @@ def _falha_conexao(exc: BaseException) -> bool:
     )
 
 
+def _expandir_parametro(chave: str, valor: Any) -> list[tuple[str, str]]:
+    if valor is None:
+        return []
+    if isinstance(valor, bool):
+        return [(chave, "true" if valor else "false")]
+    if isinstance(valor, Sequence) and not isinstance(valor, (str, bytes)):
+        return [(chave, str(it)) for it in valor if it is not None and str(it) != ""]
+    texto = str(valor)
+    return [(chave, texto)] if texto else []
+
+
 def _montar_query(params: Mapping[str, Any] | None) -> str:
     if not params:
         return ""
-    pares: list[tuple[str, str]] = []
-    for k, v in params.items():
-        if v is None:
-            continue
-        if isinstance(v, bool):
-            pares.append((k, "true" if v else "false"))
-        elif isinstance(v, Sequence) and not isinstance(v, (str, bytes)):
-            pares.extend((k, str(it)) for it in v if it is not None and str(it) != "")
-        elif str(v) != "":
-            pares.append((k, str(v)))
+    pares = [par for k, v in params.items() for par in _expandir_parametro(k, v)]
     return urllib.parse.urlencode(pares)
 
 

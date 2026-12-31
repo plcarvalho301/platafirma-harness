@@ -17,7 +17,13 @@ for _p in (str(_LIB), str(_AQUI)):
 
 from acervo import ClienteAcervo, ErroAPI
 from cliente_io.recusa import Recusa, escrever_lista
-from leitura_atos import ResultadoLeitura, executar_ler, executar_listar, executar_verificar, recusa_forma
+from leitura_atos import (
+    ResultadoLeitura,
+    executar_ler,
+    executar_listar,
+    executar_verificar,
+    recusa_forma,
+)
 
 _SAIDA_INDETERMINAVEL = 5
 
