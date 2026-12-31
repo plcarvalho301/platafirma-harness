@@ -218,7 +218,7 @@ def classificar(desfecho: dict, *, declara_exit: bool | None = None) -> dict:
     return r("ok")
 
 
-_EVENTOS_NAO_GIRO = frozenset({"http_req", "termo_nao_casou"})
+_EVENTOS_NAO_GIRO = frozenset({"http_req", "termo_nao_casou", "verbo_fora_do_contrato"})
 
 
 def _e_giro(reg: dict) -> bool:

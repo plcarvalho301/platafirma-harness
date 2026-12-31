@@ -2580,22 +2580,53 @@ cmd_stack_derrubar_dev() {  # $1=stack
 # `infra medir <eixo> [--json]` — os eixos do host lidos por ato. Cada
 # eixo é um sub-ato de bin/_infra/, chamado por exec, como a limpeza; hoje `rede`, `ram`, `vram` e `cpu`. O ato só lê (não grava
 # série, não reinicia túnel) e não exige PF_SUJEITO. O código de saída é o do eixo: 0 lido, 5 não consegui olhar.
+_validar_args_medir() {
+  local eixo="$1"; shift
+  local regra="telemetria $eixo aceita apenas --json"
+  [ "$eixo" = "ram" ] && regra="telemetria ram aceita apenas --json, --janela <segundos> e --sem-mortes"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) shift ;;
+      --sem-mortes)
+        [ "$eixo" = "ram" ] && { shift; continue; }
+        ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1" --regra "$regra"
+        ;;
+      --janela)
+        [ "$eixo" = "ram" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1" --regra "$regra"
+        [ $# -ge 2 ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1" --regra "--janela exige um número de segundos"
+        shift 2
+        ;;
+      --janela=*)
+        [ "$eixo" = "ram" ] && { shift; continue; }
+        ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1" --regra "$regra"
+        ;;
+      *)
+        ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1" --regra "$regra"
+        ;;
+    esac
+  done
+}
+
 cmd_medir() {
   local eixo="${1:-}"; shift || true
   case "$eixo" in
     rede)
+      _validar_args_medir rede "$@"
       [ -x "$MEDIR_REDE" ] || { printf 'infra: erro: dependência bin/_infra/medir-rede: ausente (%s)\n' "$MEDIR_REDE" >&2; exit 3; }
       exec "$MEDIR_REDE" "$@"
       ;;
     ram)
+      _validar_args_medir ram "$@"
       [ -x "$MEDIR_RAM" ] || { printf 'infra: erro: dependência bin/_infra/medir-ram: ausente (%s)\n' "$MEDIR_RAM" >&2; exit 3; }
       exec "$MEDIR_RAM" "$@"
       ;;
     vram)
+      _validar_args_medir vram "$@"
       [ -x "$MEDIR_VRAM" ] || { printf 'infra: erro: dependência bin/_infra/medir-vram: ausente (%s)\n' "$MEDIR_VRAM" >&2; exit 3; }
       exec "$MEDIR_VRAM" "$@"
       ;;
     cpu)
+      _validar_args_medir cpu "$@"
       [ -x "$MEDIR_CPU" ] || { printf 'infra: erro: dependência bin/_infra/medir-cpu: ausente (%s)\n' "$MEDIR_CPU" >&2; exit 3; }
       exec "$MEDIR_CPU" "$@"
       ;;

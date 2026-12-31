@@ -113,6 +113,8 @@ def contas_do_bruto(giros: list[dict]) -> dict:
     por_tc, por_origem, sem = Counter(), Counter(), Counter()
     for g in giros:
         reg = g["bruto"]
+        if extracao.fora_da_particao(reg):
+            continue
         try:
             tipo = extracao.tipo_particao(reg)
             if tipo == "abertura":

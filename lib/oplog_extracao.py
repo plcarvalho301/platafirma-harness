@@ -257,7 +257,10 @@ def fora_da_particao(reg: dict) -> bool:
 def _e_chamada(reg: dict) -> bool:
     """Linha de chamada de ferramenta: tem `tool` e não é o transporte nem evento auxiliar. É a mesma regra de `oplog._e_giro` e
     de `metrica.e_giro`, para a contagem de giros bater com a que `metrica` dava do bruto."""
-    return reg.get("evento") not in ("http_req", "termo_nao_casou", "lote") and reg.get("tool") not in _VAZIO
+    return (
+        reg.get("evento") not in ("http_req", "termo_nao_casou", "lote", "verbo_fora_do_contrato")
+        and reg.get("tool") not in _VAZIO
+    )
 
 
 def tipo_particao(reg: dict) -> str:
