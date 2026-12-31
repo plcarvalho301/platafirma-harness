@@ -1885,7 +1885,18 @@ def _compilar_vistas_de_dados_composto(
     for aviso in conteudo["avisos"]:
         sys.stderr.write(f"vistas-de-dados: aviso [{aviso['vista'] or REGISTRO_DAS_RECEITAS}] {aviso['aviso']}\n")
 
-    fichas_proc = list(FICHAS_DA_PROJECAO)
+    return _gravar_artefato_composto(
+        ctx, "vistas_de_dados", "vistas-de-dados.json", list(FICHAS_DA_PROJECAO), conteudo
+    )
+
+
+def _gravar_artefato_composto(
+    ctx: _ContextoCompostos,
+    nome: str,
+    arquivo: str,
+    fichas_proc: list[str],
+    conteudo: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
     proc = _construir_procedencia(
         fichas=fichas_proc,
         fornada=ctx.fornada,
@@ -1894,16 +1905,10 @@ def _compilar_vistas_de_dados_composto(
         conteudo=conteudo,
     )
     _gravar_json_canonico(
-        ctx.estagio / "vistas-de-dados.json",
+        ctx.estagio / arquivo,
         {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo},
     )
-    return {
-        "vistas_de_dados": {
-            "arquivo": "vistas-de-dados.json",
-            "ficha": fichas_proc,
-            "digest": proc["digest"],
-        }
-    }
+    return {nome: {"arquivo": arquivo, "ficha": fichas_proc, "digest": proc["digest"]}}
 
 
 def _preparar_sintonias(
@@ -1932,25 +1937,9 @@ def _compilar_sintonias_composto(
         conteudo = compilar_sintonias(por_classe, arvore_motor=ctx.arvore_motor)
     else:
         return {}
-    fichas_proc = list(FICHAS_DA_PROJECAO)
-    proc = _construir_procedencia(
-        fichas=fichas_proc,
-        fornada=ctx.fornada,
-        revisao=ctx.revisao,
-        compilado_em=ctx.compilado_em,
-        conteudo=conteudo,
+    return _gravar_artefato_composto(
+        ctx, "sintonias", "sintonias.json", list(FICHAS_DA_PROJECAO), conteudo
     )
-    _gravar_json_canonico(
-        ctx.estagio / "sintonias.json",
-        {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo},
-    )
-    return {
-        "sintonias": {
-            "arquivo": "sintonias.json",
-            "ficha": fichas_proc,
-            "digest": proc["digest"],
-        }
-    }
 
 
 def _validar_artefatos_do_manifesto(alvo_dir: Path, manifesto: Mapping[str, Any]) -> None:
