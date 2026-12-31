@@ -1,6 +1,10 @@
 """Carga das frases da prática: corta em frases cada fala do dono que ainda não tem frase no balde.
 
     python -m frases_da_pratica [--prazo-s <segundos>]
+    python -m frases_da_pratica --bateria
+
+Com --bateria, leva ao balde os casos da bateria da fala, e a conta fecha em
+casos = com fala + sem fala.
 
 A carga para de pegar fala nova quando o prazo acaba, e a rodada seguinte retoma pelas falas que
 ficaram sem frase. A saída é a conta da rodada, sem texto de fala:
@@ -14,7 +18,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from . import ROTA_FALAS, Eventos, Recusada, SemBalde, cortar, laudo_por_soquete
+from . import ROTA_FALAS, Eventos, Recusada, SemBalde, bateria, cortar, laudo_por_soquete
 
 # A porta interrompe a chamada da peça aos 300 s; a conta tem de sair antes disso.
 PRAZO_PADRAO_S = 240.0
@@ -72,10 +76,23 @@ def carregar(prazo_s: float) -> dict[str, int]:
     return conta
 
 
+def _carregar_bateria() -> int:
+    try:
+        conta = bateria.carregar(Eventos())
+    except (SemBalde, Recusada, laudo_por_soquete.SemLaudo, laudo_por_soquete.PedidoRecusado) as exc:
+        sys.stderr.write(f"frases-da-pratica: casos da bateria parados ({type(exc).__name__}: {exc})\n")
+        return 3
+    print(json.dumps(conta, ensure_ascii=False))
+    return 0 if conta["com_fala"] + conta["sem_fala"] == conta["casos"] else 5
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frases_da_pratica", description=__doc__.splitlines()[0])
     parser.add_argument("--prazo-s", type=float, default=PRAZO_PADRAO_S)
+    parser.add_argument("--bateria", action="store_true", help="leva os casos da bateria da fala ao balde")
     args = parser.parse_args(argv)
+    if args.bateria:
+        return _carregar_bateria()
     try:
         conta = carregar(args.prazo_s)
     except SemBalde as exc:

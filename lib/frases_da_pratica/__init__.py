@@ -198,30 +198,39 @@ def frases_do_laudo(laudo: dict[str, Any], dia: str) -> tuple[list[Frase], str]:
 
 
 @dataclass(frozen=True)
-class _Leitura:
-    """O que vale para todas as frases de uma fala: a chave dela, a lista que a leu e as datas."""
+class Leitura:
+    """O que vale para todas as frases de um texto: de onde ele veio, a lista que o leu e as datas.
 
-    fala: str
+    `fala` é a chave no balde das falas do dono, ausente no caso da bateria sem fala achada.
+    `caso` é o nome do caso na bateria, ausente na fala que não é caso.
+    """
+
+    fala: str | None
     versao: str
     medido_em: str
     agora: datetime
+    origem: str = "fala-do-dono"
+    uso: str = "ensina"
+    caso: str | None = None
 
 
-def _evento(chave: str, frase: Frase, leitura: _Leitura) -> dict[str, Any]:
+def _evento(chave: str, frase: Frase, leitura: Leitura) -> dict[str, Any]:
     fala, versao, medido_em, agora = leitura.fala, leitura.versao, leitura.medido_em, leitura.agora
     evento_id = _uuid_v7(agora)
     dados: dict[str, Any] = {
-        "origem": "fala-do-dono",
+        "origem": leitura.origem,
         "espera": "nada" if frase.rotulos else "rotulo",
         "fala": fala,
         "inicio": str(frase.inicio),
         "fim": str(frase.fim),
-        "uso": "ensina",
+        "uso": leitura.uso,
+        "caso": leitura.caso,
         "negada": "sim" if frase.negada else "nao",
         "rotulos": frase.rotulos,
         "procedencia_dos_rotulos": frase.procedencia,
         "versao_da_lista": versao or None,
     }
+    onde = f"balde:falas-do-dono:{fala}" if fala else f"bateria:motor-da-fala#{leitura.caso}"
     return {
         "evento_id": evento_id,
         "ts": agora.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
@@ -231,15 +240,24 @@ def _evento(chave: str, frase: Frase, leitura: _Leitura) -> dict[str, Any]:
         "origem": f"balde:{BALDE}:admitir:{chave}:{evento_id}",
         "quem": QUEM,
         "sobre": f"balde:{BALDE}:{chave}",
-        "correlacao": fala,
+        "correlacao": fala or str(leitura.caso),
         "payload": {
             "ato": "admitir", "balde": BALDE, "chave": chave, "de": None, "para": "aberta",
             "texto": frase.texto,
-            "medido_em": medido_em, "onde": f"balde:falas-do-dono:{fala}",
+            "medido_em": medido_em, "onde": onde,
             "esperado": "oração da fala como o meta-motor a cortou",
             "dados": {k: v for k, v in dados.items() if v not in (None, [])},
         },
     }
+
+
+def gravar(eventos: Eventos, frases: list[Frase], leitura: Leitura) -> int:
+    """Grava as frases de um texto e devolve quantas eram novas; levanta `Recusada` ou `SemBalde`."""
+    novas = 0
+    for comeco in range(0, len(frases), LOTE_MAXIMO):
+        lote = [_evento(eventos.proxima_chave(), frase, leitura) for frase in frases[comeco:comeco + LOTE_MAXIMO]]
+        novas += eventos.admitir(lote)
+    return novas
 
 
 def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int]:
@@ -250,12 +268,5 @@ def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int
     """
     agora = datetime.now(timezone.utc)
     frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
-    leitura = _Leitura(fala=fala, versao=versao, medido_em=medido_em, agora=agora)
-    novas = 0
-    for comeco in range(0, len(frases), LOTE_MAXIMO):
-        lote = [
-            _evento(eventos.proxima_chave(), frase, leitura)
-            for frase in frases[comeco:comeco + LOTE_MAXIMO]
-        ]
-        novas += eventos.admitir(lote)
-    return len(frases), novas
+    leitura = Leitura(fala=fala, versao=versao, medido_em=medido_em, agora=agora)
+    return len(frases), gravar(eventos, frases, leitura)
