@@ -107,6 +107,17 @@ class _ContextoColetaSync:
     reg_mem: MEM.RegistroTrabalho
 
 
+@dataclass(frozen=True)
+class _ProblemaHTTP:
+    status: int
+    codigo: str
+    causa: str
+    ato: str
+    trabalho: str
+    detail: str | None = None
+    extra: dict[str, Any] | None = None
+
+
 def _sem_chaves_envelope(dados: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in dados.items() if k not in _CHAVES_ENVELOPE}
 
@@ -1216,34 +1227,24 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _enviar_problema(
-        self,
-        status: int,
-        *,
-        codigo: str,
-        causa: str,
-        ato: str,
-        trabalho: str,
-        detail: str | None = None,
-        extra: dict[str, Any] | None = None,
-    ) -> None:
+    def _enviar_problema(self, prob: _ProblemaHTTP) -> None:
         instancia = urlsplit(self.path).path or "/"
         corpo: dict[str, Any] = {
-            "type": f"{_TIPO_PROBLEMA_PREFIXO}{codigo}",
-            "status": status,
-            "title": _TITULOS_PROBLEMA.get(codigo, codigo),
-            "detail": detail if detail is not None else causa,
+            "type": f"{_TIPO_PROBLEMA_PREFIXO}{prob.codigo}",
+            "status": prob.status,
+            "title": _TITULOS_PROBLEMA.get(prob.codigo, prob.codigo),
+            "detail": prob.detail if prob.detail is not None else prob.causa,
             "instance": instancia,
-            "causa": causa,
-            "ato": ato,
-            "trabalho": trabalho,
+            "causa": prob.causa,
+            "ato": prob.ato,
+            "trabalho": prob.trabalho,
         }
-        if extra:
-            for k, v in extra.items():
+        if prob.extra:
+            for k, v in prob.extra.items():
                 if k not in _CHAVES_PROBLEMA:
                     corpo[k] = v
         raw = (json.dumps(corpo, ensure_ascii=False) + "\n").encode("utf-8")
-        self.send_response(status)
+        self.send_response(prob.status)
         self.send_header("Content-Type", "application/problem+json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Connection", "close")
@@ -1271,7 +1272,9 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
     def _tratar_erro(self, ato: str, trabalho: str, exc: Exception) -> None:
         if isinstance(exc, UsoInvalido):
             codigo = "ato-desconhecido" if exc.causa.startswith("ato-desconhecido:") else "uso-invalido"
-            self._enviar_problema(_HTTP_400, codigo=codigo, causa=exc.causa, ato=ato, trabalho=trabalho)
+            self._enviar_problema(
+                _ProblemaHTTP(status=_HTTP_400, codigo=codigo, causa=exc.causa, ato=ato, trabalho=trabalho)
+            )
             return
         if isinstance(exc, FalhaFonte):
             if exc.causa in _CAUSAS_HTTP_404:
@@ -1284,24 +1287,28 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
                 status, codigo = _HTTP_422, "fonte-falhou"
             trab_err = str(exc.extra.get("trabalho") or trabalho)
             self._enviar_problema(
-                status,
-                codigo=codigo,
-                causa=exc.causa,
-                ato=ato,
-                trabalho=trab_err,
-                extra=exc.extra,
+                _ProblemaHTTP(
+                    status=status,
+                    codigo=codigo,
+                    causa=exc.causa,
+                    ato=ato,
+                    trabalho=trab_err,
+                    extra=exc.extra,
+                )
             )
             return
         detalhe = str(exc)[:200]
         causa_interna = f"erro-interno:{type(exc).__name__}"
         self._enviar_problema(
-            _HTTP_500,
-            codigo="erro-interno",
-            causa=causa_interna,
-            ato=ato,
-            trabalho=trabalho,
-            detail=detalhe or causa_interna,
-            extra={"detalhe": detalhe},
+            _ProblemaHTTP(
+                status=_HTTP_500,
+                codigo="erro-interno",
+                causa=causa_interna,
+                ato=ato,
+                trabalho=trabalho,
+                detail=detalhe or causa_interna,
+                extra={"detalhe": detalhe},
+            )
         )
 
     def _tratar_custodia(self, caminho: str, query: str, corpo: dict[str, Any] | None = None) -> None:
@@ -1309,11 +1316,13 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         slug, sep, arq_rel = resto.partition("/")
         if not sep or not slug or not arq_rel:
             self._enviar_problema(
-                _HTTP_400,
-                codigo="uso-invalido",
-                causa="chave-custodia-incompleta",
-                ato="ler",
-                trabalho="-",
+                _ProblemaHTTP(
+                    status=_HTTP_400,
+                    codigo="uso-invalido",
+                    causa="chave-custodia-incompleta",
+                    ato="ler",
+                    trabalho="-",
+                )
             )
             return
         opcoes: dict[str, Any] = {}
@@ -1346,11 +1355,13 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
             self._tratar_custodia(partes.path, partes.query)
             return
         self._enviar_problema(
-            _HTTP_404,
-            codigo="rota-inexistente",
-            causa="rota-inexistente",
-            ato="servico",
-            trabalho="-",
+            _ProblemaHTTP(
+                status=_HTTP_404,
+                codigo="rota-inexistente",
+                causa="rota-inexistente",
+                ato="servico",
+                trabalho="-",
+            )
         )
 
     def do_POST(self) -> None:
@@ -1386,11 +1397,13 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
                 self._tratar_erro(nome or "servico", trabalho, exc)
             return
         self._enviar_problema(
-            _HTTP_404,
-            codigo="rota-inexistente",
-            causa="rota-inexistente",
-            ato="servico",
-            trabalho="-",
+            _ProblemaHTTP(
+                status=_HTTP_404,
+                codigo="rota-inexistente",
+                causa="rota-inexistente",
+                ato="servico",
+                trabalho="-",
+            )
         )
 
 
