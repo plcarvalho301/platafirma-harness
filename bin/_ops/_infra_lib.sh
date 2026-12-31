@@ -10,7 +10,7 @@
 # classe: B
 # consome: porta@ops-log
 # ambiente: DOCKER_HOST[=unix:///run/user/<uid>/docker.sock] porta · XDG_RUNTIME_DIR[=/run/user/<uid>] porta · DBUS_SESSION_BUS_ADDRESS[=unix:path=$XDG_RUNTIME_DIR/bus] porta (os dois só quando ausentes) · INFRA_OPS_HEALTH[=http://127.0.0.1:8010/health] porta · INFRA_RAPL[=/sys/class/powercap/intel-rapl:0/energy_uj] porta · INFRA_CPUINFO[=/proc/cpuinfo] porta · INFRA_MEMINFO[=/proc/meminfo] porta · INFRA_PRESSAO_MEMORIA[=/proc/pressure/memory] porta (medir ram) · INFRA_SLICE_EVENTS[=memory.events do slice da conta] porta (medir ram) · INFRA_FOSSIL_IDADE_H[=24] porta (limpeza fossil: horas de vida do contêiner sem label de projeto) · LONGJOB_LOGDIR[=$PLATAFIRMA_INSTANCIA/var/log/jobs] porta (limpeza fossil: onde o evento de fim do job é gravado) · INFRA_UNIT_AUTO[=porta] porta · INFRA_BACKUPS[=$AQUI/../registro/backups.json] porta · INFRA_CRONTAB_SCRIPT[=$PLATAFIRMA_RELEASE/core/deploy/instala-crontab.sh] porta · INFRA_UNITS_SCRIPT[=$PLATAFIRMA_RELEASE/core/deploy/instala-units.sh] porta · INFRA_INGRESS_FONTE[=$PLATAFIRMA_RELEASE/core/deploy/cloudflared-config.yml] porta · INFRA_INGRESS_COPIA[=$PLATAFIRMA_INSTANCIA/deploy/tuneis/cloudflared.yml] porta · INFRA_INGRESS_CONTEINER[=cloudflared] porta · INFRA_INGRESS_ESPERA[=5] porta (ingress: segundos até conferir o contêiner de pé) · OPS_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/ops] porta (saude: lido por lib/oplog, o bruto contra o teto) · INFRA_PECAS[=$AQUI/../registro/pecas.json] porta (pecas, rodar) · PF_CADEIRA e PF_SESSAO porta (rodar: a bancada da sessão, a mesma escolha de acervo exportar) · PF_SUJEITO[obrigatória em up|down|pull|build|rodar] porta (sem fallback; entra na linha de log do ato quando presente) · PLATAFIRMA_INSTANCIA, PF_RELEASE_RAIZ, PLATAFIRMA_RELEASE (lib/raizes.sh)
-# depende: docker · systemctl --user · curl · diff (ingress) · jq (cache) · nvidia-smi (cache ver, hardware, gpu) · ps (limites) · python3 · lib/oplog (saude: `python3 -m oplog teto`, o bruto contra o teto do corte) · bin/_release/stack (ajudante de up/down/ps/config/pull/build, ao lado deste bin) · bin/_infra/limpeza-logs, bin/_infra/limpeza-quarentena, bin/_infra/limpeza-fossil e bin/_infra/imagens (ajudantes de limpeza e imagens) · bin/_infra/medir-rede, bin/_infra/medir-ram, bin/_infra/medir-vram, bin/_infra/medir-cpu e bin/_infra/eixos.py (medir rede, ram, vram e cpu) · journalctl --user (medir ram: a morte por limite das units) · bin/_infra/sinal (medir rede: a medida da porta) · nvidia-smi (medir vram) · o script declarado em INFRA_CRONTAB_SCRIPT (agenda) · o script declarado em INFRA_UNITS_SCRIPT (units) · bin/_infra/rodar-peca.py, bin/_acervo/exportar e git (pecas, rodar: o registro, a bancada, o python do rag, o banco pelo cofre e a comparação com origin/main)
+# depende: docker · systemctl --user · curl · diff (ingress) · jq (cache, limites) · nvidia-smi (cache ver, hardware, gpu) · ps (limites) · python3 · lib/oplog (saude: `python3 -m oplog teto`, o bruto contra o teto do corte) · bin/_release/stack (ajudante de up/down/ps/config/pull/build, ao lado deste bin) · bin/_infra/limpeza-logs, bin/_infra/limpeza-quarentena, bin/_infra/limpeza-fossil e bin/_infra/imagens (ajudantes de limpeza e imagens) · bin/_infra/medir-rede, bin/_infra/medir-ram, bin/_infra/medir-vram, bin/_infra/medir-cpu e bin/_infra/eixos.py (medir rede, ram, vram e cpu) · journalctl --user (medir ram: a morte por limite das units) · bin/_infra/sinal (medir rede: a medida da porta) · nvidia-smi (medir vram) · o script declarado em INFRA_CRONTAB_SCRIPT (agenda) · o script declarado em INFRA_UNITS_SCRIPT (units) · bin/_infra/rodar-peca.py, bin/_acervo/exportar e git (pecas, rodar: o registro, a bancada, o python do rag, o banco pelo cofre e a comparação com origin/main)
 # escreve: ambiente=core.hooksPath dos clones da bancada, symlinks de unit e texto de arranque nao rastreado (aplicar, por deploy-harness/instalar) · restart=contêiner/unit reiniciado (efeito, não arquivo) · remover=contêiner ou rede avulsa removida (a inspeção guardada antes em var/log/infra/removidos), unit transitória tirada da lista (reset-failed) ou unit da conta parada, desabilitada e com o arquivo movido para var/quarentena · unit-env=drop-in systemd ($HOME/.config/systemd/user/<unit>.service.d/zz-infra-env.conf) · cache=VRAM descarregada e cache local podado (vram, disco) · up/down/pull/build=contêineres e imagens da stack, via bin/_release/stack · testar=contêiner efêmero de cada serviço do perfil teste (run --rm) e as dependências dele que não estavam de pé, via bin/_release/stack · limpeza=arquivos de log/quarentena da instância apagados, imagens Docker fora de produção podadas (imagens) e cache de build/uv podado (cache); fossil=contêiner sem label de projeto removido (logs e inspeção guardados antes em var/log/infra/removidos) e unit platafirma-job-* falha tirada da lista (reset-failed) depois do evento de fim gravado no log do job · agenda=crontab do sistema (aplicar) · units=symlink das units da instância em ~/.local/share/systemd/user e daemon-reload (aplicar) · ingress=cópia da instância do ingress do túnel (deploy/tuneis/cloudflared.yml, com a anterior ao lado em .anterior) e reinício do contêiner cloudflared · sobreposicao=compose.override.yaml da instância apagado (deploy/<stack>/, a cópia guardada antes em var/log/infra/removidos; nenhum contêiner tocado) · rodar=o que a peça declarada grava (a peça casa grava no banco do acervo) · estado/saude/logs/ps/config/backup/hardware/limites/gpu/medir=nada · imagens=nada · pecas=nada
 # substitui: docker ps/restart/logs direto · systemctl --user status/restart/cat direto · deploy <stack> up|down|ps|config|pull|build · sudo rm da sobreposição compose.override.yaml de uma stack · crontab -e a mão · cp à mão do ingress versionado para deploy/tuneis/cloudflared.yml da instância + docker restart do cloudflared · ops-log-prune e quarentena-prune (movidos para bin/_infra/, atos de infra)
 # rotulo: medir=Medir rede
@@ -2950,6 +2950,7 @@ _remover_deploy_stack() {
 # no teto de processos (RLIMIT_NPROC, pids do cgroup, threads-max) e ENOMEM na falta de
 # memória; ler os dois na mesma hora separa as causas. --amostrar <s> lê a cada 0,5 s por <s>
 # segundos e devolve o pico de threads e de memória do slice e o vale do MemAvailable.
+# --json escreve os mesmos valores: nulo é o que não se leu, e "max" ou "unlimited", o que o sistema deixa sem teto.
 meminfo_kb() {  # $1=campo do /proc/meminfo; imprime o valor em kB, vazio se ausente
   local _k _v _rest _arq="${INFRA_MEMINFO:-/proc/meminfo}"
   [ -r "$_arq" ] || return 0
@@ -2961,9 +2962,18 @@ meminfo_kb() {  # $1=campo do /proc/meminfo; imprime o valor em kB, vazio se aus
   done < "$_arq"
 }
 
-# Períodos em que o teto de processamento conteve a conta e períodos contados, em duas palavras; `0 0` sem leitura.
+_ler_se_da() {  # $1=arquivo; imprime o conteúdo, nada se não dá para ler
+  if [ -r "$1" ]; then cat "$1"; fi
+}
+
+_threads_da_conta() {  # $1=uid; imprime quantas estão vivas, nada se o ps falhar
+  local vivas
+  if vivas="$(ps -L -u "$1" --no-headers 2>/dev/null)"; then wc -l <<<"$vivas"; fi
+}
+
+# Períodos em que o teto de processamento conteve a conta e períodos contados, em duas palavras; linha vazia sem leitura.
 _contencao_do_slice() {  # $1=pasta do slice
-  local campo valor contidos=0 contados=0
+  local campo valor contidos="" contados=""
   if [ -r "$1/cpu.stat" ]; then
     while read -r campo valor; do
       case "$campo" in
@@ -2975,83 +2985,156 @@ _contencao_do_slice() {  # $1=pasta do slice
   printf '%s %s\n' "$contidos" "$contados"
 }
 
+_ler_limites() {  # $1=pasta do slice $2=vetor que recebe os valores; fica vazio o que não se leu
+  local -n destino="$2"
+  local arquivo campo quota periodo contidos contados
+  destino[conta]="$(id -un)"
+  destino[ulimit_u]="$(ulimit -u)"
+  for arquivo in pids.max pids.current memory.max memory.high memory.current; do
+    destino[$arquivo]="$(_ler_se_da "$1/$arquivo")"
+  done
+  for arquivo in pids.events memory.events; do
+    destino[$arquivo]="$(_ler_se_da "$1/$arquivo" | tr '\n' ' ')"
+  done
+  destino[threads_da_maquina]="$(nproc --all)"
+  read -r quota periodo <<<"$(_ler_se_da "$1/cpu.max")"
+  read -r contidos contados < <(_contencao_do_slice "$1")
+  destino[quota_us]="$quota"
+  destino[periodo_us]="$periodo"
+  destino[periodos_contidos]="$contidos"
+  destino[periodos_contados]="$contados"
+  destino[contida_s]=""
+  if [ -n "$contidos" ] && [ -n "$periodo" ]; then destino[contida_s]=$((contidos * periodo / 1000000)); fi
+  destino[threads_vivas]="$(_threads_da_conta "${destino[uid]}")"
+  for campo in MemTotal MemAvailable SwapFree SwapTotal Committed_AS CommitLimit; do
+    destino[$campo]="$(meminfo_kb "$campo")"
+  done
+  for arquivo in kernel/threads-max kernel/pid_max vm/overcommit_memory; do
+    destino[${arquivo##*/}]="$(_ler_se_da "/proc/sys/$arquivo")"
+  done
+}
+
+_amostrar_limites() {  # $1=pasta do slice $2=vetor que recebe a amostra $3=segundos
+  local -n destino="$2"
+  local fim agora leituras=0 contidos_antes contados_antes contidos contados
+  read -r contidos_antes contados_antes < <(_contencao_do_slice "$1")
+  fim=$(( $(date +%s) + $3 ))
+  while [ "$(date +%s)" -lt "$fim" ]; do
+    agora="$(_threads_da_conta "${destino[uid]}")"
+    if [ -n "$agora" ] && [ "$agora" -gt "${destino[pico_threads]:-0}" ]; then destino[pico_threads]="$agora"; fi
+    agora="$(_ler_se_da "$1/memory.current")"
+    if [ -n "$agora" ] && [ "$agora" -gt "${destino[pico_memoria]:-0}" ]; then destino[pico_memoria]="$agora"; fi
+    agora="$(meminfo_kb MemAvailable)"
+    if [ -n "$agora" ] && [ "$agora" -lt "${destino[vale_memoria]:-$((agora + 1))}" ]; then destino[vale_memoria]="$agora"; fi
+    leituras=$((leituras + 1))
+    sleep 0.5
+  done
+  destino[leituras]="$leituras"
+  read -r contidos contados < <(_contencao_do_slice "$1")
+  if [ -n "$contados_antes" ] && [ -n "$contados" ]; then
+    destino[amostra_contidos]=$((contidos - contidos_antes))
+    destino[amostra_contados]=$((contados - contados_antes))
+  fi
+}
+
 # O teto de processamento da conta e por quanto tempo ele a conteve. O tempo é de relógio: períodos contidos vezes a
 # duração do período. `throttled_usec` não serve, porque soma a espera de cada processador.
-_limite_de_processamento() {  # $1=pasta do slice $2=nome do slice
-  local quota periodo contidos contados decimos partes segundos
-  if [ ! -r "$1/cpu.max" ]; then
-    printf 'slice %s cpu.max: ilegivel\n' "$2"
+_limite_de_processamento() {  # $1=vetor dos valores lidos
+  local -n lidos="$1"
+  local quota="${lidos[quota_us]}" periodo="${lidos[periodo_us]}"
+  local contidos="${lidos[periodos_contidos]:-0}" contados="${lidos[periodos_contados]:-0}"
+  local segundos="${lidos[contida_s]:-0}" decimos partes
+  if [ -z "$quota" ]; then
+    printf 'slice %s cpu.max: ilegivel\n' "${lidos[slice]}"
     return 0
   fi
-  read -r quota periodo < "$1/cpu.max"
   if [ "$quota" = max ]; then
-    printf 'teto de processamento da conta: sem teto, nas %s threads da máquina (slice %s cpu.max: max)\n' "$(nproc --all)" "$2"
+    printf 'teto de processamento da conta: sem teto, nas %s threads da máquina (slice %s cpu.max: max)\n' \
+      "${lidos[threads_da_maquina]}" "${lidos[slice]}"
   else
     decimos=$((quota * 10 / periodo))
     printf 'teto de processamento da conta: %s,%s de %s threads (slice %s cpu.max: %s %s)\n' \
-      "$((decimos / 10))" "$((decimos % 10))" "$(nproc --all)" "$2" "$quota" "$periodo"
+      "$((decimos / 10))" "$((decimos % 10))" "${lidos[threads_da_maquina]}" "${lidos[slice]}" "$quota" "$periodo"
   fi
-  read -r contidos contados < <(_contencao_do_slice "$1")
   [ "$contados" -gt 0 ] || return 0
   partes=$((contidos * 1000 / contados))
-  segundos=$((contidos * periodo / 1000000))
   printf 'contida pelo teto: %s h %s min %s s desde que a conta subiu, em %s de %s períodos de %s ms (%s,%s%%)\n' \
     "$((segundos / 3600))" "$((segundos % 3600 / 60))" "$((segundos % 60))" "$contidos" "$contados" \
     "$((periodo / 1000))" "$((partes / 10))" "$((partes % 10))"
 }
 
-limites() {
-  local uid slice v f amostrar=0
-  case "${1:-}" in
-    --amostrar) amostrar="${2:?uso: infra limites [--amostrar <segundos>]}" ;;
-    "") ;;
-    *) echo "uso: infra limites [--amostrar <segundos>]" >&2; exit 2 ;;
-  esac
-  case "$amostrar" in *[!0-9]*) echo "infra: erro: --amostrar pede segundos inteiros" >&2; exit 2 ;; esac
-  uid="$(id -u)"
-  slice="/sys/fs/cgroup/user.slice/user-${uid}.slice"
-  printf 'conta: %s (uid %s)\n' "$(id -un)" "$uid"
-  printf 'ulimit -u (processos+threads da conta): %s\n' "$(ulimit -u)"
-  for f in pids.max pids.current memory.max memory.high memory.current; do
-    if [ -r "$slice/$f" ]; then v="$(cat "$slice/$f")"; else v="ilegivel"; fi
-    printf 'slice %s %s: %s\n' "user-${uid}.slice" "$f" "$v"
+_limites_em_texto() {  # $1=vetor dos valores lidos
+  local -n lidos="$1"
+  local arquivo
+  printf 'conta: %s (uid %s)\n' "${lidos[conta]}" "${lidos[uid]}"
+  printf 'ulimit -u (processos+threads da conta): %s\n' "${lidos[ulimit_u]}"
+  for arquivo in pids.max pids.current memory.max memory.high memory.current; do
+    printf 'slice %s %s: %s\n' "${lidos[slice]}" "$arquivo" "${lidos[$arquivo]:-ilegivel}"
   done
-  _limite_de_processamento "$slice" "user-${uid}.slice"
-  if [ -r "$slice/pids.events" ]; then
-    printf 'slice pids.events (max = fork recusado pelo teto de pids): %s\n' "$(tr '\n' ' ' < "$slice/pids.events")"
+  _limite_de_processamento "$1"
+  if [ -n "${lidos[pids.events]}" ]; then
+    printf 'slice pids.events (max = fork recusado pelo teto de pids): %s\n' "${lidos[pids.events]}"
   fi
-  if [ -r "$slice/memory.events" ]; then
-    printf 'slice memory.events (oom/oom_kill = falta de memória no slice): %s\n' "$(tr '\n' ' ' < "$slice/memory.events")"
+  if [ -n "${lidos[memory.events]}" ]; then
+    printf 'slice memory.events (oom/oom_kill = falta de memória no slice): %s\n' "${lidos[memory.events]}"
   fi
-  printf 'threads vivas da conta agora: %s\n' "$(ps -L -u "$uid" --no-headers 2>/dev/null | wc -l)"
+  printf 'threads vivas da conta agora: %s\n' "${lidos[threads_vivas]:-ilegivel}"
   printf 'memória (kB): MemTotal %s · MemAvailable %s · SwapFree %s de %s · Committed_AS %s · CommitLimit %s\n' \
-    "$(meminfo_kb MemTotal)" "$(meminfo_kb MemAvailable)" "$(meminfo_kb SwapFree)" "$(meminfo_kb SwapTotal)" \
-    "$(meminfo_kb Committed_AS)" "$(meminfo_kb CommitLimit)"
-  for f in /proc/sys/kernel/threads-max /proc/sys/kernel/pid_max /proc/sys/vm/overcommit_memory; do
-    [ -r "$f" ] && printf 'kernel %s: %s\n' "$(basename "$f")" "$(cat "$f")"
+    "${lidos[MemTotal]}" "${lidos[MemAvailable]}" "${lidos[SwapFree]}" "${lidos[SwapTotal]}" \
+    "${lidos[Committed_AS]}" "${lidos[CommitLimit]}"
+  for arquivo in threads-max pid_max overcommit_memory; do
+    if [ -n "${lidos[$arquivo]}" ]; then printf 'kernel %s: %s\n' "$arquivo" "${lidos[$arquivo]}"; fi
   done
-  [ "$amostrar" -gt 0 ] || return 0
-
-  local fim t pico_t=0 m pico_m=0 a vale_a="" n=0 contidos_antes contados_antes contidos contados
-  read -r contidos_antes contados_antes < <(_contencao_do_slice "$slice")
-  fim=$(( $(date +%s) + amostrar ))
-  while [ "$(date +%s)" -lt "$fim" ]; do
-    t="$(ps -L -u "$uid" --no-headers 2>/dev/null | wc -l)"
-    [ "$t" -gt "$pico_t" ] && pico_t="$t"
-    if [ -r "$slice/memory.current" ]; then
-      m="$(cat "$slice/memory.current")"; [ "$m" -gt "$pico_m" ] && pico_m="$m"
-    fi
-    a="$(meminfo_kb MemAvailable)"
-    if [ -n "$a" ] && { [ -z "$vale_a" ] || [ "$a" -lt "$vale_a" ]; }; then vale_a="$a"; fi
-    n=$((n + 1))
-    sleep 0.5
-  done
+  [ "${lidos[amostra_s]}" -gt 0 ] || return 0
   printf 'amostra (%s s, %s leituras): pico de threads da conta %s · pico de memory.current do slice %s B · vale de MemAvailable %s kB\n' \
-    "$amostrar" "$n" "$pico_t" "$pico_m" "${vale_a:-ilegivel}"
-  read -r contidos contados < <(_contencao_do_slice "$slice")
+    "${lidos[amostra_s]}" "${lidos[leituras]}" "${lidos[pico_threads]:-ilegivel}" "${lidos[pico_memoria]:-ilegivel}" \
+    "${lidos[vale_memoria]:-ilegivel}"
   printf 'contida pelo teto na amostra: %s de %s períodos\n' \
-    "$((contidos - contidos_antes))" "$((contados - contados_antes))"
-  return 0
+    "${lidos[amostra_contidos]:-ilegivel}" "${lidos[amostra_contados]:-ilegivel}"
+}
+
+_limites_em_json() {  # $1=vetor dos valores lidos
+  local -n lidos="$1"
+  local nome
+  for nome in "${!lidos[@]}"; do printf '%s\t%s\n' "$nome" "${lidos[$nome]}"; done | jq -R -s -c '
+    def valor: if . == null or . == "" then null else (tonumber? // .) end;
+    def contagens: if . == null or . == "" then null else
+      (split(" ") | map(select(length > 0))) as $p | [range(0; $p | length; 2) | {($p[.]): ($p[. + 1] | valor)}] | add end;
+    split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add
+    | {conta, uid: (.uid | valor), ulimit_u: (.ulimit_u | valor), slice,
+       pids: {max: (.["pids.max"] | valor), current: (.["pids.current"] | valor), events: (.["pids.events"] | contagens)},
+       memory: {max: (.["memory.max"] | valor), high: (.["memory.high"] | valor),
+                current: (.["memory.current"] | valor), events: (.["memory.events"] | contagens)},
+       cpu: {quota_us: (.quota_us | valor), periodo_us: (.periodo_us | valor),
+             threads_da_maquina: (.threads_da_maquina | valor), contida_s: (.contida_s | valor),
+             periodos_contidos: (.periodos_contidos | valor), periodos_contados: (.periodos_contados | valor)},
+       threads_vivas: (.threads_vivas | valor),
+       memoria_kb: {MemTotal: (.MemTotal | valor), MemAvailable: (.MemAvailable | valor), SwapFree: (.SwapFree | valor),
+                    SwapTotal: (.SwapTotal | valor), Committed_AS: (.Committed_AS | valor), CommitLimit: (.CommitLimit | valor)},
+       kernel: {threads_max: (.["threads-max"] | valor), pid_max: (.pid_max | valor),
+                overcommit_memory: (.overcommit_memory | valor)},
+       amostra: (if .amostra_s == "0" then null else
+         {segundos: (.amostra_s | valor), leituras: (.leituras | valor), pico_threads: (.pico_threads | valor),
+          pico_memory_current: (.pico_memoria | valor), vale_mem_available_kb: (.vale_memoria | valor),
+          periodos_contidos: (.amostra_contidos | valor), periodos_contados: (.amostra_contados | valor)} end)}'
+}
+
+limites() {
+  local json=0 amostrar=0 pasta uso='uso: infra limites [--amostrar <segundos>] [--json]'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --amostrar) amostrar="${2:?$uso}"; shift 2 ;;
+      *) echo "$uso" >&2; exit 2 ;;
+    esac
+  done
+  case "$amostrar" in *[!0-9]*) echo "infra: erro: --amostrar pede segundos inteiros" >&2; exit 2 ;; esac
+  local -A valores=([uid]="$(id -u)" [amostra_s]=$((10#$amostrar)))
+  valores[slice]="user-${valores[uid]}.slice"
+  pasta="/sys/fs/cgroup/user.slice/${valores[slice]}"
+  _ler_limites "$pasta" valores
+  if [ "${valores[amostra_s]}" -gt 0 ]; then _amostrar_limites "$pasta" valores "${valores[amostra_s]}"; fi
+  if [ "$json" = 1 ]; then _limites_em_json valores; else _limites_em_texto valores; fi
 }
 
 _infra_imagens() {
