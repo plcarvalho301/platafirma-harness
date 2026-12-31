@@ -1241,3 +1241,94 @@ codigos:
           verbo: "acervo"
           ato: "listar"
           args: ["banco"]
+  - codigo: obra-sem-texto
+    situacao: estado-nao-permite
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A obra não possui impressão em serviço; o original segue disponível em fatos.arquivo."
+    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a impressão."
+    proximo: "acervo ler arquivo:<sha256>"
+  - codigo: obra-em-reparo
+    situacao: estado-nao-permite
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A obra está em reparo e o texto está fora de serviço; o original segue disponível em fatos.arquivo."
+    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a restauração."
+    proximo: "acervo ler arquivo:<sha256>"
+  - codigo: impressao-substituida
+    situacao: estado-nao-permite
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A impressão pedida em If-Match foi substituída; fatos.hash_atual traz a vigente."
+    cura: "Repita a leitura com o hash atual ou sem --se-hash."
+    proximo: "acervo ler --help"
+  - codigo: chave-ambigua
+    situacao: nao-cumpre-a-regra
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "O prefixo de obra aponta para mais de uma obra."
+    cura: "Repita com o código inteiro de uma das obras em fatos.candidatos."
+    proximo: "acervo listar obra"
+  - codigo: faixa-invalida
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "A faixa de bytes pedida é inválida ou ultrapassa o texto."
+    cura: "Ajuste --faixa aos limites do texto ou da seção."
+    proximo: "acervo ler --help"
+  - codigo: agente-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "Nenhum agente cadastrado tem este código."
+    cura: "Confira o código do agente em acervo listar agente."
+    proximo: "acervo listar agente"
+  - codigo: candidato-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "Nenhum candidato do tesauro tem este identificador."
+    cura: "Confira os candidatos em acervo listar candidato."
+    proximo: "acervo listar candidato"
+  - codigo: conferencia-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "A conferência do tesauro pedida não existe."
+    cura: "Use uma conferência listada em acervo listar conferencia."
+    proximo: "acervo listar conferencia"
+  - codigo: lista-inexistente
+    situacao: nao-existe
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A lista controlada pedida não existe."
+    cura: "Use uma lista retornada em acervo listar lista."
+    proximo: "acervo listar lista"
+  - codigo: valor-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "O valor pedido não existe na lista controlada."
+    cura: "Leia a lista inteira antes de selecionar um valor."
+    proximo: "acervo listar lista"
+  - codigo: banco-indisponivel
+    situacao: parte-da-casa-falhou
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "O banco do acervo não respondeu ao serviço."
+    cura: "Verifique a saúde da stack acervo e repita."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: guarda-indisponivel
+    situacao: parte-da-casa-falhou
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "A guarda de originais não respondeu ao serviço."
+    cura: "Verifique a saúde da stack acervo e repita."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: acervo-indisponivel
+    situacao: parte-da-casa-falhou
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "O serviço da API do acervo não respondeu."
+    cura: "Verifique a saúde da stack acervo e repita."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"

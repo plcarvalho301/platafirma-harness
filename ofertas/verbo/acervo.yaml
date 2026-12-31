@@ -860,3 +860,107 @@ codigos:
     diagnostico: "A escrita no tesauro violou uma regra de integridade."
     cura: "Confira as listas organizadoras e regras do tesauro antes de repetir."
     proximo: "acervo listar tesauro lista"
+  - codigo: obra-sem-texto
+    classe_saida: engano
+    saida: 1
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A obra não possui impressão em serviço; fatos.arquivo aponta o original."
+    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a impressão."
+    proximo: "acervo ler arquivo:<sha256>"
+  - codigo: obra-em-reparo
+    classe_saida: engano
+    saida: 1
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A obra está em reparo e o texto está fora de serviço; fatos.arquivo aponta o original."
+    cura: "Baixe o original pelo arquivo apontado em fatos ou aguarde a restauração."
+    proximo: "acervo ler arquivo:<sha256>"
+  - codigo: impressao-substituida
+    classe_saida: engano
+    saida: 1
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A impressão pedida em If-Match foi substituída."
+    cura: "Repita com o hash atual ou sem --se-hash."
+    proximo: "acervo ler --help"
+  - codigo: chave-ambigua
+    classe_saida: erro
+    saida: 2
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "O prefixo de obra aponta mais de uma obra."
+    cura: "Repita com o código inteiro da obra."
+    proximo: "acervo listar obra"
+  - codigo: faixa-invalida
+    classe_saida: erro
+    saida: 2
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "A faixa de bytes pedida é inválida ou ultrapassa o texto."
+    cura: "Ajuste --faixa aos limites do texto."
+    proximo: "acervo ler --help"
+  - codigo: agente-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "Nenhum agente tem este código."
+    cura: "Confira em acervo listar agente."
+    proximo: "acervo listar agente"
+  - codigo: candidato-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "Nenhum candidato tem este identificador."
+    cura: "Confira em acervo listar candidato."
+    proximo: "acervo listar candidato"
+  - codigo: conferencia-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "A conferência pedida não existe."
+    cura: "Confira em acervo listar conferencia."
+    proximo: "acervo listar conferencia"
+  - codigo: lista-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler, listar]
+    regra: "api:acervo"
+    diagnostico: "A lista controlada pedida não existe."
+    cura: "Confira em acervo listar lista."
+    proximo: "acervo listar lista"
+  - codigo: valor-inexistente
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "api:acervo"
+    diagnostico: "O valor pedido não existe na lista."
+    cura: "Confira a lista antes de selecionar um valor."
+    proximo: "acervo listar lista"
+  - codigo: banco-indisponivel
+    classe_saida: quebra
+    saida: 3
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "O banco do acervo não respondeu."
+    cura: "Verifique a saúde da stack acervo."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: guarda-indisponivel
+    classe_saida: quebra
+    saida: 3
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "A guarda de originais não respondeu."
+    cura: "Verifique a saúde da stack acervo."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
+  - codigo: acervo-indisponivel
+    classe_saida: quebra
+    saida: 3
+    atos: [ler, listar, verificar]
+    regra: "api:acervo"
+    diagnostico: "O serviço do acervo não respondeu."
+    cura: "Verifique a saúde da stack acervo."
+    proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
