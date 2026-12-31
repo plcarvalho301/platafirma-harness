@@ -389,7 +389,7 @@ operacoes:
   - nome: apagar
     ato_catalogo: apagar
     modo: escrita
-    resumo: Remove um rascunho (insumo:<n>) em qualquer estado e devolve título, estado anterior e destinos que perderam o ponteiro.
+    resumo: Remove um rascunho (insumo:<n>) de card aberto, em qualquer estado dele, e devolve título, estado anterior e destinos que perderam o ponteiro.
     forma:
       - "tarefas apagar insumo:<n> [--pedido <uuid>] [--json]"
     opcoes:

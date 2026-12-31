@@ -103,7 +103,7 @@ operacoes:
       - flag: "--com-quem-esta <q>"
         resumo: cadeira ou dono
       - flag: "--todos"
-        resumo: inclui cards fechados
+        resumo: inclui insumos de cards fechados (somente em listar insumo)
       - flag: "--limite <n>"
         resumo: "página (1..200; padrão 50)"
       - flag: "--cursor <m>"
@@ -206,7 +206,7 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     operacao: a remoção do rascunho
-    resumo: apaga um rascunho (`insumo:<n>`) em qualquer estado e devolve título, estado anterior e destinos afetados
+    resumo: apaga um rascunho (`insumo:<n>`) de card aberto, em qualquer estado dele, e devolve título, estado anterior e destinos afetados
     uso:
       - "tarefas apagar insumo:<n> [--pedido <uuid>] [--json]"
     flags:

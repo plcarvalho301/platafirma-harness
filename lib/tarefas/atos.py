@@ -136,7 +136,7 @@ def _analisar_opcoes(
                         regra=f"verbo:tarefas#{ato}",
                         cura=f"A opção '{chave}' só pode ser informada uma vez.",
                         proximo=f"tarefas {ato} --help",
-                        fatos={"opcao": chave},
+                        fatos={"opcoes": [chave], "motivo_conflito": f"'{chave}' só pode ser informada uma vez"},
                     )
                 vals.setdefault(chave, []).append(valor)
                 continue
@@ -408,7 +408,7 @@ def executar_ler(
             regra="verbo:tarefas#ler",
             cura="'--campos' só se aplica na leitura de card ou task.",
             proximo="tarefas ler --help",
-            fatos={"combinacao": f"ler {end.tipo} --campos"},
+            fatos={"opcoes": [end.tipo, "--campos"], "motivo_conflito": "'--campos' só se aplica na leitura de card ou task"},
         )
 
     if end.tipo == "card":
@@ -602,7 +602,7 @@ def executar_listar(
             regra="verbo:tarefas#listar",
             cura="'--visao' só se aplica na listagem de cards.",
             proximo="tarefas listar --help",
-            fatos={"combinacao": f"listar {classe} --visao {visao}"},
+            fatos={"opcoes": [classe, "--visao"], "motivo_conflito": "'--visao' só se aplica na listagem de cards"},
         )
     if visao and visao not in VISOES_LISTAR:
         raise Recusa(
@@ -653,16 +653,19 @@ def executar_listar(
     modo = visao if visao else classe
     proibidas = usadas - permitidas_por_modo[modo]
     if proibidas:
-        p = sorted(proibidas)[0]
+        lista_proibidas = sorted(proibidas)
         raise Recusa(
             2,
             "combinacao-invalida",
             onde="tarefas listar",
-            recebido=p,
+            recebido=" ".join(lista_proibidas),
             regra="verbo:tarefas#listar",
-            cura=f"A opção '{p}' não combina com 'tarefas listar' no modo '{modo}'.",
+            cura=f"As opções {', '.join(lista_proibidas)} não combinam com 'tarefas listar' no modo '{modo}'.",
             proximo="tarefas listar --help",
-            fatos={"combinacao": f"{modo} + {p}"},
+            fatos={
+                "opcoes": [*lista_proibidas, f"modo {modo}"],
+                "motivo_conflito": f"não combinam com 'tarefas listar' no modo '{modo}'",
+            },
         )
 
     if classe == "fluxo":
