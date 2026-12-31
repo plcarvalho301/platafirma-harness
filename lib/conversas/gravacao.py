@@ -2,15 +2,26 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from datetime import timedelta, timezone
 from typing import Any
 
+import frases_da_pratica
 from conversas.banco import Banco
 from conversas.comum import Sinal
 from conversas.falas import BaldeDeFalas
 from telemetria_porta import LOTE, ClienteTelemetria, Falha, _com_retomada
+
+_FUSO_DA_FALA = timezone(timedelta(hours=-3))
+_FALHAS_DAS_FRASES = (
+    frases_da_pratica.Recusada,
+    frases_da_pratica.SemBalde,
+    frases_da_pratica.laudo_por_soquete.PedidoRecusado,
+    frases_da_pratica.laudo_por_soquete.SemLaudo,
+)
 
 # Abaixo dos 16 MiB que a API aceita por pedido.
 LOTE_BYTES = 10 * 1024 * 1024
@@ -62,6 +73,7 @@ class Gravador:
         self._api = api
         self._banco = banco
         self._balde: BaldeDeFalas | None = None
+        self._frases: frases_da_pratica.Eventos | None = None
         self._exigir_fala = exigir_fala
 
     def balde(self) -> BaldeDeFalas:
@@ -103,7 +115,22 @@ class Gravador:
             if self._exigir_fala and not chave:
                 raise Falha(1, f"envio sem chave da fala em {sinal.fala.lugar}")
             sinal.payload["chave_da_fala"] = chave
+            if chave:
+                self._cortar_em_frases(sinal, chave)
         return repetidos
+
+    def _cortar_em_frases(self, sinal: Sinal, chave: str) -> None:
+        """Leva a fala nova ao balde de frases; a falha não para a gravação da fala.
+
+        A fala que fica sem frase volta na próxima rodada da peça frases-da-pratica, que pega
+        toda fala ainda sem frase.
+        """
+        try:
+            self._frases = self._frases or frases_da_pratica.Eventos()
+            medido_em = sinal.ts.astimezone(_FUSO_DA_FALA).date().isoformat()
+            frases_da_pratica.cortar(self._frases, chave, sinal.fala.texto, medido_em)
+        except _FALHAS_DAS_FRASES as exc:
+            sys.stderr.write(f"carga-de-conversas: fala {chave} sem frases agora ({type(exc).__name__})\n")
 
     def gravar(
         self,
