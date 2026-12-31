@@ -54,7 +54,7 @@ def _ligar_pares() -> None:
 
 
 def _completar_motivos() -> int:
-    """Remedição à mão: dá o motivo comum às falas guardadas sem sessão da casa e sem motivo (#5554)."""
+    """Remedição à mão: dá o motivo comum às falas guardadas sem sessão da casa e sem motivo."""
     from conversas.falas import BaldeDeFalas
 
     try:
