@@ -58,6 +58,8 @@ operacoes:
         resumo: projeta apenas os campos listados na leitura
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas do texto
+      - flag: "--paginas <a-b>"
+        resumo: mantida para compatibilidade na leitura de texto
       - flag: "--faixa <a-b>"
         resumo: recorta faixa de bytes do texto ou da seção
       - flag: "--recorte <r>"

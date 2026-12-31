@@ -498,7 +498,7 @@ conforme() {
     # as arestas de um conceito e as derivacoes de uma obra (Classificar, #3296)
     listar:biblioteca:relacao)    exec "$ATOS/curar" obra --relacoes "$@" ;;
     listar:biblioteca:derivacao)  exec "$ATOS/curar" obra --derivacoes "$@" ;;
-    # Leituras antigas de biblioteca migraram para leitura_api.py (api:acervo, #5536).
+    # Leituras de biblioteca são servidas por leitura_api.py contra api:acervo.
     curar:biblioteca:lote)        avisa "acervo curar biblioteca lote" "acervo empacotar biblioteca obra [dest]" "gramatica"
                                   exec "$ATOS/bancada" "$@" ;;
     # curadoria de UMA obra (#3126): entidade e a FLAG de bin/curar (--situacao, --expurgar,
@@ -802,7 +802,7 @@ forma_velha_retirar() {
   avisa "acervo curar biblioteca $velha" "$nova" "gramatica"
 }
 
-# Partição tesauro: leitura e verificação vão por api:acervo (#5536); escrita segue em tesauro_novo.py.
+# Partição tesauro: leitura e verificação vão por api:acervo; escrita segue em tesauro_novo.py.
 if [ "${1:-}" = "tesauro" ]; then
   case "$ATO" in
     ler|listar|verificar)
@@ -983,7 +983,7 @@ case "$ATO" in
   baixar)
     _recusar_json 2 "ato-retirado" "acervo baixar" "$*" \
       "verbo:acervo §ler" \
-      "acervo baixar saiu (#5536); leia a ficha técnica e o endereço do original pela API" \
+      "acervo baixar saiu; leia a ficha técnica e o endereço do original pela API" \
       "acervo ler arquivo:<sha256>" ;;
   bancada)
     avisa "acervo bancada" "acervo empacotar biblioteca obra [dest]" "gramatica"

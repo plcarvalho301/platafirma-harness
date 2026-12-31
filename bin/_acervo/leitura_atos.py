@@ -12,9 +12,9 @@ from typing import Any
 from acervo import ClienteAcervo
 from cliente_io.recusa import Recusa
 from leitura_formatacao import (
+    EnvelopeLeitura,
+    EnvelopeLista,
     calcular_idade_dias,
-    envelope_json_ler,
-    envelope_json_listar,
     formatar_agente_texto,
     formatar_arquivo_texto,
     formatar_candidato_texto,
@@ -42,6 +42,7 @@ _RE_LINHAS = re.compile(r"^(\d+)(?:-(\d+))?$")
 _LIMITE_MIN = 1
 _LIMITE_MAX = 200
 _MAX_PAGINAS_VARREDURA = 100
+_MIN_ARGS_PARTICAO = 2
 
 LISTAS_ACERVO = (
     "tipo-documento",
@@ -66,26 +67,16 @@ LISTAS_TESAURO = (
 TODAS_LISTAS = (*LISTAS_ACERVO, *LISTAS_TESAURO)
 
 CLASSES_LISTAR: dict[str, str] = {
-    "obra": "obra",
-    "obras": "obra",
-    "secao": "secao",
-    "secoes": "secao",
-    "agente": "agente",
-    "agentes": "agente",
-    "tag": "tag",
-    "tags": "tag",
-    "arquivo": "arquivo",
-    "arquivos": "arquivo",
-    "conceito": "conceito",
-    "conceitos": "conceito",
-    "candidato": "candidato",
-    "candidatos": "candidato",
-    "conferencia": "conferencia",
-    "conferencias": "conferencia",
-    "mudanca": "mudanca",
-    "mudancas": "mudanca",
-    "lista": "lista",
-    "listas": "lista",
+    "obra": "obra", "obras": "obra",
+    "secao": "secao", "secoes": "secao",
+    "agente": "agente", "agentes": "agente",
+    "tag": "tag", "tags": "tag",
+    "arquivo": "arquivo", "arquivos": "arquivo",
+    "conceito": "conceito", "conceitos": "conceito",
+    "candidato": "candidato", "candidatos": "candidato",
+    "conferencia": "conferencia", "conferencias": "conferencia",
+    "mudanca": "mudanca", "mudancas": "mudanca",
+    "lista": "lista", "listas": "lista",
 }
 
 
@@ -112,6 +103,34 @@ def recusa_forma(ato: str, codigo: str, recebido: str, cura: str, **fatos: Any) 
     )
 
 
+def _consumir_flag_valor(ato: str, args: Sequence[str], idx: int, vals: dict[str, str]) -> int:
+    chave, sep, val_inline = args[idx].partition("=")
+    if sep:
+        valor, proximo_idx = val_inline, idx + 1
+    else:
+        if idx + 1 >= len(args):
+            raise recusa_forma(ato, "argumento-ausente", chave, f"A opção '{chave}' exige um valor.", opcao=chave)
+        valor, proximo_idx = args[idx + 1], idx + 2
+    if not valor.strip():
+        raise recusa_forma(ato, "argumento-ausente", chave, f"A opção '{chave}' não aceita valor vazio.", opcao=chave)
+    if chave in vals:
+        raise recusa_forma(ato, "combinacao-invalida", chave, f"A opção '{chave}' não pode ser repetida.", opcao=chave)
+    vals[chave] = valor
+    return proximo_idx
+
+
+def _consumir_flag_bool(ato: str, tok: str, bools: set[str]) -> None:
+    chave, sep, val_inline = tok.partition("=")
+    if not sep:
+        bools.add(chave)
+        return
+    low = val_inline.lower()
+    if low in ("true", "1", "sim"):
+        bools.add(chave)
+    elif low not in ("false", "0", "nao"):
+        raise recusa_forma(ato, "valor-fora-da-lista", tok, f"'{chave}' aceita apenas true ou false.", opcao=chave)
+
+
 def analisar_opcoes(
     ato: str,
     args: Sequence[str],
@@ -129,38 +148,18 @@ def analisar_opcoes(
         if not parar and tok == "--":
             parar = True
             i += 1
-            continue
-        if not parar and tok.startswith("-"):
-            chave, sep, val_inline = tok.partition("=")
+        elif not parar and tok.startswith("-"):
+            chave = tok.partition("=")[0]
             if chave in com_valor:
-                if sep:
-                    valor = val_inline
-                    i += 1
-                else:
-                    if i + 1 >= len(args):
-                        raise recusa_forma(ato, "argumento-ausente", chave, f"A opção '{chave}' exige um valor.", opcao=chave)
-                    valor = args[i + 1]
-                    i += 2
-                if not valor.strip():
-                    raise recusa_forma(ato, "argumento-ausente", chave, f"A opção '{chave}' não aceita valor vazio.", opcao=chave)
-                if chave in vals:
-                    raise recusa_forma(ato, "combinacao-invalida", chave, f"A opção '{chave}' não pode ser repetida.", opcao=chave)
-                vals[chave] = valor
-                continue
-            if chave in sem_valor:
-                if sep:
-                    low = val_inline.lower()
-                    if low in ("true", "1", "sim"):
-                        bools.add(chave)
-                    elif low not in ("false", "0", "nao"):
-                        raise recusa_forma(ato, "valor-fora-da-lista", tok, f"'{chave}' aceita apenas true ou false.", opcao=chave)
-                else:
-                    bools.add(chave)
+                i = _consumir_flag_valor(ato, args, i, vals)
+            elif chave in sem_valor:
+                _consumir_flag_bool(ato, tok, bools)
                 i += 1
-                continue
-            raise recusa_forma(ato, "flag-desconhecida", chave, f"Opção desconhecida '{chave}' em acervo {ato}.", flag=chave)
-        pos.append(tok)
-        i += 1
+            else:
+                raise recusa_forma(ato, "flag-desconhecida", chave, f"Opção desconhecida '{chave}' em acervo {ato}.", flag=chave)
+        else:
+            pos.append(tok)
+            i += 1
     return pos, vals, bools
 
 
@@ -183,8 +182,7 @@ def _validar_linhas(faixa: str | None) -> str | None:
     m = _RE_LINHAS.match(faixa.strip())
     if not m:
         raise recusa_forma("ler", "forma-invalida", faixa, "--linhas exige o formato <inicio>-<fim> (ex.: 1-80).")
-    ini = int(m.group(1))
-    fim = int(m.group(2)) if m.group(2) else ini
+    ini, fim = int(m.group(1)), int(m.group(2)) if m.group(2) else int(m.group(1))
     if ini < 1 or fim < ini:
         raise recusa_forma("ler", "valor-fora-da-lista", faixa, "--linhas exige inicio >= 1 e fim >= inicio.")
     return f"{ini}-{fim}"
@@ -197,12 +195,11 @@ def _montar_proxima(subcomando: Sequence[str], args_orig: Sequence[str], *, flag
         tok = args_orig[i]
         if tok == flag:
             i += 2
-            continue
-        if tok.startswith(f"{flag}="):
+        elif tok.startswith(f"{flag}="):
             i += 1
-            continue
-        limpos.append(tok)
-        i += 1
+        else:
+            limpos.append(tok)
+            i += 1
     limpos.extend([flag, str(valor)])
     return " ".join(["acervo", *subcomando, *(shlex.quote(a) for a in limpos)])
 
@@ -228,17 +225,14 @@ def _ler_lista(cli: ClienteAcervo, nome: str) -> tuple[str, list[dict[str, Any]]
 def _ler_candidato_por_id(cli: ClienteAcervo, cid: int) -> dict[str, Any]:
     cursor: str | None = None
     for _ in range(_MAX_PAGINAS_VARREDURA):
-        params: dict[str, Any] = {"limite": _LIMITE_MAX}
-        if cursor is not None:
-            params["cursor"] = cursor
+        params: dict[str, Any] = {"limite": _LIMITE_MAX, **({"cursor": cursor} if cursor is not None else {})}
         dados = cli.listar_candidatos(params).dados
         for item in dados.get("itens") or []:
             if isinstance(item, Mapping) and int(item.get("id") or -1) == cid:
                 return dict(item)
-        prox = dados.get("proximo")
-        if prox is None:
+        if dados.get("proximo") is None:
             break
-        cursor = str(prox)
+        cursor = str(dados["proximo"])
     raise Recusa(
         saida=1,
         codigo="candidato-inexistente",
@@ -251,67 +245,122 @@ def _ler_candidato_por_id(cli: ClienteAcervo, cid: int) -> dict[str, Any]:
     )
 
 
-def _res_ler(chave: str, classe: str, txt: str, dado: Any, *, quer_json: bool, versao: str | None = None, linhas: list[int] | None = None, parcial: bool = False, proximo: str | None = None) -> ResultadoLeitura:
-    payload = (
-        envelope_json_ler(
-            chave=chave,
-            classe=classe,
-            versao=versao,
-            conteudo=txt,
-            linhas=linhas,
-            parcial=parcial,
-            avisos=[],
-            proximo=proximo,
-            dado=dado,
-        )
-        if quer_json
-        else None
-    )
-    return ResultadoLeitura(texto=txt, json_payload=payload)
+def _res_ler(env: EnvelopeLeitura, *, quer_json: bool) -> ResultadoLeitura:
+    return ResultadoLeitura(texto=env.conteudo, json_payload=env.para_dict() if quer_json else None)
 
 
 def _res_listar(classe: str, dados: Mapping[str, Any], txt: str, *, quer_json: bool, prox_cmd: str | None) -> ResultadoLeitura:
     prox = dados.get("proximo")
     itens = dados.get("itens") or []
     total = int(dados.get("total") if dados.get("total") is not None else len(itens))
-    payload = (
-        envelope_json_listar(
-            classe=classe,
-            itens=itens,
-            total=total,
-            parcial=prox is not None,
-            cursor=str(prox) if prox is not None else None,
-            avisos=[],
-            proximo=prox_cmd,
-            dado=dados,
-        )
-        if quer_json
-        else None
+    env = EnvelopeLista(
+        classe=classe,
+        itens=itens,
+        total=total,
+        cursor=str(prox) if prox is not None else None,
+        proximo=prox_cmd,
+        dado=dados,
     )
-    return ResultadoLeitura(texto=txt, json_payload=payload)
+    return ResultadoLeitura(texto=txt, json_payload=env.para_dict() if quer_json else None)
 
 
 def _normalizar_args_ler(args: Sequence[str]) -> list[str]:
     lista = list(args)
-    if len(lista) < 2:
+    if len(lista) < _MIN_ARGS_PARTICAO:
         return lista
     p0, ent, resto = lista[0].lower(), lista[1].lower(), lista[2:]
-    mapa_tesauro = {"conceito": "conceito:", "conceitos": "conceito:", "candidato": "candidato:", "candidatos": "candidato:", "lista": "lista:", "listas": "lista:", "conferencia": "conferencia:", "conferencias": "conferencia:"}
+    mapa_tes = {"conceito": "conceito:", "conceitos": "conceito:", "candidato": "candidato:", "candidatos": "candidato:", "lista": "lista:", "listas": "lista:", "conferencia": "conferencia:", "conferencias": "conferencia:"}
     mapa_bib = {"obra": "obra:", "arquivo": "arquivo:", "conceito": "conceito:", "secao": ""}
-    if p0 == "tesauro" and ent in mapa_tesauro and resto:
-        return [f"{mapa_tesauro[ent]}{resto[0]}", *resto[1:]]
+    if p0 == "tesauro" and ent in mapa_tes and resto:
+        return [f"{mapa_tes[ent]}{resto[0]}", *resto[1:]]
     if p0 == "biblioteca" and ent in mapa_bib and resto:
         return [f"{mapa_bib[ent]}{resto[0]}", *resto[1:]]
     return lista
 
 
+def _ler_prefixado(
+    cli: ClienteAcervo,
+    alvo: str,
+    vals: Mapping[str, str],
+    *,
+    quer_json: bool,
+) -> ResultadoLeitura | None:
+    if alvo.startswith("arquivo:"):
+        sha = alvo.removeprefix("arquivo:")
+        resp = cli.ler_arquivo(sha)
+        url_cont = cli.url_conteudo_arquivo(str(resp.dados.get("sha256") or sha))
+        txt = formatar_arquivo_texto(resp.dados, url_conteudo=url_cont)
+        return _res_ler(EnvelopeLeitura(chave=alvo, classe="arquivo", conteudo=txt, dado={**resp.dados, "url": url_cont}), quer_json=quer_json)
+
+    if alvo.startswith("agente:"):
+        resp = cli.ler_agente(alvo.removeprefix("agente:"))
+        return _res_ler(EnvelopeLeitura(chave=alvo, classe="agente", conteudo=formatar_agente_texto(resp.dados), dado=resp.dados), quer_json=quer_json)
+
+    if alvo.startswith("candidato:"):
+        cid = _validar_inteiro("ler", "candidato", alvo.removeprefix("candidato:"), minimo=1)
+        if cid is None:
+            raise recusa_forma("ler", "forma-invalida", alvo, "candidato:<id> exige inteiro positivo.")
+        cand = _ler_candidato_por_id(cli, cid)
+        return _res_ler(EnvelopeLeitura(chave=f"candidato:{cid}", classe="candidato", conteudo=formatar_candidato_texto(cand), dado=cand), quer_json=quer_json)
+
+    if alvo.startswith("lista:"):
+        nome_l, sep, item_chave = alvo.removeprefix("lista:").partition(".")
+        norm_l, itens = _ler_lista(cli, nome_l)
+        if sep:
+            achado = next((it for it in itens if str(it.get("chave") or it.get("valor") or it.get("id") or "") == item_chave), None)
+            if achado is None:
+                raise Recusa(saida=1, codigo="valor-inexistente", onde="acervo ler", recebido=alvo, regra="api:acervo", cura=f"Valor '{item_chave}' não existe na lista '{norm_l}'.", proximo=f"acervo ler lista:{norm_l}", fatos={"lista": norm_l, "valor": item_chave})
+            return _res_ler(EnvelopeLeitura(chave=alvo, classe="lista", conteudo=json.dumps(achado, ensure_ascii=False, indent=2) + "\n", dado=achado), quer_json=quer_json)
+        return _res_ler(EnvelopeLeitura(chave=alvo, classe="lista", conteudo=formatar_lista_valores_texto(norm_l, itens), dado={"lista": norm_l, "itens": itens, "total": len(itens)}), quer_json=quer_json)
+
+    if alvo.startswith("conferencia:"):
+        conf_chave = alvo.removeprefix("conferencia:")
+        lim = _validar_inteiro("ler", "--limite", vals.get("--limite"), minimo=_LIMITE_MIN, maximo=_LIMITE_MAX)
+        params_c: dict[str, Any] = {k: v for k, v in (("limite", lim), ("cursor", vals.get("--cursor"))) if v is not None}
+        dados = cli.ler_conferencia(conf_chave, params_c or None).dados
+        itens = dados.get("itens") or []
+        linhas_out = [f"conferencia:{dados.get('conferencia', conf_chave)} · regra={dados.get('regra')} · bloqueante={dados.get('bloqueante')} · {len(itens)} de {dados.get('total', len(itens))}"]
+        linhas_out.extend(f"  - {json.dumps(it, ensure_ascii=False)}" for it in itens)
+        prox = str(dados["proximo"]) if dados.get("proximo") is not None else None
+        return _res_ler(EnvelopeLeitura(chave=alvo, classe="conferencia", conteudo="\n".join(linhas_out) + "\n", dado=dados, proximo=prox), quer_json=quer_json)
+
+    if alvo.startswith("lote:"):
+        raise Recusa(saida=1, codigo="lote-inexistente", onde="acervo ler", recebido=alvo, regra="api:acervo", cura="A leitura de lote pela API entra com a entrega de entrada por lote.", proximo="acervo listar obra", fatos={"lote": alvo.removeprefix("lote:")})
+    return None
+
+
+def _ler_obra_ou_texto(
+    cli: ClienteAcervo,
+    alvo: str,
+    vals: Mapping[str, str],
+    bools: set[str],
+    faixa_linhas: str | None,
+) -> ResultadoLeitura:
+    quer_json = "--json" in bools
+    obra_cod = alvo.removeprefix("impressao:").removeprefix("obra:")
+    if "--texto" in bools:
+        resp = cli.ler_texto_obra(obra_cod, faixa=vals.get("--faixa"), if_match=vals.get("--se-hash"))
+        txt, linhas_info, parcial = formatar_texto_obra(obra_cod, resp.texto_bruto or "", etag=resp.etag, faixa_linhas=faixa_linhas)
+        env = EnvelopeLeitura(chave=obra_cod, classe="texto", versao=resp.etag or None, conteudo=txt, linhas=linhas_info, parcial=parcial, dado={"obra": obra_cod, "impressao": resp.etag, "texto": resp.texto_bruto})
+        return _res_ler(env, quer_json=quer_json)
+
+    if alvo.startswith("impressao:") or "--impressao" in bools:
+        resp = cli.ler_impressao(obra_cod)
+        env = EnvelopeLeitura(chave=f"impressao:{obra_cod}", classe="impressao", versao=resp.etag or None, conteudo=json.dumps(resp.dados, ensure_ascii=False, indent=2) + "\n", dado=resp.dados)
+        return _res_ler(env, quer_json=quer_json)
+
+    resp = cli.ler_obra(obra_cod, campos=vals.get("--campos"))
+    ver_o = str(resp.dados["versao"]) if resp.dados.get("versao") is not None else None
+    env = EnvelopeLeitura(chave=str(resp.dados.get("codigo") or obra_cod), classe="obra", versao=ver_o, conteudo=formatar_obra_texto(resp.dados), dado=resp.dados)
+    return _res_ler(env, quer_json=quer_json)
+
+
 def executar_ler(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
     """Executa `acervo ler` para obra, seção, texto, arquivo, agente, conceito, candidato, lista ou conferência."""
-    norm = _normalizar_args_ler(args)
     pos, vals, bools = analisar_opcoes(
         "ler",
-        norm,
-        com_valor=frozenset({"--campos", "--linhas", "--faixa", "--recorte", "--se-hash", "--limite", "--cursor"}),
+        _normalizar_args_ler(args),
+        com_valor=frozenset({"--campos", "--linhas", "--paginas", "--faixa", "--recorte", "--se-hash", "--limite", "--cursor"}),
         sem_valor=frozenset({"--texto", "--impressao", "--json", "--situacao"}),
     )
     if not pos:
@@ -329,72 +378,24 @@ def executar_ler(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
             raise recusa_forma("ler", "forma-invalida", alvo, "Endereço de seção exige <obra>#<âncora>.")
         resp = cli.ler_secao(obra_ref, ancora, recorte=vals.get("--recorte"), faixa=vals.get("--faixa"), if_match=vals.get("--se-hash"))
         txt, linhas_info, parcial = formatar_secao_texto(obra_ref, resp.dados, faixa_linhas=faixa_linhas)
-        return _res_ler(f"{obra_ref}#{ancora}", "secao", txt, resp.dados, quer_json=quer_json, versao=resp.etag or None, linhas=linhas_info, parcial=parcial)
+        return _res_ler(EnvelopeLeitura(chave=f"{obra_ref}#{ancora}", classe="secao", versao=resp.etag or None, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados), quer_json=quer_json)
 
-    if alvo.startswith("arquivo:"):
-        sha = alvo.removeprefix("arquivo:")
-        resp = cli.ler_arquivo(sha)
-        url_cont = cli.url_conteudo_arquivo(str(resp.dados.get("sha256") or sha))
-        dado_enr = {**resp.dados, "url": url_cont}
-        return _res_ler(alvo, "arquivo", formatar_arquivo_texto(resp.dados, url_conteudo=url_cont), dado_enr, quer_json=quer_json)
-
-    if alvo.startswith("agente:"):
-        resp = cli.ler_agente(alvo.removeprefix("agente:"))
-        return _res_ler(alvo, "agente", formatar_agente_texto(resp.dados), resp.dados, quer_json=quer_json)
-
-    if alvo.startswith("candidato:"):
-        cid = _validar_inteiro("ler", "candidato", alvo.removeprefix("candidato:"), minimo=1)
-        assert cid is not None
-        cand = _ler_candidato_por_id(cli, cid)
-        return _res_ler(f"candidato:{cid}", "candidato", formatar_candidato_texto(cand), cand, quer_json=quer_json)
-
-    if alvo.startswith("lista:"):
-        nome_l, sep, item_chave = alvo.removeprefix("lista:").partition(".")
-        norm_l, itens = _ler_lista(cli, nome_l)
-        if sep:
-            achado = next((it for it in itens if str(it.get("chave") or it.get("valor") or it.get("id") or "") == item_chave), None)
-            if achado is None:
-                raise Recusa(saida=1, codigo="valor-inexistente", onde="acervo ler", recebido=alvo, regra="api:acervo", cura=f"Valor '{item_chave}' não existe na lista '{norm_l}'.", proximo=f"acervo ler lista:{norm_l}", fatos={"lista": norm_l, "valor": item_chave})
-            return _res_ler(alvo, "lista", json.dumps(achado, ensure_ascii=False, indent=2) + "\n", achado, quer_json=quer_json)
-        return _res_ler(alvo, "lista", formatar_lista_valores_texto(norm_l, itens), {"lista": norm_l, "itens": itens, "total": len(itens)}, quer_json=quer_json)
-
-    if alvo.startswith("conferencia:"):
-        conf_chave = alvo.removeprefix("conferencia:")
-        lim = _validar_inteiro("ler", "--limite", vals.get("--limite"), minimo=_LIMITE_MIN, maximo=_LIMITE_MAX)
-        params_c: dict[str, Any] = {k: v for k, v in (("limite", lim), ("cursor", vals.get("--cursor"))) if v is not None}
-        dados = cli.ler_conferencia(conf_chave, params_c or None).dados
-        itens = dados.get("itens") or []
-        linhas_out = [f"conferencia:{dados.get('conferencia', conf_chave)} · regra={dados.get('regra')} · bloqueante={dados.get('bloqueante')} · {len(itens)} de {dados.get('total', len(itens))}"]
-        linhas_out.extend(f"  - {json.dumps(it, ensure_ascii=False)}" for it in itens)
-        return _res_ler(alvo, "conferencia", "\n".join(linhas_out) + "\n", dados, quer_json=quer_json, proximo=str(dados.get("proximo")) if dados.get("proximo") is not None else None)
-
-    if alvo.startswith("lote:"):
-        raise Recusa(saida=1, codigo="lote-inexistente", onde="acervo ler", recebido=alvo, regra="api:acervo", cura="A leitura de lote pela API entra com a entrega de entrada por lote.", proximo="acervo listar obra", fatos={"lote": alvo.removeprefix("lote:")})
+    pref = _ler_prefixado(cli, alvo, vals, quer_json=quer_json)
+    if pref is not None:
+        return pref
 
     sem_pref_c = alvo.removeprefix("conceito:")
     so_verbete = sem_pref_c.endswith(".verbete")
     cand_cod = sem_pref_c.removesuffix(".verbete") if so_verbete else sem_pref_c
     if alvo.startswith("conceito:") or so_verbete or _RE_CONCEITO.match(cand_cod):
         resp = cli.ler_conceito(cand_cod, campos=vals.get("--campos"))
-        ver_str = str(resp.dados.get("versao")) if resp.dados.get("versao") is not None else None
+        ver_str = str(resp.dados["versao"]) if resp.dados.get("versao") is not None else None
         if so_verbete:
             txt, linhas_info, parcial = formatar_verbete_texto(resp.dados, faixa_linhas=faixa_linhas)
-            return _res_ler(f"{cand_cod}.verbete", "verbete", txt, resp.dados.get("verbete"), quer_json=quer_json, versao=ver_str, linhas=linhas_info, parcial=parcial)
-        return _res_ler(cand_cod, "conceito", formatar_conceito_texto(resp.dados), resp.dados, quer_json=quer_json, versao=ver_str)
+            return _res_ler(EnvelopeLeitura(chave=f"{cand_cod}.verbete", classe="verbete", versao=ver_str, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados.get("verbete")), quer_json=quer_json)
+        return _res_ler(EnvelopeLeitura(chave=cand_cod, classe="conceito", versao=ver_str, conteudo=formatar_conceito_texto(resp.dados), dado=resp.dados), quer_json=quer_json)
 
-    obra_cod = alvo.removeprefix("impressao:").removeprefix("obra:")
-    if "--texto" in bools:
-        resp = cli.ler_texto_obra(obra_cod, faixa=vals.get("--faixa"), if_match=vals.get("--se-hash"))
-        txt, linhas_info, parcial = formatar_texto_obra(obra_cod, resp.texto_bruto or "", etag=resp.etag, faixa_linhas=faixa_linhas)
-        return _res_ler(obra_cod, "texto", txt, {"obra": obra_cod, "impressao": resp.etag, "texto": resp.texto_bruto}, quer_json=quer_json, versao=resp.etag or None, linhas=linhas_info, parcial=parcial)
-
-    if alvo.startswith("impressao:") or "--impressao" in bools:
-        resp = cli.ler_impressao(obra_cod)
-        return _res_ler(f"impressao:{obra_cod}", "impressao", json.dumps(resp.dados, ensure_ascii=False, indent=2) + "\n", resp.dados, quer_json=quer_json, versao=resp.etag or None)
-
-    resp = cli.ler_obra(obra_cod, campos=vals.get("--campos"))
-    ver_o = str(resp.dados.get("versao")) if resp.dados.get("versao") is not None else None
-    return _res_ler(str(resp.dados.get("codigo") or obra_cod), "obra", formatar_obra_texto(resp.dados), resp.dados, quer_json=quer_json, versao=ver_o)
+    return _ler_obra_ou_texto(cli, alvo, vals, bools, faixa_linhas)
 
 
 def _normalizar_args_listar(args: Sequence[str]) -> tuple[str, list[str]]:
@@ -403,7 +404,7 @@ def _normalizar_args_listar(args: Sequence[str]) -> tuple[str, list[str]]:
         return "obra", lista
     p0 = lista[0].lower()
     if p0 == "tesauro":
-        if len(lista) < 2 or lista[1].startswith("-"):
+        if len(lista) < _MIN_ARGS_PARTICAO or lista[1].startswith("-"):
             return "conceito", lista[1:]
         ent = lista[1].lower()
         if ent in ("mudanca", "mudancas"):
@@ -412,7 +413,7 @@ def _normalizar_args_listar(args: Sequence[str]) -> tuple[str, list[str]]:
             return CLASSES_LISTAR[ent], lista[2:]
         raise recusa_forma("listar", "valor-fora-da-lista", ent, "Entidade desconhecida em acervo listar tesauro.", entidade=ent)
     if p0 == "biblioteca":
-        if len(lista) < 2 or lista[1].startswith("-"):
+        if len(lista) < _MIN_ARGS_PARTICAO or lista[1].startswith("-"):
             return "obra", lista[1:]
         ent = lista[1].lower()
         if ent in CLASSES_LISTAR:
@@ -450,17 +451,13 @@ def _listar_secoes(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitura
     if not pos:
         raise recusa_forma("listar", "argumento-ausente", "(ausente)", "Informe o código da obra em acervo listar secao <obra>.")
     obra_ref = pos[0].removeprefix("obra:")
-    params: dict[str, Any] = {}
-    if vals.get("--recorte"):
-        params["recorte"] = vals["--recorte"]
+    params: dict[str, Any] = {k: v for k, v in (("recorte", vals.get("--recorte")), ("cursor", vals.get("--cursor"))) if v}
     nv = _validar_inteiro("listar", "--nivel", vals.get("--nivel"), minimo=0, maximo=20)
     if nv is not None:
         params["nivel"] = nv
     lim = _validar_inteiro("listar", "--limite", vals.get("--limite"), minimo=_LIMITE_MIN, maximo=_LIMITE_MAX)
     if lim is not None:
         params["limite"] = lim
-    if vals.get("--cursor"):
-        params["cursor"] = vals["--cursor"]
     if "--texto" in bools:
         params["texto"] = True
     dados = cli.listar_secoes(obra_ref, params or None, if_match=vals.get("--se-hash")).dados
@@ -477,9 +474,8 @@ def _listar_mudancas(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitu
     registro = (vals.get("--registro") or "acervo").strip().lower()
     if registro not in ("acervo", "tesauro"):
         raise recusa_forma("listar", "valor-fora-da-lista", registro, "--registro aceita apenas acervo ou tesauro.", campo="registro")
-    desde = _validar_inteiro("listar", "--desde", vals.get("--desde") or "0", minimo=0)
+    params: dict[str, Any] = {"desde": _validar_inteiro("listar", "--desde", vals.get("--desde") or "0", minimo=0)}
     lim = _validar_inteiro("listar", "--limite", vals.get("--limite"), minimo=_LIMITE_MIN, maximo=_LIMITE_MAX)
-    params: dict[str, Any] = {"desde": desde}
     if lim is not None:
         params["limite"] = lim
     if registro == "tesauro":
@@ -550,65 +546,67 @@ def executar_listar(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura
     return _res_listar("lista", {"lista": norm_l, "itens": itens, "total": len(itens), "proximo": None}, formatar_lista_valores_texto(norm_l, itens), quer_json="--json" in bools, prox_cmd=None)
 
 
+def _verificar_tesauro(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitura:
+    pos, vals, bools = analisar_opcoes("verificar", resto, com_valor=frozenset({"--apenas"}), sem_valor=frozenset({"--json"}))
+    if pos:
+        raise recusa_forma("verificar", "argumento-extra", " ".join(pos), "Use --apenas <nomes> em acervo verificar tesauro.")
+    filtro = {p.strip().lower() for p in vals["--apenas"].split(",") if p.strip()} if vals.get("--apenas") else None
+    todas = list(cli.listar_conferencias().dados.get("itens") or [])
+    selecionadas = [c for c in todas if filtro is None or any(str(c.get(k) or "").lower() in filtro for k in ("nome", "slug", "regra"))]
+    if filtro is not None and not selecionadas:
+        raise recusa_forma("verificar", "valor-fora-da-lista", vals["--apenas"], "Nenhuma conferência corresponde a --apenas.")
+    blocos: list[dict[str, Any]] = []
+    tot_bloq = 0
+    tot_av = 0
+    for conf in selecionadas:
+        bloco = dict(conf)
+        tot = int(conf.get("total") or 0)
+        if conf.get("bloqueante"):
+            tot_bloq += tot
+        else:
+            tot_av += tot
+        bloco["achados"] = (cli.ler_conferencia(str(conf["nome"]), {"limite": 20}).dados.get("itens") or []) if tot > 0 else []
+        blocos.append(bloco)
+    rel = {"quesito": "checklist:tesauro", "conforme": tot_bloq == 0, "veredito": "sim" if tot_bloq == 0 else "nao", "total_bloqueantes": tot_bloq, "total_avisos": tot_av, "conferencias": blocos}
+    return ResultadoLeitura(texto=formatar_veredito_tesauro_texto(rel), json_payload=rel if "--json" in bools else None)
+
+
+def _verificar_guarda(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitura:
+    pos, _, bools = analisar_opcoes("verificar", resto, com_valor=frozenset(), sem_valor=frozenset({"--json"}))
+    if pos:
+        raise recusa_forma("verificar", "argumento-extra", " ".join(pos), "acervo verificar guarda não aceita argumentos posicionais.")
+    arquivos: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(_MAX_PAGINAS_VARREDURA):
+        dados = cli.listar_arquivos({"limite": _LIMITE_MAX, **({"cursor": cursor} if cursor is not None else {})}).dados
+        arquivos.extend(dict(a) for a in (dados.get("itens") or []) if isinstance(a, Mapping))
+        if dados.get("proximo") is None:
+            break
+        cursor = str(dados["proximo"])
+    por_resultado: dict[str, int] = {}
+    problemas: list[dict[str, Any]] = []
+    datas: list[str] = []
+    for arq in arquivos:
+        conf = arq.get("conferencia") or {}
+        res = str(conf.get("resultado") or "sem-conferencia")
+        por_resultado[res] = por_resultado.get(res, 0) + 1
+        if conf.get("em"):
+            datas.append(str(conf["em"]))
+        if res != "integro":
+            problemas.append({"sha256": arq.get("sha256"), "resultado": res, "em": conf.get("em"), "nome_original": arq.get("nome_original")})
+    datas.sort()
+    mais_antiga = datas[0] if datas else None
+    rel_g = {"quesito": "guarda", "conforme": not problemas, "veredito": "sim" if not problemas else "nao", "total": len(arquivos), "por_resultado": por_resultado, "conferencia_mais_antiga": mais_antiga, "conferencia_mais_recente": datas[-1] if datas else None, "idade_max_dias": calcular_idade_dias(mais_antiga), "problemas": problemas}
+    return ResultadoLeitura(texto=formatar_veredito_guarda_texto(rel_g), json_payload=rel_g if "--json" in bools else None)
+
+
 def executar_verificar(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
     """Executa `acervo verificar tesauro` e `acervo verificar guarda` via `api:acervo`."""
     if not args:
         raise recusa_forma("verificar", "argumento-ausente", "(ausente)", "Informe tesauro ou guarda em acervo verificar.")
     alvo, resto = args[0].strip().lower(), args[1:]
-
     if alvo == "tesauro":
-        pos, vals, bools = analisar_opcoes("verificar", resto, com_valor=frozenset({"--apenas"}), sem_valor=frozenset({"--json"}))
-        if pos:
-            raise recusa_forma("verificar", "argumento-extra", " ".join(pos), "Use --apenas <nomes> em acervo verificar tesauro.")
-        filtro = {p.strip().lower() for p in vals["--apenas"].split(",") if p.strip()} if vals.get("--apenas") else None
-        todas = list(cli.listar_conferencias().dados.get("itens") or [])
-        selecionadas = [
-            c for c in todas
-            if filtro is None or any(str(c.get(k) or "").lower() in filtro for k in ("nome", "slug", "regra"))
-        ]
-        if filtro is not None and not selecionadas:
-            raise recusa_forma("verificar", "valor-fora-da-lista", vals["--apenas"], "Nenhuma conferência corresponde a --apenas.")
-        blocos: list[dict[str, Any]] = []
-        tot_bloq = 0
-        tot_av = 0
-        for conf in selecionadas:
-            bloco = dict(conf)
-            tot = int(conf.get("total") or 0)
-            if conf.get("bloqueante"):
-                tot_bloq += tot
-            else:
-                tot_av += tot
-            bloco["achados"] = (cli.ler_conferencia(str(conf["nome"]), {"limite": 20}).dados.get("itens") or []) if tot > 0 else []
-            blocos.append(bloco)
-        rel = {"quesito": "checklist:tesauro", "conforme": tot_bloq == 0, "veredito": "sim" if tot_bloq == 0 else "nao", "total_bloqueantes": tot_bloq, "total_avisos": tot_av, "conferencias": blocos}
-        return ResultadoLeitura(texto=formatar_veredito_tesauro_texto(rel), json_payload=rel if "--json" in bools else None)
-
+        return _verificar_tesauro(cli, resto)
     if alvo == "guarda":
-        pos, _, bools = analisar_opcoes("verificar", resto, com_valor=frozenset(), sem_valor=frozenset({"--json"}))
-        if pos:
-            raise recusa_forma("verificar", "argumento-extra", " ".join(pos), "acervo verificar guarda não aceita argumentos posicionais.")
-        arquivos: list[dict[str, Any]] = []
-        cursor: str | None = None
-        for _ in range(_MAX_PAGINAS_VARREDURA):
-            dados = cli.listar_arquivos({"limite": _LIMITE_MAX, **({"cursor": cursor} if cursor is not None else {})}).dados
-            arquivos.extend(dict(a) for a in (dados.get("itens") or []) if isinstance(a, Mapping))
-            if dados.get("proximo") is None:
-                break
-            cursor = str(dados["proximo"])
-        por_resultado: dict[str, int] = {}
-        problemas: list[dict[str, Any]] = []
-        datas: list[str] = []
-        for arq in arquivos:
-            conf = arq.get("conferencia") or {}
-            res = str(conf.get("resultado") or "sem-conferencia")
-            por_resultado[res] = por_resultado.get(res, 0) + 1
-            if conf.get("em"):
-                datas.append(str(conf["em"]))
-            if res != "integro":
-                problemas.append({"sha256": arq.get("sha256"), "resultado": res, "em": conf.get("em"), "nome_original": arq.get("nome_original")})
-        datas.sort()
-        mais_antiga = datas[0] if datas else None
-        rel_g = {"quesito": "guarda", "conforme": len(problemas) == 0, "veredito": "sim" if not problemas else "nao", "total": len(arquivos), "por_resultado": por_resultado, "conferencia_mais_antiga": mais_antiga, "conferencia_mais_recente": datas[-1] if datas else None, "idade_max_dias": calcular_idade_dias(mais_antiga), "problemas": problemas}
-        return ResultadoLeitura(texto=formatar_veredito_guarda_texto(rel_g), json_payload=rel_g if "--json" in bools else None)
-
+        return _verificar_guarda(cli, resto)
     raise recusa_forma("verificar", "valor-fora-da-lista", alvo, "Alvo desconhecido; use tesauro ou guarda.")

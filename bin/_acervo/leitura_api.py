@@ -17,7 +17,9 @@ for _p in (str(_LIB), str(_AQUI)):
 
 from acervo import ClienteAcervo, ErroAPI
 from cliente_io.recusa import Recusa, escrever_lista
-from leitura_atos import executar_ler, executar_listar, executar_verificar, recusa_forma
+from leitura_atos import ResultadoLeitura, executar_ler, executar_listar, executar_verificar, recusa_forma
+
+_SAIDA_INDETERMINAVEL = 5
 
 
 def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> list[Recusa]:
@@ -26,7 +28,7 @@ def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> l
         fatos.setdefault("passo", erro.passo)
     if erro.retry_after:
         fatos.setdefault("retry_after", erro.retry_after)
-    if erro.saida == 5:
+    if erro.saida == _SAIDA_INDETERMINAVEL:
         fatos["somente_leitura"] = True
 
     proximo = ""
@@ -53,6 +55,27 @@ def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> l
     ]
 
 
+def _despachar(cli: ClienteAcervo, ato: str, resto: Sequence[str]) -> ResultadoLeitura:
+    if ato == "ler":
+        return executar_ler(cli, resto)
+    if ato == "listar":
+        return executar_listar(cli, resto)
+    if ato == "verificar":
+        return executar_verificar(cli, resto)
+    raise recusa_forma(ato, "valor-fora-da-lista", ato, "Ato não atendido por leitura_api.")
+
+
+def _emitir_resultado(res: ResultadoLeitura, out: TextIO, err: TextIO) -> int:
+    for aviso in res.avisos:
+        if aviso.strip():
+            err.write(aviso.rstrip() + "\n")
+    if res.avisos:
+        err.flush()
+    out.write((json.dumps(res.json_payload, ensure_ascii=False) + "\n") if res.json_payload is not None else res.texto)
+    out.flush()
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -65,38 +88,16 @@ def main(
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     if not args:
-        rec = recusa_forma("ler", "argumento-ausente", "(ausente)", "Informe o ato: ler, listar ou verificar.")
-        return escrever_lista([rec], fluxo=err, verbo="acervo")
+        return escrever_lista([recusa_forma("ler", "argumento-ausente", "(ausente)", "Informe ler, listar ou verificar.")], fluxo=err, verbo="acervo")
 
-    ato = args[0].strip().lower()
-    resto = args[1:]
+    ato, resto = args[0].strip().lower(), args[1:]
     try:
-        cli = cliente or ClienteAcervo()
-        if ato == "ler":
-            res = executar_ler(cli, resto)
-        elif ato == "listar":
-            res = executar_listar(cli, resto)
-        elif ato == "verificar":
-            res = executar_verificar(cli, resto)
-        else:
-            raise recusa_forma(ato, "valor-fora-da-lista", ato, "Ato não atendido por leitura_api.")
+        res = _despachar(cliente or ClienteAcervo(), ato, resto)
     except Recusa as rec:
         return escrever_lista([rec], fluxo=err, verbo="acervo", ato=ato)
     except ErroAPI as exc:
         return escrever_lista(_erro_api_para_recusas(exc, ato=ato, args=resto), fluxo=err, verbo="acervo", ato=ato)
-
-    for aviso in res.avisos:
-        if aviso.strip():
-            err.write(aviso.rstrip() + "\n")
-    if res.avisos:
-        err.flush()
-
-    if res.json_payload is not None:
-        out.write(json.dumps(res.json_payload, ensure_ascii=False) + "\n")
-    else:
-        out.write(res.texto)
-    out.flush()
-    return 0
+    return _emitir_resultado(res, out, err)
 
 
 if __name__ == "__main__":
