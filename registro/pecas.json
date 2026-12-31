@@ -132,5 +132,16 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5535: carga descartável do tesauro resgatado para o schema tesauro em banco-acervo, com relatório de conta fechada, recortes e conferência de travas e vistas"
+  },
+  "carga-acervo-leitura": {
+    "dono": "dados",
+    "origem": "release",
+    "dir": "conhecimento",
+    "cwd": ".",
+    "modulo": "acervo.carga.preparar_leitura",
+    "pythonpath": ["."],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5536: prepara o endereçamento dos textos fiéis na guarda sob espelho/<espelho_sha256>, confere a conta e prova o original e a troca de impressão na API"
   }
 }
