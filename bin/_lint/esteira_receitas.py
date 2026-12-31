@@ -1,21 +1,20 @@
-"""esteira_receitas — predicado AD8 (RECEITA_DE_INDICE_FORA_DO_CONTRATO) do gabarito da admissão (2026.5533).
+"""esteira_receitas — predicado AD8 (RECEITA_DE_INDICE_FORA_DO_CONTRATO) do gabarito da admissão.
 
-Valida cada arquivo de `registro/receitas-de-indice/` contra `registro/esquemas/receita-de-indice.schema.json`
-da própria árvore. Na receita com bloco `corte`, traduz o slug do embedder pela ficha `embedder:<slug>`
-(campo `nome-no-hub`) e confere `teto_em_tokens` contra a janela efetiva que o registro
-`rag/motor_acervo/config/embedders.toml` da árvore dá ao modelo: a menor entre `max_seq_length` e
-`janela_modelo_tokens`, ou só a primeira quando o cartão não foi lido, a mesma regra de
-`platafirma-motor@rag/motor_acervo/config/embedders.py:janela_efetiva`. Sem catraca: não há receita legada.
+Recusa a receita de índice em `registro/receitas-de-indice/` que não valida contra o esquema da própria
+árvore e a receita cujo `corte.teto_em_tokens` passa da janela efetiva do embedder que ela aponta. A janela
+é a menor entre o que a casa deixa o modelo ler (`max_seq_length`) e a do cartão (`janela_modelo_tokens`),
+ou só a primeira quando o cartão não foi lido, porque o excedente seria cortado em silêncio no carregamento.
+Sem catraca: não há receita legada.
 """
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import jsonschema
+import tomllib
 import yaml
 
 from .esteira import AchadoEsteira, ContextoGuarda, Indeterminado, RetornoPredicado
@@ -23,9 +22,14 @@ from .esteira_cadeia import _primeiro_campo
 
 _PASTA_RECEITAS = Path("registro") / "receitas-de-indice"
 _ESQUEMA_RECEITA = Path("registro") / "esquemas" / "receita-de-indice.schema.json"
+# O registro dos embedders mora no motor, o mesmo repositório das receitas.
 _REGISTRO_EMBEDDERS = Path("rag") / "motor_acervo" / "config" / "embedders.toml"
 _EXTENSOES_RECEITA = frozenset({".yaml", ".yml"})
 _MAX_ERROS_POR_ARQUIVO = 5
+
+
+class _FonteIlegivel(Exception):
+    """Esquema ou registro de embedders da árvore que não se lê: a guarda fica inconclusiva."""
 
 
 def _coletar_receitas(raiz: Path) -> list[str]:
@@ -39,23 +43,28 @@ def _coletar_receitas(raiz: Path) -> list[str]:
     )
 
 
-def _carregar_esquema(raiz: Path) -> dict[str, Any] | None:
+def _validador_do_esquema(raiz: Path) -> jsonschema.Draft202012Validator:
+    """Validador do esquema das receitas da árvore; levanta `_FonteIlegivel` se ele falta ou não é esquema."""
     try:
-        doc = json.loads((raiz / _ESQUEMA_RECEITA).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return doc if isinstance(doc, dict) else None
+        esquema = json.loads((raiz / _ESQUEMA_RECEITA).read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator.check_schema(esquema)
+    except (OSError, ValueError, jsonschema.SchemaError) as exc:
+        raise _FonteIlegivel(f"esquema das receitas ilegível em {_ESQUEMA_RECEITA.as_posix()}: {exc}") from exc
+    return jsonschema.Draft202012Validator(esquema)
 
 
-def _janelas_do_registro(raiz: Path) -> dict[str, int] | None:
-    """Janela efetiva de cada embedder do registro, pelo nome do modelo no hub; `None` sem registro legível."""
+def _janelas_do_registro(raiz: Path) -> dict[str, int]:
+    """Janela efetiva de cada embedder do registro, pelo nome do modelo no hub.
+
+    Levanta `_FonteIlegivel` se o registro falta ou não traz a tabela `embedder`.
+    """
     try:
         dados = tomllib.loads((raiz / _REGISTRO_EMBEDDERS).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise _FonteIlegivel(f"registro de embedders ilegível em {_REGISTRO_EMBEDDERS.as_posix()}: {exc}") from exc
     entradas = dados.get("embedder")
     if not isinstance(entradas, Mapping):
-        return None
+        raise _FonteIlegivel(f"registro de embedders sem a tabela embedder em {_REGISTRO_EMBEDDERS.as_posix()}")
     janelas: dict[str, int] = {}
     for entrada in entradas.values():
         if not isinstance(entrada, Mapping):
@@ -96,11 +105,10 @@ def _validar_receita(
 def _conferir_tetos(
     ctx: ContextoGuarda, raiz: Path, com_corte: Sequence[tuple[str, Mapping[str, Any]]]
 ) -> list[AchadoEsteira | Indeterminado]:
+    """Teto de cada receita com corte contra a janela do embedder, traduzido pela ficha `embedder:<slug>`."""
     if ctx.fichario is None:
         return [Indeterminado("fichário indisponível para traduzir o embedder das receitas com corte")]
     janelas = _janelas_do_registro(raiz)
-    if janelas is None:
-        return [Indeterminado(f"registro de embedders ilegível em {_REGISTRO_EMBEDDERS.as_posix()}")]
 
     nomes: dict[str, str] = {}
     achados: list[AchadoEsteira | Indeterminado] = []
@@ -137,16 +145,20 @@ def _conferir_tetos(
 
 
 def receita_de_indice_fora_do_contrato(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD8: receita de índice fora do esquema, ou com teto do corte acima da janela do embedder."""
+    """AD8: receita de índice fora do esquema, ou com teto do corte acima da janela do embedder.
+
+    Sem a pasta das receitas na árvore, devolve vazio; só consulta o fichário quando alguma receita
+    válida traz o bloco `corte`. Esquema ou registro ilegível e fichário ausente viram `Indeterminado`.
+    """
     if ctx.raiz is None:
         return Indeterminado("árvore da mudança indisponível")
     receitas = _coletar_receitas(ctx.raiz)
     if not receitas:
         return []
-    esquema = _carregar_esquema(ctx.raiz)
-    if esquema is None:
-        return Indeterminado(f"receitas de índice sem esquema legível em {_ESQUEMA_RECEITA.as_posix()}")
-    validador = jsonschema.Draft202012Validator(esquema)
+    try:
+        validador = _validador_do_esquema(ctx.raiz)
+    except _FonteIlegivel as exc:
+        return Indeterminado(str(exc))
 
     achados: list[AchadoEsteira | Indeterminado] = []
     com_corte: list[tuple[str, Mapping[str, Any]]] = []
@@ -156,5 +168,8 @@ def receita_de_indice_fora_do_contrato(ctx: ContextoGuarda, _item: Mapping[str, 
         if receita is not None:
             com_corte.append((rel, receita))
     if com_corte:
-        achados.extend(_conferir_tetos(ctx, ctx.raiz, com_corte))
+        try:
+            achados.extend(_conferir_tetos(ctx, ctx.raiz, com_corte))
+        except _FonteIlegivel as exc:
+            achados.append(Indeterminado(str(exc)))
     return achados
