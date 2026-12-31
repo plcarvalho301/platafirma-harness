@@ -143,5 +143,16 @@
     "python": "rag",
     "teto_s": 600,
     "motivo": "S5536: prepara o endereçamento dos textos fiéis na guarda sob espelho/<espelho_sha256>, confere a conta e prova o original e a troca de impressão na API"
+  },
+  "corte-acervo": {
+    "dono": "dados",
+    "origem": "release",
+    "dir": "conhecimento",
+    "cwd": ".",
+    "modulo": "acervo.corte",
+    "pythonpath": ["."],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5542: ensaio isolado de restauração do acervo novo, semeadura verificada do volume conversor_pesos e apagamento final da cópia de resgate sob trava de recibo"
   }
 }
