@@ -81,19 +81,24 @@ _SQL_GIROS = """
      ORDER BY 1, 2, 3, 4, 5, 6, 7
 """
 
-# O verbo nulo é a medida de todos juntos: percentil não se soma, e por isso sai da mesma consulta.
+# O verbo nulo é a medida de todos juntos: percentil não se soma, e por isso sai da mesma consulta. O resto se
+# calcula aqui porque a coluna `resto_ms` da vista chama função do esquema `registro`, fechado à conta de leitura.
 _SQL_FASES = """
     WITH giro AS (
-        SELECT substr(c.sobre, 7) AS tool, c.fases, c.resto_ms
+        SELECT substr(c.sobre, 7) AS tool, c.fases, c.dur_ms
           FROM vista.chamada c
          WHERE c.instrumento = 'instrumento:porta-chamada' AND starts_with(c.sobre, 'verbo:')
            AND c.ts >= %s AND c.ts < %s AND (c.ts AT TIME ZONE 'America/Sao_Paulo')::date = ANY(%s::date[])
-           AND (%s::text IS NULL OR c.quem = %s) AND c.fases IS NOT NULL
+           AND (%s::text IS NULL OR c.quem = %s) AND jsonb_typeof(c.fases) = 'object'
     ), tempo AS (
-        SELECT g.tool, f.fase, f.ms::int AS ms
-          FROM giro g CROSS JOIN LATERAL jsonb_each_text(g.fases) AS f(fase, ms)
-         UNION ALL
-        SELECT tool, %s::text, resto_ms FROM giro WHERE resto_ms IS NOT NULL
+        SELECT g.tool, p.fase, p.ms
+          FROM giro g CROSS JOIN LATERAL (
+                SELECT f.fase, f.ms::int AS ms FROM jsonb_each_text(g.fases) AS f(fase, ms)
+                 UNION ALL
+                SELECT %s::text, (g.dur_ms - coalesce(sum(f.ms::int), 0))::int
+                  FROM jsonb_each_text(g.fases) AS f(fase, ms)
+                HAVING g.dur_ms IS NOT NULL
+          ) p
     )
     SELECT tool, fase, count(*), percentile_disc(0.5) WITHIN GROUP (ORDER BY ms),
            percentile_disc(0.9) WITHIN GROUP (ORDER BY ms), max(ms)
