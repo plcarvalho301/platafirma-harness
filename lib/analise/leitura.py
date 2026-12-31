@@ -14,10 +14,14 @@ def ler(
     cat: Catalogo, id: str, tabela: dict, linhas: str, projecao: str, destino: Path
 ) -> dict:
     if id.startswith("ex-"):
+        ex = cat.execucao_registrada(id)
         return {
             "execucao_id": id,
-            "estado": "pronta",
-            "manifesto": cat.execucao(id)["manifesto"],
+            "estado": ex["estado"],
+            "iniciada_em": ex["iniciada_em"],
+            "terminada_em": ex["terminada_em"],
+            "causa": ex["causa"],
+            "manifesto": ex["manifesto"],
         }
     obj = cat.objeto(id)
     if not tabela and not projecao:

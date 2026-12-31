@@ -120,7 +120,8 @@ class Catalogo:
         )
         return {"estado": "entregue", "expires_at": obj["expires_at"]}
 
-    def execucao(self, id: str) -> dict:
+    def execucao_registrada(self, id: str) -> dict:
+        """A execução como está gravada, em qualquer estado, sem abrir a base nem o resultado."""
         from psycopg.rows import dict_row
 
         with self.conn.cursor(row_factory=dict_row) as cur:
@@ -133,6 +134,11 @@ class Catalogo:
             "execucao-vencida",
             5,
         )
+        return ex
+
+    def execucao(self, id: str) -> dict:
+        """A execução terminada com resultado, para refazer ou ler os arquivos dela."""
+        ex = self.execucao_registrada(id)
         exigir(ex["estado"] in {"pronta", "divergente"}, "execucao-incompleta", 5)
         for k in ("base_id", "resultado_id"):
             obj = ex["manifesto"].get(k)

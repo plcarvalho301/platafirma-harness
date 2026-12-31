@@ -509,6 +509,26 @@ def _formatar_saidas_manifesto(alvo: AlvoAnalitico, saidas: Mapping[str, Any]) -
     return linhas
 
 
+_ESTADOS_EXECUCAO_LEGIVEIS = {"ativa": "em andamento"}
+
+
+def _linhas_estado_execucao(alvo: AlvoAnalitico, dados: Mapping[str, Any]) -> list[str]:
+    estado = str(dados.get("estado") or "").strip()
+    if alvo.classe != "execucao" or not estado:
+        return []
+    linhas = [f"estado: {_ESTADOS_EXECUCAO_LEGIVEIS.get(estado, estado)}"]
+    if estado == "ativa":
+        if dados.get("iniciada_em"):
+            linhas.append(f"iniciada em: {dados['iniciada_em']}")
+        linhas.append(f"a análise ainda não terminou; repita `busca ler-analise {alvo.chave}` depois.")
+        return linhas
+    if dados.get("terminada_em"):
+        linhas.append(f"terminada em: {dados['terminada_em']}")
+    if estado in ("incompleta", "reprovada"):
+        linhas.append(f"causa: {str(dados.get('causa') or 'causa não informada').strip()}")
+    return linhas
+
+
 def _renderizar_manifesto_texto(alvo: AlvoAnalitico, dados: Mapping[str, Any]) -> str:
     manifesto = dados.get("manifesto") if isinstance(dados.get("manifesto"), Mapping) else {}
     campos = (
@@ -518,7 +538,7 @@ def _renderizar_manifesto_texto(alvo: AlvoAnalitico, dados: Mapping[str, Any]) -
         ("base_consumida", manifesto.get("base_consumida")),
         ("expires_at", dados.get("expires_at") or manifesto.get("expires_at")),
     )
-    linhas = [f"chave: {alvo.chave}"]
+    linhas = [f"chave: {alvo.chave}", *_linhas_estado_execucao(alvo, dados)]
     slug_r = str(manifesto.get("slug") or "").strip()
     ato_r = str(manifesto.get("ato") or "").strip()
     receita = f"{slug_r} ({ato_r})" if slug_r and ato_r else (slug_r or ato_r)
