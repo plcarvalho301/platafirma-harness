@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # carga-de-conversas — traduz e grava na telemetria as conversas que a porta entrega em partes.
 #
-# Fora do PATH e do golden record, como bin/_infra/linhagem-ops. Quem chama é a porta, nas rotas
-# `/conversas/posicao` e `/conversas/parte` (platafirma-porta@porta/conversas.py). Os bytes da parte
-# vêm pela entrada padrão, e a resposta é uma linha de JSON na saída padrão. A saída de erro vai ao
-# registro da porta e leva só contagem e lugar, nunca o texto da conversa. O ato `carregar` lê a
-# exportação já juntada e é chamado por esta mesma entrada, em processo separado. A lógica mora em
-# lib/conversas/.
+# Fora do PATH e do golden record, como bin/_infra/linhagem-ops. A lógica mora em lib/conversas/. A saída
+# de erro vai ao registro da porta e leva só contagem e lugar, nunca o texto da conversa.
 #
-# O ato `atender` fica ligado e responde a um pedido atrás do outro. Cada pedido é uma linha de JSON
-# com `ato` (posicao ou parte), `programa`, `conversa`, `arquivo`, `tamanho`, `inicio` e `bytes`,
-# seguida dos bytes da parte. A resposta é uma linha com `codigo`, da tabela abaixo, e `resposta`. Quem
-# chama lê a resposta antes de mandar o pedido seguinte.
+# O ato `atender` é o que a porta chama, nas rotas `/conversas/posicao` e `/conversas/parte`
+# (platafirma-porta@porta/conversas.py). Fica ligado e responde a um pedido atrás do outro. Cada pedido é
+# uma linha de JSON com `ato` (posicao ou parte), `programa`, `conversa`, `arquivo`, `tamanho`, `inicio` e
+# `bytes`, seguida dos bytes da parte. A resposta é uma linha com `codigo`, da tabela abaixo, e `resposta`.
+# Quem chama lê a resposta antes de mandar o pedido seguinte.
+#
+# O ato `carregar` lê a exportação já juntada. Quem o chama é a própria carga, ao receber a última parte,
+# em processo separado (lib/conversas/exportacoes.py).
 #
 # exit: 0 ok · 1 conta não fechou · 2 uso · 3 API, banco ou balde fora · 4 token recusado · 5 indeterminável
 import argparse
@@ -41,22 +41,17 @@ class Pedido:
     ato: str
     arquivo: Arquivo
     tamanho: int | None
-    inicio: int = 0
-    dados: bytes = b""
+    inicio: int
+    dados: bytes
 
 
 def _ler_argumentos(argv: list[str]) -> argparse.Namespace:
     leitor = argparse.ArgumentParser(prog="carga-de-conversas")
     atos = leitor.add_subparsers(dest="ato", required=True)
     atos.add_parser("atender")
-    for nome in ("posicao", "parte", "carregar"):
-        ato = atos.add_parser(nome)
-        ato.add_argument("--programa", required=True)
-        ato.add_argument("--conversa", required=True)
-        ato.add_argument("--arquivo", required=True)
-        ato.add_argument("--tamanho", type=int)
-        if nome == "parte":
-            ato.add_argument("--inicio", type=int, required=True)
+    carregar = atos.add_parser("carregar")
+    for campo in ("--programa", "--conversa", "--arquivo"):
+        carregar.add_argument(campo, required=True)
     return leitor.parse_args(argv)
 
 
@@ -131,24 +126,16 @@ def _separar_saida() -> BinaryIO:
 
 
 def main(argv: list[str]) -> int:
-    """Responde à porta, por um pedido só ou ligado, ou carrega a exportação já juntada."""
+    """Fica ligado para a porta ou carrega a exportação já juntada."""
     args = _ler_argumentos(argv)
     if args.ato == "atender":
         return atender(sys.stdin.buffer, _separar_saida())
     arquivo = Arquivo(args.programa, args.conversa, args.arquivo)
     try:
-        if args.ato == "carregar":
-            Carga(arquivo).carregar_exportacao()
-            return 0
-        if args.ato == "posicao":
-            pedido = Pedido(args.ato, arquivo, args.tamanho)
-        else:
-            pedido = Pedido(args.ato, arquivo, args.tamanho, args.inicio, sys.stdin.buffer.read())
-        resposta = responder(pedido)
+        Carga(arquivo).carregar_exportacao()
     except Falha as falha:
         _registrar_falha(arquivo, str(falha))
         return falha.codigo
-    sys.stdout.write(json.dumps(resposta) + "\n")
     return 0
 
 
