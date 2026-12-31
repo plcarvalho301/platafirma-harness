@@ -32,6 +32,11 @@ CLIENTE_DA_ABERTURA = "claude-ai"
 TURNO_DA_ABERTURA = "T1"
 LUGAR_DA_ABERTURA = "porta/abertura/"
 INSTRUMENTO_DA_ABERTURA = "instrumento:porta-abertura"
+# A regra do balde: toda fala sem sessão da casa diz por quê. A tradução que sabe o motivo o manda; a que
+# não sabe deixa a fala com o motivo comum, porque a fonte não escreveu a sessão.
+MOTIVO_SEM_SESSAO = "a conversa não traz a sessão da casa"
+CLIENTES = ("claude-code", "claude-ai", "antigravity", "codex", "gemini", "outro")
+REMEDICOES_POR_ENVIO = 200
 
 
 class _Recusada(Exception):
@@ -44,6 +49,23 @@ def _uuid_v7(ts: datetime) -> str:
         int=((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (secrets.randbits(12) << 64)
         | (0x2 << 62) | secrets.randbits(62)
     ))
+
+
+def _remedicao(chave: str, patch: dict[str, Any], ts: datetime, correlacao: str | None) -> dict[str, Any]:
+    """O evento que troca campos de uma fala já guardada, sem tocar no texto."""
+    evento_id = _uuid_v7(ts)
+    return {
+        "evento_id": evento_id,
+        "ts": ts.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "tipo": TIPO_PONTUAL,
+        "classe": "pontual",
+        "schema_v": SCHEMA_V,
+        "origem": f"balde:falas-do-dono:remedir:{chave}:{evento_id}",
+        "quem": QUEM,
+        "sobre": f"balde:falas-do-dono:{chave}",
+        "correlacao": correlacao,
+        "payload": {"ato": "remedir", "balde": "falas-do-dono", "chave": chave, "dados_patch": patch},
+    }
 
 
 class BaldeDeFalas:
@@ -123,25 +145,32 @@ class BaldeDeFalas:
         atuais = [str(v) for v in dados.get("lugares") or [] if isinstance(v, str)]
         if lugar in atuais:
             return
-        evento_id = _uuid_v7(sinal.ts)
-        evento = {
-            "evento_id": evento_id,
-            "ts": sinal.ts.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "tipo": TIPO_PONTUAL,
-            "classe": "pontual",
-            "schema_v": SCHEMA_V,
-            "origem": f"balde:falas-do-dono:remedir:{chave}:{evento_id}",
-            "quem": QUEM,
-            "sobre": f"balde:falas-do-dono:{chave}",
-            "correlacao": sinal.sessao or sinal.conversa,
-            "payload": {
-                "ato": "remedir",
-                "balde": "falas-do-dono",
-                "chave": chave,
-                "dados_patch": {"lugares": [*atuais, lugar]},
-            },
-        }
+        evento = _remedicao(chave, {"lugares": [*atuais, lugar]}, sinal.ts, sinal.sessao or sinal.conversa)
         self._chamar(ROTA, {"eventos": [evento]})
+
+    def completar_motivos(self) -> dict[str, int]:
+        """Dá o motivo comum a cada item guardado sem sessão da casa e sem motivo; devolve quantos, por cliente.
+
+        Repetir não muda nada, porque o item que já tem motivo fica de fora.
+        """
+        agora = datetime.now(timezone.utc)
+        contagem: dict[str, int] = {}
+        for cliente in CLIENTES:
+            filtros = urllib.parse.urlencode({"situacao": "todas", "cliente": cliente})
+            itens = self._chamar(f"{ROTA}?{filtros}", None, "GET").get("itens") or []
+            eventos = []
+            for item in itens:
+                dados = item.get("dados") if isinstance(item, dict) else None
+                if not isinstance(dados, dict) or not item.get("chave"):
+                    continue
+                if dados.get("sessao_da_casa") or dados.get("motivo_da_falta"):
+                    continue
+                patch = {"motivo_da_falta": MOTIVO_SEM_SESSAO}
+                eventos.append(_remedicao(str(item["chave"]), patch, agora, str(dados.get("sessao") or "") or None))
+            for inicio in range(0, len(eventos), REMEDICOES_POR_ENVIO):
+                self._chamar(ROTA, {"eventos": eventos[inicio:inicio + REMEDICOES_POR_ENVIO]})
+            contagem[cliente] = len(eventos)
+        return contagem
 
     def guardar_abertura(self, sessao_da_casa: str, texto: str, dita_em: datetime, cadeira: str | None) -> str | None:
         """Admite a fala que abriu a sessão no claude.ai; repetir com a mesma sessão devolve a mesma chave.
@@ -194,7 +223,7 @@ class BaldeDeFalas:
             "dita_em": sinal.ts.astimezone(_FUSO).isoformat(timespec="seconds"),
             "sessao_da_casa": sinal.sessao, "turno": sinal.turno,
             "ligacao": "escrita" if sinal.sessao else None,
-            "motivo_da_falta": fala.motivo_da_falta,
+            "motivo_da_falta": fala.motivo_da_falta or (None if sinal.sessao else MOTIVO_SEM_SESSAO),
             "cadeira": f"cadeira:{sinal.quem}" if sinal.quem else None,
             "lugares": [fala.lugar],
         }

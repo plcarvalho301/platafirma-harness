@@ -13,6 +13,10 @@
 # configuracao:linhagem-ops LINHAGEM_ARGS=` — drop-in esquecido faria o timer repetir o mesmo pedido todas
 # as noites. Vírgula, e não espaço, porque o drop-in não aspa.
 #
+# Com `LINHAGEM_ARGS=--motivos-da-falta`, não carrega dia nenhum: dá o motivo comum a cada fala do balde
+# `falas-do-dono` guardada sem sessão da casa e sem motivo, conta quantas por cliente e sai. Repetir não muda
+# nada.
+#
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · OPS_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/ops] ·
 #   TELEMETRIA_API_URL[=http://127.0.0.1:8114] · TELEMETRIA_TOKEN (Bearer; ou cofre da instância; nunca
 #   impresso) · TELEMETRIA_DB_HOST[=127.0.0.1] · TELEMETRIA_DB_PORT[=5441] · TELEMETRIA_DB_NAME[=telemetria] ·
@@ -49,8 +53,24 @@ def _ligar_pares() -> None:
         sys.stdout.write(f"linhagem-ops: pares sessoes={len(sessoes)} ligacoes={ligadas}\n")
 
 
+def _completar_motivos() -> int:
+    """Remedição à mão: dá o motivo comum às falas guardadas sem sessão da casa e sem motivo (#5554)."""
+    from conversas.falas import BaldeDeFalas
+
+    try:
+        contagem = BaldeDeFalas().completar_motivos()
+    except telemetria_porta.Falha as falha:
+        sys.stderr.write(f"linhagem-ops: motivos da falta: {falha}\n")
+        return falha.codigo
+    partes = " ".join(f"{cliente}={n}" for cliente, n in contagem.items())
+    sys.stdout.write(f"linhagem-ops: motivos da falta total={sum(contagem.values())} {partes}\n")
+    return 0
+
+
 if __name__ == "__main__":
     argumentos = _argv()
+    if "--motivos-da-falta" in argumentos:
+        sys.exit(_completar_motivos())
     saida = telemetria_porta.main(argumentos)
     # Ensaio, sessões e conferência não carregam chamada nenhuma.
     if not {"--seco", "--sessoes", "--conferir-porta", "--help", "--ajuda", "-h"} & set(argumentos):
