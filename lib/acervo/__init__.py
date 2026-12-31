@@ -6,6 +6,7 @@ from .cliente import (
     ClienteAcervo,
     ErroAPI,
     RespostaAPI,
+    achatar_fatos,
     montar_cabecalhos,
     resolver_url_base,
 )
@@ -15,6 +16,7 @@ __all__ = [
     "ClienteAcervo",
     "ErroAPI",
     "RespostaAPI",
+    "achatar_fatos",
     "montar_cabecalhos",
     "resolver_url_base",
 ]

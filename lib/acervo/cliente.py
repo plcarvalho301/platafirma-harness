@@ -146,6 +146,35 @@ class RespostaAPI:
 ErroAPI = _ErroAPIBase
 
 
+def _achatar_item(chave: str, item: Any) -> str | bool | int | float | None:
+    if item is None or isinstance(item, (str, bool, int, float)):
+        return item
+    if isinstance(item, Mapping):
+        if chave == "lastros" and "conceito" in item and "tipo" in item:
+            return f"{item['conceito']} ({item['tipo']})"
+        if chave == "evidencias" and "conceito" in item and "id" in item:
+            return f"{item['conceito']}#{item['id']} ({item.get('garantia', '')})"
+        if chave == "reparo" and "motivo" in item:
+            return str(item["motivo"])
+        if chave == "errors" and "codigo" in item:
+            return f"{item.get('pointer') or '/'}: {item['codigo']}"
+        return json.dumps(dict(item), ensure_ascii=False)
+    return str(item)
+
+
+def achatar_fatos(brutos: Mapping[str, Any]) -> dict[str, Any]:
+    """Garante fatos escalares ou listas rasas de escalares para `desfechante.Fatos`."""
+    saida: dict[str, Any] = {}
+    for chave, valor in brutos.items():
+        if isinstance(valor, (list, tuple)):
+            itens = [_achatar_item(chave, it) for it in valor]
+            if itens:
+                saida[chave] = itens
+        else:
+            saida[chave] = _achatar_item(chave, valor)
+    return saida
+
+
 def _saida_http(status: int) -> int:
     if _HTTP_OK_MIN <= status < _HTTP_OK_MAX:
         return _SAIDA_OK

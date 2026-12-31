@@ -15,7 +15,7 @@ for _p in (str(_LIB), str(_AQUI)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from acervo import ClienteAcervo, ErroAPI
+from acervo import ClienteAcervo, ErroAPI, achatar_fatos
 from cliente_io.recusa import Recusa, escrever_lista
 from leitura_atos import (
     ResultadoLeitura,
@@ -36,6 +36,7 @@ def _erro_api_para_recusas(erro: ErroAPI, *, ato: str, args: Sequence[str]) -> l
         fatos.setdefault("retry_after", erro.retry_after)
     if erro.saida == _SAIDA_INDETERMINAVEL:
         fatos["somente_leitura"] = True
+    fatos = achatar_fatos(fatos)
 
     proximo = ""
     if erro.codigo in ("obra-sem-texto", "obra-em-reparo") and fatos.get("arquivo"):
