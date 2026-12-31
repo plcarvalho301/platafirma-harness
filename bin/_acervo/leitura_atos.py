@@ -330,26 +330,36 @@ def _ler_prefixado(
         return _res_ler(EnvelopeLeitura(chave=alvo, classe="conferencia", conteudo="\n".join(linhas_out) + "\n", dado=dados, proximo=prox), quer_json=quer_json)
 
     if alvo.startswith("lote:"):
-        ref = alvo.removeprefix("lote:").strip()
-        if not ref:
-            raise recusa_forma("ler", "forma-invalida", alvo, "Informe o número ou código do lote em lote:<n>.")
-        esperar_s = _validar_inteiro("ler", "--esperar", vals.get("--esperar"), minimo=0, maximo=86400)
-        dados = _ler_lote_com_espera(cli, ref, esperar_s)
-        txt = formatar_lote_texto(dados)
-        res = _res_ler(EnvelopeLeitura(chave=str(dados.get("lote") or alvo), classe="lote", conteudo=txt, dado=dados), quer_json=quer_json)
-        if quer_json and res.json_payload is not None:
-            res.json_payload.update(
-                {
-                    "numero": dados.get("numero"),
-                    "lote": dados.get("lote") or alvo,
-                    "estado": dados.get("estado"),
-                    "concluidos": int(dados.get("concluidos") or 0),
-                    "pendentes_decisao": int(dados.get("pendentes_decisao") or 0),
-                    "cancelados": int(dados.get("cancelados") or 0),
-                }
-            )
-        return res
+        return _ler_lote_prefixado(cli, alvo, vals, quer_json=quer_json)
     return None
+
+
+def _ler_lote_prefixado(
+    cli: ClienteAcervo,
+    alvo: str,
+    vals: Mapping[str, str],
+    *,
+    quer_json: bool,
+) -> ResultadoLeitura:
+    ref = alvo.removeprefix("lote:").strip()
+    if not ref:
+        raise recusa_forma("ler", "forma-invalida", alvo, "Informe o número ou código do lote em lote:<n>.")
+    esperar_s = _validar_inteiro("ler", "--esperar", vals.get("--esperar"), minimo=0, maximo=86400)
+    dados = _ler_lote_com_espera(cli, ref, esperar_s)
+    txt = formatar_lote_texto(dados)
+    res = _res_ler(EnvelopeLeitura(chave=str(dados.get("lote") or alvo), classe="lote", conteudo=txt, dado=dados), quer_json=quer_json)
+    if quer_json and res.json_payload is not None:
+        res.json_payload.update(
+            {
+                "numero": dados.get("numero"),
+                "lote": dados.get("lote") or alvo,
+                "estado": dados.get("estado"),
+                "concluidos": int(dados.get("concluidos") or 0),
+                "pendentes_decisao": int(dados.get("pendentes_decisao") or 0),
+                "cancelados": int(dados.get("cancelados") or 0),
+            }
+        )
+    return res
 
 
 def _ler_lote_com_espera(cli: ClienteAcervo, ref: str, esperar_s: int | None) -> dict[str, Any]:

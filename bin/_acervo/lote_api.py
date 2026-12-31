@@ -44,9 +44,7 @@ def _eh_fantasma(caminho: Path, raiz: Path) -> bool:
         if parte.startswith(".") or parte.lower() in _PASTAS_IGNORADAS:
             return True
     nome = caminho.name
-    if nome.startswith(".") or nome.lower() in _ARQUIVOS_FANTASMA:
-        return True
-    return False
+    return nome.startswith(".") or nome.lower() in _ARQUIVOS_FANTASMA
 
 
 def _sha256_arquivo(caminho: Path) -> str:
