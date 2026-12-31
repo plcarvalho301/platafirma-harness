@@ -244,11 +244,27 @@ def _formatar_criacao(
     return ResultadoLote(cab + formatar_lote_texto(dado))
 
 
+def _normalizar_metodo_vazio(args: Sequence[str]) -> list[str]:
+    limpos: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--metodo" and i + 1 < len(args) and not args[i + 1].strip():
+            i += 2
+            continue
+        if tok.startswith("--metodo=") and not tok.partition("=")[2].strip():
+            i += 1
+            continue
+        limpos.append(tok)
+        i += 1
+    return limpos
+
+
 def executar_criar_lote(cli: ClienteAcervo, resto: Sequence[str], stdin_txt: str) -> ResultadoLote:
     """Executa `acervo criar lote` para entrada de pasta/arquivo/gdrive ou reextração de obras."""
     pos, vals, bools = analisar_opcoes(
         "criar",
-        resto,
+        _normalizar_metodo_vazio(resto),
         com_valor=frozenset({"--origem", "--tipo", "--metodo", "--obra", "--pedido"}),
         sem_valor=frozenset({"--json"}),
     )

@@ -1,38 +1,33 @@
 # Configuração operacional v2 do pipeline de ingestão do acervo (configuracao:ingestao).
-# Implementa ciclo:ingerir-obra (entrada -> subir-conversor -> incorporar -> transcrever ->
-# desligar-conversor -> catalogar-maquina -> conferir-duplicatas -> fechar-lote).
+# Conduz a entrada de arquivos novos pela API única do acervo em cinco passos:
+# abrir-lote -> subir-conversor -> acompanhar-lote -> desligar-conversor -> encerrar-lote.
 versao_esquema: 2
 pipeline: ingestao
 entra_por: acervo
 parametros:
-  # Pasta de entrada local ou do Drive; omitida, o passo entrada usa a pasta padrão do dono no Drive
-  # (1k8MlHOkqo3co8nEVJhVUmCdW4xTOsLnW, https://drive.google.com/drive/folders/1k8MlHOkqo3co8nEVJhVUmCdW4xTOsLnW).
   - nome: origem
     tipo: texto
-    obrigatorio: false
-  # Coleção de destino (firma ou pessoal); omitida, o passo entrada usa firma.
-  - nome: colecao
+    obrigatorio: true
+  - nome: metodo
     tipo: texto
     obrigatorio: false
 tempo_maximo: 7200
 cache_vereditos: nenhum
 instrucoes:
-  - id: entrada
+  - id: abrir-lote
     verbo: acervo
-    ato: ingerir
+    ato: criar
     substrato: "substrato:balde-acervo"
     args:
       - lote
-      - entrada
       - --origem
       - "{origem}"
-      - --colecao
-      - "{colecao}"
+      - --metodo
+      - "{metodo}"
       - --json
     saidas:
-      - origem_local
-      - sha256_pasta
-      - manifesto_id
+      - numero
+      - lote
     tempo_maximo: 1800
     em_saida:
       "0": segue
@@ -73,48 +68,20 @@ instrucoes:
         - --se-ocioso
       tempo_maximo: 30
 
-  - id: incorporar
+  - id: acompanhar-lote
     verbo: acervo
-    ato: ingerir
+    ato: ler
     substrato: "conjunto-de-dados:biblioteca"
     args:
-      - lote
-      - incorporar
-      - --origem-local
-      - "{entrada.origem_local}"
-      - --sha256-pasta
-      - "{entrada.sha256_pasta}"
-      - --manifesto
-      - "{entrada.manifesto_id}"
-      - --colecao
-      - "{colecao}"
+      - "{abrir-lote.lote}"
+      - --esperar
+      - "3600"
       - --json
     saidas:
-      - lote_id
-      - obras_criadas
-    tempo_maximo: 600
-    em_saida:
-      "0": segue
-      "1": para
-      "2": para
-      "3": para
-      "4": para
-      "5": para
-    volta: nenhuma
-
-  - id: transcrever
-    verbo: acervo
-    ato: espelhar
-    substrato: "conjunto-de-dados:biblioteca"
-    args:
-      - lote
-      - "{incorporar.lote_id}"
-      - --paralelo-replicas
-      - --json
-    saidas:
-      - transcritas
-      - excecoes_transcricao
-    tempo_maximo: 4200
+      - estado
+      - concluidos
+      - pendentes_decisao
+    tempo_maximo: 3720
     em_saida:
       "0": segue
       "1": para
@@ -143,61 +110,17 @@ instrucoes:
       "5": para
     volta: nenhuma
 
-  - id: catalogar-maquina
+  - id: encerrar-lote
     verbo: acervo
-    ato: catalogar
+    ato: encerrar
     substrato: "conjunto-de-dados:biblioteca"
     args:
-      - lote
-      - "{incorporar.lote_id}"
-      - --maquina
+      - "{abrir-lote.lote}"
+      - --se-sem-pendencia
       - --json
     saidas:
-      - lacunas_catalogacao
-      - obras_sem_especie
-    tempo_maximo: 300
-    em_saida:
-      "0": segue
-      "1": para
-      "2": para
-      "3": para
-      "4": para
-      "5": para
-    volta: nenhuma
-
-  - id: conferir-duplicatas
-    verbo: acervo
-    ato: verificar
-    substrato: "conjunto-de-dados:biblioteca"
-    args:
-      - lote
-      - "{incorporar.lote_id}"
-      - --duplicatas
-      - --json
-    saidas:
-      - duplicatas_estacionadas
-    tempo_maximo: 300
-    em_saida:
-      "0": segue
-      "1": para
-      "2": para
-      "3": para
-      "4": para
-      "5": para
-    volta: nenhuma
-
-  - id: fechar-lote
-    verbo: acervo
-    ato: promover
-    substrato: "conjunto-de-dados:biblioteca"
-    args:
-      - lote
-      - "{incorporar.lote_id}"
-      - --fechar
-      - --json
-    saidas:
-      - resumo_lote
-    tempo_maximo: 300
+      - encerrado
+    tempo_maximo: 120
     em_saida:
       "0": segue
       "1": para
