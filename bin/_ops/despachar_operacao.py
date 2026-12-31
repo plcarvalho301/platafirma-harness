@@ -449,7 +449,7 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     if args_peca:
         cmd.append("--")
         cmd.extend(args_peca)
-    if slug not in {"rodador-de-bateria", "sintonia"}:
+    if slug not in {"rodador-de-bateria", "sintonia", "carga-acervo-obras"}:
         return _rodar_subprocesso(cmd)
     return _executar_peca_estruturada(slug, cmd)
 
