@@ -6,6 +6,7 @@ import os
 import secrets
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,12 @@ TEXTO_MAX = 200_000
 SCHEMA_V = 2
 _FUSO = timezone(timedelta(hours=-3))
 _RECUSADA = 422
+# A fala que abre a sessão no claude.ai, gravada pela porta na hora: o cliente não manda a conversa à casa,
+# e a abertura é o único envio que passa por ela. A exportação traz a mesma fala depois, com outro número.
+CLIENTE_DA_ABERTURA = "claude-ai"
+TURNO_DA_ABERTURA = "T1"
+LUGAR_DA_ABERTURA = "porta/abertura/"
+INSTRUMENTO_DA_ABERTURA = "instrumento:porta-abertura"
 
 
 class _Recusada(Exception):
@@ -135,6 +142,46 @@ class BaldeDeFalas:
             },
         }
         self._chamar(ROTA, {"eventos": [evento]})
+
+    def guardar_abertura(self, sessao_da_casa: str, texto: str, dita_em: datetime, cadeira: str | None) -> str | None:
+        """Admite a fala que abriu a sessão no claude.ai; repetir com a mesma sessão devolve a mesma chave.
+
+        A conversa do cliente não chega à porta, e a sessão da casa ocupa o lugar dela na identidade.
+        """
+        lugar = f"{LUGAR_DA_ABERTURA}{sessao_da_casa}"
+        sinal = Sinal(
+            instrumento=INSTRUMENTO_DA_ABERTURA, tipo="envio", ts=dita_em, origem=lugar,
+            sobre="servico:porta:porta", payload={}, conversa=sessao_da_casa,
+            sessao=sessao_da_casa, turno=TURNO_DA_ABERTURA, quem=cadeira,
+        )
+        fala = Fala(
+            cliente=CLIENTE_DA_ABERTURA, conversa=sessao_da_casa, envio=TURNO_DA_ABERTURA,
+            texto=texto, colagens=(), lugar=lugar,
+        )
+        return self.guardar(sinal, fala)
+
+    def falas_da_abertura(self, sessao_da_casa: str) -> list[tuple[str, str, datetime]]:
+        """Chave, texto e instante de cada fala que a porta gravou na abertura desta sessão da casa."""
+        filtros = {
+            "situacao": "todas", "cliente": CLIENTE_DA_ABERTURA, "parte": "fala",
+            "sessao_da_casa": sessao_da_casa, "turno": TURNO_DA_ABERTURA,
+        }
+        itens = self._chamar(f"{ROTA}?{urllib.parse.urlencode(filtros)}", None, "GET").get("itens") or []
+        achadas: list[tuple[str, str, datetime]] = []
+        for item in itens:
+            dados = item.get("dados") if isinstance(item, dict) else None
+            if not isinstance(dados, dict):
+                continue
+            lugares = [str(v) for v in dados.get("lugares") or []]
+            if not any(v.startswith(LUGAR_DA_ABERTURA) for v in lugares):
+                continue
+            try:
+                dita_em = datetime.fromisoformat(str(dados.get("dita_em")))
+            except ValueError:
+                continue
+            if item.get("chave") and isinstance(item.get("texto"), str) and dita_em.tzinfo is not None:
+                achadas.append((str(item["chave"]), item["texto"], dita_em))
+        return achadas
 
     def guardar(self, sinal: Sinal, fala: Fala, *, exigir: bool = False) -> str | None:
         """Admite a fala e cada texto colado nela; devolve a chave da fala.

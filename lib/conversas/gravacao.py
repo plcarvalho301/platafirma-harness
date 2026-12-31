@@ -111,6 +111,9 @@ class Gravador:
                 sinal.payload["chave_da_fala"] = conhecidas[sinal.origem] or None
                 repetidos.add(sinal.sinal_id)
                 continue
+            if sinal.payload.get("chave_da_fala"):
+                # A fala já está no balde por outro caminho, e o envio só aponta para ela.
+                continue
             chave = self.balde().guardar(sinal, sinal.fala, exigir=self._exigir_fala)
             if self._exigir_fala and not chave:
                 raise Falha(1, f"envio sem chave da fala em {sinal.fala.lugar}")

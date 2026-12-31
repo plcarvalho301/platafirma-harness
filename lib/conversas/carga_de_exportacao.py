@@ -13,7 +13,7 @@ from typing import IO, Protocol
 import oplog_extracao
 from telemetria_porta import ClienteTelemetria, Falha
 
-from conversas import contar_uma_vez, exportacoes, exportacoes_outras, pares
+from conversas import contar_uma_vez, exportacoes, exportacoes_outras, falas, pares
 from conversas.banco import Banco, ChamadaDoTurno
 from conversas.comum import Sinal
 from conversas.contar_uma_vez import EnvioGravado
@@ -107,6 +107,28 @@ class _Deduplicador:
             self._chamadas_turno[chave] = self._banco.chamadas_do_turno(conversa, turno)
         return self._chamadas_turno[chave]
 
+    def _ligar_a_abertura(self, envio: Sinal) -> None:
+        """Liga o envio à fala que a porta gravou na abertura da mesma sessão, quando é a mesma fala.
+
+        Vale para o primeiro envio do claude.ai com a sessão da casa escrita na conversa: o texto igual,
+        sem contar espaços, e a até dois minutos. Com duas candidatas, nada se liga.
+        """
+        fala = envio.fala
+        if (
+            fala is None or fala.cliente != falas.CLIENTE_DA_ABERTURA
+            or envio.turno != falas.TURNO_DA_ABERTURA or not envio.sessao
+        ):
+            return
+        igual = contar_uma_vez.sem_espacos(fala.texto)
+        achadas = [
+            chave for chave, texto, dita_em in self._gravador.balde().falas_da_abertura(envio.sessao)
+            if abs(dita_em - envio.ts) <= contar_uma_vez.FOLGA and contar_uma_vez.sem_espacos(texto) == igual
+        ]
+        if len(achadas) != 1:
+            return
+        self._gravador.balde().somar_lugar(achadas[0], envio, fala.lugar)
+        envio.payload["chave_da_fala"] = achadas[0]
+
     def _casar_envios(
         self, envios: list[Sinal], gravados: list[EnvioGravado]
     ) -> tuple[dict[str, EnvioGravado], set[int], set[int]]:
@@ -124,6 +146,7 @@ class _Deduplicador:
                 continue
             casado = par.envio
             if casado is None:
+                self._ligar_a_abertura(envio)
                 continue
             if casado.chave_da_fala:
                 self._gravador.balde().somar_lugar(casado.chave_da_fala, envio, envio.fala.lugar)
@@ -159,6 +182,8 @@ class _Deduplicador:
             envios[0].instrumento, min(horas) - contar_uma_vez.FOLGA, max(horas) + contar_uma_vez.FOLGA
         )
         if not gravados:
+            for envio in envios:
+                self._ligar_a_abertura(envio)
             return sinais, set()
         casados_por_turno, envios_casados, linhas_repetidas = self._casar_envios(envios, gravados)
         if not envios_casados:
