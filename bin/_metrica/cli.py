@@ -1398,7 +1398,9 @@ e `comportamento` leem argumento, erro e a ordem das chamadas: seguem no bruto, 
 --latencia  so em `verbos`, do banco da telemetria ou, no dia de hoje e com --fonte bruto, do bruto
             com os mesmos baldes: por verbo e por verbo:ato, os baldes de dur_ms,
             `sem_duracao`, a faixa do p50 e do p90 e o tempo total estimado; --resumo ordena pelo tempo, --csv da
-            uma linha por verbo:ato (#3414)
+            uma linha por verbo:ato (#3414). O JSON e o --resumo trazem tambem cada fase da chamada, em todos os
+            verbos e em cada um: quantas chamadas passaram por ela, p50, p90 e pior caso em ms, e o resto que
+            nenhuma fase explica
 --bytes     so em `verbos`, do banco da telemetria: por verbo e por verbo:ato, numa ordem so (o
             transporte entra marcado), giros, bytes servidos, %, p50 e p90, podados e cortados; --resumo ordena
             pelos servidos, --csv da uma linha por verbo:ato. Byte nao e token (#3751)

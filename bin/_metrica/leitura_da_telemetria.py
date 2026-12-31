@@ -32,6 +32,9 @@ _COLUNAS = (*DIMENSOES, "n", *_BALDES, "sem_duracao", *_BYTES)
 _FAIXAS = (("1", 1), ("2-5", 5), ("6-20", 20), ("21-50", 50))
 _FAIXA_ABERTA = "51+"
 
+# O tempo da chamada que nenhuma fase explica, medido ao lado delas.
+RESTO = "resto"
+
 # As três medidas saem da mesma consulta. A dimensão que não foi pedida vai nula e não separa grupo.
 _SQL_GIROS = """
     WITH giro AS (
@@ -76,6 +79,26 @@ _SQL_GIROS = """
      WHERE local::date = ANY(%s::date[])
      GROUP BY 1, 2, 3, 4, 5, 6, 7
      ORDER BY 1, 2, 3, 4, 5, 6, 7
+"""
+
+# O verbo nulo é a medida de todos juntos: percentil não se soma, e por isso sai da mesma consulta.
+_SQL_FASES = """
+    WITH giro AS (
+        SELECT substr(c.sobre, 7) AS tool, c.fases, c.resto_ms
+          FROM vista.chamada c
+         WHERE c.instrumento = 'instrumento:porta-chamada' AND starts_with(c.sobre, 'verbo:')
+           AND c.ts >= %s AND c.ts < %s AND (c.ts AT TIME ZONE 'America/Sao_Paulo')::date = ANY(%s::date[])
+           AND (%s::text IS NULL OR c.quem = %s) AND c.fases IS NOT NULL
+    ), tempo AS (
+        SELECT g.tool, f.fase, f.ms::int AS ms
+          FROM giro g CROSS JOIN LATERAL jsonb_each_text(g.fases) AS f(fase, ms)
+         UNION ALL
+        SELECT tool, %s::text, resto_ms FROM giro WHERE resto_ms IS NOT NULL
+    )
+    SELECT tool, fase, count(*), percentile_disc(0.5) WITHIN GROUP (ORDER BY ms),
+           percentile_disc(0.9) WITHIN GROUP (ORDER BY ms), max(ms)
+      FROM tempo
+     GROUP BY GROUPING SETS ((fase), (tool, fase))
 """
 
 _SQL_CARGAS = """
@@ -203,6 +226,17 @@ def medir_giros(banco: Consulta, dias: list[str], por: list[str], medida: str = 
             serie |= {campo: valores[campo] for campo in _BYTES}
         series.append(serie)
     return series
+
+
+def medir_fases(banco: Consulta, dias: list[str], cadeira: str | None = None) -> list[dict[str, Any]]:
+    """Quantas chamadas passaram por cada fase e quanto ela levou, por verbo e, com `tool` vazio, em todos.
+
+    `RESTO` entra como fase. A chamada sem fase gravada não entra.
+    """
+    inicio, fim = _janela(dias)
+    colunas = ("tool", "fase", "n", "p50_ms", "p90_ms", "pior_ms")
+    linhas = banco.consultar(_SQL_FASES, [inicio, fim, dias, cadeira, cadeira, RESTO])
+    return [dict(zip(colunas, linha, strict=True)) for linha in linhas]
 
 
 def _faixa_da_contagem(n: int) -> str:

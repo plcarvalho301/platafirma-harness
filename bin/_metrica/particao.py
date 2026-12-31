@@ -20,6 +20,7 @@ não sumir.
 """
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
@@ -456,11 +457,57 @@ def _linha_latencia(baldes: dict, sem_duracao: int) -> dict:
             "baldes": {nome: int(baldes.get(nome) or 0) for _, _, nome in _limites()}}
 
 
+# A ordem em que as fases correm na chamada. A que não está aqui sai depois delas, e `resto` por último.
+FASES = ("autorizacao", "comando", "leitura_delegada", "poda", "engate", "gravacao_da_sessao")
+REGRA_FASES = ("n = chamadas que passaram pela fase, e a fase que não correu fica fora em vez de contar zero; p50 e p90 = "
+               "percentil discreto, em ms; resto = tempo total menos a soma das fases. Percentil de fase não se soma")
+
+
+def _ordem_da_fase(fase: str) -> tuple[int, str]:
+    if fase == telemetria.RESTO:
+        return len(FASES) + 1, ""
+    return (FASES.index(fase), "") if fase in FASES else (len(FASES), fase)
+
+
+def _arrumar_fases(medidas: list[dict]) -> dict:
+    """As medidas de `medir_fases` em dois blocos, `todos` e `por_verbo`, com as fases na ordem em que correm."""
+    todos: dict = {}
+    por_verbo: dict = defaultdict(dict)
+    for m in sorted(medidas, key=lambda m: (m["tool"] or "", _ordem_da_fase(m["fase"]))):
+        bloco = todos if m["tool"] is None else por_verbo[m["tool"]]
+        bloco[m["fase"]] = {campo: m[campo] for campo in ("n", "p50_ms", "p90_ms", "pior_ms")}
+    return {"regra": REGRA_FASES, "todos": todos, "por_verbo": dict(por_verbo)}
+
+
+def _percentil_discreto(ordenados: list[int], p: float) -> int:
+    return ordenados[math.ceil(p * len(ordenados)) - 1]
+
+
+def _medir_fases_do_bruto(giros: list[dict]) -> list[dict]:
+    """A conta de `telemetria.medir_fases`, sobre os giros do bruto."""
+    tempos: dict = defaultdict(list)
+    for g in giros:
+        fases = g["bruto"].get("fases")
+        if not isinstance(fases, dict):
+            continue
+        if g["dur_ms"] is not None:
+            fases = {**fases, telemetria.RESTO: g["dur_ms"] - sum(fases.values())}
+        for fase, ms in fases.items():
+            tempos[(None, fase)].append(ms)
+            tempos[(g["tool"] or "-", fase)].append(ms)
+    medidas = []
+    for (tool, fase), valores in tempos.items():
+        valores.sort()
+        medidas.append({"tool": tool, "fase": fase, "n": len(valores), "p50_ms": _percentil_discreto(valores, 0.5),
+                        "p90_ms": _percentil_discreto(valores, 0.9), "pior_ms": valores[-1]})
+    return medidas
+
+
 def latencia_da_particao(banco: telemetria.Consulta, dias: list[str], transporte: tuple,
                          cadeira: str | None = None) -> dict:
     """A latência por verbo e por verbo:ato, cada linha com os baldes, `sem_duracao`, a faixa do p50
     e do p90 e o tempo total estimado; ordem: tempo estimado desc. O transporte (malote, ler_arquivo...) sai à parte,
-    como na contagem."""
+    como na contagem. `fases` traz o tempo de cada fase da chamada, em todos os verbos e em cada um."""
     por = ["tool", "ato"] + (["cadeira"] if cadeira else [])
     series = telemetria.medir_giros(banco, dias, por, medida="latencia")
     if cadeira:
@@ -484,7 +531,8 @@ def latencia_da_particao(banco: telemetria.Consulta, dias: list[str], transporte
     return {"medida": "latencia", "regra": REGRA_LATENCIA,
             "por_verbo": ordem({t: d for t, d in tools.items() if t not in transporte}),
             "por_ato": ordem(atos),
-            "transporte": ordem({t: d for t, d in tools.items() if t in transporte})}
+            "transporte": ordem({t: d for t, d in tools.items() if t in transporte}),
+            "fases": _arrumar_fases(telemetria.medir_fases(banco, dias, cadeira))}
 
 
 def _balde_de_ms(dur_ms: float) -> str:
@@ -495,7 +543,7 @@ def _balde_de_ms(dur_ms: float) -> str:
 
 
 def latencia_do_bruto(giros: list[dict], transporte: tuple) -> dict:
-    """Calcula a tabela de latência (os mesmos baldes) sobre os giros do bruto."""
+    """Calcula a tabela de latência (os mesmos baldes e as mesmas fases) sobre os giros do bruto."""
     soma_tool: dict = defaultdict(Counter)
     soma_ato: dict = defaultdict(Counter)
     sem_tool, sem_ato = Counter(), Counter()
@@ -528,6 +576,7 @@ def latencia_do_bruto(giros: list[dict], transporte: tuple) -> dict:
         "por_verbo": ordem({t: d for t, d in tools.items() if t not in transporte}),
         "por_ato": ordem(atos),
         "transporte": ordem({t: d for t, d in tools.items() if t in transporte}),
+        "fases": _arrumar_fases(_medir_fases_do_bruto(giros)),
     }
 
 
@@ -559,6 +608,18 @@ def latencia_csv(r: dict) -> list[str]:
     return linhas
 
 
+def _fases_texto(fases: dict) -> list[str]:
+    if not fases["todos"]:
+        return ["fases da chamada: nenhuma chamada da janela tem fase gravada"]
+    linhas = ["tempo por fase da chamada, em ms:",
+              f"{'verbo':16s} {'fase':20s} {'giros':>6s} {'p50':>8s} {'p90':>8s} {'pior':>8s}"]
+    for verbo, medidas in (("(todos)", fases["todos"]), *fases["por_verbo"].items()):
+        for fase, d in medidas.items():
+            linhas.append(f"{verbo:16s} {fase:20s} {d['n']:6d} {d['p50_ms']:8d} {d['p90_ms']:8d} {d['pior_ms']:8d}")
+    linhas.append("regra das fases: " + fases["regra"])
+    return linhas
+
+
 def latencia_texto(r: dict, top_atos: int = 20) -> list[str]:
     linhas = [_cabecalho("verbos --latencia", r), *_cobertura_texto(r.get("cobertura") or [])]
     if r.get("resultado") == "ausente":
@@ -582,6 +643,8 @@ def latencia_texto(r: dict, top_atos: int = 20) -> list[str]:
         linhas.append("transporte (não é verbo da planilha):")
         for v, d in lat["transporte"].items():
             linhas.append(f"  {v:14s} {d['n']:6d} com duração · {d['sem_duracao']:5d} sem · p50 {_faixa_texto(d['p50'])}")
+    linhas.append("")
+    linhas.extend(_fases_texto(lat["fases"]))
     linhas.append("")
     linhas.append("regra: " + lat["regra"])
     return linhas
