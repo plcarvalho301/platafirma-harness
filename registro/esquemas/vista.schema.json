@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/vista/v1.schema.json",
   "title": "Molde da operação de vista",
-  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, modelo aberto). A definição #/$defs/base serve de extensão para índice, tela e diagrama; a raiz fechada valida vistas de dados somente leitura (view SQL, função SQL tabular, família de views SQL, projeção compilada, registro chave-valor e arquivo JSONL). As naturezas registro-chave-valor e arquivo-jsonl exigem o bloco de retenção, porque o dado delas expira ou roda sem vigência em banco.",
+  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, modelo aberto). A definição #/$defs/base serve de extensão para índice, tela e diagrama; a raiz fechada valida vistas de dados somente leitura (view SQL, função SQL tabular, família de views SQL, projeção compilada, registro chave-valor, arquivo JSONL e resultado de análise). As naturezas registro-chave-valor, arquivo-jsonl e resultado-de-analise exigem o bloco de retenção, porque o dado delas expira ou é descartado ao vencer; resultado-de-analise exige também o bloco de procedência.",
   "allOf": [
     {
       "$ref": "#/$defs/base"
@@ -120,6 +120,24 @@
           "retencao"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "const": "resultado-de-analise"
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "required": [
+          "procedencia",
+          "retencao"
+        ]
+      }
     }
   ],
   "required": [
@@ -137,7 +155,8 @@
         "familia-views-sql",
         "projecao-compilada",
         "registro-chave-valor",
-        "arquivo-jsonl"
+        "arquivo-jsonl",
+        "resultado-de-analise"
       ]
     },
     "contrapartida": {
@@ -318,7 +337,7 @@
       }
     },
     "procedencia": {
-      "description": "Metadados de procedência e frescor para projeções compiladas (Política 0012) e vistas derivadas por lote.",
+      "description": "Metadados de procedência e frescor para projeções compiladas (Política 0012), resultados de análise e vistas derivadas por lote.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -326,7 +345,7 @@
       ],
       "properties": {
         "campos": {
-          "description": "Campos do bloco de procedência presentes no artefato (na Política 0012: fornada, revisao, compilado_em, digest, versao_formato, ficha).",
+          "description": "Campos do bloco de procedência presentes no artefato (na Política 0012: fornada, revisao, compilado_em, digest, versao_formato, ficha; em resultado-de-analise: receita, versão da base, instante do corte e dia da montagem).",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -385,7 +404,7 @@
       }
     },
     "retencao": {
-      "description": "Por quanto tempo o dado da vista fica legível e como sai, exigido nas naturezas registro-chave-valor e arquivo-jsonl, que não têm filtro de vigência em banco.",
+      "description": "Por quanto tempo o dado da vista fica legível e como sai, exigido nas naturezas registro-chave-valor, arquivo-jsonl e resultado-de-analise, cujo dado expira ou é descartado ao vencer.",
       "type": "object",
       "additionalProperties": false,
       "required": [
