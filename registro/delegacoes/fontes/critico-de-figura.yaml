@@ -5,4 +5,3 @@ modelos:
     executor: claude-cli
     modelo_execucao: sonnet
     conta_pagadora: {id: agente-consultado, regime: federacao}
-    padrao: true

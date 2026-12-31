@@ -35,6 +35,8 @@ LOTE = 1000
 SCHEMA_V = 1
 # A versão 3 da chamada traz turno_fonte, classe_fonte e origem_sessao; a maior troca o sinal já gravado.
 SCHEMA_V_CHAMADA = 3
+# A versão 2 da execução pareia inicio e fim pela chave <execucao>:<fase> e traz o gasto.
+SCHEMA_V_EXECUCAO = 2
 TIMEOUT_PADRAO_S = 180.0
 API_URL_PADRAO = "http://127.0.0.1:8114"
 DB_HOST_PADRAO = "127.0.0.1"
@@ -331,19 +333,53 @@ def _payload_fecho(reg: dict[str, Any], release: str) -> dict[str, Any]:
     })
 
 
+def _primeiro_inteiro(valores: tuple[Any, ...], *, minimo: int | None = None) -> int | None:
+    for bruto in valores:
+        valor = _inteiro(bruto, minimo=minimo)
+        if valor is not None:
+            return valor
+    return None
+
+
+def _primeiro_numero(valores: tuple[Any, ...]) -> float | None:
+    for bruto in valores:
+        valor = _numero(bruto)
+        if valor is not None:
+            return valor
+    return None
+
+
 def _payload_execucao(reg: dict[str, Any], release: str) -> dict[str, Any]:
-    return _limpar_payload({
+    estado = _texto(reg.get("estado"))
+    fase = _texto(reg.get("fase")) or ("inicio" if estado == "em_andamento" else "fim")
+    gasto = reg.get("gasto") if isinstance(reg.get("gasto"), dict) else {}
+    limites = reg.get("limites") if isinstance(reg.get("limites"), dict) else {}
+    teto = limites.get("teto") if isinstance(limites.get("teto"), dict) else {}
+    parada = reg.get("parada") if isinstance(reg.get("parada"), dict) else {}
+    base: dict[str, Any] = {
         "release": release,
-        "fase": _texto(reg.get("fase")) or "fim",
-        "passo": _texto(reg.get("passo") or reg.get("papel")),
-        "exit_code": _inteiro(reg.get("exit_code")),
-        "motivo_parada": _texto(reg.get("motivo_parada") or reg.get("motivo")),
-        "dur_ms": _inteiro(reg.get("dur_ms"), minimo=0),
+        "fase": fase,
+        "passo": _texto(reg.get("passo") or reg.get("papel") or reg.get("encargo") or reg.get("alvo_chave")),
         "modelo": _texto(reg.get("modelo")),
-        "chamadas_usadas": _inteiro(reg.get("chamadas_usadas") or reg.get("giros"), minimo=0),
-        "teto_chamadas": _inteiro(reg.get("teto_chamadas") or reg.get("teto_giros"), minimo=0),
-        "custo_k": _numero(reg.get("custo_k")),
-    })
+        "teto_chamadas": _primeiro_inteiro(
+            (reg.get("teto_chamadas"), reg.get("teto_giros"), teto.get("chamadas")),
+            minimo=0,
+        ),
+    }
+    if fase != "inicio":
+        base.update({
+            "exit_code": _inteiro(reg.get("exit_code")),
+            "motivo_parada": _texto(
+                reg.get("motivo_parada") or reg.get("motivo") or parada.get("motivo") or reg.get("desfecho")
+            ),
+            "dur_ms": _inteiro(reg.get("dur_ms"), minimo=0),
+            "chamadas_usadas": _primeiro_inteiro(
+                (reg.get("chamadas_usadas"), reg.get("giros"), gasto.get("turnos")),
+                minimo=0,
+            ),
+            "custo_k": _primeiro_numero((reg.get("custo_k"), gasto.get("custo_usd"))),
+        })
+    return _limpar_payload(base)
 
 
 def _classificar_linha(
@@ -420,9 +456,13 @@ def traduzir_linha(
     release = _texto(reg.get("mapa_v")) or release_padrao
     esfera, tipo, instrumento, sobre, payload = _classificar_linha(reg, release)
     evento_uuid = _uuid_str(reg.get("evento_id"))
-    origem = evento_uuid or oplog.evento_id_da_linha(dia, linha_n)
-
     execucao = oplog_extracao.execucao_da_linha(reg)
+    chave_exec = execucao or _texto(reg.get("execucao_id"))
+    if tipo == "execucao" and chave_exec:
+        origem = f"{chave_exec}:{payload.get('fase') or 'fim'}"
+    else:
+        origem = evento_uuid or oplog.evento_id_da_linha(dia, linha_n)
+
     sessao_raw = reg.get("sessao_id")
     sessao = None if (execucao and sessao_raw == execucao) else _uuid_str(sessao_raw)
     quem = _texto(reg.get("cadeira"))
@@ -431,11 +471,16 @@ def traduzir_linha(
         quem = None
 
     texto_original = bruta.decode("utf-8", errors="replace").replace("\x00", "\ufffd")
+    schema_v = (
+        SCHEMA_V_CHAMADA
+        if tipo == "chamada"
+        else (SCHEMA_V_EXECUCAO if tipo == "execucao" else SCHEMA_V)
+    )
     sinal: dict[str, Any] = {
         "esfera": esfera,
         "instrumento": instrumento,
         "tipo_de_sinal": tipo,
-        "schema_v": SCHEMA_V_CHAMADA if tipo == "chamada" else SCHEMA_V,
+        "schema_v": schema_v,
         "ts": ts_iso,
         "origem": origem,
         "sobre": sobre,

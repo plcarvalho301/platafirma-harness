@@ -126,6 +126,8 @@ def _ident_ambiente_padrao(ident: Mapping[str, Any]) -> dict[str, Any]:
     )
     for chave_ident, var_env in (
         ("turno_id", "PF_TURNO_ID"),
+        ("rastro", "PF_RASTRO"),
+        ("execucao_despacho", "PF_EXECUCAO_DESPACHO"),
         ("rotina_slug", "PF_ROTINA_SLUG"),
         ("declarante", "PF_ROTINA_DECLARANTE"),
         ("rotina_dono", "PF_ROTINA_DONO"),

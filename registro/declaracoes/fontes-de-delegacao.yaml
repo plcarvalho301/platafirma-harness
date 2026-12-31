@@ -4,16 +4,16 @@ sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
 leitura_do_que_entra: recusa-o-desconhecido
-resumo: Executor, nome de execução, conta pagadora e padrão de cada modelo que a cadeirinha aceita, e, em formas.yaml, o teto padrão de cada senioridade e as contas que o despacho pode escolher por executor, compilados em projecoes/current/delegacoes/.
+resumo: Executor, nome de execução e conta pagadora de cada modelo que a cadeirinha aceita (o padrão e os limites locais moram na ficha cadeirinha:<slug>), e, em formas.yaml, o teto padrão de cada senioridade e as contas que o despacho pode escolher por executor, compilados em projecoes/current/delegacoes/.
 lugar: "platafirma-harness@registro/delegacoes/fontes/<slug>.yaml"
 forma_canonica:
   - "platafirma-harness@registro/esquemas/delegacao.schema.json"
 forma:
   - "Arquivo YAML 1.2.2 em registro/delegacoes/fontes/<slug>.yaml validado contra registro/esquemas/delegacao.schema.json."
-exemplo: "versao_esquema: 2\ncadeirinha: critico-de-figura\nmodelos:\n  - modelo: claude-sonnet\n    executor: claude-cli\n    modelo_execucao: sonnet\n    conta_pagadora: {id: agente-consultado, regime: federacao}\n    padrao: true"
+exemplo: "versao_esquema: 2\ncadeirinha: critico-de-figura\nmodelos:\n  - modelo: claude-sonnet\n    executor: claude-cli\n    modelo_execucao: sonnet\n    conta_pagadora: {id: agente-consultado, regime: federacao}"
 invariantes:
   - "Cada fonte tem ficha cadeirinha:<slug> com senioridade, e cada ficha dessas tem fonte."
-  - "Os modelos da fonte são os que a ficha aceita, com um só marcado como padrão."
+  - "Os modelos da fonte são os que a ficha aceita, e o padrão vem da ligação usa-por-padrao da ficha."
   - "A conta pagadora do modelo é uma das contas do executor dele, quando formas.yaml as declara."
 obrigacao:
   manda:
@@ -23,7 +23,7 @@ obrigacao:
       pode_faltar: false
     - nome: modelos
       tipo: array
-      significado: Modelos aceitos, cada um com executor, nome de execução e conta pagadora, e um só marcado como padrão.
+      significado: Modelos aceitos, cada um com executor, nome de execução e conta pagadora.
       pode_faltar: false
   credencial: "Commit aprovado na esteira em platafirma-harness."
   antes:

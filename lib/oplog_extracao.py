@@ -323,9 +323,12 @@ def classe_do_giro(reg: dict) -> str:
 
 
 def execucao_da_linha(reg: dict) -> str | None:
-    """A chave da execução delegada que emitiu a linha, ou nulo. A porta a grava em `sessao_id` na chamada atendida; na
-    recusada antes de executar, a linha sai sem sessão e a chave fica só nos campos do passe."""
-    for campo in ("sessao_id", "subsessao_id", "jti"):
+    """A chave da execução delegada que emitiu ou foi aberta pela linha, ou nulo.
+
+    Na chamada feita pela delegação, a chave vem em `sessao_id`, `subsessao_id` ou `jti`;
+    na chamada da cadeira que a despachou e no evento `execucao`, vem em `execucao_id`.
+    """
+    for campo in ("sessao_id", "subsessao_id", "jti", "execucao_id"):
         valor = reg.get(campo)
         if isinstance(valor, str) and _P_EXECUCAO.fullmatch(valor):
             return valor

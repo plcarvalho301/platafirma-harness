@@ -22,7 +22,7 @@
       "const": 2
     },
     "fonte_cadeirinha": {
-      "description": "Uma por cadeirinha pronta, com o mesmo slug da ficha. Papel, senioridade, frase, recorte, teto, instrução e parâmetros moram na ficha.",
+      "description": "Uma por cadeirinha pronta, com o mesmo slug da ficha. Papel, senioridade, frase, recorte, teto, modelo padrão, instrução e parâmetros moram na ficha.",
       "type": "object",
       "additionalProperties": false,
       "required": ["versao_esquema", "cadeirinha", "modelos"],
@@ -31,7 +31,12 @@
         "cadeirinha": {"$ref": "#/$defs/slug"},
         "modelos": {
           "$ref": "#/$defs/modelos",
-          "items": {"not": {"required": ["preco"]}}
+          "items": {
+            "allOf": [
+              {"not": {"required": ["preco"]}},
+              {"not": {"required": ["padrao"]}}
+            ]
+          }
         }
       }
     },
@@ -129,10 +134,6 @@
               "cache": {"type": "number", "minimum": 0},
               "lido_em": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
             }
-          },
-          "vram_max_mib": {
-            "description": "Limite de memória de vídeo da máquina, só no executor ollama.",
-            "$ref": "#/$defs/positivo"
           }
         }
       }
@@ -148,6 +149,10 @@
         "tempo_maximo": {"$ref": "#/$defs/positivo"},
         "num_ctx": {
           "description": "Janela do modelo local quando a ficha não diz outra.",
+          "$ref": "#/$defs/positivo"
+        },
+        "vram_max_mib": {
+          "description": "Teto de memória de vídeo em MiB do modelo local quando a ficha não diz outro.",
           "$ref": "#/$defs/positivo"
         },
         "silencio_segundos": {"$ref": "#/$defs/positivo"}

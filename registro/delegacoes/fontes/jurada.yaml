@@ -5,9 +5,7 @@ modelos:
     executor: claude-cli
     modelo_execucao: haiku
     conta_pagadora: {id: agente-consultado, regime: federacao}
-    padrao: true
   - modelo: qwen
     executor: ollama
     modelo_execucao: "qwen3.5:9b"
     conta_pagadora: {id: local-ollama, regime: local}
-    vram_max_mib: 12288

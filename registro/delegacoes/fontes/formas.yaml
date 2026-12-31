@@ -11,7 +11,6 @@ junior_e_pleno:
       executor: ollama
       modelo_execucao: "qwen3.5:9b"
       conta_pagadora: {id: local-ollama, regime: local}
-      vram_max_mib: 12288
     - modelo: gemini-helium
       executor: agy
       modelo_execucao: gemini-helium-high
@@ -26,6 +25,7 @@ junior_e_pleno:
     chamadas: 300
     tempo_maximo: 900
     num_ctx: 12288
+    vram_max_mib: 12288
 senior:
   frase: "Sênior: abre a cadeira dita, com ofício, voz e postura, no alcance de quem chamou; chame quando a tarefa pede a posição de um ofício."
   modelos:

@@ -78,7 +78,9 @@ _CHAVES_DA_FICHA: frozenset[str] = frozenset(
         "contexto_local",
         "frase",
         "instrucao",
+        "memoria_de_video_mib",
         "num_ctx",
+        "padrao",
         "papel",
         "parametros_obrigatorios",
         "perfil",
@@ -86,6 +88,7 @@ _CHAVES_DA_FICHA: frozenset[str] = frozenset(
         "recorte",
         "senioridade",
         "teto",
+        "vram_max_mib",
     }
 )
 _OPS_LEITURA: frozenset[str] = frozenset(
@@ -554,6 +557,7 @@ def _compilar_modelos(
     ins: _Insumos,
     *,
     ferramentas_local: bool = False,
+    padrao_esperado: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
     erros: list[ErroDelegacaoItem] = []
     linhas: list[dict[str, Any]] = []
@@ -596,13 +600,24 @@ def _compilar_modelos(
             if linha["conta_pagadora"] not in linha["contas"].values():
                 detalhe = f"conta do modelo fora de contas/{linha['executor']} em {FONTE_FORMAS}.yaml"
                 erros.append(ErroDelegacaoItem(slug, f"{onde}/conta_pagadora", REGRA_FONTE, detalhe))
-        if item.get("padrao"):
+        eh_padrao = (mod == padrao_esperado) if padrao_esperado is not None else bool(item.get("padrao"))
+        if eh_padrao:
             linha["padrao"] = True
         linhas.append(linha)
-    padroes = [str(m["modelo"]) for m in declarados if m.get("padrao")]
-    if len(padroes) != 1:
+    if padrao_esperado is None:
+        padroes = [str(m["modelo"]) for m in declarados if m.get("padrao")]
+        if len(padroes) != 1:
+            erros.append(
+                ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"exatamente um modelo padrão, e a fonte marca {padroes}")
+            )
+    elif padrao_esperado and not any(linha.get("padrao") for linha in linhas):
         erros.append(
-            ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"exatamente um modelo padrão, e a fonte marca {padroes}")
+            ErroDelegacaoItem(
+                slug,
+                "modelos",
+                REGRA_FONTE,
+                f"modelo padrão '{padrao_esperado}' ausente nos modelos compilados da fonte",
+            )
         )
     return linhas, erros
 
@@ -614,14 +629,19 @@ def _modelo_padrao(linhas: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any],
     return {k: v for k, v in padrao.items() if k not in fora}, dict(padrao["conta_pagadora"])
 
 
-def _limites_locais(declarados: Sequence[Mapping[str, Any]], num_ctx: int | None) -> dict[str, int]:
+def _limites_locais(
+    declarados: Sequence[Mapping[str, Any]],
+    num_ctx: int | None,
+    vram_max_mib: int | None = None,
+) -> dict[str, int]:
     locais = [m for m in declarados if m["executor"] == EXECUTOR_LOCAL]
     if not locais:
         return {}
-    limites = {"num_ctx": num_ctx} if num_ctx else {}
-    vram = [int(m["vram_max_mib"]) for m in locais if m.get("vram_max_mib")]
-    if vram:
-        limites["vram_max_mib"] = min(vram)
+    limites: dict[str, int] = {}
+    if num_ctx:
+        limites["num_ctx"] = num_ctx
+    if vram_max_mib:
+        limites["vram_max_mib"] = vram_max_mib
     return limites
 
 
@@ -748,6 +768,51 @@ def _conferir_modelos_da_fonte(
     return [ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"só na ficha: {so_ficha}; só na fonte: {so_fonte}")]
 
 
+def _ler_padrao_e_vram_ficha(
+    slug: str,
+    ficha: Mapping[str, Any],
+    aceitos: Sequence[str],
+    linhas_teto: Sequence[Mapping[str, Any]],
+) -> tuple[str, int | None, list[ErroDelegacaoItem]]:
+    erros: list[ErroDelegacaoItem] = []
+    padroes_ficha = _alvos_da_classe(ficha, "usa-por-padrao", "llm")
+    padrao_ficha = ""
+    if len(padroes_ficha) != 1:
+        erros.append(
+            ErroDelegacaoItem(
+                slug,
+                "usa-por-padrao",
+                REGRA_FONTE,
+                f"exatamente um modelo padrão em usa-por-padrao, e a ficha liga {padroes_ficha}",
+            )
+        )
+    else:
+        padrao_ficha = padroes_ficha[0]
+        if padrao_ficha not in aceitos:
+            erros.append(
+                ErroDelegacaoItem(
+                    slug,
+                    "usa-por-padrao",
+                    REGRA_FONTE,
+                    f"modelo padrão '{padrao_ficha}' fora dos modelos aceitos em usa: {aceitos}",
+                )
+            )
+    vram_ficha: int | None = None
+    bruto_vram = linhas_teto[0].get("memoria-de-video-mib") if linhas_teto else None
+    if bruto_vram not in (None, ""):
+        vram_ficha = _inteiro(bruto_vram)
+        if vram_ficha is None or vram_ficha < 1:
+            erros.append(
+                ErroDelegacaoItem(
+                    slug,
+                    "teto/memoria-de-video-mib",
+                    REGRA_FONTE,
+                    f"não é inteiro positivo: {bruto_vram!r}",
+                )
+            )
+    return padrao_ficha, vram_ficha, erros
+
+
 def _compilar_cadeirinha(
     slug: str,
     ficha: Mapping[str, Any],
@@ -768,10 +833,16 @@ def _compilar_cadeirinha(
     erros.extend(_conferir_modelos_da_fonte(slug, aceitos, fonte))
     linhas_teto = _linhas(ficha, "teto")
     teto, err_teto = _ler_teto(slug, "teto", linhas_teto)
+    padrao_ficha, vram_ficha, err_ficha = _ler_padrao_e_vram_ficha(slug, ficha, aceitos, linhas_teto)
+    erros.extend(err_ficha)
     chave_inst, texto_inst, parametros, err_inst = _ler_encargo(slug, ficha, ins)
     superficie, err_sup = superficie_do_recorte(slug, recorte, parametros, ins)
     modelos, err_mod = _compilar_modelos(
-        slug, fonte["modelos"], ins, ferramentas_local=_recorte_somente_leitura(superficie)
+        slug,
+        fonte["modelos"],
+        ins,
+        ferramentas_local=_recorte_somente_leitura(superficie),
+        padrao_esperado=padrao_ficha,
     )
     erros.extend([*err_mod, *err_sup, *err_teto, *err_inst])
 
@@ -806,7 +877,9 @@ def _compilar_cadeirinha(
     if erros or ficha_perfil is None:
         return None, erros
 
-    contexto_local = _inteiro(linhas_teto[0].get("contexto-local")) or ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"].get("num_ctx")
+    teto_padrao_local = ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"]
+    contexto_local = _inteiro(linhas_teto[0].get("contexto-local")) or teto_padrao_local.get("num_ctx")
+    vram_max_mib = vram_ficha or teto_padrao_local.get("vram_max_mib")
     modelo, conta = _modelo_padrao(modelos)
     corpo: dict[str, Any] = {
         "delegacao": slug,
@@ -834,7 +907,7 @@ def _compilar_cadeirinha(
         "modelo": modelo,
         "conta_pagadora": conta,
         "superficie": superficie,
-        "teto": {**teto, **_limites_locais(fonte["modelos"], contexto_local)},
+        "teto": {**teto, **_limites_locais(fonte["modelos"], contexto_local, vram_max_mib)},
         "parametros_obrigatorios": parametros,
         "fecho": {"saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO)},
         "pre_voo": {"parametros_obrigatorios": parametros, **({"instrucao": chave_inst} if chave_inst else {})},
@@ -906,7 +979,7 @@ def _compilar_senior(
         "modelo": modelo,
         "conta_pagadora": conta,
         "superficie": _superficie_da_senior(ins),
-        "teto": {**teto, **_limites_locais(declarados, bloco["teto"].get("num_ctx"))},
+        "teto": {**teto, **_limites_locais(declarados, bloco["teto"].get("num_ctx"), bloco["teto"].get("vram_max_mib"))},
         "parametros_obrigatorios": parametros,
         "pre_voo": {"parametros_obrigatorios": parametros, **({"instrucao": chave_inst} if chave_inst else {})},
     }
@@ -961,7 +1034,8 @@ def _modelos_do_maximo(
     linhas, erros = _compilar_modelos(
         onde, declarados, ins, ferramentas_local=_recorte_somente_leitura(superficie)
     )
-    return linhas, _limites_locais(declarados, ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"].get("num_ctx")), erros
+    teto_local = ins.formas[BLOCO_JUNIOR_E_PLENO]["teto"]
+    return linhas, _limites_locais(declarados, teto_local.get("num_ctx"), teto_local.get("vram_max_mib")), erros
 
 
 def _bloco_maximos(ins: _Insumos) -> tuple[list[dict[str, Any]], list[ErroDelegacaoItem]]:
