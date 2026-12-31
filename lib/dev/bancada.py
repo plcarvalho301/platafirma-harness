@@ -78,18 +78,6 @@ _PAR_DISTANCIA = 2  # `rev-list --left-right --count` devolve atrás e à frente
 _MODO_EXECUTAVEL = 0o755
 _TAMANHO_LOTE_GREP = 250
 _PARTES_LINHA_GREP = 3
-_NOMES_VEDADOS_LEITURA = frozenset({
-    "politica.yaml",
-    "politica.yml",
-    "sujeitos.yaml",
-    "sujeitos.yml",
-    "pap.yaml",
-    "trilha.jsonl",
-    "trilha-bruta.jsonl",
-    "oplog.jsonl",
-})
-_SEGMENTOS_VEDADOS_LEITURA = frozenset({"politica-acesso", "trilha-bruta"})
-_PARES_VEDADOS_LEITURA = frozenset({("var", "trilha"), ("porta", "trilha")})
 
 
 
@@ -299,38 +287,12 @@ def blob_sha1(dados: bytes) -> str:
     return hashlib.sha1(cab + dados, usedforsecurity=False).hexdigest()
 
 
-_EXTENSOES_CODIGO_TRILHA = (".py", ".pyi")
-_MIN_PARTES_CODIGO_TRILHA = 2
-
-
 def _eh_texto_vedado_leitura(bruto: str) -> bool:
-    if not bruto or not bruto.strip() or "\x00" in bruto:
-        return True
-    if eh_segredo(bruto):
-        return True
-    norm = posixpath.normpath(bruto.replace("\\", "/"))
-    relativo = not norm.startswith("/")
-    partes = tuple(p.lower() for p in norm.split("/") if p and p != ".")
-    if not partes:
-        return False
-    if partes[-1] in _NOMES_VEDADOS_LEITURA:
-        return True
-    if any(seg in _SEGMENTOS_VEDADOS_LEITURA for seg in partes):
-        return True
-    if any((partes[i], partes[i + 1]) in _PARES_VEDADOS_LEITURA for i in range(len(partes) - 1)):
-        return True
-    return (
-        relativo
-        and partes[0] == "trilha"
-        and not (
-            len(partes) >= _MIN_PARTES_CODIGO_TRILHA
-            and partes[-1].endswith(_EXTENSOES_CODIGO_TRILHA)
-        )
-    )
+    return not bruto or not bruto.strip() or "\x00" in bruto or eh_segredo(bruto)
 
 
 def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) -> bool:
-    """Indica se `caminho` toca segredo, política de acesso ou trilha bruta (regra 2026.4748.r2)."""
+    """Indica se `caminho` toca segredo vedado fora do leitor geral (`politica:0007`)."""
     if _eh_texto_vedado_leitura(str(caminho)):
         return True
     if raiz is None:

@@ -21,6 +21,21 @@ def main() -> int:
         houve_recusa[0] = True
         raise PermissionError("operacao-nao-permitida")
 
+    def _em_saida(nome: object, dir_fd: object = None) -> bool:
+        if not isinstance(nome, (str, bytes)):
+            return True
+        p = Path(os.fsdecode(nome))
+        if not p.is_absolute():
+            if isinstance(dir_fd, int) and not isinstance(dir_fd, bool):
+                try:
+                    base = Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
+                except OSError:
+                    return False
+            else:
+                base = Path.cwd()
+            p = base / p
+        return p.resolve().is_relative_to(saida)
+
     def auditor(evento: str, args: tuple) -> None:
         if evento.startswith("socket.") or evento in {
             "os.system",
@@ -63,23 +78,23 @@ def main() -> int:
                     )
                 ):
                     recusar()
-        if evento in {
-            "os.remove",
-            "os.rmdir",
-            "os.mkdir",
-            "os.rename",
-            "os.link",
-            "os.symlink",
-        }:
-            for nome in (
-                args[:2]
-                if evento in {"os.rename", "os.link", "os.symlink"}
-                else args[:1]
-            ):
-                if isinstance(nome, (str, bytes)) and not Path(
-                    os.fsdecode(nome)
-                ).resolve().is_relative_to(saida):
-                    recusar()
+        if evento in {"os.remove", "os.rmdir"}:
+            dir_fd = args[1] if len(args) > 1 else None
+            if not _em_saida(args[0], dir_fd):
+                recusar()
+        elif evento == "os.mkdir":
+            dir_fd = args[2] if len(args) > 2 else None
+            if not _em_saida(args[0], dir_fd):
+                recusar()
+        elif evento in {"os.rename", "os.link"}:
+            src_fd = args[2] if len(args) > 2 else None
+            dst_fd = args[3] if len(args) > 3 else None
+            if not _em_saida(args[0], src_fd) or not _em_saida(args[1], dst_fd):
+                recusar()
+        elif evento == "os.symlink":
+            dst_fd = args[2] if len(args) > 2 else None
+            if not _em_saida(args[0]) or not _em_saida(args[1], dst_fd):
+                recusar()
 
     sys.addaudithook(auditor)
 
