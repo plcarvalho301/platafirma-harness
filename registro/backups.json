@@ -4,35 +4,21 @@
   "_capacidade": "ativo",
   "_dono": "claudinho-TI",
   "alvos": {
-    "rag-db": {
-      "o_que": "Postgres do acervo (schema acervo + vetores)",
-      "cobertura": "cron do claudinho, 03:30",
-      "diretorio": "/srv/platafirma/casa/dados/backups/rag",
-      "padrao": "acervo-*.sql.gz",
-      "piso_bytes": 1048576,
-      "alcance": "aqui",
-      "script": "conhecimento/rag/scripts/backup-db.sh",
-      "restauracao": {
-        "tipo": "postgres",
-        "conteiner": "rag-extractor-pg",
-        "schema": "acervo"
-      }
-    },
     "acervo-db": {
-      "o_que": "Postgres do acervo novo (database acervo, schema tesauro)",
-      "cobertura": "cron do claudinho, 03:32",
+      "o_que": "Postgres do acervo (database acervo, schemas acervo e tesauro)",
+      "cobertura": "timer acervo-backup-db do claudinho, 03:32",
       "diretorio": "/srv/platafirma/casa/dados/backups/acervo",
-      "padrao": "acervo-tesauro-*.sql.gz",
+      "padrao": "acervo-*.sql.gz",
       "piso_bytes": 4096,
       "alcance": "aqui",
-      "script": "harness/bin/_acervo/backup_acervo.sh",
+      "script": "conhecimento/acervo/backup-db.sh",
       "restauracao": {
         "tipo": "postgres",
-        "conteiner": "rag-extractor-pg",
+        "conteiner": "acervo-db",
         "database": "acervo",
-        "schema": "tesauro"
+        "schema": "acervo"
       },
-      "_nota": "platafirma-harness:bin/_acervo/backup_acervo.sh (#4806). O piso (4 KiB) repete o PISO_BYTES do script para o banco recém-criado com listas e candidatas a raiz."
+      "_nota": "platafirma-conhecimento:acervo/backup-db.sh (#5534). O piso (4 KiB) repete o PISO_BYTES do script para o banco recém-criado."
     },
     "casa-db": {
       "o_que": "Postgres da ontologia da casa (schemas casa, casa_leitura, figuras, laudos e public)",
@@ -65,19 +51,19 @@
       },
       "_nota": "platafirma-conhecimento:analise-db/backup-db.sh (#4287, #4402, #5523). O piso repete o PISO_BYTES do script (4 KiB): pega o dump truncado sem barrar o banco recém-criado, e uma cópia com o schema e uma base mediu 455047 bytes; os dois números andam juntos."
     },
-    "rag-minio": {
-      "o_que": "object storage do acervo",
-      "cobertura": "cron do claudinho, 03:45",
-      "diretorio": "/srv/platafirma/casa/dados/backups/minio",
+    "balde-acervo": {
+      "o_que": "Guarda de originais e espelhos do acervo (bucket acervo)",
+      "cobertura": "timer acervo-backup-balde do claudinho, 03:45",
+      "diretorio": "/srv/platafirma/casa/dados/backups/balde-acervo",
       "padrao": "*",
       "alcance": "aqui",
-      "script": "conhecimento/rag/scripts/backup-minio.sh",
+      "script": "conhecimento/acervo/backup-balde.sh",
       "restauracao": {
         "tipo": "minio-mirror",
-        "buckets": ["acervo", "pessoal"]
+        "buckets": ["acervo"]
       },
-      "_nota": "mirror, nao geracao: o backup-minio.sh espelha os buckets com --remove, entao 'geracoes' aqui e o numero de buckets espelhados, nao de copias no tempo.",
-      "log": "/srv/platafirma/casa/var/log/cron/backup-rag-minio.log"
+      "_nota": "mirror, nao geracao: o backup-balde.sh espelha apenas o bucket acervo com --remove; idade medida pelo log declarado.",
+      "log": "/srv/platafirma/casa/var/log/cron/backup-balde-acervo.log"
     },
     "eventos-db": {
       "o_que": "Postgres do banco de eventos (schemas plataforma e negocio: eixos do host, morte por limite e mensagem)",
