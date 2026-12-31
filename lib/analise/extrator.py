@@ -1,6 +1,6 @@
 """Extração: uma transação REPEATABLE READ só de leitura por banco, fechada antes de calcular.
 
-#4185: a origem é qualquer Postgres de registro/bancos.json. Cada banco se lê pela role
+#4185: a origem é qualquer Postgres de projecoes/current/bancos.json. Cada banco se lê pela role
 analise_leitura (lib/analise/sql/leitura.sql), pelo socket local do contêiner, com
 `docker exec … psql`: não depende de porta publicada nem de senha, e alcança também o banco
 que só vive na rede do compose (rastreador, keycloak). O cruzamento entre bancos é do código
@@ -27,7 +27,13 @@ from datetime import timedelta
 csv.field_size_limit(sys.maxsize)
 
 from . import Falha, agora, exigir, hash_arquivo, relativo
-from .receita import banco_da_consulta, bancos_registrados, validar_sql
+from .receita import (
+    CURA_SUBSTRATO_SEM_FICHA,
+    banco_da_consulta,
+    bancos_por_substrato,
+    bancos_registrados,
+    validar_sql,
+)
 
 ROLE_LEITURA = "analise_leitura"
 TETO_ENTRADA = 2 * 1024**3
@@ -259,38 +265,67 @@ def extrair(
     prazo: float = 300,
     bancos: dict | None = None,
 ) -> dict:
-    """`conn` fica pela assinatura antiga e não se usa: a origem vem do registro de bancos."""
-    bancos = bancos if bancos is not None else bancos_registrados()
-    por_banco: dict[str, list[tuple[dict, str]]] = {}
+    """Extrai cada consulta em transação só de leitura agrupada por substrato.
+
+    `conn` fica pela assinatura antiga e não se usa: cada origem resolve seu
+    substrato na projeção compilada de bancos.
+    """
+    _ = conn
+    bancos = bancos if bancos is not None else bancos_por_substrato()
+    origens_por_nome = {b["origem"]: b for b in receita["origens"]}
+    por_substrato: dict[str, list[tuple[dict, str, str]]] = {}
     for q in receita["consultas"]:
-        sql = relativo(pasta, q["arquivo"]).read_text()
-        slug = q.get("banco") or banco_da_consulta(q, sql, receita)
-        validar_sql(sql, receita, slug)
-        exigir(slug in bancos, "banco-fora-do-registro:" + slug)
-        por_banco.setdefault(slug, []).append((q, sql))
+        sql = relativo(pasta, q["arquivo"]).read_text(encoding="utf-8")
+        nome_origem = q.get("origem") or banco_da_consulta(q, sql, receita)
+        validar_sql(sql, receita, nome_origem)
+        bloco = origens_por_nome.get(nome_origem)
+        exigir(bloco is not None, "origem-da-consulta-nao-declarada")
+        substrato = q.get("substrato") or bloco["substrato"]
+        exigir(
+            substrato in bancos,
+            "substrato-sem-ficha:" + substrato,
+            2,
+            CURA_SUBSTRATO_SEM_FICHA,
+        )
+        por_substrato.setdefault(substrato, []).append((q, sql, nome_origem))
     metadados = {}
     total = 0
-    for slug, consultas in por_banco.items():
+    for substrato, consultas in por_substrato.items():
         snapshot, arquivos = _extrair_banco(
-            slug, bancos[slug], consultas, entrada, corte, prazo
+            substrato,
+            bancos[substrato],
+            [(q, sql) for q, sql, _ in consultas],
+            entrada,
+            corte,
+            prazo,
         )
-        for q, _ in consultas:
+        for q, _, nome_origem in consultas:
             arquivo = arquivos[q["nome"]]
             arquivo.chmod(0o400)
             total += arquivo.stat().st_size
             exigir(total <= TETO_ENTRADA, "teto-disco-extracao", 5)
+            origens_resolvidas = [
+                {
+                    "origem": b["origem"],
+                    "conjunto_de_dados": b["conjunto_de_dados"],
+                    "distribuicao": b["distribuicao"],
+                    "substrato": b["substrato"],
+                    "tabelas": b["tabelas"],
+                }
+                for b in receita["origens"]
+                if b["origem"] == nome_origem
+            ]
             metadados[q["nome"]] = {
                 "sha256": hash_arquivo(arquivo),
                 "linhas": _linhas(arquivo),
                 "bytes": arquivo.stat().st_size,
-                "banco": slug,
+                "substrato": substrato,
+                "origem": nome_origem,
                 "snapshot": snapshot,
                 "corte": str(corte),
                 "instante": agora().isoformat(),
-                "role": ROLE_LEITURA + "@" + slug,
-                "origens": [
-                    t for t in receita["tabelas_de_origem"] if t.get("banco", "rag") == slug
-                ],
+                "role": ROLE_LEITURA + "@" + substrato,
+                "origens": origens_resolvidas,
                 "garantia": receita["corte"],
             }
     return metadados

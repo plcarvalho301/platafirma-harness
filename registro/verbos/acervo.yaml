@@ -1090,3 +1090,47 @@ codigos:
           verbo: "acervo"
           ato: "listar"
           args: ["tesauro", "lista"]
+  - codigo: origem-desconhecida
+    situacao: nao-cumpre-a-regra
+    frase: "A receita cita uma origem ausente no arquivo único de origens; nada foi alterado."
+    atos: [despachar, verificar]
+    regra: "declaracao:receitas-de-analise#recusas"
+    diagnostico: "A receita cita a origem {origem}, ausente em platafirma-conhecimento@analise/origens.yaml."
+    cura: "Acrescente a origem {origem} em analise/origens.yaml ou corrija o nome citado na receita."
+    proximo: "ops ler arvore-da-release platafirma-conhecimento analise/origens.yaml"
+    fatos:
+      origem:
+        obrigatorio: false
+        significado: "Nome da origem citada na receita que não consta em analise/origens.yaml."
+    moldes:
+      - id: origem-desconhecida-com-nome
+        atos: [despachar, verificar]
+        exige_fatos: [origem]
+        cura: "A origem {origem} não consta em analise/origens.yaml. Acrescente-a ao arquivo das origens ou corrija o nome na receita."
+        proximo:
+          tipo: chama
+          verbo: "ops"
+          ato: "ler"
+          args: ["arvore-da-release", "platafirma-conhecimento", "analise/origens.yaml"]
+  - codigo: substrato-sem-ficha
+    situacao: nao-cumpre-a-regra
+    frase: "A origem aponta um substrato sem ficha na projeção de bancos; nada foi alterado."
+    atos: [despachar, verificar]
+    regra: "declaracao:receitas-de-analise#recusas"
+    diagnostico: "O substrato {substrato} não consta na projeção compilada de bancos."
+    cura: "caso o banco exista e não esteja fichado, fiche-o e tente novamente"
+    proximo: "acervo listar banco"
+    fatos:
+      substrato:
+        obrigatorio: false
+        significado: "Slug do substrato apontado pela origem que não consta em projecoes/current/bancos.json."
+    moldes:
+      - id: substrato-sem-ficha-com-nome
+        atos: [despachar, verificar]
+        exige_fatos: [substrato]
+        cura: "O substrato {substrato} não consta na projeção de bancos; caso o banco exista e não esteja fichado, fiche-o e tente novamente"
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "listar"
+          args: ["banco"]

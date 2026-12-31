@@ -1,136 +1,226 @@
-"""Admissão do cabeçalho e do SQL antes de abrir uma conexão."""
+"""Admissão do cabeçalho, do arquivo das origens e do SQL antes de abrir conexão."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from . import Falha, exigir, nome_seguro, relativo
 
 TIPOS = {"texto", "inteiro", "real", "decimal", "booleano", "instante", "data", "uuid"}
 METODOS = {"linear", "agrupamento-hierarquico"}
+CASO_PADRAO = "instrucao-cumprida"
+CURA_SUBSTRATO_SEM_FICHA = (
+    "caso o banco exista e não esteja fichado, fiche-o e tente novamente"
+)
+_CAMINHO_ESQUEMA = (
+    Path(__file__).resolve().parents[2]
+    / "registro/esquemas/receita-de-analise.schema.json"
+)
 
 
-def carregar(pasta: Path, ato: str | None = None) -> dict:
+@lru_cache(maxsize=1)
+def _esquema_receita() -> dict:
+    try:
+        dados = json.loads(_CAMINHO_ESQUEMA.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Falha(3, "esquema-receita-ausente") from None
+    if not isinstance(dados, dict) or not isinstance(dados.get("$defs"), dict):
+        raise Falha(3, "esquema-receita-ausente")
+    return dados
+
+
+def _validar_json_schema(instancia: object, esquema: dict, prefixo: str = "") -> None:
+    try:
+        import jsonschema
+    except ImportError:
+        raise Falha(3, "biblioteca-jsonschema-ausente") from None
+    validador = jsonschema.Draft202012Validator(esquema)
+    erros = sorted(
+        validador.iter_errors(instancia),
+        key=lambda e: ([str(p) for p in e.absolute_path], str(e.validator or ""), e.message),
+    )
+    if erros:
+        primeiro = erros[0]
+        trilha = ".".join(str(p) for p in primeiro.absolute_path) or "raiz"
+        onde = f"{prefixo}.{trilha}" if prefixo else trilha
+        raise Falha(
+            2,
+            f"cabecalho-ausente-ou-invalido:{onde}",
+            f"Corrija o campo {onde}: {primeiro.message}",
+        )
+
+
+def carregar_origens(caminho: Path) -> dict[str, dict]:
+    """Lê e valida o arquivo único de origens contra #/$defs/arquivo_das_origens."""
     try:
         import yaml
-
-        r = yaml.safe_load((pasta / "receita.yaml").read_text())
     except ImportError:
         raise Falha(3, "biblioteca-yaml-ausente") from None
-    except (OSError, ValueError):
+    if not caminho.is_file():
+        raise Falha(
+            3,
+            "arquivo-das-origens-ausente",
+            "Publique platafirma-conhecimento@analise/origens.yaml antes de preparar a receita.",
+        )
+    try:
+        dados = yaml.safe_load(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        raise Falha(2, "cabecalho-ausente-ou-invalido:origens.yaml") from None
+    esquema = _esquema_receita()
+    _validar_json_schema(
+        dados,
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$ref": "#/$defs/arquivo_das_origens",
+            "$defs": esquema["$defs"],
+        },
+        prefixo="origens",
+    )
+    return dados["origens"]
+
+
+def _tabelas_da_receita(receita: dict) -> list[dict]:
+    saida: list[dict] = []
+    for bloco in receita.get("origens", []):
+        nome_origem = bloco["origem"]
+        substrato = bloco.get("substrato", "")
+        for t in bloco.get("tabelas", []):
+            saida.append(
+                {
+                    "origem": nome_origem,
+                    "substrato": substrato,
+                    "tabela": t["tabela"],
+                    "colunas": t["colunas"],
+                }
+            )
+    return saida
+
+
+def _carregar_preparacao(
+    pasta: Path,
+    r: dict,
+    origens_arquivo: Path | None,
+) -> None:
+    if origens_arquivo is None:
+        local = pasta / "origens.yaml"
+        origens_arquivo = local if local.is_file() else pasta.parent / "origens.yaml"
+    catalogo_origens = carregar_origens(origens_arquivo)
+    por_substrato = bancos_por_substrato()
+    declaradas: dict[str, dict] = {}
+    substrato_por_origem: dict[str, str] = {}
+    for bloco in r["origens"]:
+        nome_origem = bloco["origem"]
+        if nome_origem not in catalogo_origens:
+            raise Falha(
+                2,
+                "origem-desconhecida:" + nome_origem,
+                f"Acrescente a origem {nome_origem} em analise/origens.yaml ou corrija o nome citado na receita.",
+            )
+        spec = catalogo_origens[nome_origem]
+        substrato = spec["substrato"]
+        if substrato not in por_substrato:
+            raise Falha(
+                2,
+                "substrato-sem-ficha:" + substrato,
+                CURA_SUBSTRATO_SEM_FICHA,
+            )
+        bloco["conjunto_de_dados"] = spec["conjunto_de_dados"]
+        bloco["distribuicao"] = spec["distribuicao"]
+        bloco["substrato"] = substrato
+        substrato_por_origem[nome_origem] = substrato
+        for t in bloco["tabelas"]:
+            entrada_tab = {
+                "origem": nome_origem,
+                "substrato": substrato,
+                "tabela": t["tabela"],
+                "colunas": t["colunas"],
+            }
+            oid = origem_id(entrada_tab)
+            exigir(oid not in declaradas, "origem-duplicada")
+            declaradas[oid] = entrada_tab
+    r["corte"] = normalizar_corte(r["corte"], declaradas)
+    exigir(set(r["corte"]) == set(declaradas), "corte-por-origem-ausente")
+    for oid, corte in r["corte"].items():
+        t = declaradas[oid]
+        if corte.get("por") == "snapshot":
+            # Tabela sem coluna de tempo: vale o snapshot da transação, sem recorte.
+            corte.setdefault("garantia", "snapshot")
+            corte.setdefault("margem_estimada", False)
+            exigir(corte["garantia"] == "snapshot", "corte-invalido")
+            continue
+        if "." not in corte.get("coluna", ""):
+            corte["coluna"] = t["tabela"] + "." + corte.get("coluna", "")
+        # A coluna do corte pode ser de outra tabela da mesma origem (o giro se corta
+        # pelo ts do log a que se liga), nunca de outra origem.
+        todas = {
+            o["tabela"] + "." + c
+            for o in declaradas.values()
+            if o["origem"] == t["origem"]
+            for c in o["colunas"]
+        }
+        exigir(corte["coluna"] in todas, "coluna-corte-nao-declarada")
+    nomes = set()
+    for q in r["consultas"]:
+        nome_seguro(q["nome"])
+        exigir(q["nome"] not in nomes, "consulta-duplicada")
+        nomes.add(q["nome"])
+        arq_sql = relativo(pasta, q["arquivo"])
+        exigir(arq_sql.is_file(), "consulta-ausente")
+        sql = arq_sql.read_text(encoding="utf-8")
+        q["origem"] = banco_da_consulta(q, sql, r)
+        q["substrato"] = substrato_por_origem[q["origem"]]
+        validar_sql(sql, r, q["origem"])
+    if r["populacao"]["objeto"] == "turno":
+        chave = r.get("chave_do_turno", {})
+        exigir(
+            chave.get("chave") == "ordem_id"
+            or (chave.get("chave") and chave.get("equivalencia"))
+            or (
+                isinstance(chave.get("reconstruido"), dict)
+                and chave["reconstruido"].get("metodo")
+                and chave["reconstruido"].get("chave")
+            ),
+            "chave-do-turno-ausente",
+        )
+        if chave.get("equivalencia"):
+            exigir(
+                relativo(pasta, chave["equivalencia"]).is_file(),
+                "equivalencia-ausente",
+            )
+
+
+def carregar(
+    pasta: Path,
+    ato: str | None = None,
+    origens_arquivo: Path | None = None,
+) -> dict:
+    """Lê, valida contra o esquema e aplica padrões e conferências da receita."""
+    try:
+        import yaml
+    except ImportError:
+        raise Falha(3, "biblioteca-yaml-ausente") from None
+    try:
+        r = yaml.safe_load((pasta / "receita.yaml").read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
         raise Falha(2, "cabecalho-ausente-ou-invalido") from None
-    exigir(isinstance(r, dict), "cabecalho-invalido")
-    for chave in (
-        "tipo",
-        "pergunta",
-        "populacao",
-        "metodo",
-        "saidas",
-        "serializacao",
-        "codigo",
-        "pilha",
-    ):
-        exigir(r.get(chave), "campo-ausente:" + chave)
-    exigir(r["tipo"] in {"preparacao", "analise"}, "tipo-invalido")
+    _validar_json_schema(r, _esquema_receita())
     if ato:
         exigir(
             r["tipo"] == {"preparar": "preparacao", "montar": "analise"}[ato],
             "tipo-trocado",
         )
-    exigir(r["metodo"] in METODOS, "metodo-invalido")
-    exigir(r.get("entrega", "todos") in {"todos", "privada"}, "entrega-invalida")
-    exigir(
-        isinstance(r["populacao"], dict) and r["populacao"].get("objeto"),
-        "populacao-invalida",
-    )
+    r.setdefault("caso", CASO_PADRAO)
+    r.setdefault("le_fala_do_dono", False)
+    r.setdefault("entrega", "todos")
+    r.setdefault("guarda", {"dias": 7})
     if r["tipo"] == "preparacao":
-        exigir(
-            type(r["populacao"].get("n")) is int and r["populacao"]["n"] >= 0,
-            "populacao-n-invalido",
-        )
-        for chave in ("tabelas_de_origem", "consultas", "corte"):
-            exigir(r.get(chave), "campo-ausente:" + chave)
-        registrados = bancos_registrados()
-        declaradas = {}
-        for t in r["tabelas_de_origem"]:
-            exigir(
-                re.fullmatch(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*", t["tabela"]),
-                "origem-invalida",
-            )
-            # #4185: toda tabela mora num banco do registro; sem banco, é o do acervo.
-            t.setdefault("banco", "rag")
-            exigir(t["banco"] in registrados, "banco-fora-do-registro:" + str(t["banco"]))
-            exigir(
-                t.get("colunas")
-                and all(re.fullmatch(r"[a-z_][a-z0-9_]*", c) for c in t["colunas"]),
-                "colunas-invalidas",
-            )
-            exigir(origem_id(t) not in declaradas, "origem-duplicada")
-            declaradas[origem_id(t)] = t
-        r["corte"] = normalizar_corte(r["corte"], declaradas)
-        exigir(set(r["corte"]) == set(declaradas), "corte-por-origem-ausente")
-        for oid, corte in r["corte"].items():
-            t = declaradas[oid]
-            if corte.get("por") == "snapshot":
-                # Tabela sem coluna de tempo: vale o snapshot da transação, sem recorte.
-                corte.setdefault("garantia", "snapshot")
-                corte.setdefault("margem_estimada", False)
-                exigir(corte["garantia"] == "snapshot", "corte-invalido")
-                continue
-            if "." not in corte.get("coluna", ""):
-                corte["coluna"] = t["tabela"] + "." + corte.get("coluna", "")
-            exigir(
-                set(("por", "coluna", "margem", "margem_estimada", "garantia"))
-                <= corte.keys(),
-                "corte-incompleto",
-            )
-            # A coluna do corte pode ser de outra tabela do mesmo banco (o giro se corta
-            # pelo ts do log a que se liga), nunca de outro banco.
-            todas = {
-                o["tabela"] + "." + c
-                for o in declaradas.values()
-                if o["banco"] == t["banco"]
-                for c in o["colunas"]
-            }
-            exigir(corte["coluna"] in todas, "coluna-corte-nao-declarada")
-            exigir(
-                corte["por"] in {"instante", "chave"}
-                and corte["garantia"] in {"fechado", "detectavel"}
-                and type(corte["margem_estimada"]) is bool,
-                "corte-invalido",
-            )
-        nomes = set()
-        for q in r["consultas"]:
-            nome_seguro(q["nome"])
-            exigir(q["nome"] not in nomes, "consulta-duplicada")
-            nomes.add(q["nome"])
-            sql = relativo(pasta, q["arquivo"]).read_text()
-            q["banco"] = banco_da_consulta(q, sql, r)
-            validar_sql(sql, r, q["banco"])
-        if r["populacao"]["objeto"] == "turno":
-            chave = r.get("chave_do_turno", {})
-            exigir(
-                chave.get("chave") == "ordem_id"
-                or (chave.get("chave") and chave.get("equivalencia"))
-                or (
-                    isinstance(chave.get("reconstruido"), dict)
-                    and chave["reconstruido"].get("metodo")
-                    and chave["reconstruido"].get("chave")
-                ),
-                "chave-do-turno-ausente",
-            )
-            if chave.get("equivalencia"):
-                exigir(
-                    relativo(pasta, chave["equivalencia"]).is_file(),
-                    "equivalencia-ausente",
-                )
+        _carregar_preparacao(pasta, r, origens_arquivo)
     else:
-        exigir(
-            r.get("base", {}).get("receitas") and r["base"].get("tabelas"),
-            "base-aceita-ausente",
-        )
         for t in r["base"]["tabelas"]:
             nome_seguro(t)
     saidas = r["saidas"]
@@ -155,31 +245,10 @@ def carregar(pasta: Path, ato: str | None = None) -> dict:
         nome_seguro(nome)
         exigir(nome not in nomes, "saida-duplicada")
         nomes.add(nome)
-    exigir(nomes, "saidas-ausentes")
+    exigir(bool(nomes), "saidas-ausentes")
     ser = r["serializacao"]
-    exigir(
-        set(("datas", "nulo", "nan", "decimais")) <= ser.keys()
-        and ser["datas"] == "utc"
-        and ser["nulo"] != ser["nan"]
-        and type(ser["decimais"]) is int
-        and 0 <= ser["decimais"] <= 15,
-        "serializacao-invalida",
-    )
-    guarda = r.get("guarda", {"dias": 7})
-    exigir(
-        isinstance(guarda, dict)
-        and (
-            (
-                set(guarda) == {"dias"}
-                and type(guarda["dias"]) is int
-                and guarda["dias"] > 0
-            )
-            or (set(guarda) == {"ate_descarte"} and bool(guarda["ate_descarte"]))
-        ),
-        "guarda-invalida",
-    )
+    exigir(ser["nulo"] != ser["nan"], "serializacao-invalida")
     exigir(relativo(pasta, r["codigo"]).is_file(), "codigo-ausente")
-    exigir(r["pilha"] == "uv.lock", "pilha-invalida")
     return r
 
 
@@ -223,9 +292,6 @@ _PALAVRAS = set(
 
 def bancos_registrados() -> dict:
     """Os Postgres da casa, da projeção de bancos (`projecoes/current/bancos.json`, política 0012)."""
-    import json
-    import os
-
     override = os.getenv("PF_ANALISE_BANCOS")
     if override:
         arq = Path(override)
@@ -241,18 +307,35 @@ def bancos_registrados() -> dict:
     if isinstance(dados, dict) and isinstance(dados.get("procedencia"), dict):
         if dados["procedencia"].get("versao_formato") != 1:
             raise Falha(3, "versao-projecao-bancos-desconhecida")
-    mapa = dados.get("bancos") if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict) else dados
+    mapa = (
+        dados.get("bancos")
+        if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict)
+        else dados
+    )
     if not isinstance(mapa, dict):
         raise Falha(3, "registro-de-bancos-ausente")
     return {k: v for k, v in mapa.items() if not k.startswith("_")}
 
 
+def bancos_por_substrato() -> dict[str, dict]:
+    """Os Postgres da casa indexados pelo slug da ficha de substrato em `bancos.json`."""
+    por_substrato: dict[str, dict] = {}
+    for slug, banco in bancos_registrados().items():
+        if not isinstance(banco, dict):
+            continue
+        substrato = banco.get("substrato")
+        if isinstance(substrato, str) and substrato:
+            por_substrato[substrato] = {**banco, "banco_slug": slug}
+    return por_substrato
+
+
 def origem_id(t: dict) -> str:
-    return t.get("banco", "rag") + "/" + t["tabela"]
+    """Identificador único `<origem>/<schema>.<tabela>` de uma tabela de origem."""
+    return t["origem"] + "/" + t["tabela"]
 
 
 def normalizar_corte(corte: dict, declaradas: dict) -> dict:
-    """Chave do corte: `banco/schema.tabela`, ou só `schema.tabela` quando única."""
+    """Chave do corte: `<origem>/<schema>.<tabela>`, ou só `<schema>.<tabela>` quando única."""
     exigir(isinstance(corte, dict), "corte-invalido")
     saida = {}
     for chave, valor in corte.items():
@@ -260,7 +343,7 @@ def normalizar_corte(corte: dict, declaradas: dict) -> dict:
             oid = chave
         else:
             achadas = [o for o, t in declaradas.items() if t["tabela"] == chave]
-            exigir(achadas, "corte-de-origem-nao-declarada")
+            exigir(bool(achadas), "corte-de-origem-nao-declarada")
             exigir(len(achadas) == 1, "corte-ambiguo:" + chave)
             oid = achadas[0]
         exigir(oid not in saida, "corte-duplicado")
@@ -295,50 +378,44 @@ def _tabelas_usadas(tokens: list[str]) -> set[str]:
 
 
 def banco_da_consulta(q: dict, sql: str, receita: dict) -> str:
-    """Uma consulta lê um banco; o cruzamento entre bancos se faz no código da receita."""
+    """Resolve a origem de uma consulta SQL; o cruzamento entre origens fica no script."""
     usadas = _tabelas_usadas(_tokens(sql))
-    exigir(usadas, "origem-ausente")
-    origens = receita["tabelas_de_origem"]
-    if q.get("banco"):
+    exigir(bool(usadas), "origem-ausente")
+    tabelas = _tabelas_da_receita(receita)
+    if q.get("origem"):
         exigir(
-            any(t.get("banco", "rag") == q["banco"] for t in origens),
-            "banco-da-consulta-sem-origem",
+            any(t["origem"] == q["origem"] for t in tabelas),
+            "origem-da-consulta-nao-declarada",
         )
-        return q["banco"]
-    comuns = None
+        return q["origem"]
+    comuns: set[str] | None = None
     for tabela in usadas:
-        tem = {t.get("banco", "rag") for t in origens if t["tabela"] == tabela}
-        exigir(tem, "origem-nao-declarada", 4)
+        tem = {t["origem"] for t in tabelas if t["tabela"] == tabela}
+        exigir(bool(tem), "origem-nao-declarada", 4)
         comuns = tem if comuns is None else comuns & tem
-    exigir(comuns, "consulta-cruza-bancos")
-    exigir(len(comuns) == 1, "banco-da-consulta-ambiguo")
+    exigir(bool(comuns), "consulta-cruza-origens")
+    exigir(len(comuns) == 1, "origem-da-consulta-ambigua")
     return next(iter(comuns))
 
 
-def validar_sql(sql: str, receita: dict, banco: str | None = None) -> list[str]:
-    if banco is None:
-        banco = banco_da_consulta({}, sql, receita)
-    origens = [t for t in receita["tabelas_de_origem"] if t.get("banco", "rag") == banco]
+def validar_sql(sql: str, receita: dict, origem: str | None = None) -> list[str]:
+    """Confere sintaxe restrita, tabelas, colunas e recorte obrigatório de um SQL."""
+    if origem is None:
+        origem = banco_da_consulta({}, sql, receita)
+    tabelas = [t for t in _tabelas_da_receita(receita) if t["origem"] == origem]
     cortes = {
-        t["tabela"]: receita["corte"].get(origem_id(t), receita["corte"].get(t["tabela"], {}))
-        for t in origens
+        t["tabela"]: receita["corte"].get(
+            origem_id(t), receita["corte"].get(t["tabela"], {})
+        )
+        for t in tabelas
     }
-    return _validar_sql(sql, origens, cortes)
+    return _validar_sql(sql, tabelas, cortes)
 
 
 def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
-    tokens, fim = [], 0
-    for m in _TOKEN.finditer(sql):
-        exigir(m.start() == fim, "sql-fora-do-contrato", 4)
-        fim = m.end()
-        s = m.group()
-        if not s.isspace() and not s.startswith(("--", "/*")):
-            tokens.append(s.lower())
-    exigir(fim == len(sql), "sql-fora-do-contrato", 4)
-    if tokens and tokens[-1] == ";":
-        tokens.pop()
+    tokens = _tokens(sql)
     exigir(
-        tokens
+        bool(tokens)
         and tokens[0] == "select"
         and tokens.count("select") == 1
         and ";" not in tokens,
@@ -348,7 +425,8 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
     declaradas = {t["tabela"]: set(t["colunas"]) for t in origens}
     usadas_aqui = _tabelas_usadas(tokens)
     recortadas = {
-        tab: c for tab, c in cortes.items()
+        tab: c
+        for tab, c in cortes.items()
         if tab in usadas_aqui and c.get("por") != "snapshot"
     }
     if recortadas:
@@ -373,7 +451,7 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
                 else tabela.split(".")[1]
             )
             aliases[alias] = tabela
-    exigir(usados, "origem-ausente")
+    exigir(bool(usados), "origem-ausente")
     permitidas = _PALAVRAS | {":corte"} | set(aliases)
     for tabela, cols in declaradas.items():
         permitidas.update(tabela.split("."))
@@ -409,12 +487,14 @@ def _validar_sql(sql: str, origens: list[dict], cortes: dict) -> list[str]:
 
 
 def parametros(receita: dict, entradas: list[str]) -> dict:
+    """Converte e valida parâmetros nomeados declarados pela receita."""
     declarados = {p["nome"]: p["tipo"] for p in receita.get("parametros", [])}
     saida = {}
     for item in entradas:
         nome, sep, valor = item.partition("=")
         exigir(
-            sep and nome in declarados and nome not in saida, "parametro-desconhecido"
+            bool(sep) and nome in declarados and nome not in saida,
+            "parametro-desconhecido",
         )
         tipo = declarados[nome]
         try:
@@ -441,6 +521,7 @@ def parametros(receita: dict, entradas: list[str]) -> dict:
 
 
 def pre_voo(receita: dict, n: int | None = None) -> int:
+    """Estima memória do método antes de executar e recusa acima de 1 GiB."""
     n = receita["populacao"]["n"] if n is None else n
     estimativa = (
         n * (n - 1) // 2 * 8 if receita["metodo"] == "agrupamento-hierarquico" else 0

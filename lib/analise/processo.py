@@ -46,6 +46,9 @@ def despachar(argv: list[str]) -> int:
         "PF_SESSAO",
         "PF_ORDEM_ID",
         "PF_SUPERFICIE",
+        "PF_VERBO_ORIGEM",
+        "PF_DESFECHO_ARQUIVO",
+        "PF_PROJECOES_DIR",
         "PLATAFIRMA_INSTANCIA",
         "PF_RELEASE_RAIZ",
         "PLATAFIRMA_RELEASE",
@@ -91,8 +94,11 @@ def despachar(argv: list[str]) -> int:
             timeout=1810,
             check=False,
         )
-        if p.stdout:
-            sys.stdout.write(p.stdout)
+        if p.stdout or p.stderr:
+            if p.stdout:
+                sys.stdout.write(p.stdout)
+            if p.stderr:
+                sys.stderr.write(p.stderr)
             return p.returncode if p.returncode in {0, 1, 2, 3, 4, 5} else 5
         incompleta(unit, "unidade-incompleta")
         sys.stdout.write(

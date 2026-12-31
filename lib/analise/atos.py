@@ -85,7 +85,8 @@ class MotorAnalise:
         servida = self.conhecimento.resolve()
         pasta = relativo(servida, reg["caminho"])
         exigir(pasta.is_dir(), "receita-ausente-na-release", 3)
-        r = carregar(pasta, ato)
+        origens_arquivo = relativo(servida, "analise/origens.yaml")
+        r = carregar(pasta, ato, origens_arquivo=origens_arquivo)
         exigir(r["tipo"] == reg["tipo"], "tipo-do-registro-diverge")
         if reg.get("arquivos"):
             for nome, sha in reg["arquivos"].items():
@@ -127,8 +128,9 @@ class MotorAnalise:
                 base_id = old.get("base_consumida")
                 pasta = Path(old["trabalho"]) / "receita"
                 exigir(pasta.is_dir(), "receita-guardada-vencida", 5)
+                origens_arquivo = Path(old["trabalho"]) / "origens.yaml"
                 reg = old["receita_registro"]
-                r = carregar(pasta, ato)
+                r = carregar(pasta, ato, origens_arquivo=origens_arquivo)
                 exigir(
                     identidade_receita(pasta, reg) == old["receita"],
                     "receita-guardada-adulterada",
@@ -140,14 +142,12 @@ class MotorAnalise:
                 pasta, r, reg = self.receita(slug, ato)
                 parametros_resolvidos = parametros(r, params)
             politica = []
-            for t in r.get("tabelas_de_origem", []):
-                politica.append(
-                    self.autorizar(
-                        self.sujeito,
-                        ato,
-                        "analise:origem/" + t.get("banco", "rag") + "/" + t["tabela"],
-                    )
-                )
+            for bloco in r.get("origens", []):
+                substrato = bloco["substrato"]
+                for t in bloco["tabelas"]:
+                    recurso = "analise:origem/" + substrato + "/" + t["tabela"]
+                    decisao = self.autorizar(self.sujeito, ato, recurso)
+                    politica.append({**decisao, "recurso": recurso})
             base = None
             if ato == "montar":
                 exigir(base_id, "base-ausente")
@@ -181,6 +181,14 @@ class MotorAnalise:
                     snapshot,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", ".git"),
                 )
+                if ato == "preparar":
+                    origens_src = (
+                        Path(old["trabalho"]) / "origens.yaml"
+                        if original
+                        else relativo(self.conhecimento.resolve(), "analise/origens.yaml")
+                    )
+                    if origens_src.is_file():
+                        shutil.copy2(origens_src, work / "origens.yaml")
                 manifesto = {
                     "versao_formato": 1,
                     "ato": ato,
@@ -191,6 +199,8 @@ class MotorAnalise:
                     "receita": identidade_receita(snapshot, reg),
                     "receita_registro": reg,
                     "pergunta": r["pergunta"],
+                    "caso": r["caso"],
+                    "le_fala_do_dono": r["le_fala_do_dono"],
                     "ambiente": amb_ident,
                     "politica_acesso": politica,
                     "politica_isolamento": "systemd-rede+bwrap-arquivos-v1",
@@ -207,6 +217,25 @@ class MotorAnalise:
                     "base_consumida": base_id,
                     "fases": {},
                 }
+                if "etapa_do_processo" in r:
+                    manifesto["etapa_do_processo"] = r["etapa_do_processo"]
+                if "medida" in r:
+                    manifesto["medida"] = r["medida"]
+                if ato == "preparar":
+                    manifesto["origens"] = [
+                        {
+                            "origem": b["origem"],
+                            "conjunto_de_dados": b["conjunto_de_dados"],
+                            "distribuicao": b["distribuicao"],
+                            "substrato": b["substrato"],
+                            "tabelas": b["tabelas"],
+                        }
+                        for b in r["origens"]
+                    ]
+                elif base is not None:
+                    origens_base = base["manifesto"].get("origens")
+                    if origens_base is not None:
+                        manifesto["origens"] = origens_base
                 catalogo.abrir_execucao(
                     ex, "refazer" if origem else ato, self.sessao, self.ordem, origem
                 )
@@ -460,7 +489,24 @@ def _recusar_falha_desfechante(
     causa_base, _, detalhe = exc.causa.partition(":")
     alvo = getattr(args_ns, "alvo", None) or ""
     onde = f"{verbo_desf} {ato_desf}"
-    if causa_base == "sql-invalido":
+    if causa_base == "origem-desconhecida":
+        rec = Recusa(
+            saida=2,
+            codigo="origem-desconhecida",
+            onde=onde,
+            recebido=detalhe,
+            fatos={"origem": detalhe} if detalhe else {},
+        )
+    elif causa_base == "substrato-sem-ficha":
+        rec = Recusa(
+            saida=2,
+            codigo="substrato-sem-ficha",
+            onde=onde,
+            recebido=detalhe,
+            cura=exc.correcao,
+            fatos={"substrato": detalhe} if detalhe else {},
+        )
+    elif causa_base == "sql-invalido":
         rec = Recusa(
             saida=2,
             codigo="sql-invalido",
@@ -733,6 +779,18 @@ def main(argv: list[str] | None = None) -> int:
             "estado": "incompleta",
             "causa": "dependencia-ou-executor-indisponivel",
         }
+    if (
+        rc != 0
+        and bloco.get("causa")
+        and bloco.get("estado") not in {"pronta", "igual", "divergente", "reprovada"}
+        and (verbo_desf == "acervo" or os.environ.get("PF_DESFECHO_ARQUIVO"))
+    ):
+        return _recusar_falha_desfechante(
+            verbo_desf,
+            ato,
+            a,
+            Falha(rc, str(bloco["causa"]), str(bloco.get("correcao") or "")),
+        )
     retorno = dict.fromkeys(
         (
             "ato",

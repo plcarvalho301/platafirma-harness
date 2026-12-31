@@ -1,8 +1,8 @@
 """`analise bancos`: o que cada Postgres da casa guarda, lido pela role de leitura (#4185).
 
-Sem banco, uma linha por banco de registro/bancos.json: se a leitura alcança e quantas
+Sem banco, uma linha por banco da projeção de bancos: se a leitura alcança e quantas
 tabelas há. Com banco, uma linha por tabela, com a estimativa de linhas e as colunas com o
-tipo, que é o que a receita declara em tabelas_de_origem.
+tipo, que é o que a receita declara em origens[].tabelas.
 """
 
 from __future__ import annotations
