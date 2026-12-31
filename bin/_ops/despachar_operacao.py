@@ -34,7 +34,10 @@ SLUGS_LOUSA = frozenset({"copiar-lousas"})
 SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
 SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
 SLUGS_PECA = frozenset(
-    {"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador", "rodador-de-bateria", "sintonia"}
+    {
+        "diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador", "rodador-de-bateria", "sintonia",
+        "frases-da-pratica",
+    }
 )
 # O verbo motor fica fora da lista de tools da porta, e é por aqui que a cadeira o chama.
 SLUGS_MOTOR = frozenset({"motor"})

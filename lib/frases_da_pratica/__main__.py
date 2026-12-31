@@ -1,0 +1,89 @@
+"""Carga das frases da prática: corta em frases cada fala do dono que ainda não tem frase no balde.
+
+    python -m frases_da_pratica [--prazo-s <segundos>]
+
+A carga para de pegar fala nova quando o prazo acaba, e a rodada seguinte retoma pelas falas que
+ficaram sem frase. A saída é a conta da rodada, sem texto de fala:
+lidas = cortadas + já cortadas + sem oração + recusadas + sem laudo + não alcançadas.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+
+from frases_da_pratica import ROTA_FALAS, Eventos, Recusada, SemBalde, cortar, laudo_por_soquete
+
+# Abaixo do teto da peça, para a conta sair antes de o executor matar o processo.
+PRAZO_PADRAO_S = 540.0
+
+
+def _medido_em(item: dict) -> str:
+    dados = item.get("dados") if isinstance(item.get("dados"), dict) else {}
+    dita_em = str(dados.get("dita_em") or "")
+    return dita_em[:10] if len(dita_em) >= 10 else datetime.now(timezone.utc).date().isoformat()
+
+
+def carregar(prazo_s: float) -> dict[str, int]:
+    fim = time.monotonic() + prazo_s
+    eventos = Eventos()
+    ja_cortadas = eventos.falas_ja_cortadas()
+    falas = eventos.itens(ROTA_FALAS, parte="fala")
+    conta = {
+        "lidas": len(falas), "cortadas": 0, "ja_cortadas": 0, "sem_oracao": 0, "recusadas": 0,
+        "sem_laudo": 0, "nao_alcancadas": 0, "frases_novas": 0,
+    }
+    for item in falas:
+        chave, texto = str(item.get("chave") or ""), item.get("texto")
+        if chave in ja_cortadas:
+            conta["ja_cortadas"] += 1
+            continue
+        if time.monotonic() >= fim:
+            conta["nao_alcancadas"] += 1
+            continue
+        if not chave or not isinstance(texto, str) or not texto.strip():
+            conta["sem_oracao"] += 1
+            continue
+        try:
+            oracoes, novas = cortar(eventos, chave, texto, _medido_em(item))
+        except laudo_por_soquete.PedidoRecusado:
+            conta["recusadas"] += 1
+            sys.stderr.write(f"frases-da-pratica: o meta-motor recusou a fala {chave}\n")
+            continue
+        except laudo_por_soquete.SemLaudo as exc:
+            conta["sem_laudo"] += 1
+            sys.stderr.write(f"frases-da-pratica: sem laudo para a fala {chave}: {exc}\n")
+            continue
+        except Recusada:
+            conta["recusadas"] += 1
+            sys.stderr.write(f"frases-da-pratica: o balde recusou as frases da fala {chave}\n")
+            continue
+        if oracoes == 0:
+            conta["sem_oracao"] += 1
+        else:
+            conta["cortadas"] += 1
+            conta["frases_novas"] += novas
+    return conta
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="frases_da_pratica", description=__doc__.splitlines()[0])
+    parser.add_argument("--prazo-s", type=float, default=PRAZO_PADRAO_S)
+    args = parser.parse_args(argv)
+    try:
+        conta = carregar(args.prazo_s)
+    except SemBalde as exc:
+        sys.stderr.write(f"frases-da-pratica: {exc}\n")
+        return 3
+    print(json.dumps(conta, ensure_ascii=False))
+    partes = sum(v for k, v in conta.items() if k not in ("lidas", "frases_novas"))
+    if partes != conta["lidas"]:
+        sys.stderr.write("frases-da-pratica: a conta da rodada não fecha\n")
+        return 5
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,249 @@
+"""Corta as falas do dono em frases pelo meta-motor e as guarda no balde `frases-da-pratica`.
+
+A frase é a oração que o meta-motor cortou, e aponta a fala pela chave e pela posição: o texto da
+fala continua só no balde `falas-do-dono`. O rótulo vem da parte do laudo que casou por frase ou
+por molde, com a entrada da lista que casou. Nada do texto das falas vai para o registro: a saída
+leva só contagem e lugar.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import raizes
+
+_MOTOR = Path(__file__).resolve().parents[2] / "bin" / "_motor"
+if str(_MOTOR) not in sys.path:
+    sys.path.insert(0, str(_MOTOR))
+
+import laudo_por_soquete  # noqa: E402
+
+API_PADRAO = "http://127.0.0.1:8111"
+BALDE = "frases-da-pratica"
+ROTA = f"/eventos/baldes/{BALDE}"
+ROTA_FALAS = "/eventos/baldes/falas-do-dono"
+TIPO = "mensageria.transicao.servico:eventos:eventos-api"
+QUEM = "componente:carga-das-frases-da-pratica"
+QUEM_ROTULA = "motor:meta-motor:meta-motor"
+REMETENTE = "ente:dono"
+SCHEMA_V = 1
+TIMEOUT_S = 60.0
+LOTE_MAXIMO = 1000
+PROCEDENCIA_MAX = 1000
+
+_SOQUETE_META_MOTOR = "var/run/meta-motor/meta-motor.sock"
+# O meta-motor desiste da leitura aos 3 s; o resto é folga para a resposta chegar.
+_PRAZO_LAUDO_S = 5.0
+_PARTES_ROTULADAS = frozenset({"exploracao", "grau"})
+_DEGRAUS_ROTULADOS = frozenset({"frase", "molde"})
+_RECUSADA = 422
+
+
+class Recusada(Exception):
+    """O balde leu o lote e não o aceitou na forma mandada."""
+
+
+class SemBalde(Exception):
+    """O serviço de eventos não respondeu, ou respondeu fora do contrato."""
+
+
+def _uuid_v7(ts: datetime) -> str:
+    ms = int(ts.timestamp() * 1000)
+    return str(uuid.UUID(
+        int=((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (secrets.randbits(12) << 64)
+        | (0x2 << 62) | secrets.randbits(62)
+    ))
+
+
+def _ler_token() -> str:
+    token = os.environ.get("EVENTOS_NEGOCIO_TOKEN", "").strip()
+    if token:
+        return token
+    caminho = raizes.instancia() / "segredos" / "eventos" / "EVENTOS_NEGOCIO_TOKEN"
+    try:
+        return caminho.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise SemBalde(f"credencial do balde ilegível: {exc.strerror}") from None
+
+
+class Eventos:
+    """Cliente das rotas dos dois baldes que a carga lê e escreve."""
+
+    def __init__(self) -> None:
+        self._url = (os.environ.get("EVENTOS_API_URL") or API_PADRAO).strip().rstrip("/")
+        self._token = _ler_token()
+
+    def _chamar(self, caminho: str, corpo: dict[str, Any] | None, metodo: str = "POST") -> dict[str, Any]:
+        dados = None if corpo is None else json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self._url}{caminho}",
+            data=b"" if metodo == "POST" and dados is None else dados,
+            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
+            method=metodo,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                obj = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            if exc.code == _RECUSADA:
+                raise Recusada from None
+            raise SemBalde(f"balde respondeu {exc.code} em {caminho.split('?')[0]}") from None
+        except (OSError, ValueError) as exc:
+            raise SemBalde(f"balde fora ({type(exc).__name__}) em {caminho.split('?')[0]}") from None
+        return obj if isinstance(obj, dict) else {}
+
+    def itens(self, rota: str, **filtros: str) -> list[dict[str, Any]]:
+        consulta = urllib.parse.urlencode({"situacao": "todas", **filtros})
+        itens = self._chamar(f"{rota}?{consulta}", None, "GET").get("itens") or []
+        return [i for i in itens if isinstance(i, dict)]
+
+    def falas_ja_cortadas(self) -> set[str]:
+        """As chaves das falas que já têm frase no balde."""
+        return {
+            str(i["dados"]["fala"])
+            for i in self.itens(ROTA, origem="fala-do-dono")
+            if isinstance(i.get("dados"), dict) and i["dados"].get("fala")
+        }
+
+    def admitir(self, eventos: list[dict[str, Any]]) -> int:
+        """Grava o lote e devolve quantas frases eram novas."""
+        resultado = self._chamar(ROTA, {"eventos": eventos})
+        return sum(1 for r in resultado.get("itens") or [] if r.get("situacao") == "inserido")
+
+    def proxima_chave(self) -> str:
+        chave = str(self._chamar(f"{ROTA}/proxima-chave", None).get("chave") or "")
+        if not chave:
+            raise SemBalde("balde das frases não deu chave")
+        return chave
+
+
+def pedir_laudo(texto: str) -> dict[str, Any]:
+    """O laudo do meta-motor para a fala; levanta `laudo_por_soquete.SemLaudo` ou `PedidoRecusado`."""
+    entrada = json.dumps({"fala": texto, "remetente": REMETENTE}, ensure_ascii=False).encode("utf-8")
+    corpo = laudo_por_soquete.pedir_laudo(_SOQUETE_META_MOTOR, "/falas/consulta", entrada, prazo_s=_PRAZO_LAUDO_S)
+    laudo = json.loads(corpo)
+    if not isinstance(laudo, dict):
+        raise laudo_por_soquete.SemLaudo("o meta-motor respondeu fora do contrato")
+    return laudo
+
+
+def _rotulo(parte: str, valor: str) -> str | None:
+    if parte == "exploracao":
+        return valor.removeprefix("exploracao:") or None
+    if parte == "grau":
+        return f"grau-{valor}" if valor else None
+    return None
+
+
+def _dentro(trecho: dict[str, Any], oracao: dict[str, Any]) -> bool:
+    inicio = trecho.get("inicio")
+    return isinstance(inicio, int) and oracao["inicio"] <= inicio < oracao["fim"]
+
+
+@dataclass
+class Frase:
+    """Uma oração da fala, com os rótulos que o laudo deu a ela."""
+
+    texto: str
+    inicio: int
+    fim: int
+    negada: bool
+    rotulos: list[str] = field(default_factory=list)
+    procedencia: list[str] = field(default_factory=list)
+
+
+def frases_do_laudo(laudo: dict[str, Any], dia: str) -> tuple[list[Frase], str]:
+    """As frases do laudo e a geração da lista de frases que leu a fala.
+
+    Cada oração de `material.fala.oracoes` vira uma frase. Cada parte de exploração ou de grau com
+    marca `dita`, casada por frase ou por molde, rotula a oração em que o trecho dela começa. A
+    leitura por semelhança não rotula.
+    """
+    material = laudo.get("material") if isinstance(laudo.get("material"), dict) else {}
+    versao = str((material.get("versoes") or {}).get("lista") or "")
+    frases: list[Frase] = []
+    for oracao in (material.get("fala") or {}).get("oracoes") or []:
+        trecho = oracao.get("trecho") if isinstance(oracao, dict) else None
+        if not isinstance(trecho, dict) or not str(trecho.get("texto") or "").strip():
+            continue
+        frases.append(Frase(
+            texto=str(trecho["texto"]), inicio=int(trecho["inicio"]), fim=int(trecho["fim"]),
+            negada=bool(oracao.get("negada")),
+        ))
+    for parte in material.get("partes") or []:
+        if not isinstance(parte, dict) or parte.get("parte") not in _PARTES_ROTULADAS:
+            continue
+        if parte.get("marca") != "dita" or parte.get("degrau") not in _DEGRAUS_ROTULADOS:
+            continue
+        rotulo = _rotulo(str(parte["parte"]), str(parte.get("valor") or ""))
+        trecho = parte.get("trecho") if isinstance(parte.get("trecho"), dict) else {}
+        casou = parte.get("casou") if isinstance(parte.get("casou"), dict) else {}
+        alvo = next((f for f in frases if _dentro(trecho, {"inicio": f.inicio, "fim": f.fim})), None)
+        if rotulo is None or alvo is None or rotulo in alvo.rotulos:
+            continue
+        alvo.rotulos.append(rotulo)
+        regra = f"{casou.get('entrada') or '?'}: {casou.get('padrao') or '?'}"
+        alvo.procedencia.append(f"{rotulo} · {QUEM_ROTULA} · {regra} · {dia}"[:PROCEDENCIA_MAX])
+    return frases, versao
+
+
+def _evento(chave: str, fala: str, frase: Frase, versao: str, medido_em: str, agora: datetime) -> dict[str, Any]:
+    evento_id = _uuid_v7(agora)
+    dados: dict[str, Any] = {
+        "origem": "fala-do-dono",
+        "espera": "nada" if frase.rotulos else "rotulo",
+        "fala": fala,
+        "inicio": str(frase.inicio),
+        "fim": str(frase.fim),
+        "uso": "ensina",
+        "negada": "sim" if frase.negada else "nao",
+        "rotulos": frase.rotulos,
+        "procedencia_dos_rotulos": frase.procedencia,
+        "versao_da_lista": versao or None,
+    }
+    return {
+        "evento_id": evento_id,
+        "ts": agora.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "tipo": TIPO,
+        "classe": "transicao",
+        "schema_v": SCHEMA_V,
+        "origem": f"balde:{BALDE}:admitir:{chave}:{evento_id}",
+        "quem": QUEM,
+        "sobre": f"balde:{BALDE}:{chave}",
+        "correlacao": fala,
+        "payload": {
+            "ato": "admitir", "balde": BALDE, "chave": chave, "de": None, "para": "aberta",
+            "texto": frase.texto,
+            "medido_em": medido_em, "onde": f"balde:falas-do-dono:{fala}",
+            "esperado": "oração da fala como o meta-motor a cortou",
+            "dados": {k: v for k, v in dados.items() if v not in (None, [])},
+        },
+    }
+
+
+def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int]:
+    """Corta uma fala e grava as frases dela; devolve (orações, frases novas).
+
+    Levanta `laudo_por_soquete.SemLaudo`, `laudo_por_soquete.PedidoRecusado`, `Recusada` ou
+    `SemBalde`. A mesma fala cortada de novo devolve zero frases novas.
+    """
+    agora = datetime.now(timezone.utc)
+    frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
+    novas = 0
+    for comeco in range(0, len(frases), LOTE_MAXIMO):
+        lote = [
+            _evento(eventos.proxima_chave(), fala, frase, versao, medido_em, agora)
+            for frase in frases[comeco:comeco + LOTE_MAXIMO]
+        ]
+        novas += eventos.admitir(lote)
+    return len(frases), novas
