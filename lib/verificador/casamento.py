@@ -159,13 +159,25 @@ def _ficha_offline(
 
 _FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
     REGUA_ALCANCE: _ficha_offline(
-        REGUA_ALCANCE, trata_de=("shape:alcance",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+        REGUA_ALCANCE,
+        trata_de=("shape:alcance",),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_SEG,
+        forma="checklist",
     ),
     REGUA_PDP: _ficha_offline(
-        REGUA_PDP, trata_de=("shape:pdp",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+        REGUA_PDP,
+        trata_de=("shape:pdp",),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_SEG,
+        forma="checklist",
     ),
     REGUA_SESSAO_ORFA: _ficha_offline(
-        REGUA_SESSAO_ORFA, trata_de=("shape:sessao-orfa",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+        REGUA_SESSAO_ORFA,
+        trata_de=("shape:sessao-orfa",),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_SEG,
+        forma="checklist",
     ),
     REGUA_DECLARADO: _ficha_offline(
         REGUA_DECLARADO,
@@ -178,10 +190,18 @@ _FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
 
 _FALLBACK_OFFLINE_ACERVO: dict[str, ReguaFicha] = {
     REGUA_ACERVO: _ficha_offline(
-        REGUA_ACERVO, trata_de=("shape:acervo",), contra_o_que="producao", apoia_se_em=SERVICO_ACERVO
+        REGUA_ACERVO,
+        trata_de=("shape:acervo",),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_ACERVO,
+        forma="checklist",
     ),
     REGUA_COPIA: _ficha_offline(
-        REGUA_COPIA, trata_de=("shape:copia",), contra_o_que="producao", apoia_se_em=SERVICO_ACERVO
+        REGUA_COPIA,
+        trata_de=("shape:copia",),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_ACERVO,
+        forma="checklist",
     ),
     REGUA_ANTIPADROES_ACERVO: _ficha_offline(
         REGUA_ANTIPADROES_ACERVO,
