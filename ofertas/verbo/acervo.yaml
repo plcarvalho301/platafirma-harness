@@ -24,7 +24,7 @@ operacoes:
       - "acervo ler pipeline <slug> [--json]"
       - "acervo ler execucao <chave> [--json]"
       - "acervo ler banco <banco> [--json]"
-      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
+      - "acervo ler analise <id> [--linhas <a-b>] [--json]"
       - "acervo ler casa <entidade> <seletor> [--linhas <a-b>] [--json]"
     exemplo: "acervo ler 73eaf549"
     obrigacao:
@@ -84,14 +84,14 @@ operacoes:
     forma:
       - "acervo listar [obra] [--termo <t>] [--sobre <t>] [--conceito <c>] [--tipo <t>] [--tag <t>] [--situacao <s>] [--lingua <l>] [--vinculacao <v>] [--agente <a>] [--identificador <i>] [--confianca <c>] [--documento-da-casa] [--chaves <l>] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar secao <obra> [--recorte declarado|derivado] [--texto] [--nivel <n>] [--se-hash <h>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar conceito [--termo <t>] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
+      - "acervo listar candidato [--termo <t>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar arquivo [--conferencia <c>] [--formato <f>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar <agente|tag|conferencia|lista> [--termo <t>] [--tipo <t>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
+      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--limite <n>] [--json]"
       - "acervo listar banco [--json]"
-      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
-      - "acervo listar casa [pagina|topologia|<classe>] [--completo] [--json]"
+      - "acervo listar analise [bases|resultados|execucoes] [--json]"
+      - "acervo listar casa [pagina|topologia|<classe>] [--json]"
     exemplo: "acervo listar --termo arquitetura"
     obrigacao:
       manda:

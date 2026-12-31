@@ -1313,6 +1313,7 @@ codigos:
     proximo: "acervo listar lista"
   - codigo: banco-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: "parada:anomalia"
     atos: [ler, listar, verificar]
     regra: "api:acervo"
     diagnostico: "O banco do acervo não respondeu ao serviço."
@@ -1320,6 +1321,7 @@ codigos:
     proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
   - codigo: guarda-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: "parada:anomalia"
     atos: [ler, listar, verificar]
     regra: "api:acervo"
     diagnostico: "A guarda de originais não respondeu ao serviço."
@@ -1327,6 +1329,7 @@ codigos:
     proximo: "ops verificar instancia stack:acervo --regua checklist:declarado"
   - codigo: acervo-indisponivel
     situacao: parte-da-casa-falhou
+    dispara: "parada:anomalia"
     atos: [ler, listar, verificar]
     regra: "api:acervo"
     diagnostico: "O serviço da API do acervo não respondeu."
