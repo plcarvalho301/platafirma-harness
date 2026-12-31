@@ -600,26 +600,36 @@ def _compilar_modelos(
             if linha["conta_pagadora"] not in linha["contas"].values():
                 detalhe = f"conta do modelo fora de contas/{linha['executor']} em {FONTE_FORMAS}.yaml"
                 erros.append(ErroDelegacaoItem(slug, f"{onde}/conta_pagadora", REGRA_FONTE, detalhe))
-        eh_padrao = (mod == padrao_esperado) if padrao_esperado is not None else bool(item.get("padrao"))
-        if eh_padrao:
+        if (mod == padrao_esperado) if padrao_esperado is not None else bool(item.get("padrao")):
             linha["padrao"] = True
         linhas.append(linha)
+    erros.extend(_conferir_padrao_modelos(slug, declarados, linhas, padrao_esperado))
+    return linhas, erros
+
+
+def _conferir_padrao_modelos(
+    slug: str,
+    declarados: Sequence[Mapping[str, Any]],
+    linhas: Sequence[Mapping[str, Any]],
+    padrao_esperado: str | None,
+) -> list[ErroDelegacaoItem]:
     if padrao_esperado is None:
         padroes = [str(m["modelo"]) for m in declarados if m.get("padrao")]
         if len(padroes) != 1:
-            erros.append(
+            return [
                 ErroDelegacaoItem(slug, "modelos", REGRA_FONTE, f"exatamente um modelo padrão, e a fonte marca {padroes}")
-            )
-    elif padrao_esperado and not any(linha.get("padrao") for linha in linhas):
-        erros.append(
+            ]
+        return []
+    if padrao_esperado and not any(linha.get("padrao") for linha in linhas):
+        return [
             ErroDelegacaoItem(
                 slug,
                 "modelos",
                 REGRA_FONTE,
                 f"modelo padrão '{padrao_esperado}' ausente nos modelos compilados da fonte",
             )
-        )
-    return linhas, erros
+        ]
+    return []
 
 
 def _modelo_padrao(linhas: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
