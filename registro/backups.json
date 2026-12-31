@@ -55,7 +55,7 @@
       "cobertura": "cron do claudinho, 03:40",
       "diretorio": "/srv/platafirma/casa/dados/backups/analise",
       "padrao": "analise-*.sql.gz",
-      "piso_bytes": 1048576,
+      "piso_bytes": 4096,
       "alcance": "aqui",
       "script": "conhecimento/analise-db/backup-db.sh",
       "restauracao": {
@@ -63,7 +63,7 @@
         "conteiner": "analise-db",
         "schema": "analise"
       },
-      "_nota": "platafirma-conhecimento:analise-db/backup-db.sh (#4287, #4402). O piso repete o PISO_BYTES do script (1 MiB): o schema tem 858 MB vivos em 249 tabelas, e o dump comprimido passa dele com folga."
+      "_nota": "platafirma-conhecimento:analise-db/backup-db.sh (#4287, #4402, #5523). O piso repete o PISO_BYTES do script (4 KiB): o banco renasceu vazio em 31/12/2026, e a primeira cópia, com o schema e uma base, mediu 455047 bytes; os dois números andam juntos."
     },
     "rag-minio": {
       "o_que": "object storage do acervo",
