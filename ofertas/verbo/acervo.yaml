@@ -130,6 +130,7 @@ operacoes:
       repeticao: so-le
     recusas:
       - banco-fora-da-consulta
+      - tabela-fora-da-superficie
       - sql-invalido
       - consulta-estourou-prazo
       - forma-invalida
@@ -779,6 +780,14 @@ codigos:
     diagnostico: "O banco do rastreador não aceita consulta SQL."
     cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
     proximo: "tarefas listar"
+  - codigo: tabela-fora-da-superficie
+    classe_saida: erro
+    saida: 2
+    atos: [consultar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A consulta apontou tabela ou esquema fora da superfície de leitura do banco."
+    cura: "Consulte pelas vistas de leitura do banco em vez das tabelas internas."
+    proximo: "acervo ler banco <banco>"
   - codigo: sql-invalido
     classe_saida: erro
     saida: 2

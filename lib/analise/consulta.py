@@ -28,6 +28,18 @@ BANCOS_SEM_CONSULTA = frozenset({"rastreador"})
 _TETO_TRECHO_SQL = 60
 
 _RE_PREFIXO_PSQL = re.compile(r"^(?:psql:[^\s:]+:\d+:\s*)?(?:ERROR|ERRO):\s*", re.IGNORECASE)
+_RE_PERMISSAO_NEGADA = re.compile(
+    r'permission denied for (schema|table|relation|view|materialized view|sequence)\s+"?([^"\s,;]+)"?',
+    re.IGNORECASE,
+)
+_TIPO_ALVO_PT: dict[str, str] = {
+    "schema": "o esquema",
+    "table": "a tabela",
+    "relation": "a tabela",
+    "view": "a vista",
+    "materialized view": "a vista materializada",
+    "sequence": "a sequência",
+}
 
 
 def _limpar_trecho(texto: str) -> str:
@@ -115,6 +127,16 @@ _REGRAS_ERRO_SQL: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], 
 )
 
 
+def _descrever_alvo_fora_da_superficie(err: str) -> str:
+    """Extrai o esquema ou tabela recusada pelo PostgreSQL sem vazar linhas de dado."""
+    for ln in err.splitlines():
+        casou = _RE_PERMISSAO_NEGADA.search(ln)
+        if casou is not None:
+            tipo = _TIPO_ALVO_PT.get(casou[1].lower(), "o objeto")
+            return f"{tipo} '{_limpar_trecho(casou[2])}'"
+    return ""
+
+
 def _descrever_erro_sql(err: str) -> str:
     """Traduz a linha de erro do PostgreSQL para linguagem da casa sem vazar saída crua do psql."""
     linha = next(
@@ -187,7 +209,13 @@ def _causa_consulta(slug: str, err: str, *, prazo_s: int = PRAZO_CONSULTA_S) -> 
         or "not permitted to log in" in e
     ):
         return Falha(3, "leitura-sem-role:" + slug, CORRECAO_ROLE.format(banco=slug))
-    if "permission denied" in e or "read-only transaction" in e:
+    if "permission denied" in e:
+        return Falha(
+            2,
+            "tabela-fora-da-superficie:" + slug,
+            _descrever_alvo_fora_da_superficie(err),
+        )
+    if "read-only transaction" in e:
         return Falha(4, "consulta-recusada:" + slug)
     if "statement timeout" in e or "lock timeout" in e or "canceling statement" in e:
         return Falha(

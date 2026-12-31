@@ -197,7 +197,7 @@ operacoes:
       - flag: "--sha-main <sha>"
         resumo: revisão de referência da main para recorte do diff na verificação de repositório
       - flag: "--servido <blob>"
-        resumo: carimbo de blob servido para confrontar em ops verificar instancia skill:<nome>
+        resumo: carimbo do posto (posto-v1-...) ou blob servido para confrontar em ops verificar instancia skill:<nome>
       - flag: "--avisos"
         resumo: consulta avisos de segurança no OSV ao verificar instancia dependencias
       - flag: "--gabarito-movel"

@@ -579,6 +579,14 @@ def _recusar_falha_desfechante(
             proximo="tarefas listar",
             fatos={"banco": detalhe},
         )
+    elif causa_base == "tabela-fora-da-superficie":
+        rec = Recusa(
+            saida=2,
+            codigo="tabela-fora-da-superficie",
+            onde=onde,
+            recebido=detalhe,
+            fatos={k: v for k, v in (("banco", detalhe), ("alvo", exc.correcao)) if v},
+        )
     elif causa_base == "banco-ausente":
         rec = construir_recusa_argumento_ausente(verbo_desf, ato_desf, "<banco>", onde=onde)
     elif causa_base == "sql-ausente":

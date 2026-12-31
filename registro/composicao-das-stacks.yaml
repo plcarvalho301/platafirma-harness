@@ -23,6 +23,9 @@ stacks:
       "dependencia-externa:libreoffice-dictionaries:pt_BR-dic": platafirma-conhecimento@conversor/conversor/lexico/pt_BR.dic
       "dependencia-externa:libreoffice-dictionaries:pt_BR-readme": platafirma-conhecimento@conversor/conversor/lexico/LEIAME_pt_BR.txt
   ollama:
+    fontes:
+      # unidades ollama.service e ollama-pesos.service e preparador em deploy/ollama/preparar_ollama.py
+      - platafirma-core
     terceiros:
       # grande demais para a árvore: quem o baixa é a própria unidade, para a pasta da instância
       # (platafirma-core@deploy/ollama/preparar_ollama.py)

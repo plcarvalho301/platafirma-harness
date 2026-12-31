@@ -42,6 +42,11 @@ _TIMEOUT_CMD_S = 30
 _TIMEOUT_SETUP_S = 60
 _TIMEOUT_OLARIA_S = 15
 _PARTES_LOG_GIT = 4
+_PREFIXO_CARIMBO_POSTO = "posto-v1-"
+_PREFIXO_SKILL_MANIFESTO = "gerado/skills/"
+_SUFIXO_SKILL_MANIFESTO = "/SKILL.md"
+_RE_FRONTMATTER_SKILL = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
+_RE_RODAPE_CARIMBO_SKILL = re.compile(r"\n<!-- carimbo: posto-v1-[0-9a-f]+ -->\s*\Z")
 
 _CLASSES_EXCECAO_PROCEDENCIA = frozenset({"binario-de-terceiro"})
 _PAPEIS_FORA_DA_PORTA = frozenset({"especialista", "interno"})
@@ -801,12 +806,160 @@ def _calcular_atraso_skill(
     )
 
 
+def _resolver_manifesto_posto(paths: Mapping[str, str]) -> Path | None:
+    env_manifesto = (os.environ.get("PF_POSTO_MANIFESTO") or "").strip()
+    if env_manifesto:
+        return Path(env_manifesto)
+    for cand in (
+        Path(paths["release"]) / "posto" / "gerado" / "manifesto.json",
+        Path(paths["raiz"]) / "platafirma-posto" / "gerado" / "manifesto.json",
+    ):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _ler_carimbos_skills_posto(
+    paths: Mapping[str, str],
+) -> tuple[dict[str, str] | None, Path | None, str | None]:
+    manifesto = _resolver_manifesto_posto(paths)
+    if manifesto is None:
+        return None, None, "manifesto do posto (gerado/manifesto.json) não encontrado na release"
+    try:
+        dados = json.loads(manifesto.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, None, f"manifesto do posto ilegível em {manifesto}: {exc}"
+    artefatos = dados.get("artefatos") if isinstance(dados, Mapping) else None
+    if not isinstance(artefatos, Mapping):
+        return None, None, f"manifesto do posto sem mapa 'artefatos' em {manifesto}"
+    mapa: dict[str, str] = {}
+    for chave, valor in artefatos.items():
+        if (
+            isinstance(chave, str)
+            and chave.startswith(_PREFIXO_SKILL_MANIFESTO)
+            and chave.endswith(_SUFIXO_SKILL_MANIFESTO)
+            and isinstance(valor, str)
+            and valor.strip()
+        ):
+            slug = chave.removeprefix(_PREFIXO_SKILL_MANIFESTO).removesuffix(_SUFIXO_SKILL_MANIFESTO)
+            if slug and "/" not in slug:
+                mapa[slug] = valor.strip()
+    return mapa, manifesto.parent.parent, None
+
+
+def _corpo_skill_normalizado(texto: str) -> str:
+    normalizado = texto.replace("\r\n", "\n").replace("\r", "\n")
+    sem_cabecalho = _RE_FRONTMATTER_SKILL.sub("", normalizado, count=1)
+    sem_rodape = _RE_RODAPE_CARIMBO_SKILL.sub("", sem_cabecalho)
+    return sem_rodape.rstrip("\n")
+
+
+def _posto_diverge_do_harness(nome: str, harness_dir: str, posto_dir: Path | None) -> bool:
+    if posto_dir is None:
+        return False
+    arq_posto = posto_dir / "gerado" / "skills" / nome / "SKILL.md"
+    arq_harness = Path(harness_dir) / "skills" / nome / "SKILL.md"
+    if not arq_posto.is_file() or not arq_harness.is_file():
+        return False
+    try:
+        corpo_posto = _corpo_skill_normalizado(arq_posto.read_text(encoding="utf-8"))
+        corpo_harness = _corpo_skill_normalizado(arq_harness.read_text(encoding="utf-8"))
+    except OSError:
+        return False
+    return corpo_posto != corpo_harness
+
+
+def _extrair_blob_servido(servido: str) -> str:
+    if "@" in servido:
+        _, _, depois = servido.rpartition("@")
+        if depois.strip():
+            return depois.strip()
+    return servido
+
+
+@dataclass(frozen=True, slots=True)
+class _CtxSkillPosto:
+    harness_dir: str
+    paths: Mapping[str, str]
+    motor: str
+
+
+def _verificar_skill_por_carimbo(
+    nome: str,
+    servido: str,
+    fonte_blob: str,
+    ctx: _CtxSkillPosto,
+    itens_previos: Sequence[VereditoItem],
+) -> VereditoItem:
+    carimbos_posto, posto_dir, erro_posto = _ler_carimbos_skills_posto(ctx.paths)
+    caminho_posto = f"gerado/skills/{nome}/SKILL.md"
+    if carimbos_posto is None:
+        raise parcial_nao_olhado(
+            "posto",
+            f"skill:{nome}",
+            erro_posto or "manifesto do posto indisponível",
+            itens_previos,
+            proximo=f"ops verificar instancia skill:{nome} --servido {servido}",
+        )
+    esperado = carimbos_posto.get(nome)
+    if not esperado:
+        return item_veredito(
+            f"skill:{nome}",
+            "nao",
+            ctx.motor,
+            apontamento=(
+                "SK2",
+                caminho_posto,
+                f"skill '{nome}' não consta em gerado/manifesto.json do posto",
+                f"regere e promova platafirma-posto para publicar {caminho_posto}",
+            ),
+            servido={"fonte": fonte_blob, "servido": servido, "caminho": caminho_posto},
+        )
+    posto_defasado = _posto_diverge_do_harness(nome, ctx.harness_dir, posto_dir)
+    servido_info = {
+        "fonte": esperado,
+        "servido": servido,
+        "blob_fonte": fonte_blob,
+        "caminho": caminho_posto,
+    }
+    if servido == esperado and not posto_defasado:
+        return item_veredito(f"skill:{nome}", "sim", ctx.motor, servido=servido_info)
+    if servido == esperado:
+        return item_veredito(
+            f"skill:{nome}",
+            "nao",
+            ctx.motor,
+            apontamento=(
+                "SK2",
+                caminho_posto,
+                f"carimbo servido ({servido}) bate com o posto, mas {caminho_posto} diverge de skills/{nome}/SKILL.md no harness",
+                f"regere e promova platafirma-posto e atualize a skill '{nome}' na superfície",
+            ),
+            servido=servido_info,
+        )
+    detalhe = f"carimbo servido ({servido}) diverge da cópia vigente do posto ({esperado})"
+    if posto_defasado:
+        detalhe += f"; {caminho_posto} no posto também diverge de skills/{nome}/SKILL.md no harness"
+    return item_veredito(
+        f"skill:{nome}",
+        "nao",
+        ctx.motor,
+        apontamento=(
+            "SK2",
+            caminho_posto,
+            detalhe,
+            f"atualize a skill '{nome}' na superfície a partir de {caminho_posto}",
+        ),
+        servido=servido_info,
+    )
+
+
 def verificar_skill(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
     ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
-    """Compara o blob servido (`--servido`) com `HEAD:skills/<nome>/SKILL.md`."""
+    """Compara o carimbo do posto ou o blob servido (`--servido`) com a fonte da skill."""
     paths = caminhos_operacao()
     nomes = slugs_alvos(pedido, "skill")
     harness_git = _resolver_harness_git(paths)
@@ -827,10 +980,10 @@ def verificar_skill(
                         lugar="servido",
                         exigencia=(
                             "skill e carimbo --servido não informados; informe "
-                            "`ops verificar instancia skill:<nome> --servido <blob>`"
+                            "`ops verificar instancia skill:<nome> --servido <carimbo-ou-blob>`"
                         ),
                         severidade="aviso",
-                        cura="leia o campo origem: em /mnt/skills/user/<nome>/SKILL.md e passe em --servido",
+                        cura="leia o carimbo posto-v1-... no fim de SKILL.md (ou o campo origem: no cabeçalho) e passe em --servido",
                     ),
                 ),
                 motor=regua_casada.servico,
@@ -845,7 +998,7 @@ def verificar_skill(
             ",".join(f"skill:{n}" for n in nomes),
             f"repositório git do harness inacessível em {harness_dir}",
             [],
-            proximo=f"ops verificar instancia skill:{nomes[0]} --servido <blob>",
+            proximo=f"ops verificar instancia skill:{nomes[0]} --servido <carimbo-ou-blob>",
         )
 
     limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
@@ -885,6 +1038,10 @@ def verificar_skill(
             )
 
         if not servido:
+            carimbos_posto, _, _ = _ler_carimbos_skills_posto(paths)
+            info_servido: dict[str, Any] = {"fonte": fonte, "caminho": caminho}
+            if carimbos_posto and nome in carimbos_posto:
+                info_servido["carimbo_posto"] = carimbos_posto[nome]
             itens.append(
                 VereditoItem(
                     alvo=f"skill:{nome}",
@@ -896,40 +1053,46 @@ def verificar_skill(
                             alvo=f"skill:{nome}",
                             lugar="servido",
                             exigencia=(
-                                "servido não informado — leia o campo `origem:` do front-matter em "
-                                f"/mnt/skills/user/{nome}/SKILL.md e repasse em --servido"
+                                "servido não informado — leia o carimbo `posto-v1-...` no fim da cópia instalada de "
+                                f"{nome}/SKILL.md (ou o campo `origem:` no cabeçalho) e repasse em --servido"
                             ),
                             severidade="aviso",
-                            cura=f"ops verificar instancia skill:{nome} --servido <blob>",
+                            cura=f"ops verificar instancia skill:{nome} --servido <carimbo-ou-blob>",
                         ),
                     ),
                     motor=regua_casada.servico,
                     versao_servico=resolver_versao_servico_real(),
-                    servido={"fonte": fonte, "caminho": caminho},
+                    servido=info_servido,
                 )
             )
             continue
 
-        if fonte.startswith(servido) or servido.startswith(fonte[:_LIMITE_SHA_CURTO]):
+        if servido.startswith(_PREFIXO_CARIMBO_POSTO):
+            ctx_posto = _CtxSkillPosto(harness_dir=harness_dir, paths=paths, motor=regua_casada.servico)
+            itens.append(_verificar_skill_por_carimbo(nome, servido, fonte, ctx_posto, itens))
+            continue
+
+        blob_servido = _extrair_blob_servido(servido)
+        if fonte.startswith(blob_servido) or blob_servido.startswith(fonte[:_LIMITE_SHA_CURTO]):
             itens.append(
                 item_veredito(
                     f"skill:{nome}",
                     "sim",
                     regua_casada.servico,
-                    servido={"fonte": fonte, "servido": servido[:_LIMITE_SHA_CURTO]},
+                    servido={"fonte": fonte, "servido": blob_servido[:_LIMITE_SHA_CURTO]},
                 )
             )
             continue
 
         detalhe, atraso, erro_hist = _calcular_atraso_skill(
-            harness_git, caminho, servido, limite_mono=limite_mono
+            harness_git, caminho, blob_servido, limite_mono=limite_mono
         )
         if erro_hist is not None:
             parcial = item_veredito(
                 f"skill:{nome}",
                 "nao-sei",
                 regua_casada.servico,
-                servido={"fonte": fonte, "servido": servido[:_LIMITE_SHA_CURTO]},
+                servido={"fonte": fonte, "servido": blob_servido[:_LIMITE_SHA_CURTO]},
             )
             raise parcial_nao_olhado("git", f"skill:{nome}", erro_hist, [*itens, parcial])
 
@@ -946,7 +1109,7 @@ def verificar_skill(
                 ),
                 servido={
                     "fonte": fonte,
-                    "servido": servido[:_LIMITE_SHA_CURTO],
+                    "servido": blob_servido[:_LIMITE_SHA_CURTO],
                     "atraso_commits": atraso,
                 },
             )

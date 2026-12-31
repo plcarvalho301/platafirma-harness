@@ -968,6 +968,40 @@ codigos:
     diagnostico: "O banco do rastreador não aceita consulta SQL."
     cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
     proximo: "tarefas listar"
+  - codigo: tabela-fora-da-superficie
+    situacao: nao-cumpre-a-regra
+    frase: "A tabela ou o esquema consultado está fora da superfície de leitura; nada foi alterado."
+    atos: [consultar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A consulta no banco {banco} apontou tabela ou esquema fora da superfície de leitura da conta de análise."
+    cura: "Consulte pelas vistas de leitura do banco em vez das tabelas internas."
+    proximo: "acervo ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Nome do banco consultado."
+      alvo:
+        obrigatorio: false
+        significado: "Tabela ou esquema recusado pela superfície de leitura."
+    moldes:
+      - id: tabela-fora-superficie-com-alvo-e-banco
+        atos: [consultar]
+        exige_fatos: [banco, alvo]
+        cura: "A consulta alcançou {alvo}, fora da superfície de leitura de {banco}. Consulte pelas vistas de leitura do banco."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+      - id: tabela-fora-superficie-com-banco
+        atos: [consultar]
+        exige_fatos: [banco]
+        cura: "A tabela consultada está fora da superfície de leitura de {banco}. Consulte pelas vistas de leitura do banco."
+        proximo:
+          tipo: chama
+          verbo: "acervo"
+          ato: "ler"
+          args: ["banco", "{banco}"]
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
