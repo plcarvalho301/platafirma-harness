@@ -23,7 +23,8 @@ from .esteira_cadeia import _primeiro_campo
 _PASTA_RECEITAS = Path("registro") / "receitas-de-indice"
 _ESQUEMA_RECEITA = Path("registro") / "esquemas" / "receita-de-indice.schema.json"
 # O registro dos embedders mora no motor, o mesmo repositório das receitas.
-_REGISTRO_EMBEDDERS = Path("rag") / "motor_acervo" / "config" / "embedders.toml"
+_REGISTRO_EMBEDDERS = Path("registro") / "embedders.toml"
+_REGISTRO_EMBEDDERS_LEGADO = Path("rag") / "motor_acervo" / "config" / "embedders.toml"
 _EXTENSOES_RECEITA = frozenset({".yaml", ".yml"})
 _MAX_ERROS_POR_ARQUIVO = 5
 
@@ -53,18 +54,27 @@ def _validador_do_esquema(raiz: Path) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(esquema)
 
 
+def _caminho_registro_embedders(raiz: Path) -> Path:
+    if (raiz / _REGISTRO_EMBEDDERS).is_file():
+        return _REGISTRO_EMBEDDERS
+    if (raiz / _REGISTRO_EMBEDDERS_LEGADO).is_file():
+        return _REGISTRO_EMBEDDERS_LEGADO
+    return _REGISTRO_EMBEDDERS
+
+
 def _janelas_do_registro(raiz: Path) -> dict[str, int]:
     """Janela efetiva de cada embedder do registro, pelo nome do modelo no hub.
 
     Levanta `_FonteIlegivel` se o registro falta ou não traz a tabela `embedder`.
     """
+    rel = _caminho_registro_embedders(raiz)
     try:
-        dados = tomllib.loads((raiz / _REGISTRO_EMBEDDERS).read_text(encoding="utf-8"))
+        dados = tomllib.loads((raiz / rel).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise _FonteIlegivel(f"registro de embedders ilegível em {_REGISTRO_EMBEDDERS.as_posix()}: {exc}") from exc
+        raise _FonteIlegivel(f"registro de embedders ilegível em {rel.as_posix()}: {exc}") from exc
     entradas = dados.get("embedder")
     if not isinstance(entradas, Mapping):
-        raise _FonteIlegivel(f"registro de embedders sem a tabela embedder em {_REGISTRO_EMBEDDERS.as_posix()}")
+        raise _FonteIlegivel(f"registro de embedders sem a tabela embedder em {rel.as_posix()}")
     janelas: dict[str, int] = {}
     for entrada in entradas.values():
         if not isinstance(entrada, Mapping):
@@ -108,6 +118,7 @@ def _conferir_tetos(
     """Teto de cada receita com corte contra a janela do embedder, traduzido pela ficha `embedder:<slug>`."""
     if ctx.fichario is None:
         return [Indeterminado("fichário indisponível para traduzir o embedder das receitas com corte")]
+    rel_registro = _caminho_registro_embedders(raiz)
     janelas = _janelas_do_registro(raiz)
 
     nomes: dict[str, str] = {}
@@ -127,7 +138,7 @@ def _conferir_tetos(
         if janela is None:
             achados.append(
                 AchadoEsteira(
-                    rel, 1, f"embedder '{slug}' ({nome}) fora do registro {_REGISTRO_EMBEDDERS.as_posix()}"
+                    rel, 1, f"embedder '{slug}' ({nome}) fora do registro {rel_registro.as_posix()}"
                 )
             )
             continue

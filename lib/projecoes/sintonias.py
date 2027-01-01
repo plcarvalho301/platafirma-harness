@@ -50,6 +50,8 @@ _HTTP_ERRO_SERVIDOR = 500
 _METODOS_LEGADOS = frozenset({"hnsw", "gin"})
 _EXTENSOES_RECEITA = frozenset({".yaml", ".yml"})
 _RE_SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+_REGISTRO_EMBEDDERS = Path("registro") / "embedders.toml"
+_REGISTRO_EMBEDDERS_LEGADO = Path("rag") / "motor_acervo" / "config" / "embedders.toml"
 _MODULOS_SINTONIA: dict[Path, ModuleType] = {}
 
 LeitorBalde = Callable[[str, Mapping[str, str]], list[dict[str, Any]]]
@@ -130,13 +132,23 @@ def _ler_hash_arquivo(caminho: Path) -> str | None:
         return None
 
 
+def _caminho_embedders(arvore_motor: Path) -> Path:
+    novo = arvore_motor / _REGISTRO_EMBEDDERS
+    if novo.is_file():
+        return novo
+    legado = arvore_motor / _REGISTRO_EMBEDDERS_LEGADO
+    if legado.is_file():
+        return legado
+    return novo
+
+
 def digest_das_receitas(arvore_motor: Path | None) -> str:
     """Calcula o digest determinístico das receitas de índice e do registro de embedders."""
     if arvore_motor is None:
         return ""
     raiz = arvore_motor.resolve()
     pasta = raiz / "registro" / "receitas-de-indice"
-    embedders = raiz / "rag" / "motor_acervo" / "config" / "embedders.toml"
+    embedders = _caminho_embedders(raiz)
     partes: dict[str, str] = {}
     try:
         candidatos = sorted(pasta.iterdir())
@@ -172,7 +184,7 @@ def compilar_sintonias(
     """
     modulo = carregar_biblioteca_sintonia(arvore_motor)
     pasta_receitas = arvore_motor / "registro" / "receitas-de-indice"
-    caminho_embedders = arvore_motor / "rag" / "motor_acervo" / "config" / "embedders.toml"
+    caminho_embedders = _caminho_embedders(arvore_motor)
     leitura = modulo.ler_receitas(
         pasta=pasta_receitas,
         caminho_embedders=caminho_embedders,

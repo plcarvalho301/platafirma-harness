@@ -113,11 +113,6 @@
     "lock": "venvs/porta/uv.lock",
     "teste": "porta"
   },
-  "busca": {
-    "familia": "platafirma-motor",
-    "lock": "rag/uv.lock",
-    "teste": "rag"
-  },
   "rastreador": {
     "familia": "platafirma-rastreador",
     "lock": "api/requirements.txt",
