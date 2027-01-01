@@ -83,6 +83,17 @@ _CLASSES_COMPOSTAS = (
     "distribuicao",
     "conjunto-de-dados",
     "indice",
+    "procedimento",
+    "exploracao",
+    "missao",
+    "cadeira",
+    "produto",
+    "alavanca",
+    "politica",
+    "bateria",
+    "gabarito",
+    "biblioteca",
+    "tipo-de-ligacao",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -183,6 +194,15 @@ def _documento_das_frases(arvore_casa: Path | str | None, env: Mapping[str, str]
         arvore = _raiz_producao(os.environ if env is None else env) / "platafirma-casa" / "current"
     documento = arvore.resolve() / CAMINHO_DO_DOCUMENTO
     return documento if documento.is_file() else None
+
+
+def _arvore_da_casa(arvore_casa: Path | str | None, env: Mapping[str, str] | None) -> Path | None:
+    """Árvore da casa pedida ou, sem ela, a release corrente de platafirma-casa."""
+    if arvore_casa is not None:
+        return Path(arvore_casa)
+    candidata = _raiz_producao(os.environ if env is None else env) / "platafirma-casa" / "current"
+    resolvida = candidata.resolve()
+    return resolvida if resolvida.is_dir() else None
 
 
 def _arvore_do_motor(arvore_motor: Path | str | None, env: Mapping[str, str] | None) -> Path | None:
@@ -320,10 +340,11 @@ def _extrair_lista_fichas(texto_yaml: str) -> list[dict[str, Any]]:
     if isinstance(carregado, list):
         return [dict(item) for item in carregado if isinstance(item, Mapping)]
     if isinstance(carregado, Mapping):
-        # O lote de `shape` vem em `classes`; o das outras classes, em `fichas`.
-        bruto = carregado.get("fichas") if "fichas" in carregado else carregado.get("classes")
-        if isinstance(bruto, list):
-            return [dict(item) for item in bruto if isinstance(item, Mapping)]
+        # O lote de `shape` vem em `classes`, `tipo-de-ligacao` em `tipos_de_ligacao` e o resto em `fichas`.
+        for chave_lista in ("fichas", "classes", "tipos_de_ligacao"):
+            bruto = carregado.get(chave_lista)
+            if isinstance(bruto, list):
+                return [dict(item) for item in bruto if isinstance(item, Mapping)]
     return []
 
 
@@ -1916,12 +1937,15 @@ def _preparar_sintonias(
     pasta_motor: Path | None,
     arvore_path: Path | None,
     env: Mapping[str, str] | None,
+    pasta_casa: Path | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     if pasta_motor is None or arvore_path is None:
         return None, "", ""
     from .sintonias import compilar_sintonias, digest_das_receitas
 
-    conteudo = compilar_sintonias(por_classe, arvore_motor=pasta_motor, env=env)
+    conteudo = compilar_sintonias(
+        por_classe, arvore_motor=pasta_motor, arvore_casa=pasta_casa, env=env
+    )
     return conteudo, digest_das_receitas(pasta_motor), _digest_canonico(conteudo)
 
 
@@ -2257,6 +2281,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
     pasta_baldes = _pasta_dos_baldes(arvore_core, env)
     documento_frases = _documento_das_frases(arvore_casa, env) if incluir_compostos else None
+    pasta_casa = _arvore_da_casa(arvore_casa, env) if incluir_compostos else None
     pasta_motor = _arvore_do_motor(arvore_motor, env) if incluir_compostos else None
     lugar_registros = _lugar_dos_registros(arvore_path, arvore_core, arvore_casa, arvore_motor, env)
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
@@ -2265,7 +2290,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
         conteudo_sintonias, digest_receitas, digest_sintonias = _preparar_sintonias(
-            por_classe, pasta_motor, arvore_path, env
+            por_classe, pasta_motor, arvore_path, env, pasta_casa
         )
         if digest_fontes:
             from .vistas_de_dados import digest_dos_registros

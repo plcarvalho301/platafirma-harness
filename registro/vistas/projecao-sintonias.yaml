@@ -3,15 +3,23 @@ versao: "1.0.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada em projecoes/current/sintonias.json (Política 0012, versao_formato = 1) com as sintonias e unidades elegíveis derivadas das receitas de índice, das fichas de índice da Olaria e do balde frases-da-pratica fora da prova.
+resumo: Projeção compilada em projecoes/current/sintonias.json (Política 0012, versao_formato = 1) com as sintonias e unidades elegíveis derivadas das receitas de índice, das fichas da Olaria, do tesauro do acervo e do balde frases-da-pratica fora da prova.
 lugar: "projecoes/current/sintonias.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/sintonias.py"
 origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
   frases-da-pratica:
     conjunto_de_dados: frases-da-pratica
     distribuicao: frases-da-pratica
     substrato: eventos
+  tesauro:
+    conjunto_de_dados: tesauro
+    distribuicao: acervo-tesauro
+    substrato: banco-acervo
 leitor:
   - "servico:sintonia:sintonia"
   - "biblioteca:sintonia"
