@@ -116,10 +116,19 @@
       "_nota": "platafirma-core:deploy/backup-cofre.sh roda como megafone; o claudinho nao alcanca /home/megafone e nao mede isto."
     },
     "keycloak-db": {
-      "o_que": "banco do IdP",
-      "cobertura": "nenhuma",
+      "o_que": "Postgres do IdP (Keycloak, schema public)",
+      "cobertura": "timer iam-backup-keycloak-db do claudinho, 04:10",
+      "diretorio": "/srv/platafirma/casa/dados/backups/keycloak",
+      "padrao": "keycloak-*.sql.gz",
+      "piso_bytes": 4096,
       "alcance": "aqui",
-      "_nota": "postura aceita pelo dono: o backup e o git, o risco esta assumido. Nao propor rotina."
+      "script": "core/deploy/iam/backup-keycloak-db.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "keycloak-db",
+        "schema": "public"
+      },
+      "_nota": "platafirma-core:deploy/iam/backup-keycloak-db.sh (#5427). O dono decidiu ligar a cópia diária em 2026-12-29 e confirmou em 2027-01-01. O piso repete o PISO_BYTES do script."
     },
     "rastreador-db": {
       "o_que": "Postgres do rastreador (schema public)",
@@ -149,10 +158,19 @@
       "_nota": "Materialização reproduzível a partir do acervo e do balde (motor indexar); entra no registro para cobrir os 10 Postgres de registro/bancos.json."
     },
     "identidade-db": {
-      "o_que": "Postgres de identidade interna, concessão e correlação externa",
-      "cobertura": "nenhuma",
+      "o_que": "Postgres de identidade interna, concessão e correlação externa (schema identidade)",
+      "cobertura": "timer iam-backup-identidade-db do claudinho, 04:12",
+      "diretorio": "/srv/platafirma/casa/dados/backups/identidade",
+      "padrao": "identidade-*.sql.gz",
+      "piso_bytes": 4096,
       "alcance": "aqui",
-      "_nota": "Mesma postura do keycloak-db: política de acesso e sujeitos estão versionados no git."
+      "script": "core/deploy/iam/backup-identidade-db.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "identidade-db",
+        "schema": "identidade"
+      },
+      "_nota": "platafirma-core:deploy/iam/backup-identidade-db.sh (#5427). O dono decidiu ligar a cópia diária em 2026-12-29 e confirmou em 2027-01-01. O piso repete o PISO_BYTES do script."
     }
   }
 }
