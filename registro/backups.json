@@ -145,12 +145,6 @@
       },
       "_nota": "platafirma-harness:bin/_infra/backup-rastreador.sh (#4881). O dono ligou a cópia diária em 2026-12-14; o piso (64 KiB) repete o PISO_BYTES do script."
     },
-    "sessao-db": {
-      "o_que": "Postgres das entidades operacionais de sessao (schema sessao)",
-      "cobertura": "nenhuma",
-      "alcance": "aqui",
-      "_nota": "Entra na lista no dia em que nasce, sem rotina: alvo que nao esta na lista deixa de ser medido e vira surpresa. Fita, giro, pacote e peca-servida sao registro do que a sessao serviu — perda se paga em historico, nao em restauracao. `mesa_item` e o unico conteudo cuja perda custa re-derivacao, e seu estatuto a declara memoria de trabalho SEM durabilidade — o substrato mudou de Valkey para Postgres. A postura aqui e a mesma do keycloak-db."
-    },
     "motor-db": {
       "o_que": "Postgres do motor de busca (schema motor: índice, trecho e vetor)",
       "cobertura": "nenhuma",
