@@ -1,6 +1,6 @@
 verbo: acesso
-versao: "1.3.0"
-resumo: Interface de linha de comando para desligar sujeitos e achar identidades órfãs; os atos da camada de regras de acesso estão em retirada.
+versao: "2.0.0"
+resumo: Interface de linha de comando para desligar sujeitos e achar identidades órfãs.
 atendente: servico:verbos:seguranca
 capacidades:
   - capacidade:acesso
@@ -8,188 +8,8 @@ forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "acesso listar --json"
+  - "acesso orfaos --json"
 operacoes:
-  - nome: decidir
-    ato_catalogo: verificar
-    modo: leitura
-    resumo: Em retirada; devolve ato-retirado e não avalia nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - "acesso decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--dominio-recurso <d>] [--tema <t>] [--habilitacao <g>] [--veto <v>] [--sigilo <g>] [--json]"
-    exemplo: "acesso decidir ler busca --json"
-    obrigacao:
-      manda:
-        - nome: acao
-          tipo: string
-          significado: Ação avaliada pelo decisor de política.
-          pode_faltar: false
-        - nome: recurso
-          tipo: array
-          significado: Um ou mais recursos alvo da avaliação.
-          pode_faltar: false
-      credencial: "Concessão de leitura sobre acesso."
-      antes: []
-    contrapartida:
-      volta:
-        - nome: veredito
-          tipo: object
-          significado: Decisão permite/nega com a regra que a fundamenta.
-          pode_faltar: false
-      muda: "nada"
-      repeticao: so-le
-    recusas:
-      - forma-invalida
-      - ato-retirado
-      - acesso-negado
-  - nome: listar
-    ato_catalogo: ler
-    modo: leitura
-    resumo: Em retirada; devolve ato-retirado e não lista nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - "acesso listar [<sujeito>] [--json]"
-    exemplo: "acesso listar --json"
-    obrigacao:
-      manda:
-        - nome: sujeito
-          tipo: string
-          significado: Identificador opcional do sujeito filtrado.
-          pode_faltar: true
-      credencial: "Concessão de leitura sobre concessao."
-      antes: []
-    contrapartida:
-      volta:
-        - nome: concessoes
-          tipo: array
-          significado: Lista de concessões vigentes devolvidas pela visão do banco de acesso.
-          pode_faltar: false
-      muda: "nada"
-      repeticao: so-le
-    recusas:
-      - ato-retirado
-      - acesso-negado
-  - nome: historico
-    ato_catalogo: ler
-    modo: leitura
-    resumo: Em retirada; devolve ato-retirado e não mostra nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - 'acesso historico <sujeito> [--json]'
-    exemplo: 'acesso historico G48UFN'
-    obrigacao:
-      manda:
-        - {nome: sujeito, tipo: string, significado: 'Sujeito consultado.', pode_faltar: false}
-      credencial: 'Concessão de leitura sobre concessao.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: atos, tipo: array, significado: 'Concessões e revogações, com fundamento e data.', pode_faltar: false}
-      muda: 'nada'
-      repeticao: so-le
-    recusas: [forma-invalida, ato-retirado, acesso-negado]
-  - nome: vocabulario
-    ato_catalogo: ler
-    modo: leitura
-    resumo: Em retirada; devolve ato-retirado e não lista nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - 'acesso vocabulario [<eixo>] [--json]'
-    exemplo: 'acesso vocabulario dominio'
-    obrigacao:
-      manda:
-        - {nome: eixo, tipo: string, significado: 'Eixo listado.', pode_faltar: true, se_faltar: 'Traz todos os eixos.'}
-      credencial: 'Concessão de leitura sobre acesso.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: valores, tipo: array, significado: 'Valores aceitos em cada eixo.', pode_faltar: false}
-      muda: 'nada'
-      repeticao: so-le
-    recusas: [forma-invalida, ato-retirado, acesso-negado]
-  - nome: politica
-    ato_catalogo: escrever
-    modo: escrita
-    resumo: Em retirada; devolve ato-retirado e não confere nem importa nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - 'acesso politica [conferir|importar]'
-    exemplo: 'acesso politica conferir'
-    obrigacao:
-      manda:
-        - {nome: passo, tipo: string, valores: [conferir, importar], significado: 'Conferir ou importar.', pode_faltar: true}
-      credencial: 'Concessão de escrita sobre acesso.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: resultado, tipo: string, significado: 'Diferenças entre a política e o banco.', pode_faltar: false}
-      muda: 'Em importar, iguala o banco à política; em conferir, nada.'
-      repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, ato-retirado, acesso-negado]
-  - nome: conceder
-    ato_catalogo: escrever
-    modo: escrita
-    resumo: Em retirada; devolve ato-retirado e não grava nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - 'acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]'
-      - 'acesso conceder --sujeito <id> --eixo <eixo> --valor <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]'
-    exemplo: 'acesso conceder G48UFN dominio plataforma --fundamento <texto>'
-    obrigacao:
-      manda:
-        - {nome: sujeito, tipo: string, significado: 'Quem recebe a concessão ou o veto.', pode_faltar: false}
-        - {nome: eixo, tipo: string, significado: 'Eixo do vocabulário de acesso.', pode_faltar: false}
-        - {nome: valor, tipo: string, significado: 'Valor concedido no eixo.', pode_faltar: false}
-        - {nome: fundamento, tipo: string, limites: 'pelo menos 10 caracteres', significado: 'Razão gravada no ato.', pode_faltar: false}
-      credencial: 'Concessão de escrita sobre concessao; o autor é o sujeito da chamada.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: ato, tipo: string, formato: uuid, significado: 'Identificador do ato gravado.', pode_faltar: false}
-      muda: 'Muda o que o sujeito pode fazer.'
-      repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, ato-retirado, acesso-negado]
-  - nome: revogar
-    ato_catalogo: escrever
-    modo: escrita
-    resumo: Em retirada; devolve ato-retirado e não revoga nada.
-    depreciada:
-      sucessora: "nenhuma"
-      anunciado_em: "2027-01-01"
-      janela: "PT1H"
-    forma:
-      - 'acesso revogar <ato-uuid> --fundamento <texto>'
-    exemplo: 'acesso revogar <ato-uuid> --fundamento <texto>'
-    obrigacao:
-      manda:
-        - {nome: ato-uuid, tipo: string, formato: uuid, significado: 'Concessão revogada.', pode_faltar: false}
-        - {nome: fundamento, tipo: string, limites: 'pelo menos 10 caracteres', significado: 'Razão gravada no ato.', pode_faltar: false}
-      credencial: 'Concessão de escrita sobre concessao; o autor é o sujeito da chamada.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: ato, tipo: string, significado: 'Revogação gravada.', pode_faltar: false}
-      muda: 'Tira do sujeito o que o ato concedia.'
-      repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: desligar
     ato_catalogo: escrever
     modo: escrita
@@ -200,7 +20,7 @@ operacoes:
     obrigacao:
       manda:
         - {nome: sujeito, tipo: string, significado: 'Sujeito desligado.', pode_faltar: false}
-      credencial: 'Concessão de escrita sobre concessao.'
+      credencial: 'Conta ativa no provedor de login.'
       antes: ['Conferir a simulação sem --executar.']
     contrapartida:
       volta:
@@ -217,7 +37,7 @@ operacoes:
     exemplo: 'acesso orfaos --json'
     obrigacao:
       manda: []
-      credencial: 'Concessão de leitura sobre concessao.'
+      credencial: 'Conta ativa no provedor de login.'
       antes: []
     contrapartida:
       volta:

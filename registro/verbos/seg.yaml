@@ -1,5 +1,5 @@
 verbo: seg
-resumo: cuida dos segredos, do perímetro e do acesso diário
+resumo: cuida dos segredos, do perímetro e do desligamento de sujeito
 prazo_de_espera: 45s
 tempo_maximo: 300s
 teto_de_saida: 51200
@@ -9,7 +9,7 @@ operacoes:
     ato_catalogo: verificar
     escrita: false
     operacao: a conferência do perímetro de segurança
-    resumo: verifica perímetro (sessao-orfa, identidade, casco, isolacao, segredo); alcance, pdp e politica estão em retirada e devolvem ato-retirado
+    resumo: verifica perímetro (sessao-orfa, identidade, casco, isolacao, segredo)
     uso:
       - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
     flags:
@@ -19,36 +19,6 @@ operacoes:
         resumo: emite o veredito em JSON
     exemplo: "seg verificar identidade"
 
-  - nome: ler
-    ato_catalogo: ler
-    escrita: false
-    operacao: a leitura das concessões de acesso
-    resumo: em retirada; devolve ato-retirado e não lê nada
-    uso:
-      - "seg ler concessao <sujeito> [--historico] [--json]"
-      - "seg ler vocabulario [<eixo>] [--json]"
-    flags:
-      - flag: "--historico"
-        resumo: lê o histórico completo de concessões e revogações do sujeito
-      - flag: "--json"
-        resumo: emite o resultado em JSON
-    exemplo: "seg ler concessao G48UFN"
-
-  - nome: listar
-    ato_catalogo: ler
-    escrita: false
-    operacao: a listagem das concessões de acesso
-    resumo: em retirada; devolve ato-retirado e não lista nada
-    uso:
-      - "seg listar concessao [<sujeito>] [--historico] [--json]"
-      - "seg listar vocabulario [<eixo>] [--json]"
-    flags:
-      - flag: "--historico"
-        resumo: lista histórico de atos de concessão e revogação do sujeito
-      - flag: "--json"
-        resumo: emite o resultado em JSON
-    exemplo: "seg listar vocabulario"
-
   - nome: ensaiar
     ato_catalogo: escrever
     escrita: false
@@ -57,85 +27,6 @@ operacoes:
     uso:
       - "seg ensaiar sujeito <sujeito>"
     exemplo: "seg ensaiar sujeito G48UFN"
-
-  - nome: decidir
-    modo: leitura
-    tipos: [concessao]
-    porque: avalia decisão do PDP para ação e recursos sem alterar estado
-    escrita: false
-    operacao: a avaliação do acesso
-    resumo: em retirada; devolve ato-retirado e não avalia nada
-    uso:
-      - "seg decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--json]"
-    flags:
-      - flag: "--sujeito <id>"
-        resumo: sujeito (sub UUID ou username); padrão é PF_SUJEITO
-      - flag: "--papel <p>"
-        resumo: papel sobresscrito para simulação no PDP
-      - flag: "--dominio <d>"
-        resumo: domínio do sujeito para simulação
-      - flag: "--dominio-recurso <d>"
-        resumo: domínio do recurso alvo
-      - flag: "--tema <t>"
-        resumo: tema da consulta (padrão '-')
-      - flag: "--habilitacao <g>"
-        resumo: grau de habilitação do sujeito (padrão publico)
-      - flag: "--veto <v>"
-        resumo: veto simulado na decisão
-      - flag: "--sigilo <g>"
-        resumo: grau de sigilo do recurso (padrão publico)
-      - flag: "--json"
-        resumo: emite o veredito em JSON
-    exemplo: "seg decidir sessao_abrir sessao:fabrica"
-
-  - nome: conceder
-    modo: escrita
-    tipos: [concessao]
-    porque: grava ato de concessão ou veto no registro de acesso com fundamento e PF_SUJEITO
-    escrita: true
-    operacao: a concessão de acesso
-    resumo: em retirada; devolve ato-retirado e não grava nada
-    uso:
-      - "seg conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
-    flags:
-      - flag: "--sujeito <id>"
-        resumo: informa o sujeito por opção nomeada
-      - flag: "--eixo <eixo>"
-        resumo: informa o eixo por opção nomeada
-      - flag: "--valor <valor>"
-        resumo: informa o valor do eixo por opção nomeada
-      - flag: "--fundamento <texto>"
-        resumo: justificativa obrigatória (>= 10 caracteres)
-      - flag: "--ate <AAAA-MM-DD>"
-        resumo: data limite de vigência da concessão
-      - flag: "--veto"
-        resumo: grava o ato como veto em vez de concessão
-    exemplo: "seg conceder G48UFN dominio plataforma --fundamento \"cadeira de seguranca\""
-
-  - nome: revogar
-    modo: escrita
-    tipos: [concessao]
-    porque: grava ato de revogação referenciando concessão anterior com fundamento e PF_SUJEITO
-    escrita: true
-    operacao: a revogação do acesso
-    resumo: em retirada; devolve ato-retirado e não revoga nada
-    uso:
-      - "seg revogar <ato-uuid> --fundamento <texto>"
-    flags:
-      - flag: "--fundamento <texto>"
-        resumo: justificativa obrigatória (>= 10 caracteres)
-    exemplo: "seg revogar <ato-uuid> --fundamento \"fim da designacao\""
-
-  - nome: importar
-    modo: escrita
-    tipos: [vocabulario]
-    porque: ato em retirada com a camada de regras de acesso
-    escrita: true
-    operacao: a importação do vocabulário de acesso
-    resumo: em retirada; devolve ato-retirado e não importa nada
-    uso:
-      - "seg importar [politica]"
-    exemplo: "seg importar politica"
 
   - nome: desligar
     modo: escrita
@@ -329,18 +220,18 @@ variantes_flag:
 codigos:
   - codigo: ato-retirado
     situacao: lugar-errado
-    atos: [verificar, ler, listar, decidir, conceder, revogar, importar]
+    atos: [verificar]
     regra: "politica:0001-toda-acao-passa-pela-capacidade-declarada"
     diagnostico: "O ato {ato} de seg saiu junto com a camada de regras de acesso."
     cura: "Quem tem conta ativa no provedor de login entra com alcance total, e o ato não tem sucessor."
     proximo: "seg verificar identidade"
   - codigo: sujeito-inexistente
     situacao: nao-existe
-    atos: [ler, listar, conceder, revogar, ensaiar, desligar]
+    atos: [ensaiar, desligar]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O sujeito {sujeito} não foi encontrado no registro de identidades."
     cura: "Confira a contração, o UUID ou o sub do sujeito antes de repetir."
-    proximo: "seg listar concessao"
+    proximo: "seg ensaiar --help"
   - codigo: segredo-inexistente
     situacao: nao-existe
     atos: [segredo]
@@ -391,7 +282,7 @@ codigos:
     proximo: "seg keycloak --help"
   - codigo: alvo-invalido
     situacao: nao-cumpre-a-regra
-    atos: [segredo, ler, listar, ensaiar]
+    atos: [segredo, ensaiar]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "O alvo {alvo} foge do formato esperado ou aponta classe fora do alcance."
     cura: "Informe um alvo válido conforme a sinopse do ato."
@@ -517,20 +408,14 @@ codigos:
           args: ["falhas", "{log}"]
   - codigo: flag-por-removida
     situacao: nome-errado
-    atos: [conceder, revogar, importar, desligar]
+    atos: [desligar]
     regra: "A opção `--por` foi retirada; o autor é sempre PF_SUJEITO do ambiente."
     cura: "Remova `--por` e execute com PF_SUJEITO injetado pela porta."
-    proximo: "seg conceder --help"
-  - codigo: forma-obsoleta-decidir
-    situacao: nao-cumpre-a-regra
-    atos: [decidir]
-    regra: "As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais."
-    cura: "Passe `<acao>` e `<recurso>` como argumentos posicionais."
-    proximo: "seg decidir --help"
+    proximo: "seg desligar --help"
   - codigo: sem-sujeito
     situacao: parte-da-casa-falhou
     dispara: parada:anomalia
-    atos: [conceder, revogar, desligar, segredo]
+    atos: [desligar, segredo]
     regra: "O autor de escrita em seg é sempre PF_SUJEITO do ambiente."
     cura: "Execute pela porta ou com PF_SUJEITO autenticado no ambiente."
     proximo: "seg --help"

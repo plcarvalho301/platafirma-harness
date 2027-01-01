@@ -5,7 +5,7 @@
 # dono: seguranca
 # classe: B
 # use para: gerar, checar, rotacionar e destruir segredo; fixar linha de base; varrer ativo, «roda a varredura»; «avalia esse risco», a régua de segurança de um serviço; e sempre que um segredo for exposto, faltar ou vencer
-# atos: verificar (leitura, seguranca), ler (leitura, concessao), listar (leitura, concessao), ensaiar (leitura, sujeito), decidir (leitura, concessao), conceder (escrita, concessao), revogar (escrita, concessao), importar (escrita, vocabulario), desligar (escrita, sujeito), oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
+# atos: verificar (leitura, seguranca), ensaiar (leitura, sujeito), desligar (escrita, sujeito), oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
 # folhas: oscap|ssg|isolacao -> politica/avaliacao · keycloak|openssl -> politica/acesso · segredo -> politica/segredo
 # escreve: $PLATAFIRMA_INSTANCIA/segredos/<stack>/<nome>
 # ambiente: SEG_SECRETS_DIR[=$PLATAFIRMA_INSTANCIA/segredos] · SEG_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/seg] · SEG_OSCAP_DIR[=$PLATAFIRMA_INSTANCIA/var/oscap] · SEG_SSG_DIR[=/opt/terceiros/ssg/current] · SEG_OQS_DIR[=/opt/terceiros/oqs/current] · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa]
@@ -86,14 +86,6 @@ registra() {
 
 uso() {
   ajuda_recusar_uso seg "${SUB:-oscap}"
-}
-
-_seg_acesso_bin() {
-  if [ -x "$AQUI/acesso" ]; then
-    printf '%s\n' "$AQUI/acesso"
-    return 0
-  fi
-  printf '%s\n' "${PF_BIN:-$PLATAFIRMA_RELEASE/harness/bin}/acesso"
 }
 
 _seg_desligar_py() {
@@ -199,110 +191,6 @@ cmd_verificar() {
     PYTHONPATH="$AQUI/../lib:$AQUI${PYTHONPATH:+:$PYTHONPATH}" \
       "$py" -m verificador seg verificar "$@"
   )
-}
-
-cmd_ler_ou_listar() {
-  local modo="$1"
-  shift
-  local classe="" alvo="" historico=0 como_json=0 a
-  if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
-    if [[ "$1" == *:* ]]; then
-      classe="${1%%:*}"
-      alvo="${1#*:}"
-    else
-      classe="$1"
-    fi
-    shift
-  fi
-  case "$classe" in
-    concessao)
-      while [ $# -gt 0 ]; do
-        a="$1"
-        case "$a" in
-          --historico) historico=1; shift ;;
-          --json) como_json=1; shift ;;
-          -*) ajuda_recusar_flag seg "$modo" "$a" ;;
-          *)
-            if [ -z "$alvo" ]; then
-              alvo="$a"
-            else
-              ajuda_recusar_uso seg "$modo" --recebido "$a"
-            fi
-            shift
-            ;;
-        esac
-      done
-      if [ "$modo" = "ler" ] && [ -z "$alvo" ]; then
-        ajuda_recusar_uso seg ler --regra "seg ler concessao exige <sujeito>"
-      fi
-      local acesso_bin args_out=()
-      acesso_bin="$(_seg_acesso_bin)"
-      [ -n "$alvo" ] && args_out+=("$alvo")
-      [ "$como_json" -eq 1 ] && args_out+=(--json)
-      if [ "$historico" -eq 1 ]; then
-        PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM="$modo" exec "$acesso_bin" historico "${args_out[@]}"
-      else
-        PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM="$modo" exec "$acesso_bin" listar "${args_out[@]}"
-      fi
-      ;;
-    vocabulario)
-      while [ $# -gt 0 ]; do
-        a="$1"
-        case "$a" in
-          --json) como_json=1; shift ;;
-          -*) ajuda_recusar_flag seg "$modo" "$a" ;;
-          *)
-            if [ -z "$alvo" ]; then
-              alvo="$a"
-            else
-              ajuda_recusar_uso seg "$modo" --recebido "$a"
-            fi
-            shift
-            ;;
-        esac
-      done
-      local acesso_bin args_out=()
-      acesso_bin="$(_seg_acesso_bin)"
-      [ -n "$alvo" ] && args_out+=("$alvo")
-      [ "$como_json" -eq 1 ] && args_out+=(--json)
-      exec "$acesso_bin" vocabulario "${args_out[@]}"
-      ;;
-    *)
-      _seg_recusar 2 "alvo-invalido" "seg $modo" "${classe:-}" \
-        "seg $modo aceita apenas as classes concessao e vocabulario; politica, sujeitos e cofre ficam fora de leitura genérica." \
-        "Informe concessao ou vocabulario como classe alvo em seg $modo." \
-        "seg listar concessao"
-      ;;
-  esac
-}
-
-cmd_decidir() {
-  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" decidir "$@"
-}
-
-cmd_conceder() {
-  _seg_checar_sem_por conceder "$@"
-  _seg_exigir_sujeito conceder
-  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" conceder "$@"
-}
-
-cmd_revogar() {
-  _seg_checar_sem_por revogar "$@"
-  _seg_exigir_sujeito revogar
-  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" revogar "$@"
-}
-
-cmd_importar() {
-  _seg_checar_sem_por importar "$@"
-  local a
-  for a in "$@"; do
-    case "$a" in
-      politica|vocabulario) ;;
-      -*) ajuda_recusar_flag seg importar "$a" ;;
-      *) ajuda_recusar_uso seg importar --recebido "$a" ;;
-    esac
-  done
-  PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM=importar exec "$(_seg_acesso_bin)" politica importar
 }
 
 cmd_ensaiar() {
@@ -1255,26 +1143,6 @@ case "$SUB" in
     cmd_verificar "${ARGS[@]:1}"
     ;;
 
-  ler|listar)
-    cmd_ler_ou_listar "$SUB" "${ARGS[@]:1}"
-    ;;
-
-  decidir)
-    cmd_decidir "${ARGS[@]:1}"
-    ;;
-
-  conceder)
-    cmd_conceder "${ARGS[@]:1}"
-    ;;
-
-  revogar)
-    cmd_revogar "${ARGS[@]:1}"
-    ;;
-
-  importar)
-    cmd_importar "${ARGS[@]:1}"
-    ;;
-
   ensaiar)
     cmd_ensaiar "${ARGS[@]:1}"
     ;;
@@ -1285,8 +1153,8 @@ case "$SUB" in
 
   acesso)
     _seg_recusar 2 "ato-desconhecido" "seg acesso" "acesso" \
-      "Não há sub-ato de repasse seg acesso; os atos diários de acesso entram pelas formas do catálogo e operações próprias de seg." \
-      "Use seg listar concessao, seg listar vocabulario, seg verificar politica|identidade, seg decidir, seg conceder, seg revogar, seg importar, seg ensaiar sujeito ou seg desligar." \
+      "Não há sub-ato de repasse seg acesso; o desligamento e a medição de órfãos entram pelos atos próprios de seg." \
+      "Use seg verificar identidade, seg ensaiar sujeito ou seg desligar." \
       "seg --help"
     ;;
 

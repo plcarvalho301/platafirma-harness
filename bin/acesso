@@ -1,105 +1,41 @@
 #!/usr/bin/env bash
-# acesso — grava e revoga concessões de acesso
+# acesso — desliga sujeitos e acha identidades órfãs
 # capacidade: acesso
 # dono: seguranca
 # papel: especialista
 # classe: A (proposta)
-# forma: predicado (decidir, politica, conceder, revogar, desligar) · lista (listar, historico, vocabulario, orfaos)
-# use para: gravar concessão, «dá acesso a fulano»; revogar concessão, «tira o acesso»; ver o que um sujeito alcança, «quem pode entrar?»; importar política de acesso; varrer órfãos e tratar órfão, conta órfã; desligar sujeito; e sempre que um órfão for detectado
-# atos: decidir (leitura, concessao), listar (leitura, concessao), historico (leitura, concessao), vocabulario (leitura, concessao), politica (leitura, politica), importar (escrita, concessao), conceder (escrita, concessao), revogar (escrita, concessao), desligar (escrita, sujeito), orfaos (leitura, concessao)
+# forma: predicado (desligar) · lista (orfaos)
+# use para: desligar sujeito, «tira o acesso»; varrer órfãos e tratar órfão, conta órfã; e sempre que um órfão for detectado
+# atos: desligar (escrita, sujeito), orfaos (leitura, sujeito)
 # escreve: realm (desligar --executar); nada nos demais
 # consome:
 # ambiente: PF_SUJEITO (fluxo OAuth; obrigatória em desligar)
 # depende: python3
 # substitui: kcadm.sh para desligamento
 # conforme: parcial
-# falta: retirada de vez dos atos decidir, listar, historico, vocabulario, politica, importar, conceder e revogar quando a porta não registrar mais chamada a eles
 #
 # Texto do controle: todo ato cai na face IAM. O objeto do rotulo
 # entra pelo slug do conceito no tesauro; volta diz se o efeito se desfaz e como, e o que nao
 # volta diz nao (R13). Ato que so le declara exatamente `volta: sim — só lê`.
-# Regra do rotulo de produto, comentario #2217 do #3447: um verbo por tipo de ato, objeto
-# sempre pelo slug, mesmo antes de o tesauro ter o conceito.
-# rotulo: decidir=Consultar {autorizacao}
-# rotulo: listar=Listar {autorizacao} vigente
-# rotulo: historico=Listar histórico de {autorizacao}
-# rotulo: vocabulario=Listar {vocabulario}
-# rotulo: politica=Conferir {politica-de-acesso}
-# rotulo: importar=Importar {vocabulario}
-# rotulo: conceder=Conceder {autorizacao}
-# rotulo: revogar=Revogar {autorizacao}
 # rotulo: desligar=Desligar {identidade-digital}
 # rotulo: orfaos=Medir {identidade-digital} órfã
-# volta: decidir=sim — só lê
-# volta: listar=sim — só lê
-# volta: historico=sim — só lê
-# volta: vocabulario=sim — só lê
-# volta: politica=sim — só lê
-# volta: importar=sim — importar de novo a política anterior (papel e tema voltam; domínio não muda por importação)
-# volta: conceder=sim — acesso revogar o ato da concessão
-# volta: revogar=sim — acesso conceder de novo, com fundamento novo
 # volta: desligar=nao
 # volta: orfaos=sim — só lê
 #
-# SEPARADO DE `seg` DE PROPOSITO (decisao do dono, 13/08/2026): `seg` e o toolkit da
-# cadeira de seguranca; `acesso` e chamado por qualquer um que precise verificar o que
-# pode. Ferramenta de verificacao aberta nao mora em toolkit de time.
+# SEPARADO DE `seg` DE PROPOSITO: `seg` e o toolkit da cadeira de seguranca; `acesso` e
+# chamado por qualquer um que precise medir orfao ou desligar conta.
 #
-# Ate o 2026.5120, quem tem conta ativa no provedor de login entra com alcance total, e
-# nenhum verbo decide acesso por regra. Os atos que so existiam para a camada de regras
-# seguem declarados e devolvem `ato-retirado` sem fazer nada, ate a metrica da porta zerar.
+# Quem tem conta ativa no provedor de login entra com alcance total, e nenhum verbo decide
+# acesso por regra.
 set -uo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
-
-VERBO_SAIDA="${PF_VERBO_ORIGEM:-acesso}"
-
-_acesso_recusar() {
-  local saida="$1" codigo="$2" onde="$3" recebido="$4" ato="$5"
-  shift 5 || true
-  local py lib_dir rc
-  lib_dir="$(_pf_ajuda_lib)"
-  py="$(_pf_ajuda_python 2>/dev/null || command -v python3 2>/dev/null || true)"
-  if [ -n "$py" ] && [ -d "$lib_dir/desfechante" ]; then
-    rc=0
-    PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
-      "$py" - "$VERBO_SAIDA" "$ato" "$saida" "$codigo" "$onde" "$recebido" "$@" <<'PY' || rc=$?
-import sys
-from cliente_io.recusa import Recusa, escrever
-
-verbo, ato = sys.argv[1], sys.argv[2]
-saida = int(sys.argv[3])
-codigo, onde, recebido = sys.argv[4:7]
-fatos = {}
-for par in sys.argv[7:]:
-    ch, sep, val = par.partition("=")
-    if sep and ch:
-        fatos[ch] = val
-sys.exit(escrever(Recusa(saida=saida, codigo=codigo, onde=onde, recebido=recebido, fatos=fatos), verbo=verbo, ato=ato))
-PY
-    exit "$rc"
-  fi
-  printf '%s: %s: %s\n' "$VERBO_SAIDA" "$codigo" "$recebido" >&2
-  exit "$saida"
-}
-
-uso() {
-  ajuda_atender_se_pedida "$VERBO_SAIDA" --help
-}
-
-_ato_retirado() {
-  local ato="${PF_ATO_ORIGEM:-$1}"
-  shift || true
-  _acesso_recusar 2 "ato-retirado" "$VERBO_SAIDA $ato" "$ato${*:+ $*}" "$ato"
-}
 
 # ---------------------------------------------------------------------------
 # --ajuda UNIVERSAL, sem efeito colateral
 ajuda_atender_se_pedida acesso "$@"
 
 case "${1:-}" in
-  conceder|revogar|listar|historico|vocabulario|politica|importar|decidir)
-    ato="$1"; shift; _ato_retirado "$ato" "$@";;
   desligar)    shift; exec python3 "$(dirname "$(readlink -f "$0")")/_acesso/desligar.py" desligar "$@";;
   orfaos)      shift; exec python3 "$(dirname "$(readlink -f "$0")")/_acesso/desligar.py" orfaos "$@";;
   *) ajuda_recusar_ato acesso "$1";;
