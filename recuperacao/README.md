@@ -1,8 +1,8 @@
 # recuperacao
 
 Pasta do harness com a biblioteca do Recuperador: lê as seis fontes de estado (registro, fila, mesa,
-wiki, acervo, board) e devolve um envelope com procedência, disjuntor, PEP por fonte e cache.
-Importada pelos verbos da release (`monta-sessao`, `situacao`); não é o PDP, que mora em `politica-acesso/`.
+wiki, acervo, board) e devolve um envelope com procedência, disjuntor e cache.
+Importada pelos verbos da release (`monta-sessao`, `situacao`); não decide acesso.
 
 Por que existe: Recuperação, o Recuperador e o envelope de falha; o Recuperador mora no plano de comando.
 
@@ -45,7 +45,7 @@ PLATAFIRMA_TOKENIZADOR=<caminho>/qwen2.5.json uv run --group dev pytest . -q
 |---|---|
 | `envelope.py`, `fontes.py` | o envelope e seus enums; as seis fontes, classe e timeout |
 | `adaptadores/` | um adaptador por fonte, sobre o contrato de `adaptadores/base.py` |
-| `disjuntor.py`, `pep.py`, `cache.py` | disjuntor por fonte, imposição da política por fonte, cache por fonte |
+| `disjuntor.py`, `cache.py` | disjuntor por fonte, cache por fonte |
 | `gold.py` | gerador de gold das fontes exatas |
 | `roteador_chapeu.py`, `situacao.py` | rota de chapéu da abertura e o estado que `situacao` serve |
-| `docs/recuperador.md` (raiz do repo) | contrato do envelope, dos adaptadores, do PEP e do cache, com o medido |
+| `docs/recuperador.md` (raiz do repo) | contrato do envelope, dos adaptadores e do cache, com o medido |

@@ -9,7 +9,7 @@
 #               sessao/migracao/capturar-mesa-legada.py
 #   redis       sessao, mesa, descansar, monta-sessao (recuperacao/cache.py), _fila/streams.py
 #   tokenizers  monta-sessao, expediente, recuperacao/catalogo.py e gerador.py
-#   pyyaml      monta-sessao -> recuperacao/pep.py -> politica-acesso/pdp.py
+#   pyyaml      monta-sessao e leitura de YAML da release
 #   httpx       pesquisar (pesquisa/historico.py, resolvedores.py, searxng.py),
 #               verificador (servidor das telas e proxy GET local do rastreador)
 #   crawl4ai    pesquisar (pesquisa/atos.py, extrator.py); ja embute playwright, bs4 e lxml

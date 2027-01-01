@@ -50,7 +50,6 @@ class MotorAnalise:
         ordem: str,
         cadeira: str = "",
         conexao: Callable[..., Connection] = conectar,
-        autorizar: Callable[..., dict] | None = None,
         construtor: Callable[..., tuple[Path, dict]] = ambiente.construir,
     ) -> None:
         self.raiz, self.conhecimento, self.registro = (
@@ -62,9 +61,6 @@ class MotorAnalise:
         self.sujeito, self.sessao, self.ordem = sujeito, sessao, ordem
         self.cadeira = cadeira
         self.conexao = conexao
-        if autorizar is None:
-            from .acesso import autorizar
-        self.autorizar = autorizar
         self.construtor = construtor
         self.cache = self.instancia / "var/analise/ambientes"
         self.controle = self.instancia / "var/analise"
@@ -143,18 +139,10 @@ class MotorAnalise:
             else:
                 pasta, r, reg = self.receita(slug, ato)
                 parametros_resolvidos = parametros(r, params)
-            politica = []
-            for bloco in r.get("origens", []):
-                substrato = bloco["substrato"]
-                for t in bloco["tabelas"]:
-                    recurso = "analise:origem/" + substrato + "/" + t["tabela"]
-                    decisao = self.autorizar(self.sujeito, ato, recurso)
-                    politica.append({**decisao, "recurso": recurso})
             base = None
             if ato == "montar":
                 exigir(base_id, "base-ausente")
                 catalogo = catalogo or self.catalogo()
-                self.autorizar(self.sujeito, ato, "analise:base/" + base_id)
                 base = catalogo.objeto(base_id)
                 exigir(
                     base["tipo"] == "base" and base["receita"] in r["base"]["receitas"],
@@ -205,7 +193,6 @@ class MotorAnalise:
                     "caso": r["caso"],
                     "le_fala_do_dono": r["le_fala_do_dono"],
                     "ambiente": amb_ident,
-                    "politica_acesso": politica,
                     "politica_isolamento": "systemd-rede+bwrap-arquivos-v1",
                     "serializacao": r["serializacao"],
                     "versao_serializacao": 1,
@@ -472,20 +459,17 @@ def runtime() -> MotorAnalise:
 def _ler(motor: MotorAnalise, cat: Catalogo, ato: str, a: argparse.Namespace) -> dict:
     """Bloco de `analise ler`: um objeto pelo id, ou a última montagem com `--receita` sem id.
 
-    Sem montagem que o sujeito leia, volta `estado: sem-montagem`. O PDP decide antes
-    de o catálogo ser lido; a recusa sobe como `Falha`.
+    Sem montagem que o sujeito leia, volta `estado: sem-montagem`.
     """
     from .leitura import ler
 
     if not a.alvo and a.receita:
         nome_seguro(a.receita)
-        motor.autorizar(motor.sujeito, ato, "analise:receita/" + a.receita)
         ultimo = cat.ultimo_resultado(a.receita)
         if not ultimo:
             return {"estado": "sem-montagem", "receita": a.receita}
         return {"estado": "pronta", "receita": a.receita, **ultimo}
     exigir(a.alvo, "objeto-ausente")
-    motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)
     return ler(cat, a.alvo, a.tabela, a.linhas, a.projecao, motor.tmp / motor.ordem)
 
 
@@ -719,7 +703,6 @@ def main(argv: list[str] | None = None) -> int:
         if ato == "bancos":
             from .bancos import listar as listar_bancos
 
-            motor.autorizar(motor.sujeito, "listar", "analise:bancos/" + (a.alvo or "*"))
             rc, bloco = listar_bancos(a.alvo)
         elif ato == "consultar":
             from .consulta import TETO_LINHAS_PADRAO, consultar as consultar_sql
@@ -738,7 +721,6 @@ def main(argv: list[str] | None = None) -> int:
                     f"Para inspecionar tabelas do banco, use acervo ler banco {a.alvo}."
                 ),
             )
-            motor.autorizar(motor.sujeito, "consultar", "analise:bancos/" + a.alvo)
             rc, bloco = consultar_sql(
                 a.alvo,
                 sql_texto,
@@ -749,7 +731,6 @@ def main(argv: list[str] | None = None) -> int:
 
             exigir(a.alvo and a.arquivo, "tabela-ou-arquivo-ausente")
             tabela = normalizar_tabela(a.alvo)
-            motor.autorizar(motor.sujeito, "carregar", "analise:pouso/" + tabela)
             cat = motor.catalogo()
             try:
                 bloco = carregar_pouso(
@@ -805,18 +786,15 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if a.receita:
                         nome_seguro(a.receita)
-                    motor.autorizar(motor.sujeito, ato, "analise:" + tipo + "/*")
                     bloco = {"estado": "pronta", "itens": cat.listar(tipo, a.receita)}
                     rc = 0
                 elif ato == "descartar":
                     exigir(a.alvo, "objeto-ausente")
-                    motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)
                     cat.descartar(a.alvo)
                     bloco = {"estado": "descartada"}
                     rc = 0
                 elif ato == "entregar":
                     exigir(a.alvo and a.destino, "objeto-ou-destino-ausente")
-                    motor.autorizar(motor.sujeito, ato, "analise:objeto/" + a.alvo)
                     bloco = cat.entregar(
                         a.alvo, "*" if a.destino == "todos" else a.destino
                     )

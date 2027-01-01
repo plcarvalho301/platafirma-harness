@@ -1,6 +1,6 @@
 verbo: acesso
-versao: "1.1.0"
-resumo: Interface de linha de comando para avaliar decisões de acesso e listar, conceder ou revogar concessões.
+versao: "1.2.0"
+resumo: Interface de linha de comando para desligar sujeitos e achar identidades órfãs; os atos da camada de regras de acesso estão em retirada.
 atendente: servico:verbos:seguranca
 capacidades:
   - capacidade:acesso
@@ -13,7 +13,7 @@ operacoes:
   - nome: decidir
     ato_catalogo: verificar
     modo: leitura
-    resumo: Avalia no PDP se um sujeito pode executar uma ação sobre um ou mais recursos.
+    resumo: Em retirada; devolve ato-retirado e não avalia nada.
     forma:
       - "acesso decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--dominio-recurso <d>] [--tema <t>] [--habilitacao <g>] [--veto <v>] [--sigilo <g>] [--json]"
     exemplo: "acesso decidir ler busca --json"
@@ -39,11 +39,12 @@ operacoes:
       repeticao: so-le
     recusas:
       - forma-invalida
+      - ato-retirado
       - acesso-negado
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista concessões vigentes de um sujeito ou de todos os sujeitos.
+    resumo: Em retirada; devolve ato-retirado e não lista nada.
     forma:
       - "acesso listar [<sujeito>] [--json]"
     exemplo: "acesso listar --json"
@@ -64,11 +65,12 @@ operacoes:
       muda: "nada"
       repeticao: so-le
     recusas:
+      - ato-retirado
       - acesso-negado
   - nome: historico
     ato_catalogo: ler
     modo: leitura
-    resumo: Mostra o histórico de concessões e revogações de um sujeito.
+    resumo: Em retirada; devolve ato-retirado e não mostra nada.
     forma:
       - 'acesso historico <sujeito> [--json]'
     exemplo: 'acesso historico G48UFN'
@@ -82,11 +84,11 @@ operacoes:
         - {nome: atos, tipo: array, significado: 'Concessões e revogações, com fundamento e data.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: vocabulario
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista os valores do vocabulário de acesso por eixo.
+    resumo: Em retirada; devolve ato-retirado e não lista nada.
     forma:
       - 'acesso vocabulario [<eixo>] [--json]'
     exemplo: 'acesso vocabulario dominio'
@@ -100,11 +102,11 @@ operacoes:
         - {nome: valores, tipo: array, significado: 'Valores aceitos em cada eixo.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: politica
     ato_catalogo: escrever
     modo: escrita
-    resumo: Confere ou importa no banco o vocabulário da política.
+    resumo: Em retirada; devolve ato-retirado e não confere nem importa nada.
     forma:
       - 'acesso politica [conferir|importar]'
     exemplo: 'acesso politica conferir'
@@ -118,11 +120,11 @@ operacoes:
         - {nome: resultado, tipo: string, significado: 'Diferenças entre a política e o banco.', pode_faltar: false}
       muda: 'Em importar, iguala o banco à política; em conferir, nada.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: conceder
     ato_catalogo: escrever
     modo: escrita
-    resumo: Grava concessão ou veto para um sujeito.
+    resumo: Em retirada; devolve ato-retirado e não grava nada.
     forma:
       - 'acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]'
       - 'acesso conceder --sujeito <id> --eixo <eixo> --valor <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]'
@@ -140,11 +142,11 @@ operacoes:
         - {nome: ato, tipo: string, formato: uuid, significado: 'Identificador do ato gravado.', pode_faltar: false}
       muda: 'Muda o que o sujeito pode fazer.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: revogar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Revoga uma concessão pelo identificador do ato.
+    resumo: Em retirada; devolve ato-retirado e não revoga nada.
     forma:
       - 'acesso revogar <ato-uuid> --fundamento <texto>'
     exemplo: 'acesso revogar <ato-uuid> --fundamento <texto>'
@@ -159,7 +161,7 @@ operacoes:
         - {nome: ato, tipo: string, significado: 'Revogação gravada.', pode_faltar: false}
       muda: 'Tira do sujeito o que o ato concedia.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-retirado, acesso-negado]
   - nome: desligar
     ato_catalogo: escrever
     modo: escrita
@@ -174,14 +176,14 @@ operacoes:
       antes: ['Conferir a simulação sem --executar.']
     contrapartida:
       volta:
-        - {nome: plano, tipo: string, significado: 'Concessões revogadas e conta desabilitada, previstas ou feitas.', pode_faltar: false}
-      muda: 'Com --executar, revoga as concessões e desabilita a conta.'
+        - {nome: plano, tipo: string, significado: 'Conta desabilitada no realm, prevista ou feita.', pode_faltar: false}
+      muda: 'Com --executar, desabilita a conta no realm.'
       repeticao: repete-sem-efeito-novo
     recusas: [forma-invalida, acesso-negado]
   - nome: orfaos
     ato_catalogo: ler
     modo: leitura
-    resumo: Acha identidades e contas que existem só no banco ou só no login.
+    resumo: Acha quem atuou pela porta com conta que o realm não tem habilitada.
     forma:
       - 'acesso orfaos [--json]'
     exemplo: 'acesso orfaos --json'
@@ -191,7 +193,7 @@ operacoes:
       antes: []
     contrapartida:
       volta:
-        - {nome: orfaos, tipo: array, significado: 'Identidades sem par e onde cada uma está.', pode_faltar: false}
+        - {nome: orfaos, tipo: array, significado: 'Identidades que atuaram com conta desabilitada, com o rastro de cada uma.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
     recusas: [acesso-negado]
@@ -203,3 +205,10 @@ codigos:
     regra: "verbo:acesso"
     diagnostico: "A política de acesso negou a operação pedida ao sujeito."
     cura: "A concessão exigida não pertence à conta atual; devolva a decisão ao dono."
+  - codigo: ato-retirado
+    classe_saida: erro
+    saida: 2
+    regra: "politica:0001-toda-acao-passa-pela-capacidade-declarada"
+    diagnostico: "O ato {ato} de acesso saiu junto com a camada de regras de acesso."
+    cura: "Quem tem conta ativa no provedor de login entra com alcance total; use acesso desligar ou acesso orfaos."
+    proximo: "acesso orfaos --help"

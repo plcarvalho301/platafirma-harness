@@ -7,15 +7,10 @@ consultas SQL do catálogo usadas por `busca consultar`, `busca ler` (modo retra
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
-import subprocess
-import sys
-import threading
-import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, Self
@@ -23,14 +18,8 @@ from typing import Any, Protocol, Self
 import yaml
 from cliente_io import PRAZO_CHAMADA, Recusa, Retrato, release_raiz
 
-_RAIZ_HARNESS = Path(__file__).resolve().parents[2]
-_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _SQL_DIR = Path(__file__).resolve().parent / "sql"
-_REGRA_AUT = "verbo:busca §O que o verbo faz com o que voltou"
 _REGRA_VERSAO = "verbo:busca §A versão da classe"
-_PRAZO_ACESSO = 5.0
-_TAMANHO_PAR = 2
-_SAIDA_DEPENDENCIA = 3
 
 CLASSE_DAS_CLASSES = "shape"
 MORADA_LIDA = "git"
@@ -478,10 +467,9 @@ class NoAlcance:
 
 @dataclass(frozen=True)
 class ResultadoNome:
-    """Saída autorizada de `resolver_nomes`."""
+    """Saída de `resolver_nomes`."""
 
     linhas: list[dict[str, Any]]
-    ords_negados: frozenset[int]
     digest: str | None = None
 
 
@@ -510,290 +498,12 @@ def carregar_eventos_da_versao(release: Path | None = None) -> list[str]:
     return list(eventos)
 
 
-def _interpretar_saida_acesso(unicos: list[str], texto_stdout: str, amostra: str) -> dict[str, bool]:
-    try:
-        dados = json.loads(texto_stdout)
-    except ValueError:
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a decisão de acesso devolveu JSON inválido",
-        ) from None
-    if not isinstance(dados, dict):
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a decisão de acesso devolveu formato inesperado",
-        )
-    if len(unicos) == 1 and "permitido" in dados:
-        if dados.get("faltou"):
-            raise Recusa(
-                5, "falha-interna", onde="autorizacao", recebido=amostra,
-                regra=_REGRA_AUT, cura="faltou atributo na projeção do sujeito",
-            )
-        return {unicos[0]: bool(dados["permitido"])}
-    itens = dados.get("itens")
-    if not isinstance(itens, list):
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a decisão em lote de acesso não trouxe a lista itens",
-        )
-    mapa: dict[str, bool] = {}
-    for it in itens:
-        if not isinstance(it, dict) or it.get("faltou"):
-            raise Recusa(
-                5, "falha-interna", onde="autorizacao", recebido=amostra,
-                regra=_REGRA_AUT, cura="faltou atributo na projeção do sujeito",
-            )
-        rec = str(it.get("recurso") or "")
-        if rec.startswith("classe:"):
-            mapa[rec.removeprefix("classe:")] = bool(it.get("permitido"))
-    if any(s not in mapa for s in unicos):
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a decisão em lote não respondeu para todas as classes pedidas",
-        )
-    return mapa
-
-
-_PDP_TRAVA = threading.Lock()
-_PDP_CACHE: dict[str, Any] = {
-    "pdp_chave": None,
-    "pdp_mod": None,
-    "pol_chave": None,
-    "pol_obj": None,
-    "suj_chave": None,
-    "suj_data": None,
-}
-
-
-def _stat_completo(caminho: Path) -> tuple[str, int, int, int, int, int]:
-    st = os.stat(caminho)
-    return (str(caminho), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
-
-
-def _limpar_cache_pdp() -> None:
-    with _PDP_TRAVA:
-        for chave in _PDP_CACHE:
-            _PDP_CACHE[chave] = None
-
-
-def _resolver_politica_dir() -> Path:
-    env = (os.getenv("ACESSO_POLITICA_DIR") or "").strip()
-    if env:
-        return Path(env)
-    cur = Path(os.getenv("PF_RELEASE_CURRENT", "/opt/platafirma/current"))
-    cand_core = cur / "core" / "acesso"
-    if (cand_core / "politica.yaml").is_file():
-        return cand_core
-    cand_pol = cur / "politica-acesso"
-    if (cand_pol / "politica.yaml").is_file():
-        return cand_pol
-    return cand_core
-
-
-def _localizar_pdp_py(politica_dir: Path) -> Path:
-    cur = Path(os.getenv("PF_RELEASE_CURRENT", "/opt/platafirma/current"))
-    for cand in (
-        politica_dir / "pdp.py",
-        cur / "core" / "acesso" / "pdp.py",
-        cur / "politica-acesso" / "pdp.py",
-    ):
-        if cand.is_file():
-            return cand
-    return politica_dir / "pdp.py"
-
-
-def _carregar_pdp_modulo(caminho_pdp: Path) -> Any:
-    spec = importlib.util.spec_from_file_location("_pf_harness_catalogo_db_pdp", str(caminho_pdp))
-    if spec is None or spec.loader is None:
-        raise RuntimeError("não foi possível preparar loader de pdp.py")
-    modulo = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = modulo
-    try:
-        spec.loader.exec_module(modulo)
-    except BaseException:
-        sys.modules.pop(spec.name, None)
-        raise
-    return modulo
-
-
-def _carregar_sujeitos_yaml(suj_path: Path) -> dict[str, Any]:
-    bruto = yaml.load(suj_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)  # noqa: S506 -- CSafeLoader é safe loader em C
-    if bruto is not None and not isinstance(bruto, dict):
-        raise ValueError("formato inválido em sujeitos.yaml")
-    suj_raw = (bruto or {}).get("sujeitos")
-    if suj_raw is not None and not isinstance(suj_raw, dict):
-        raise ValueError("seção sujeitos inválida")
-    return suj_raw or {}
-
-
-def _obter_estado_pdp(amostra: str) -> tuple[Any, Any, dict[str, Any]]:
-    politica_dir = _resolver_politica_dir()
-    pdp_path = _localizar_pdp_py(politica_dir)
-    pol_path = politica_dir / "politica.yaml"
-    suj_path = politica_dir / "sujeitos.yaml"
-    try:
-        pdp_chave = _stat_completo(pdp_path)
-        pol_chave = _stat_completo(pol_path)
-        suj_chave = _stat_completo(suj_path)
-    except OSError:
-        _limpar_cache_pdp()
-        raise Recusa(
-            3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a política ou projeção de acesso está indisponível",
-        ) from None
-    with _PDP_TRAVA:
-        pdp_mudou = _PDP_CACHE["pdp_chave"] != pdp_chave or _PDP_CACHE["pdp_mod"] is None
-        pol_mudou = pdp_mudou or _PDP_CACHE["pol_chave"] != pol_chave or _PDP_CACHE["pol_obj"] is None
-        suj_mudou = _PDP_CACHE["suj_chave"] != suj_chave or _PDP_CACHE["suj_data"] is None
-        if not (pdp_mudou or pol_mudou or suj_mudou):
-            return _PDP_CACHE["pdp_mod"], _PDP_CACHE["pol_obj"], _PDP_CACHE["suj_data"]
-        try:
-            pdp_mod = _carregar_pdp_modulo(pdp_path) if pdp_mudou else _PDP_CACHE["pdp_mod"]
-            pol_obj = pdp_mod.Politica.de_arquivo(pol_path) if pol_mudou else _PDP_CACHE["pol_obj"]
-            suj_data = _carregar_sujeitos_yaml(suj_path) if suj_mudou else _PDP_CACHE["suj_data"]
-        except Exception:  # noqa: BLE001 -- falha na política ou projeção falha fechado em saída 3
-            for chave in _PDP_CACHE:
-                _PDP_CACHE[chave] = None
-            raise Recusa(
-                3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
-                regra=_REGRA_AUT, cura="a política ou projeção de acesso está indisponível",
-            ) from None
-        _PDP_CACHE["pdp_chave"] = pdp_chave
-        _PDP_CACHE["pdp_mod"] = pdp_mod
-        _PDP_CACHE["pol_chave"] = pol_chave
-        _PDP_CACHE["pol_obj"] = pol_obj
-        _PDP_CACHE["suj_chave"] = suj_chave
-        _PDP_CACHE["suj_data"] = suj_data
-        return pdp_mod, pol_obj, suj_data
-
-
-def _autorizar_classes_em_processo(
-    unicos: list[str],
-    sujeito: str | None,
-    amostra: str,
-    prazo_fim: float,
-) -> dict[str, bool]:
-    quem = (sujeito or os.getenv("PF_SUJEITO") or "").strip()
-    if not quem:
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="sujeito ausente para decisão de acesso",
-        )
-    pdp_mod, pol, suj_data = _obter_estado_pdp(amostra)
-    atrib_raw = suj_data.get(quem)
-    atrib = atrib_raw if isinstance(atrib_raw, Mapping) else {}
-    suj = pdp_mod.Sujeito(
-        id=quem,
-        natureza=atrib.get("natureza", "pessoa"),
-        papeis=tuple(atrib.get("papeis") or ()),
-        dominios=tuple(atrib.get("dominios") or ()),
-        temas=tuple(atrib.get("temas") or ()),
-        vetos=tuple(atrib.get("vetos") or ()),
-        habilitacao=atrib.get("habilitacao", "publico"),
-    )
-    mapa: dict[str, bool] = {}
-    for slug in unicos:
-        if time.monotonic() >= prazo_fim:
-            raise Recusa(
-                5, "prazo-estourado", onde="autorizacao", recebido=amostra,
-                regra=_REGRA_AUT, cura="a decisão de acesso excedeu o prazo da chamada",
-            )
-        ds = [
-            pdp_mod.decide(
-                suj,
-                "ler",
-                pdp_mod.Recurso(
-                    tipo="classe",
-                    id=rid,
-                    dominio="plataforma-fichario",
-                    tema="-",
-                    sigilo="publico",
-                ),
-                pol,
-            )
-            for rid in (f"classe:{slug}", slug)
-        ]
-        neg = [
-            x
-            for x in ds
-            if not x.permitido and (x.regra or "default") != "default" and not x.faltou
-        ]
-        per = [x for x in ds if x.permitido]
-        decisao = neg[0] if neg else (per[0] if per else ds[0])
-        if decisao.faltou:
-            raise Recusa(
-                5, "falha-interna", onde="autorizacao", recebido=amostra,
-                regra=_REGRA_AUT, cura="faltou atributo na projeção do sujeito",
-            )
-        mapa[slug] = bool(decisao.permitido)
-    return mapa
-
-
-def autorizar_classes(
-    slugs: Sequence[str],
-    sujeito: str | None = None,
-    *,
-    prazo_restante: float | None = None,
-    bin_acesso: Path | None = None,
-) -> dict[str, bool]:
-    """Decide `(ler, classe:<slug>)` via PDP em processo ou `acesso decidir` quando sobrescrito."""
-    unicos = list(dict.fromkeys(str(s) for s in slugs if s))
-    if not unicos:
-        return {}
-    amostra = f"classe:{unicos[0]}" if len(unicos) == 1 else f"classe:{unicos[0]}+{len(unicos) - 1}"
-    limite = _PRAZO_ACESSO if prazo_restante is None else prazo_restante
-    if limite <= 0:
-        raise Recusa(
-            5, "prazo-estourado", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="o prazo da chamada acabou antes da autorização",
-        )
-    if bin_acesso is None and not (os.getenv("PF_ACESSO_BIN") or "").strip():
-        return _autorizar_classes_em_processo(unicos, sujeito, amostra, time.monotonic() + limite)
-    exe = bin_acesso or Path(os.getenv("PF_ACESSO_BIN") or (_RAIZ_HARNESS / "bin" / "acesso"))
-    cmd = [str(exe), "decidir", "ler", *(f"classe:{s}" for s in unicos), "--json"]
-    if sujeito:
-        cmd.extend(["--sujeito", sujeito])
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=limite, check=False)
-    except subprocess.TimeoutExpired:
-        raise Recusa(
-            5, "prazo-estourado", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a decisão de acesso excedeu o prazo da chamada",
-        ) from None
-    except OSError:
-        raise Recusa(
-            3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="o executável de acesso não pôde ser chamado",
-        ) from None
-    if proc.returncode == _SAIDA_DEPENDENCIA:
-        raise Recusa(
-            3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="a política ou projeção de acesso está indisponível",
-        )
-    if proc.returncode not in (0, 1):
-        raise Recusa(
-            5, "falha-interna", onde="autorizacao", recebido=amostra,
-            regra=_REGRA_AUT, cura="o verbo acesso falhou ao decidir a autorização",
-        )
-    return _interpretar_saida_acesso(unicos, proc.stdout, amostra)
-
-
-def autorizar_classe(
-    slug: str,
-    sujeito: str | None = None,
-    *,
-    bin_acesso: Path | None = None,
-    prazo_restante: float | None = None,
-) -> bool:
-    return autorizar_classes([slug], sujeito, prazo_restante=prazo_restante, bin_acesso=bin_acesso)[slug]
-
-
 def _sql_arquivo(nome: str) -> str:
     return (_SQL_DIR / nome).read_text(encoding="utf-8")
 
 
 class SessaoLeitura:
-    """Retrato aberto do banco casa com autorização por classe e consultas do catálogo."""
+    """Retrato aberto do banco casa com as consultas do catálogo."""
 
     def __init__(
         self,
@@ -803,34 +513,21 @@ class SessaoLeitura:
         **opcoes: Any,
     ) -> None:
         conexao = opcoes.get("conexao")
-        autorizador: Callable[[str, str | None], bool] | None = opcoes.get("autorizador")
         self._contexto = dict(contexto or {})
         self._par = par
         self._origem: str | None = opcoes.get("origem")
         self._prazo = prazo
-        self._inicio = 0.0
         self._conexao_injetada = conexao
         self._con: Any = None
         self._dono_conexao = conexao is None
-        self._autorizador = autorizador
-        self._bin_acesso: Path | None = opcoes.get("bin_acesso")
-        self._relogio: Callable[[], float] = opcoes.get("relogio") or time.monotonic
         self._release: Path | None = opcoes.get("release")
-        self._cache_aut: dict[str, bool] = {}
 
     def __enter__(self) -> Self:
-        self._inicio = self._relogio()
         if self._dono_conexao:
             self._con = Retrato(prazo=self._prazo).__enter__()
         else:
             entrar = getattr(self._conexao_injetada, "__enter__", None)
             self._con = entrar() if entrar is not None else self._conexao_injetada
-        try:
-            if self._par is not None and len(self._par) == _TAMANHO_PAR and self._par[1]:
-                self.exigir_autorizacao(str(self._par[1]))
-        except BaseException:
-            self.__exit__(None, None, None)
-            raise
         return self
 
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
@@ -843,73 +540,14 @@ class SessaoLeitura:
         val = self._contexto.get("sujeito") or os.getenv("PF_SUJEITO")
         return str(val) if val else None
 
-    def _tempo_restante(self) -> float:
-        if self._con is not None and hasattr(self._con, "resta"):
-            return float(self._con.resta())
-        if self._inicio > 0:
-            return self._prazo - (self._relogio() - self._inicio)
-        return self._prazo
-
-    def _conferir_prazo(self) -> float:
-        resta = self._tempo_restante()
-        if resta <= 0:
-            raise Recusa(
-                5,
-                "prazo-estourado",
-                onde="autorizacao",
-                regra=_REGRA_AUT,
-                cura="o prazo da chamada acabou durante a autorização",
-                proximo="busca consultar --classe shape",
-            )
-        return resta
-
-    def autorizar_lote(self, slugs: Sequence[str]) -> dict[str, bool]:
-        faltantes = [s for s in dict.fromkeys(str(x) for x in slugs if x) if s not in self._cache_aut]
-        if faltantes:
-            if self._autorizador is not None:
-                for s in faltantes:
-                    self._conferir_prazo()
-                    self._cache_aut[s] = bool(self._autorizador(s, self.sujeito))
-                self._conferir_prazo()
-            else:
-                decisoes = autorizar_classes(
-                    faltantes,
-                    self.sujeito,
-                    prazo_restante=self._conferir_prazo(),
-                    bin_acesso=self._bin_acesso,
-                )
-                self._conferir_prazo()
-                self._cache_aut.update(decisoes)
-        return {str(s): self._cache_aut[str(s)] for s in slugs if s}
-
-    def autorizar(self, classe_slug: str) -> bool:
-        return self.autorizar_lote([classe_slug])[classe_slug]
-
-    def exigir_autorizacao(self, classe_slug: str) -> None:
-        if not self.autorizar(classe_slug):
-            raise Recusa(
-                4,
-                "acesso-negado",
-                onde="classe",
-                recebido=classe_slug,
-                regra=_REGRA_AUT,
-                cura=f"acesso negado para ler a classe {classe_slug}",
-                proximo="busca consultar --classe shape",
-            )
-
     def resolver_nomes(self, termos: Sequence[str]) -> ResultadoNome:
         if hasattr(self._con, "resolver_nomes"):
             brutas = self._con.resolver_nomes(list(termos))
         else:
             brutas = self._con.consultar(_sql_arquivo("resolver_nomes.sql"), list(termos))
         por_ord: dict[int, list[dict[str, Any]]] = {}
-        todas_classes: list[str] = []
         for ln in brutas:
             por_ord.setdefault(int(ln["ord"]), []).append(ln)
-            if ln.get("chave") and ln.get("classe"):
-                todas_classes.append(str(ln["classe"]))
-        if todas_classes:
-            self.autorizar_lote(todas_classes)
 
         digest: str | None = None
         for ln in brutas:
@@ -918,32 +556,8 @@ class SessaoLeitura:
                 digest = str(val) if val is not None else None
                 break
 
-        filtradas: list[dict[str, Any]] = []
-        negados: set[int] = set()
-        for ord_n, grupo in sorted(por_ord.items()):
-            com_chave = [ln for ln in grupo if ln.get("chave")]
-            if not com_chave:
-                filtradas.extend(grupo)
-                continue
-            autorizadas = [ln for ln in com_chave if self.autorizar(str(ln["classe"]))]
-            if not autorizadas:
-                negados.add(ord_n)
-                base = dict(com_chave[0])
-                filtradas.append(
-                    {
-                        "ord": ord_n,
-                        "norm": base.get("norm") or "",
-                        "passo": None,
-                        "chave": None,
-                        "classe": None,
-                        "e_classe": None,
-                        "rotulo": None,
-                        "definicao": None,
-                    }
-                )
-            else:
-                filtradas.extend(autorizadas)
-        return ResultadoNome(filtradas, frozenset(negados), digest=digest)
+        linhas = [ln for _, grupo in sorted(por_ord.items()) for ln in grupo]
+        return ResultadoNome(linhas, digest=digest)
 
     def digest_universo(self) -> str | None:
         """Calcula o digest `v1:<sha256>` do universo de fichas no retrato atual."""
@@ -957,20 +571,7 @@ class SessaoLeitura:
         return str(val) if val is not None else None
 
     def ficha_da_chave(self, chave: str) -> Ficha | None:
-        f = ficha_da_chave(self._con, chave)
-        if f is None:
-            return None
-        if not self.autorizar(f.classe):
-            raise Recusa(
-                4,
-                "acesso-negado",
-                onde="chave",
-                recebido=chave,
-                regra=_REGRA_AUT,
-                cura=f"acesso negado para ler fichas da classe {f.classe}",
-                proximo="busca consultar --classe shape",
-            )
-        return f
+        return ficha_da_chave(self._con, chave)
 
     def resolver_alvo(self, f: Ficha, raiz: Path) -> Alvo:
         return resolver(self._con, f, raiz)
@@ -982,7 +583,6 @@ class SessaoLeitura:
         f = ficha_da_chave(self._con, chave)
         if f is None:
             return {}
-        self.exigir_autorizacao(f.classe)
         return ficha_inteira(self._con, f, com_ligacoes=com_ligacoes)
 
     def uuid_da_classe(self, slug: str) -> str | None:
@@ -990,9 +590,7 @@ class SessaoLeitura:
         return str(linhas[0]["uuid"]) if linhas else None
 
     def contar_instancias(self, classe_slug: str) -> int | None:
-        """Conta instâncias gravadas de `classe_slug`, respeitando autorização da classe."""
-        if not self.autorizar(classe_slug):
-            return None
+        """Conta instâncias gravadas de `classe_slug`."""
         if hasattr(self._con, "contar_instancias"):
             return int(self._con.contar_instancias(classe_slug))
         linhas = self._con.consultar(SQL_CONTAR_INSTANCIAS, classe_slug)
@@ -1002,8 +600,6 @@ class SessaoLeitura:
 
     def consultar_desenhos(self, termo: str) -> list[dict[str, Any]]:
         """Procura desenhos publicados pelo identificador, endereço ou título normalizado."""
-        if not self.autorizar("desenho"):
-            return []
         if hasattr(self._con, "consultar_desenhos"):
             return list(self._con.consultar_desenhos(termo))
         if not isinstance(self._con, Retrato):
@@ -1023,15 +619,11 @@ class SessaoLeitura:
         return [(str(ln["uuid"]), str(ln["classe"])) for ln in linhas]
 
     def filhas_da_classe(self, classe_uuid: str) -> list[tuple[str, str]]:
-        pares = self.filhas_da_classe_brutas(classe_uuid)
-        self.autorizar_lote([slug for _, slug in pares])
-        return [(uid, slug) for uid, slug in pares if self.autorizar(slug)]
+        return self.filhas_da_classe_brutas(classe_uuid)
 
     def classes_disponiveis(self) -> list[str]:
         linhas = self._con.consultar(SQL_CLASSES_DISPONIVEIS)
-        slugs = [str(ln["classe"]) for ln in linhas]
-        self.autorizar_lote(slugs)
-        return [s for s in slugs if self.autorizar(s)]
+        return [str(ln["classe"]) for ln in linhas]
 
     def classes_com_documento_servido(self) -> dict[str, list[str]]:
         """Toda classe do catálogo, com os endereços dos documentos dela que valem fora da casa."""
@@ -1043,12 +635,11 @@ class SessaoLeitura:
         return moldes
 
     def textos_das_fichas(self, classes: Sequence[str]) -> list[dict[str, Any]]:
-        """O texto de cada campo das fichas, das classes e dos dicionários que quem chama pode ler."""
-        permitida = self.autorizar_lote(classes)
-        return self._con.consultar(_sql_arquivo("textos_das_fichas.sql"), [c for c in classes if permitida[c]])
+        """O texto de cada campo das fichas, das classes e dos dicionários pedidos."""
+        return self._con.consultar(_sql_arquivo("textos_das_fichas.sql"), list(classes))
 
     def candidatos_proximos(self, tokens: Sequence[str]) -> list[dict[str, Any]]:
-        """Devolve classes e fichas candidatas autorizadas para ordenação por proximidade (DT 1554)."""
+        """Devolve classes e fichas candidatas para ordenação por proximidade."""
         lista_tokens = [str(t) for t in tokens if str(t).strip()]
         if hasattr(self._con, "candidatos_proximos"):
             brutas = list(self._con.candidatos_proximos(lista_tokens))
@@ -1056,27 +647,7 @@ class SessaoLeitura:
             brutas = self._con.consultar(_sql_arquivo("catalogo_proximidade.sql"), lista_tokens)
         if not brutas:
             return []
-        slugs_aut: list[str] = []
-        for ln in brutas:
-            cls = str(ln.get("classe") or "")
-            if cls:
-                slugs_aut.append(cls)
-            if ln.get("e_classe") and ln.get("chave"):
-                slugs_aut.append(str(ln["chave"]))
-        if slugs_aut:
-            self.autorizar_lote(slugs_aut)
-        autorizadas: list[dict[str, Any]] = []
-        for ln in brutas:
-            cls = str(ln.get("classe") or "")
-            chave = str(ln.get("chave") or "")
-            if not chave or not cls:
-                continue
-            if ln.get("e_classe"):
-                if self.autorizar(cls) and self.autorizar(chave):
-                    autorizadas.append(ln)
-            elif self.autorizar(cls):
-                autorizadas.append(ln)
-        return autorizadas
+        return [ln for ln in brutas if ln.get("classe") and ln.get("chave")]
 
     def valores_do_dicionario(self, dicionario_slug: str) -> list[dict[str, Any]]:
         linhas = self._con.consultar(SQL_VALORES_DO_DICIONARIO, dicionario_slug)

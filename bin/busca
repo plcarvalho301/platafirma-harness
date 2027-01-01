@@ -647,28 +647,18 @@ def _abrir_sessao_leitura(
     env: Mapping[str, str] | None,
     **opcoes: Any,
 ) -> casa_db.SessaoLeitura:
-    autorizador = opcoes.get("autorizador")
-    bin_acesso = opcoes.get("bin_acesso")
-    relogio = opcoes.get("relogio")
     prazo = float(opcoes.get("prazo") or PRAZO_CHAMADA)
     ctx_obj, origem_env = ler_contexto(env)
     ctx = opcoes.get("contexto") or dataclasses.asdict(ctx_obj)
     origem = str(opcoes.get("origem") or origem_env)
     if abrir_retrato is Retrato:
-        return casa_db.retrato(
-            ctx, ("ler", None), prazo, origem=origem, autorizador=autorizador,
-            bin_acesso=bin_acesso, relogio=relogio, release=release,
-        )
-    aut = autorizador if (autorizador is not None or bin_acesso is not None) else (lambda _c, _s: True)
+        return casa_db.retrato(ctx, ("ler", None), prazo, origem=origem, release=release)
     return casa_db.retrato(
         ctx,
         ("ler", None),
         prazo,
         origem=origem,
         conexao=abrir_retrato(),
-        autorizador=aut,
-        bin_acesso=bin_acesso,
-        relogio=relogio,
         release=release,
     )
 
@@ -682,7 +672,6 @@ def _resolver_conceito_chave(
 ) -> ConceitoDeclarado | None:
     if not alvo_txt.lower().startswith("conceito:"):
         return None
-    sessao.exigir_autorizacao("conceito")
     try:
         if resolvedor_conceito is not None:
             achados = resolvedor_conceito(alvo_txt)
@@ -724,10 +713,8 @@ def ato_ler(
     abrir_retrato: Callable[[], Any] = Retrato,
     **opcoes: Any,
 ) -> dict:
-    autorizador = opcoes.get("autorizador")
     release = opcoes.get("release")
     env = opcoes.get("env")
-    bin_acesso = opcoes.get("bin_acesso")
     resolvedor_conceito = opcoes.get("resolvedor_conceito")
     bin_acervo = opcoes.get("bin_acervo")
     ped = pedido(args)
@@ -738,7 +725,7 @@ def ato_ler(
                      proximo=f"busca ler {shlex.quote(_chave_do_caminho(alvo_txt))}")
     raiz = release_raiz(release)
     with _abrir_sessao_leitura(
-        abrir_retrato=abrir_retrato, autorizador=autorizador, release=raiz, env=env, bin_acesso=bin_acesso,
+        abrir_retrato=abrir_retrato, release=raiz, env=env,
     ) as sessao:
         achada = sessao.ficha_da_chave(alvo_txt)
         if achada is None:
@@ -793,14 +780,11 @@ def ato_consultar(
     raiz = release_raiz(opcoes.get("release"))
     with _abrir_sessao_leitura(
         abrir_retrato=abrir_retrato,
-        autorizador=opcoes.get("autorizador"),
         release=raiz,
         env=env,
         contexto=dataclasses.asdict(ped.contexto),
         origem=ped.origem,
         prazo=prazo,
-        bin_acesso=opcoes.get("bin_acesso"),
-        relogio=opcoes.get("relogio"),
     ) as sessao:
         registrar_log, dir_log = _politica_log_nao_casou(
             abrir_retrato=abrir_retrato,
@@ -860,7 +844,6 @@ def ato_consultar(
                 sessao,
                 plano.classes_uuids,
                 classe_slug=plano.classe_slug,
-                classes_omitidas=plano.classes_omitidas_por_acesso,
             )
             cond_txt = descrever_condicao_pedido(ped)
             certeza = montar_certeza(

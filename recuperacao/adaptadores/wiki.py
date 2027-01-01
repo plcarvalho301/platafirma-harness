@@ -42,8 +42,7 @@ API = os.environ.get("MW_API_URL", "http://127.0.0.1:8080/api.php")
 TIMEOUT_S = float(os.environ.get("MW_TIMEOUT_S", "10"))
 UA = "platafirma-recuperador/1.0 (claudinho-IA)"
 
-# Namespaces que o `sobre` do PEP nomeia. O corte de alcance é do PEP (§6); aqui o mapa
-# serve para projetar `wiki:<ns>/<título>` no `ref`, que é o que o PEP recebe como alvo.
+# Namespaces da wiki; o mapa serve para projetar `wiki:<ns>/<título>` no `ref`.
 NS_PREFIXO = {0: "principal", 4: "PlataFirma", 12: "Ajuda", 3000: "Frente", 3004: "Operar"}
 
 # Namespaces de CONTEÚDO da busca em prosa. O default da API é só o ns 0, e com ele

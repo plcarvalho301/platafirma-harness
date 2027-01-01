@@ -33,7 +33,6 @@ _CABECALHOS_INTERESSE: tuple[str, ...] = (
     "x-pf-desfechante-revisao",
     "x-pf-validacao-de-token-revisao",
     "x-pf-tokenizador",
-    "x-pf-pdp-resumo",
 )
 
 

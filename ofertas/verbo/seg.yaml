@@ -1,6 +1,6 @@
 verbo: seg
-versao: "1.3.0"
-resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
+versao: "1.4.0"
+resumo: Interface de linha de comando para operar perímetro de segurança, segredos, isolação, varreduras e verificação de controles; os atos da camada de regras de acesso estão em retirada.
 atendente: servico:verbos:seguranca
 capacidades:
   - capacidade:controles
@@ -9,13 +9,13 @@ forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "seg verificar pdp --json"
-  - "seg listar concessao"
+  - "seg verificar identidade --json"
+  - "seg segredo listar"
 operacoes:
   - nome: verificar
     ato_catalogo: verificar
     modo: leitura
-    resumo: Verifica alcance, avaliador de política, sessões órfãs, política, identidades, casco, isolação e segredos exigidos.
+    resumo: Verifica sessões órfãs, identidades, casco, isolação e segredos exigidos; alcance, pdp e politica estão em retirada e devolvem ato-retirado.
     forma:
       - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
     opcoes:
@@ -25,7 +25,7 @@ operacoes:
       - opcao: "--json"
         resumo: Devolve o veredito em JSON.
         se_nao_mandar: Devolve o veredito em texto.
-    exemplo: "seg verificar pdp --json"
+    exemplo: "seg verificar identidade --json"
     obrigacao:
       manda:
         - nome: alvo
@@ -51,12 +51,13 @@ operacoes:
     recusas:
       - forma-invalida
       - flag-desconhecida
+      - ato-retirado
       - acesso-negado
 
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê as concessões de um sujeito, o histórico delas ou o vocabulário de acesso.
+    resumo: Em retirada; devolve ato-retirado e não lê nada.
     forma:
       - "seg ler concessao <sujeito> [--historico] [--json]"
       - "seg ler vocabulario [<eixo>] [--json]"
@@ -100,12 +101,13 @@ operacoes:
       - sujeito-inexistente
       - forma-invalida
       - flag-desconhecida
+      - ato-retirado
       - acesso-negado
 
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista as concessões vigentes, o histórico de um sujeito ou o vocabulário de acesso.
+    resumo: Em retirada; devolve ato-retirado e não lista nada.
     forma:
       - "seg listar concessao [<sujeito>] [--historico] [--json]"
       - "seg listar vocabulario [<eixo>] [--json]"
@@ -149,6 +151,7 @@ operacoes:
       - sujeito-inexistente
       - forma-invalida
       - flag-desconhecida
+      - ato-retirado
       - acesso-negado
 
   - nome: ensaiar
@@ -182,7 +185,7 @@ operacoes:
 
   - nome: decidir
     modo: leitura
-    resumo: Avalia se um sujeito pode executar uma ação sobre um ou mais recursos.
+    resumo: Em retirada; devolve ato-retirado e não avalia nada.
     forma:
       - "seg decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--json]"
     opcoes:
@@ -239,11 +242,12 @@ operacoes:
       - forma-invalida
       - valor-fora-da-lista
       - flag-desconhecida
+      - ato-retirado
       - acesso-negado
 
   - nome: conceder
     modo: escrita
-    resumo: Grava uma concessão ou um veto para um sujeito, com fundamento.
+    resumo: Em retirada; devolve ato-retirado e não grava nada.
     forma:
       - "seg conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
     opcoes:
@@ -309,11 +313,12 @@ operacoes:
       - forma-invalida
       - sem-sujeito
       - sujeito-inexistente
+      - ato-retirado
       - acesso-negado
 
   - nome: revogar
     modo: escrita
-    resumo: Revoga um ato de concessão pelo identificador dele, com fundamento.
+    resumo: Em retirada; devolve ato-retirado e não revoga nada.
     forma:
       - "seg revogar <ato-uuid> --fundamento <texto>"
     opcoes:
@@ -350,11 +355,12 @@ operacoes:
       - flag-por-removida
       - forma-invalida
       - sem-sujeito
+      - ato-retirado
       - acesso-negado
 
   - nome: importar
     modo: escrita
-    resumo: Leva o vocabulário da política de acesso servida para o registro de concessões.
+    resumo: Em retirada; devolve ato-retirado e não importa nada.
     forma:
       - "seg importar [politica]"
     exemplo: "seg importar politica"
@@ -375,6 +381,7 @@ operacoes:
       - flag-desconhecida
       - flag-por-removida
       - forma-invalida
+      - ato-retirado
       - acesso-negado
 
   - nome: desligar
@@ -668,6 +675,13 @@ variantes_flag:
   "--dry-run": "ensaiar"
   "--ensaio": "ensaiar"
 codigos:
+  - codigo: ato-retirado
+    classe_saida: erro
+    saida: 2
+    regra: "politica:0001-toda-acao-passa-pela-capacidade-declarada"
+    diagnostico: "O ato {ato} de seg saiu junto com a camada de regras de acesso."
+    cura: "Quem tem conta ativa no provedor de login entra com alcance total; use seg verificar identidade ou seg desligar."
+    proximo: "seg verificar identidade"
   - codigo: acesso-negado
     classe_saida: bloqueio
     saida: 4

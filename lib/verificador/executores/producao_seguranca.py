@@ -2,10 +2,9 @@
 
 Implementa as oito classes de `seg verificar` sobre as checagens vigentes da casa,
 sem criar controle novo e sem importar `bin/_release/conferir/`:
-- `alcance`: cadeia de 5 saltos em `bin/_lint/alcance.py::cadeia_de_alcance`;
-- `pdp`: sonda independente dos PEPs via `sondas_host.sondar_pdp_servidores`;
+- `alcance`, `pdp` e `politica`: em retirada com a camada de regras de acesso; devolvem
+  `ato-retirado` e nao verificam nada;
 - `sessao-orfa`: sonda via `psycopg` somente-leitura em loopback (sem `docker exec`);
-- `politica`: validação de `core/acesso/politica.yaml` via `pdp.Politica.de_arquivo`;
 - `identidade`: varredura de órfãos de `bin/_acesso/desligar.py orfaos`;
 - `casco`: avaliação OpenSCAP sobre o datastream derivado para o perfil pedido;
 - `isolacao`: medição de isolação de contas via `lib/isolacao/medir_isolacao.py`;
@@ -14,7 +13,6 @@ sem criar controle novo e sem importar `bin/_release/conferir/`:
 """
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import shutil
@@ -30,8 +28,6 @@ from cliente_io.recusa import Recusa
 from ..emissao import resolver_versao_servico_real
 from ..sondas_host import (
     TABELAS_SESSAO_ORFA,
-    servidores_pdp_padrao,
-    sondar_pdp_servidores,
     sondar_sessao_orfa,
 )
 from ..tipos import (
@@ -73,19 +69,6 @@ def _instancia_dir() -> Path:
     )
 
 
-def _politica_dir() -> Path:
-    env_dir = (
-        os.environ.get("ACESSO_POLITICA_DIR")
-        or os.environ.get("ACESSO_PDP_DIR")
-        or os.environ.get("PDP_DIR")
-        or ""
-    ).strip()
-    if env_dir:
-        return Path(env_dir)
-    release = Path((os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current").strip())
-    return release / "core" / "acesso"
-
-
 def _construir_item(
     alvo: str,
     resultado: str,
@@ -105,156 +88,22 @@ def _construir_item(
     )
 
 
-def _carregar_modulo_alcance(harness: Path) -> Any:
-    bin_dir = str(harness / "bin")
-    if bin_dir not in sys.path:
-        sys.path.insert(0, bin_dir)
-    return importlib.import_module("_lint.alcance")
-
-
-def _apontamentos_alcance(alvo: str, res: Mapping[str, Any]) -> list[Apontamento]:
-    aponts: list[Apontamento] = []
-    for salto, valor, detalhe, fonte_verdade in res.get("saltos") or ():
-        if valor in ("QUEBRA", "NEGA", "BLOQUEIA", "indeterminavel"):
-            aponts.append(
-                Apontamento(
-                    item="ALC1",
-                    alvo=alvo,
-                    lugar=f"{salto} ({fonte_verdade})",
-                    exigencia=f"{valor}: {detalhe}",
-                    severidade="bloqueante" if valor != "indeterminavel" else "aviso",
-                    cura="alinhe sujeitos.yaml, politica.yaml e superficies.yaml para o par sujeito/fonte",
-                )
-            )
-    nota = res.get("nota")
-    if nota:
-        sev = "bloqueante" if str(nota).startswith("[RISCO]") else "aviso"
-        aponts.append(
-            Apontamento(
-                item="ALC2",
-                alvo=alvo,
-                lugar="ACL do alvo (core/acesso/superficies.yaml::portao)",
-                exigencia=str(nota),
-                severidade=sev,
-                cura="confira a imposição do PDP no portão do alvo",
-            )
-        )
-    if not aponts and res.get("estado") != "conforme" and res.get("motivo"):
-        aponts.append(
-            Apontamento(
-                item="ALC0",
-                alvo=alvo,
-                lugar="alcance",
-                exigencia=str(res["motivo"]),
-                severidade="bloqueante" if res.get("estado") == "divergente" else "aviso",
-                cura="verifique o par <sujeito>:<fonte> e o catálogo de superfícies",
-            )
-        )
-    return aponts
-
-
-def _verificar_alcance(
+def _parte_retirada(
     pedido: PedidoVerificacao,
-    regua: ReguaCasada,
+    _regua: ReguaCasada,
     _ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
-    harness = _harness_raiz()
-    mod = _carregar_modulo_alcance(harness)
-    pol_dir = str(_politica_dir())
-    mapa_res = {"conforme": "sim", "divergente": "nao", "indeterminavel": "nao-sei"}
-    itens: list[VereditoItem] = []
-
-    for chave in pedido.alvos:
-        resto = chave.removeprefix("alcance:")
-        sujeito, sep, fonte = resto.partition(":")
-        if not sep or not sujeito or not fonte:
-            raise Recusa(
-                2,
-                "chave-invalida",
-                onde="alvo",
-                recebido=chave,
-                regra=_REGRA_SEG,
-                cura="o alvo de alcance deve seguir a forma alcance:<sujeito>:<fonte>",
-                proximo="seg verificar alcance:<sujeito>:<fonte>",
-            )
-        res = mod.cadeia_de_alcance(sujeito, fonte, str(harness), pol_dir)
-        resultado = mapa_res.get(str(res.get("estado") or ""), "nao-sei")
-        servido = {
-            "sujeito": sujeito,
-            "fonte": fonte,
-            "fechou": bool(res.get("fechou")),
-            "elo": list(res["elo"]) if res.get("elo") else None,
-            "saltos": [
-                {"salto": s, "valor": v, "detalhe": d, "origem": o}
-                for s, v, d, o in (res.get("saltos") or ())
-            ],
-        }
-        itens.append(
-            _construir_item(
-                chave,
-                resultado,
-                regua.servico,
-                _apontamentos_alcance(chave, res),
-                servido=servido,
-            )
-        )
-    return itens
-
-
-def _resolver_servidores_pdp(pedido: PedidoVerificacao) -> list[str] | None:
-    inst = str(_instancia_dir())
-    validos = {s["nome"] for s in servidores_pdp_padrao(inst)}
-    selecionados: list[str] = []
-    for chave in pedido.alvos:
-        slug = chave.removeprefix("pdp:").strip()
-        if slug in ("", "*"):
-            return None
-        if slug not in validos:
-            raise Recusa(
-                1,
-                "alvo-inexistente",
-                onde="alvo",
-                recebido=chave,
-                regra=_REGRA_SEG,
-                cura=f"servidor PDP desconhecido: '{slug}' (válidos: {', '.join(sorted(validos))})",
-                proximo="seg verificar pdp",
-            )
-        selecionados.append(slug)
-    return selecionados
-
-
-def _verificar_pdp(
-    pedido: PedidoVerificacao,
-    regua: ReguaCasada,
-    ambiente: AmbienteVerificacao,
-) -> list[VereditoItem]:
-    alvos_srv = _resolver_servidores_pdp(pedido)
-    sonda = sondar_pdp_servidores(alvos_srv, prazo_s=ambiente.prazo_s)
-    esperado = sonda.get("resumo_esperado") or ""
-    tag = sonda.get("tag_current") or "(sem tag)"
-
-    itens: list[VereditoItem] = []
-    for entry in sonda.get("servidores") or ():
-        chave = f"pdp:{entry['nome']}"
-        if entry.get("nao_olhado") or not esperado:
-            motivo = str(entry.get("erro") or sonda.get("erro_current") or "resumo indisponivel")
-            ap = ("PDP0", entry["nome"], f"não consegui ler o resumo do PDP: {motivo}", "verifique /health e a release current")
-            itens.append(item_veredito(chave, "nao-sei", regua.servico, apontamento=ap))
-            continue
-        resumo = str(entry.get("resumo") or "")
-        fonte = str(entry.get("fonte") or "")
-        servido = {"tag": tag, "resumo": resumo[:12], "esperado": esperado[:12], "fonte": fonte}
-        if resumo != esperado:
-            ap = (
-                "PDP1",
-                entry["nome"],
-                f"resumo carregado ({resumo[:12]} via {fonte}) difere da release current ({esperado[:12]})",
-                f"reinicie {entry['nome']} sobre a release current e repita seg verificar pdp",
-            )
-            itens.append(item_veredito(chave, "nao", regua.servico, apontamento=ap, servido=servido))
-        else:
-            itens.append(item_veredito(chave, "sim", regua.servico, servido=servido))
-    return itens
+    alvo = pedido.alvos[0] if pedido.alvos else ""
+    parte = alvo.split(":", 1)[0]
+    raise Recusa(
+        2,
+        "ato-retirado",
+        onde="alvo",
+        recebido=alvo,
+        regra="politica:0001-toda-acao-passa-pela-capacidade-declarada",
+        cura=f"a parte {parte} de seg verificar saiu junto com a camada de regras de acesso",
+        proximo="seg verificar identidade",
+    )
 
 
 def _selecionar_tabelas_sessao_orfa(pedido: PedidoVerificacao) -> list[tuple[str, str, str]]:
@@ -327,57 +176,6 @@ def _verificar_sessao_orfa(
     return itens
 
 
-def _verificar_politica(
-    pedido: PedidoVerificacao,
-    regua: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
-) -> list[VereditoItem]:
-    pol_dir = _politica_dir()
-    pol_path = pol_dir / "politica.yaml"
-    if not pol_path.is_file():
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="politica",
-            recebido=str(pol_path),
-            regra=_REGRA_SEG,
-            cura=f"PAP ausente em {pol_path}",
-            proximo="ops listar arvore-da-release release",
-        )
-    pol_str = str(pol_dir)
-    if pol_str not in sys.path:
-        sys.path.insert(0, pol_str)
-    alvo = pedido.alvos[0]
-    try:
-        mod_pdp = importlib.import_module("pdp")
-        pol = mod_pdp.Politica.de_arquivo(pol_path)
-    except (ImportError, OSError) as exc:
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="politica",
-            recebido=str(pol_path),
-            regra=_REGRA_SEG,
-            cura=f"módulo pdp ou arquivo de política ilegível em {pol_dir}: {exc}",
-            proximo="ops listar arvore-da-release release",
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 — erro de validação do PAP vira divergente
-        ap = (
-            "POL1",
-            str(pol_path),
-            f"política de acesso inválida: {exc}",
-            "corrija core/acesso/politica.yaml na bancada e promova a release",
-        )
-        return [item_veredito(alvo, "nao", regua.servico, apontamento=ap)]
-    servido = {
-        "dominios": len(pol.dominios),
-        "papeis": len(pol.papeis),
-        "regras": len(pol.regras),
-        "raizes_org": list(pol.raizes_org),
-    }
-    return [item_veredito(alvo, "sim", regua.servico, servido=servido)]
-
-
 def _parsear_achados_identidade(alvo: str, saida: str) -> tuple[list[Apontamento], list[str]]:
     aponts: list[Apontamento] = []
     nao_medidos: list[str] = []
@@ -397,7 +195,7 @@ def _parsear_achados_identidade(alvo: str, saida: str) -> tuple[list[Apontamento
                 lugar="identidade",
                 exigencia=limpa,
                 severidade="bloqueante",
-                cura="trate o achado por seg conceder, seg revogar, seg importar ou seg desligar",
+                cura="trate o achado por seg desligar ou leve a conta ao dono",
             )
         )
     return aponts, nao_medidos
@@ -852,10 +650,10 @@ def _verificar_segredo(
 
 
 _DESPACHANTES_SEG: Mapping[str, Any] = {
-    "alcance": _verificar_alcance,
-    "pdp": _verificar_pdp,
+    "alcance": _parte_retirada,
+    "pdp": _parte_retirada,
     "sessao-orfa": _verificar_sessao_orfa,
-    "politica": _verificar_politica,
+    "politica": _parte_retirada,
     "identidade": _verificar_identidade,
     "casco": _verificar_casco,
     "isolacao": _verificar_isolacao,

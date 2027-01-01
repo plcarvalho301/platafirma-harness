@@ -5,9 +5,8 @@
 - **Uma linha por FONTE, não uma por envelope.** `rec:<fonte>:<carimbo>:<hash>`. O
   envelope é montado de N linhas, e board volátil não derruba cache de acervo estável.
   Cache por envelope tem taxa de acerto de envelope, que é o produto das taxas de fonte.
-- **`sujeito` NÃO entra na chave.** O PEP roda por fonte ANTES do lookup (§6); o cache
-  guarda resposta da fonte, nunca decisão de acesso. Hit sem PEP é vazamento entre
-  sujeitos com cara de economia.
+- **`sujeito` NÃO entra na chave.** O cache guarda resposta da fonte, nunca decisão de
+  acesso; quem chega aqui já passou pela validação do login na porta.
 - **Instância própria** — `motor-cache`, `127.0.0.1:6381`, `allkeys-lru`, 1 GB, sem AOF
   (#2306, `platafirma-motor@b92c528`). **Nunca** a `msg-mem` (6380): ela guarda `mem:*` e
   `fita:*`, e `allkeys-lru` não distingue cache descartável de estado de trabalho —
@@ -17,9 +16,7 @@
 
 **Divergência declarada da carta de claudinho-TI (20/08/2026).** A sugestão de forma era
 `rec:<fonte>:<sujeito>:<carimbo>`. O `<sujeito>` fica de fora: o §9 é explícito, e a
-decisão é minha (o cache é do recuperador). Sujeito na chave não é só desperdício de
-espaço — é a forma de esquecer que o PEP tem de rodar antes do lookup, porque a chave
-passa a *parecer* segura por si.
+decisão é minha (o cache é do recuperador): sujeito na chave só desperdiça espaço.
 
 **O cache de acervo está DESLIGADO, e isso é o §9, não uma omissão.** A pré-condição é a
 ordem de execução, e os dois estão em lapidação com a cadeira dados
@@ -294,12 +291,7 @@ class Cache:
 def busca_com_cache(adaptador: Adaptador, alvo: str = "", filtros: dict | None = None,
                     k: int = 8, texto: str = "secao",
                     cache: Cache | None = None) -> tuple[Resultado, bool]:
-    """`(resultado, veio_do_cache)`.
-
-    **O PEP não roda aqui, e é de propósito**: ele decide por fonte ANTES desta chamada
-    (§6). Chamar `busca_com_cache` para um sujeito que o PEP negou seria o vazamento que
-    o §9 nomeia — a negativa acontece antes, e nem chave se calcula.
-    """
+    """`(resultado, veio_do_cache)`."""
     cache = cache or Cache()
     fonte = adaptador.fonte
     carimbo = None

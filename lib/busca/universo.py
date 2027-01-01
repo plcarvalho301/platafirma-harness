@@ -115,11 +115,9 @@ def avaliar_universo(
     classes_uuids: Sequence[str],
     *,
     classe_slug: str | None = None,
-    classes_omitidas: Sequence[str] = (),
 ) -> AvaliacaoUniverso:
     """Pergunta ao leitor onde moram as classes e decide se a falta de ficha prova a inexistência."""
     uuids_unicos = list(dict.fromkeys(str(u) for u in classes_uuids if u))
-    omitidas = tuple(dict.fromkeys(str(c) for c in classes_omitidas if c))
     if not uuids_unicos:
         return AvaliacaoUniverso(
             moradas=(),
@@ -160,8 +158,6 @@ def avaliar_universo(
     motivo: str | None = None
     if parciais:
         motivo = f"o fichário não guarda todas as instâncias de {', '.join(sorted(parciais))}"
-    elif omitidas:
-        motivo = "cobertura parcial por acesso (classes filhas fora do escopo)"
     return AvaliacaoUniverso(
         moradas=moradas,
         fechado=all(i.universo_fechado for i in infos),

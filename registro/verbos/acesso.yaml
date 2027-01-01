@@ -1,11 +1,11 @@
 verbo: acesso
-resumo: grava e revoga concessões de acesso
+resumo: desliga sujeitos e acha identidades órfãs; os atos da camada de regras de acesso estão em retirada
 
 operacoes:
   - nome: decidir
     ato_catalogo: verificar
     escrita: false
-    resumo: avalia se um sujeito pode executar uma ação sobre um ou mais recursos
+    resumo: em retirada; devolve ato-retirado e não avalia nada
     uso:
       - "acesso decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--dominio-recurso <d>] [--tema <t>] [--habilitacao <g>] [--veto <v>] [--sigilo <g>] [--json]"
     flags:
@@ -32,7 +32,7 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista concessões vigentes de um sujeito ou de todos
+    resumo: em retirada; devolve ato-retirado e não lista nada
     uso:
       - "acesso listar [<sujeito>] [--json]"
     flags:
@@ -43,7 +43,7 @@ operacoes:
   - nome: historico
     ato_catalogo: ler
     escrita: false
-    resumo: mostra o histórico de atos de concessão e revogação de um sujeito
+    resumo: em retirada; devolve ato-retirado e não mostra nada
     uso:
       - "acesso historico <sujeito> [--json]"
     flags:
@@ -54,7 +54,7 @@ operacoes:
   - nome: vocabulario
     ato_catalogo: ler
     escrita: false
-    resumo: lista valores do vocabulário de acesso por eixo
+    resumo: em retirada; devolve ato-retirado e não lista nada
     uso:
       - "acesso vocabulario [<eixo>] [--json]"
     flags:
@@ -65,7 +65,7 @@ operacoes:
   - nome: politica
     ato_catalogo: escrever
     escrita: true
-    resumo: confere ou importa o vocabulário de politica.yaml no banco
+    resumo: em retirada; devolve ato-retirado e não confere nem importa nada
     uso:
       - "acesso politica [conferir|importar]"
     subcomandos:
@@ -76,7 +76,7 @@ operacoes:
   - nome: conceder
     ato_catalogo: escrever
     escrita: true
-    resumo: grava ato de concessão ou veto para um sujeito (autor via PF_SUJEITO)
+    resumo: em retirada; devolve ato-retirado e não grava nada
     uso:
       - "acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
     flags:
@@ -97,7 +97,7 @@ operacoes:
   - nome: revogar
     ato_catalogo: escrever
     escrita: true
-    resumo: revoga um ato de concessão pelo UUID (autor via PF_SUJEITO)
+    resumo: em retirada; devolve ato-retirado e não revoga nada
     uso:
       - "acesso revogar <ato-uuid> --fundamento <texto>"
     flags:
@@ -108,7 +108,7 @@ operacoes:
   - nome: desligar
     ato_catalogo: escrever
     escrita: true
-    resumo: simula ou executa o desligamento de um sujeito (revoga atos e desabilita no realm)
+    resumo: simula ou executa o desligamento de um sujeito (desabilita a conta no realm)
     uso:
       - "acesso desligar <sujeito> [--executar]"
     flags:
@@ -119,7 +119,7 @@ operacoes:
   - nome: orfaos
     ato_catalogo: ler
     escrita: false
-    resumo: varre identidades e contas órfãs entre banco e realm
+    resumo: acha quem atuou pela porta com conta que o realm não tem habilitada
     uso:
       - "acesso orfaos [--json]"
     flags:
@@ -128,8 +128,8 @@ operacoes:
     exemplo: "acesso orfaos --json"
 
 exemplos:
-  - "acesso listar"
-  - "acesso decidir sessao_abrir sessao:fabrica"
+  - "acesso orfaos --json"
+  - "acesso desligar G48UFN"
 
 codigos:
   - codigo: flag-por-removida
@@ -142,3 +142,10 @@ codigos:
     regra: As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais.
     cura: Passe `<acao>` e `<recurso>` como argumentos posicionais.
     proximo: "acesso decidir --help"
+  - codigo: ato-retirado
+    saida: 2
+    situacao: lugar-errado
+    regra: "politica:0001-toda-acao-passa-pela-capacidade-declarada"
+    diagnostico: "O ato {ato} de acesso saiu junto com a camada de regras de acesso."
+    cura: "Quem tem conta ativa no provedor de login entra com alcance total; use acesso desligar ou acesso orfaos."
+    proximo: "acesso orfaos --help"

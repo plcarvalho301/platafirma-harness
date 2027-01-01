@@ -49,8 +49,7 @@ lugar do repo (`platafirma-harness@<card>-<slug>`). Suítes com ambiente própri
 | `bin/` | os verbos de operação; sub-ato mora em `bin/_<verbo>/`, fora do PATH |
 | `abertura/` | persona, chapéu e caderno de cada cadeira, que `monta-sessao` injeta |
 | `agente/` | pacote da conta da fábrica: `CLAUDE.md`, `settings.json`, hook de porta e instalador |
-| `recuperacao/` | biblioteca do Recuperador: envelope, adaptadores, disjuntor, PEP, cache; [README](recuperacao/README.md) |
-| `politica-acesso/` | PDP, política e projeção de sujeitos, com a matriz sujeito × fonte |
+| `recuperacao/` | biblioteca do Recuperador: envelope, adaptadores, disjuntor, cache; [README](recuperacao/README.md) |
 | `pesquisa/` | biblioteca do verbo `pesquisar` (SearXNG e extração) |
 | `sessao/` | stack `harness-sessao`: compose e DDL do banco de sessão e mesa |
 | `deploy-harness/` | `instalar`, `puxar-bancada` e as units `--user` do harness |

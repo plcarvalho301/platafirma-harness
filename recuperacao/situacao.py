@@ -23,7 +23,6 @@ sobra leitor de disco no módulo.
 from __future__ import annotations
 
 import json
-import os
 
 from .adaptadores.base import FonteIndisponivel
 from .adaptadores.motor_acervo_rest import situacao_obra as _situacao_obra_http
@@ -42,7 +41,6 @@ from .envelope import (
     linha_disjuntor_aberto,
 )
 from .fontes import Fonte
-from .pep import ACAO_ACERVO, PEP, recusa_por_concessao
 
 
 def _objeto_id(objeto: str | None) -> str:
@@ -51,8 +49,6 @@ def _objeto_id(objeto: str | None) -> str:
 
 def situacao(
     obra: str,
-    sujeito: str | None = None,
-    pep: PEP | None = None,
     cache: Cache | None = None,
     painel: Painel | None = None,
     http=None,
@@ -70,18 +66,7 @@ def situacao(
     if painel is not None and not painel[Fonte.ACERVO].permite():
         return Envelope(linhas=[linha_disjuntor_aberto(Fonte.ACERVO)])
 
-    # 2. PEP por fonte
-    # Sujeito é a pessoa autenticada (PF_SUJEITO, decisão 9 do #3145). Sem ela o PEP nega
-    # por identidade; a biblioteca não inventa sujeito a partir de cadeira ou conta.
-    sujeito_resolvido = (sujeito or os.environ.get("PF_SUJEITO") or "").strip()
-    _pep = pep or PEP()
-    # situação é leitura do acervo, não busca pelo sentido
-    negativas = _pep.autoriza(sujeito=sujeito_resolvido, pedidos=[Fonte.ACERVO],
-                              acao=ACAO_ACERVO["leitura"])
-    if negativas:
-        return recusa_por_concessao([Fonte.ACERVO], negativas)
-
-    # 3. Cache lookup
+    # 2. Cache lookup
     chave_cache = ""
     if cache is not None:
         try:
@@ -92,7 +77,7 @@ def situacao(
         except SemCache:
             pass
 
-    # 4. Chamada à rota REST do motor_acervo
+    # 3. Chamada à rota REST do motor_acervo
     try:
         payload = _situacao_obra_http(obra_query, http=http)
     except FonteIndisponivel as e:
@@ -113,7 +98,7 @@ def situacao(
     if painel is not None:
         painel[Fonte.ACERVO].registra_sucesso()
 
-    # 5. Obra não encontrada -> envelope vazio (a API respondeu 404)
+    # 4. Obra não encontrada -> envelope vazio (a API respondeu 404)
     if payload is None:
         env_vazio = Envelope(linhas=[LinhaFonte(fonte=Fonte.ACERVO, cobertura=Cobertura.VAZIA)])
         if cache is not None and chave_cache:
@@ -125,7 +110,7 @@ def situacao(
                 pass
         return env_vazio
 
-    # 6. Empacota o payload já resolvido no Envelope
+    # 5. Empacota o payload já resolvido no Envelope
     conteudo = {
         # estado da obra pela regra única do motor (#3294); `.get` porque o motor anterior não o manda
         "servida_inteira": bool(payload.get("servida_inteira")),

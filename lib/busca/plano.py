@@ -36,7 +36,6 @@ class PlanoConsulta:
     classes_uuids: tuple[str, ...]
     filtro_db: dict[str, Any]
     propriedades_vazio: tuple[PropriedadeParaVazio, ...]
-    classes_omitidas_por_acesso: tuple[str, ...] = ()
 
 
 @dataclass
@@ -49,27 +48,16 @@ class _CatalogoIndexado:
     estados: list[str] = field(default_factory=list)
 
 
-def _autorizar_classe_e_filhas(
+def _classe_e_filhas(
     sessao: casa_db.SessaoLeitura,
     uid: str,
     slug: str,
     *,
     com_filhas: bool,
-) -> tuple[list[tuple[str, str]], tuple[str, ...]]:
+) -> list[tuple[str, str]]:
     if not com_filhas:
-        sessao.exigir_autorizacao(slug)
-        return [(uid, slug)], ()
-    brutas = sessao.filhas_da_classe_brutas(uid)
-    sessao.autorizar_lote([slug, *(s for _, s in brutas)])
-    sessao.exigir_autorizacao(slug)
-    autorizadas: list[tuple[str, str]] = []
-    omitidas: list[str] = []
-    for u, s in brutas:
-        if sessao.autorizar(s):
-            autorizadas.append((u, s))
-        else:
-            omitidas.append(s)
-    return autorizadas, tuple(omitidas)
+        return [(uid, slug)]
+    return sessao.filhas_da_classe_brutas(uid)
 
 
 def _resolver_classe_principal(
@@ -77,25 +65,13 @@ def _resolver_classe_principal(
     nome_classe: str,
     *,
     com_filhas: bool = False,
-) -> tuple[str, str, list[tuple[str, str]], tuple[str, ...]]:
+) -> tuple[str, str, list[tuple[str, str]]]:
     slug_limpo = nome_classe.strip()
     uid_exato = sessao.uuid_da_classe(slug_limpo)
     if uid_exato is not None:
-        pares, omitidas = _autorizar_classe_e_filhas(sessao, uid_exato, slug_limpo, com_filhas=com_filhas)
-        return uid_exato, slug_limpo, pares, omitidas
+        return uid_exato, slug_limpo, _classe_e_filhas(sessao, uid_exato, slug_limpo, com_filhas=com_filhas)
 
     res = sessao.resolver_nomes([nome_classe])
-    if 1 in res.ords_negados:
-        raise Recusas([Recusa(
-            4,
-            "acesso-negado",
-            onde="--classe",
-            recebido=nome_classe,
-            regra=REGRA_PLANO,
-            cura=f"acesso negado para ler a classe «{nome_classe}»",
-            proximo="busca consultar --classe shape",
-        )])
-
     vistas: set[str] = set()
     classes_achadas: list[dict] = []
     for ln in res.linhas:
@@ -147,8 +123,7 @@ def _resolver_classe_principal(
             cura=f"a classe {slug} não foi encontrada em casa.shape",
             proximo="busca consultar --classe shape",
         )])
-    pares, omitidas = _autorizar_classe_e_filhas(sessao, uid, slug, com_filhas=com_filhas)
-    return uid, slug, pares, omitidas
+    return uid, slug, _classe_e_filhas(sessao, uid, slug, com_filhas=com_filhas)
 
 
 def _indexar_catalogo(
@@ -477,7 +452,7 @@ def montar_plano(sessao: casa_db.SessaoLeitura, ped: Pedido) -> PlanoConsulta:
     if ped.classe is None:
         raise ValueError("montar_plano exige pedido de modo classe")
 
-    _classe_uuid, classe_slug, classes_pares, classes_omitidas = _resolver_classe_principal(
+    _classe_uuid, classe_slug, classes_pares = _resolver_classe_principal(
         sessao, ped.classe, com_filhas=ped.filhas,
     )
     linhas_cat = sessao.catalogo_da_classe([u for u, _ in classes_pares])
@@ -530,5 +505,4 @@ def montar_plano(sessao: casa_db.SessaoLeitura, ped: Pedido) -> PlanoConsulta:
             "estado": ped.estado,
         },
         propriedades_vazio=_deduplicar_vazio(ac.vazio_candidatas),
-        classes_omitidas_por_acesso=classes_omitidas,
     )

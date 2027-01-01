@@ -302,7 +302,7 @@ cmd_importar() {
       *) ajuda_recusar_uso seg importar --recebido "$a" ;;
     esac
   done
-  PF_VERBO_ORIGEM=seg exec "$(_seg_acesso_bin)" politica importar
+  PF_VERBO_ORIGEM=seg PF_ATO_ORIGEM=importar exec "$(_seg_acesso_bin)" politica importar
 }
 
 cmd_ensaiar() {

@@ -1,7 +1,7 @@
 """conteudo_casa.py — procura de uma frase nos documentos publicados e nos campos das fichas.
 
 Atende `busca buscar casa --frase "<frase>"`. A comparação é toda da biblioteca
-`comparador_de_frases`; aqui moram o que se lê, a autorização por classe e a ordem do retorno.
+`comparador_de_frases`; aqui moram o que se lê e a ordem do retorno.
 Nada aqui carrega o motor da biblioteca.
 
 Contrato: platafirma-casa@referencias/instancias/verbo/busca.md, «A procura por frase na casa».
@@ -370,26 +370,17 @@ def procurar_nas_fichas(
 
 
 def procurar(sessao: casa_db.SessaoLeitura, pedido: Pedido, release: Path) -> dict[str, Any]:
-    """Procura a frase nas três fontes, com a decisão de acesso tomada antes de qualquer leitura."""
+    """Procura a frase nas três fontes."""
     moldes = sessao.classes_com_documento_servido()
     documentos = levantar_documentos(release / "current", moldes)
-    permitida = sessao.autorizar_lote([*moldes, *(d.classe_autorizada for d in documentos)])
     frase = Frase(pedido.frase)
 
-    negados: dict[str, int] = {}
-    for doc in documentos:
-        if not permitida[doc.classe_autorizada]:
-            negados[doc.classe_autorizada] = negados.get(doc.classe_autorizada, 0) + 1
-    avisos = [f"acesso negado à classe {c}: {n} documento(s) não lido(s)" for c, n in sorted(negados.items())]
-
-    legiveis = [d for d in documentos if permitida[d.classe_autorizada]]
-    achados, fontes, ilegiveis = procurar_nos_documentos(frase, legiveis, pedido.limite)
-    avisos.extend(ilegiveis)
+    achados, fontes, ilegiveis = procurar_nos_documentos(frase, documentos, pedido.limite)
+    avisos = list(ilegiveis)
 
     desfecho: str | None = None
-    classes = [c for c in moldes if permitida[c]]
     try:
-        das_fichas, contagem = procurar_nas_fichas(frase, sessao.textos_das_fichas(classes), pedido.limite)
+        das_fichas, contagem = procurar_nas_fichas(frase, sessao.textos_das_fichas(list(moldes)), pedido.limite)
         achados.extend(das_fichas)
     except (Recusa, Recusas) as exc:
         causa = exc.primeiro if isinstance(exc, Recusas) else exc

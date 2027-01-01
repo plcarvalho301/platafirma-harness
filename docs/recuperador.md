@@ -114,30 +114,11 @@ teto de 40 do envelope vazio não protege o envelope em uso, que segue sem teto 
 fonte real quando ela responde (pulado com motivo quando não). A conformidade de `mesa` contra
 `mesa ver` não está escrita.
 
-## PEP por fonte
+## Acesso às fontes
 
-`pep.py` impõe; quem decide é `politica-acesso/pdp.py` (PDP), com as regras em
-`politica-acesso/politica.yaml` (PAP) e os atributos em `politica-acesso/sujeitos.yaml` (PIP).
-
-1. **Uma decisão por fonte**, com o par `(dominio, sobre)` que `fontes.py` declara.
-2. **Negativa total**: pedido de dois recortes com concessão de um não vira busca em um.
-3. **Fail-closed em falha de mecanismo**: política ilegível, sujeito fora da projeção ou atributo
-   ausente nega, e a `regra` da negativa (`politica`, `projecao`, `identidade`) diz que foi mecanismo.
-4. **A ação é o verbo humano da matéria** (`rag_buscar`, `wiki_ler`, `msg_ler`; `recuperar` nas
-   três fontes sem verbo de leitura). O acervo tem uma ação por papel (`ACAO_ACERVO`): o
-   `recuperar` é a busca, `rag_buscar`; catálogo e situação são leitura, `acervo_ler`. O recuperador herda a concessão que existe; ampliar é merge no PAP.
-5. **Alvo ausente vira `<prefixo>*`, nunca `*`**, para o pedido genérico bater na concessão nominal.
-
-A identidade não mora aqui: o PEP recebe o sujeito já resolvido, e `auditor` é injetado pelo host.
-A recusa mantém uma linha por fonte pedida, todas `fonte-nao-indexada` com `sem-concessao`; `falta`
-nomeia o alvo e a regra, `proximo` diz o que pedir de novo. `sujeito` não entra no envelope.
-
-Medido em 20/08/2026: uma decisão 0,017 ms; pedido de 6 fontes 0,102 ms; primeira chamada (carrega
-PAP e PIP) 11,1 ms; recusa das seis fontes 157 tokens.
-
-A matriz sujeito × fonte mora em `politica-acesso/test_matriz_sujeito_fonte.py`, junto do PAP,
-porque quebra por merge no PAP. A expectativa é escrita à mão: gerá-la da mesma política que ela
-confere não pegaria concessão nova.
+O recuperador não decide acesso. Até o 2026.5120, quem tem conta ativa no provedor de login entra
+pela porta com alcance total, e a porta só deixa chegar aqui o login válido. `sujeito` não entra no
+envelope.
 
 ## Cache
 

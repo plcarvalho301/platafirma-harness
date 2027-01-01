@@ -56,7 +56,6 @@ from . import recorte_codigo as _recorte_codigo
 from . import front as _front
 from . import regua_front as _regua_front
 from .acervo import ErroAcervo, medir_acervo
-from .alcance import cadeia_de_alcance, politica_dir_padrao, verificar_alcance
 from .arranque import verificar_arranque
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import CardSemResposta as _CardSemResposta
@@ -121,7 +120,6 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "arranque": "arranque",
     "commit": "commit",
     "vocabulario": "vocabulario",
-    "alcance": "alcance",
     "chapeu": "chapeu",
     "testes": "testes",
     "linha-de-lista-de-portao": "testes",
@@ -1393,10 +1391,6 @@ def _adaptar_front(
     )
 
 
-_TOKENS_ALCANCE = 2
-_ARQUIVOS_ACESSO_OBRIGATORIOS = ("sujeitos.yaml", "politica.yaml", "superficies.yaml")
-
-
 def _versao_regua_lista(regua: _ReguaResolvida) -> str:
     rev = (regua.lista.get("rev") if regua.lista else None) or 1
     return f"rev{rev}"
@@ -1560,51 +1554,6 @@ def _adaptar_commit(
             )
         )
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=versao)
-
-
-def _adaptar_alcance(
-    regua: _ReguaResolvida,
-    alvo: AlvoLint,
-    raiz: Path,
-    _ctx: _ContextoRodada,
-) -> _ResultadoDetector:
-    versao = _versao_regua_lista(regua)
-    pol_dir = Path(politica_dir_padrao())
-    faltando = [nome for nome in _ARQUIVOS_ACESSO_OBRIGATORIOS if not (pol_dir / nome).is_file()]
-    if faltando:
-        raise ErroServicoLint(
-            3,
-            "dependencia-sem-resposta",
-            f"fontes de acesso inacessíveis em {pol_dir}: faltam {', '.join(faltando)}",
-        )
-    alvo_str = (alvo.caminho or "").strip()
-    if not alvo_str:
-        return _ResultadoDetector(
-            apontamentos=[],
-            versao_regua=versao,
-            nao_julgados=("alcance",),
-            inconclusivo=True,
-        )
-    apontamentos = verificar_alcance(raiz, alvo=alvo_str)
-    tokens = alvo_str.split()
-    if len(tokens) < _TOKENS_ALCANCE:
-        return _ResultadoDetector(
-            apontamentos=apontamentos,
-            versao_regua=versao,
-            nao_julgados=("alcance",),
-            inconclusivo=True,
-        )
-    cadeia = cadeia_de_alcance(tokens[0], tokens[1], str(raiz), str(pol_dir))
-    motivo = str(cadeia.get("motivo") or "")
-    if not cadeia.get("saltos") and "ilegivel" in motivo:
-        raise ErroServicoLint(3, "dependencia-sem-resposta", motivo)
-    inconclusivo = cadeia.get("estado") == "indeterminavel"
-    return _ResultadoDetector(
-        apontamentos=apontamentos,
-        versao_regua=versao,
-        nao_julgados=("alcance",) if inconclusivo else (),
-        inconclusivo=inconclusivo,
-    )
 
 
 def _nome_repositorio_alvo(alvo: AlvoLint) -> str:
@@ -1792,7 +1741,6 @@ REGISTRO_ADAPTADORES: Mapping[
     "arranque": _adaptar_arranque,
     "commit": _adaptar_commit,
     "vocabulario": _adaptar_vocabulario,
-    "alcance": _adaptar_alcance,
     "chapeu": _adaptar_chapeu,
     "testes": _adaptar_testes,
 }

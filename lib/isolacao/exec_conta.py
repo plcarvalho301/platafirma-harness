@@ -2,15 +2,15 @@
 
 Por que existe: ate aqui todo comando despachado pela porta rodava sob o uid do
 processo da porta (1001/claudinho), qualquer que fosse QUEM pediu. Para uma
-cadeira isso e o desenho — a porta E a conta, e o PEP e a fronteira. Para a conta de
+cadeira isso e o desenho — a porta E a conta, e o login validado e a fronteira. Para a conta de
 PROVIDER nao e: o isolamento de contas e por uid, e uid compartilhado nao
 isola nada no disco. Arquivo escrito pelo provider sai `owner 1001`, legivel e
 REGRAVAVEL por toda cadeira; a fronteira existente e a do processo, nao a do disco.
 
-O que este modulo faz, e so isto: dado o dicionario de atributos do sujeito no PAP,
+O que este modulo faz, e so isto: dado o dicionario de atributos do sujeito,
 dizer sob qual conta de SO o comando deve rodar, e montar o argv que o leva ate la.
-Nenhuma decisao de ACESSO mora aqui — quem decide e o PDP, antes, e um sujeito que
-chegou ate este ponto ja passou por ele. Aqui e despacho.
+Nenhuma decisao de ACESSO mora aqui — quem decide e a validacao do login na porta, antes,
+e um sujeito que chegou ate este ponto ja passou por ela. Aqui e despacho.
 
 Tres escolhas que nao se deduzem do codigo:
 
@@ -58,7 +58,7 @@ _NAO_ATRAVESSA = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DOCKER_HOST",
 
 
 class ContaNaoDespachavel(RuntimeError):
-    """Sujeito tem `conta_so` no PAP e o despacho para ela nao pode ser montado.
+    """Sujeito tem `conta_so` e o despacho para ela nao pode ser montado.
 
     E erro de OPERACAO, nao de autorizacao: a politica disse `rode sob a conta X` e o
     host nao tem como obedecer. Quem trata devolve falha, nunca executa sob a conta da
@@ -69,12 +69,11 @@ class ContaNaoDespachavel(RuntimeError):
 def conta_do_sujeito(atrib: dict | None, conta_da_porta: str) -> str | None:
     """Conta de SO sob a qual o comando deste sujeito roda, ou None para 'a da porta'.
 
-    `atrib` e a entrada do sujeito em `core/acesso/sujeitos.yaml`, ja resolvida
-    pelo PEP — este modulo nao le arquivo. Campo lido: `conta_so`.
+    `atrib` sao os atributos do sujeito, ja resolvidos por quem chama — este modulo
+    nao le arquivo. Campo lido: `conta_so`.
 
     Devolve None (= caminho de hoje) em tres casos, e os tres sao deliberados:
-      - sujeito sem atributos: nao chega aqui na pratica (o PDP nega por projecao
-        ausente antes), mas defensivo e barato;
+      - sujeito sem atributos;
       - `conta_so` ausente: e o default de toda cadeira;
       - `conta_so` IGUAL a conta da porta: mandar 1001 rodar como 1001 pelo sudo custa
         um fork e uma dependencia de sudoers para nao mudar nada.

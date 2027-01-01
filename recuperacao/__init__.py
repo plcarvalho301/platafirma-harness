@@ -6,7 +6,7 @@ o verbo `situacao` é fino e importa daqui. O que o acervo tem sobre um
 assunto é `acervo listar biblioteca obra --sobre <termo>`; trechos, `motor rag buscar`.
 
 Entrega o núcleo: envelope, enums, disjuntor e os testes de contrato.
-F1 acrescenta os adaptadores (#2298 e seguintes) e o PEP por fonte (#2303). F2 traz o
+F1 acrescenta os adaptadores (#2298 e seguintes). F2 traz o
 cache por fonte e a instrumentação `rec:stat` (#2308). Roteamento derivado (#2304) e gate
 (F3) seguem fora.
 Verbo de leitura do acervo: `situacao`.
@@ -14,7 +14,6 @@ Verbo de leitura do acervo: `situacao`.
     from recuperacao import Envelope, Item, Procedencia, Versao, LinhaFonte
     from recuperacao import Cobertura, Casamento, Causa, VersaoTipo, Fonte
     from recuperacao import Painel, Disjuntor
-    from recuperacao import PEP, Negativa, recusa_por_concessao
     from recuperacao import Cache, busca_com_cache
     from recuperacao import situacao
 """
@@ -41,13 +40,11 @@ from .envelope import (
 )
 from .fontes import CLASSE, PREFIXO_CHAVE, TIMEOUT_MS, Classe, Fonte, classe, timeout_ms
 from .gate import Gate, Julgamento, Parecer, Veredito, extrai_chaves, fontes_citadas
-from .pep import ACAO, PEP, Negativa, recusa_por_concessao
 from .resolvedor import Coordenada, Degrau, EstadoConceito, NaoResolve, Resolvedor, Secao, le_chave
 from .situacao import situacao
 from .veredito import LinhaVeredito, Serie, SerieFonte, instrumenta, serie
 
 __all__ = [
-    "ACAO",
     "CAMPOS_PROIBIDOS",
     "CLASSE",
     "Cache",
@@ -77,8 +74,6 @@ __all__ = [
     "LinhaFonte",
     "LinhaVeredito",
     "NaoResolve",
-    "Negativa",
-    "PEP",
     "PREFIXO_CHAVE",
     "Painel",
     "Parecer",
@@ -103,7 +98,6 @@ __all__ = [
     "le_chave",
     "linha_disjuntor_aberto",
     "monta",
-    "recusa_por_concessao",
     "serie",
     "serie_disparo",
     "situacao",

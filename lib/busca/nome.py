@@ -283,16 +283,6 @@ def resolver_alvo_ligacao(
         return exata, None
 
     res = sessao.resolver_nomes([alvo_txt])
-    if 1 in res.ords_negados:
-        raise Recusa(
-            4,
-            "acesso-negado",
-            onde=onde,
-            recebido=alvo_txt,
-            regra=REGRA_NOME,
-            cura=f"acesso negado para ler as fichas nomeadas por «{alvo_txt}»",
-            proximo="busca consultar --classe shape",
-        )
     achadas = _fichas_do_grupo(_sem_apelido(res.linhas))
     if classe_restrita is not None:
         achadas = [ln for ln in achadas if ln.get("classe") == classe_restrita]
@@ -421,7 +411,6 @@ def _executar_condicao_de_corte(
             cura=f"a classe {classe_slug} sumiu do catálogo no retrato",
             proximo="busca consultar --classe shape",
         )
-    sessao.exigir_autorizacao(classe_slug)
 
     alvos_uuids: list[str] = []
     chaves_qual: list[str] = []
@@ -563,16 +552,6 @@ def _consultar_conceito_declarado(
         return None
     if not conceitos:
         return None
-    if not sessao.autorizar("conceito"):
-        raise Recusas([Recusa(
-            4,
-            "acesso-negado",
-            onde="termo",
-            recebido=termo,
-            regra=REGRA_NOME,
-            cura=f"acesso negado para ler a classe conceito nomeada por «{termo}»",
-            proximo="busca consultar --classe shape",
-        )])
 
     ficha_lida: dict[str, Any] | None = None
     if len(conceitos) == 1 and ped.origem != "leitura":
@@ -779,17 +758,6 @@ def consultar_por_nome(
     res = sessao.resolver_nomes(termos_lote)
     grupos = _agrupar_por_ord(res.linhas)
     grupos_dos_cortes = {n: _sem_apelido(grupo) for n, grupo in grupos.items()}
-
-    if 1 in res.ords_negados:
-        raise Recusas([Recusa(
-            4,
-            "acesso-negado",
-            onde="termo",
-            recebido=termo,
-            regra=REGRA_NOME,
-            cura=f"acesso negado a todas as classes das fichas nomeadas por «{termo}»",
-            proximo="busca consultar --classe shape",
-        )])
 
     grupo_termo = grupos.get(1, [])
     norm_termo = str(grupo_termo[0].get("norm") or "") if grupo_termo else ""
