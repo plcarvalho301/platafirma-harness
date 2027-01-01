@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ class _FrasesDoBalde:
     exemplos: tuple[Mapping[str, Any], ...]
     falas_de_prova: frozenset[str]
     chaves_de_prova: frozenset[str]
+    textos_de_prova: frozenset[str] = frozenset()
 
 
 def carregar_biblioteca_sintonia(arvore_motor: Path) -> ModuleType:
@@ -389,6 +391,27 @@ def _criar_leitor_eventos(env: Mapping[str, str] | None) -> LeitorBalde:
     return _ler
 
 
+def _normalizar_texto(texto: str) -> str:
+    sem_acento = "".join(
+        ch for ch in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(ch) != "Mn"
+    )
+    return re.sub(r"\s+", " ", sem_acento).strip()
+
+
+def _textos_de_itens_prova(provas: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    textos: set[str] = set()
+    for item in provas:
+        bruto = str(item.get("texto") or "").strip()
+        if bruto:
+            textos.add(_normalizar_texto(bruto))
+        dados = item.get("dados")
+        if isinstance(dados, Mapping):
+            txt_d = str(dados.get("texto") or "").strip()
+            if txt_d:
+                textos.add(_normalizar_texto(txt_d))
+    return frozenset(textos)
+
+
 def _carregar_frases_do_balde(ler: LeitorBalde) -> _FrasesDoBalde:
     exemplos = tuple(ler(_BALDE_FRASES, {"exemplo": "sim"}))
     provas = ler(_BALDE_FRASES, {"uso": "prova"})
@@ -398,7 +421,13 @@ def _carregar_frases_do_balde(ler: LeitorBalde) -> _FrasesDoBalde:
         if isinstance(dados := item.get("dados"), Mapping) and str(dados.get("fala") or "").strip()
     )
     chaves_prova = frozenset(str(item["chave"]).strip() for item in provas if str(item.get("chave") or "").strip())
-    return _FrasesDoBalde(exemplos=exemplos, falas_de_prova=falas_prova, chaves_de_prova=chaves_prova)
+    textos_prova = _textos_de_itens_prova(provas)
+    return _FrasesDoBalde(
+        exemplos=exemplos,
+        falas_de_prova=falas_prova,
+        chaves_de_prova=chaves_prova,
+        textos_de_prova=textos_prova,
+    )
 
 
 def _valor_campo_frase(dados: Mapping[str, Any], nome: str) -> Any:
@@ -476,9 +505,39 @@ def _frase_elegivel(
     fala = str(dados.get("fala") or "").strip()
     if fala and fala in frases.falas_de_prova:
         return None
+    texto_item = str(item.get("texto") or "").strip()
+    if texto_item and _normalizar_texto(texto_item) in frases.textos_de_prova:
+        return None
     if not _frase_cumpre_recorte(dados, recorte):
         return None
     return chave_item, dados
+
+
+def _deduplicar_unidades(
+    candidatas: Sequence[dict[str, Any]],
+    textos_de_prova: frozenset[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    por_texto: dict[tuple[str, str], dict[str, Any]] = {}
+    conflitos: list[dict[str, str]] = []
+    for unidade in candidatas:
+        norm = _normalizar_texto(str(unidade["texto"]))
+        if not norm or norm in textos_de_prova:
+            continue
+        chave_dedup = (str(unidade["atributo"]), norm)
+        existente = por_texto.get(chave_dedup)
+        if existente is None:
+            por_texto[chave_dedup] = unidade
+            continue
+        if existente["rotulos"] != unidade["rotulos"]:
+            conflitos.append(
+                {
+                    "chave_existente": str(existente["chave"]),
+                    "chave_conflitante": str(unidade["chave"]),
+                    "texto": str(unidade["texto"])[:120],
+                }
+            )
+    dedup = sorted(por_texto.values(), key=lambda u: str(u["chave"]))
+    return dedup, conflitos
 
 
 def _selecionar_unidades(
@@ -486,7 +545,7 @@ def _selecionar_unidades(
     recorte: Sequence[Mapping[str, Any]],
     atributos: Sequence[str],
     rotulos_ao_lado: Sequence[str],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     por_chave: dict[str, dict[str, Any]] = {}
     for item in frases.exemplos:
         elegivel = _frase_elegivel(item, frases, recorte)
@@ -503,7 +562,8 @@ def _selecionar_unidades(
                 continue
             chave_u = chave_item if len(atributos) == 1 else f"{chave_item}#{attr}"
             por_chave[chave_u] = {"chave": chave_u, "atributo": attr, "texto": texto, "rotulos": rotulos}
-    return [por_chave[k] for k in sorted(por_chave)]
+    ordenadas = [por_chave[k] for k in sorted(por_chave)]
+    return _deduplicar_unidades(ordenadas, frases.textos_de_prova)
 
 
 def _montar_sintonia(
@@ -518,7 +578,16 @@ def _montar_sintonia(
         return None, _desvio(arquivo, "vira_vetor.atributos", receita.get("vira_vetor"), "recorte-vazio", "Informe ao menos um atributo textual em vira_vetor.atributos para frases-da-pratica.")
 
     rotulos_ao_lado = _lista_texto(_primeiro_campo(ficha, "rotulos-ao-lado"))
-    unidades = _selecionar_unidades(frases, recorte, atributos, rotulos_ao_lado)
+    unidades, conflitos = _selecionar_unidades(frases, recorte, atributos, rotulos_ao_lado)
+    if conflitos:
+        primeiro = conflitos[0]
+        return None, _desvio(
+            arquivo,
+            "rotulos",
+            primeiro["texto"],
+            "rotulos-conflitantes",
+            f"Textos idênticos em {slug} trazem rótulos conflitantes ({primeiro['chave_existente']} vs {primeiro['chave_conflitante']}).",
+        )
     if not unidades:
         return None, _desvio(arquivo, "recorte", receita.get("recorte"), "recorte-vazio", f"O recorte de {slug} devolveu zero unidades elegíveis fora da prova.")
 
