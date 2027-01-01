@@ -68,18 +68,18 @@ operacoes:
       manda:
         - nome: entrada
           tipo: object
-          significado: A fala, o remetente, os fatos e as respostas, no esquema EntradaDaFala da API.
+          significado: A fala, o remetente, alvo de turno opcional, fatos, respostas e limiar/folga, no esquema Pedido de biblioteca:meta-motor.
           pode_faltar: false
-          esquema: platafirma-motor@ofertas/api/meta-motor.yaml
+          esquema: platafirma-motor@registro/esquemas/meta-motor/pedido/v1.schema.json
       credencial: "Concessão de leitura sobre motor."
       antes: []
     contrapartida:
       volta:
         - nome: laudo
           tipo: object
-          significado: O laudo da fala, no esquema LaudoDaFala da API, sem mudança do verbo.
+          significado: O laudo da fala, na forma de biblioteca:meta-motor, sem mudança do verbo.
           pode_faltar: false
-          esquema: platafirma-motor@ofertas/api/meta-motor.yaml
+          esquema: platafirma-motor@registro/esquemas/meta-motor/resultado/v1.schema.json
       muda: "nada"
       repeticao: so-le
     recusas:
@@ -135,7 +135,7 @@ codigos:
     regra: "verbo:motor"
     diagnostico: "O meta-motor não devolveu o laudo da fala."
     cura: "Siga sem o laudo e avise que a leitura da fala não rodou."
-    proximo: "ops verificar instancia stack:meta-motor --regua declarado"
+    proximo: "ops verificar instancia stack:sintonia --regua declarado"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     saida: 3

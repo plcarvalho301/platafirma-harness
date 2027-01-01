@@ -11,7 +11,7 @@
 # forma: json
 # cauda: nao
 # poda: cosmetica@casa,buscar
-# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia na ficha do motor, pelo leitor unico); api:meta-motor@platafirma-motor/ofertas/api/meta-motor.yaml >=1.0 (ler-fala, por soquete de arquivo); api:sintonia@platafirma-motor/ofertas/api/sintonia.yaml >=1.1 (comparar, por soquete de arquivo)
+# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia na ficha do motor, pelo leitor unico); biblioteca:meta-motor@platafirma-motor/ofertas/biblioteca/meta-motor.yaml >=1.0 (ler-fala, em memoria); api:sintonia@platafirma-motor/ofertas/api/sintonia.yaml >=1.1 (comparar, por soquete de arquivo)
 # ambiente: PLATAFIRMA_RELEASE origem-shell [=/opt/platafirma/current] (bateria); PLATAFIRMA_INSTANCIA origem-shell [=/srv/platafirma/casa] (segredos, log, medicoes, sobreposicao do compose); OPS_LOG_DIR origem-shell [=$PLATAFIRMA_INSTANCIA/var/log/ops]; PF_BIN origem-shell (teste; ausente e o bin/ da propria arvore); PF_SESSAO porta; PF_ORDEM_ID porta; PF_CADEIRA porta; PF_CHAPEU porta; MEM_REDIS_HOST origem-shell [=127.0.0.1]; MEM_REDIS_PORT origem-shell [=6380]; OPS_NAME porta; USER shell
 # le: listar=arquivo-local
 # le: ajuste=motor,arquivo-local,release
@@ -268,8 +268,8 @@ def uso(cod=2):
 
   motor listar                          instancias declaradas e estado
   motor meta-motor ler-fala [--json] < entrada.json
-                                        le uma fala por frase e por molde e devolve o laudo dela em JSON; a
-                                        entrada e a EntradaDaFala da api:meta-motor
+                                        le uma fala em memoria por biblioteca:meta-motor e devolve o laudo
+                                        dela em JSON; a entrada e o Pedido da biblioteca:meta-motor
   motor <sintonia> comparar [--json] < pedido.json
                                         acha na sintonia os exemplos mais parecidos com cada entrada e devolve o
                                         laudo em JSON, com a medida e sem conclusao; o pedido e o PedidoConsulta
@@ -423,7 +423,7 @@ def cmd_listar(d):
 
 
 def cmd_ler_fala(ajuda, argv):
-    """Leva a entrada padrao ao meta-motor e escreve o laudo como a API o devolveu."""
+    """Leva a entrada padrao a biblioteca:meta-motor em memoria e escreve o laudo em JSON."""
     for arg in argv:
         if arg != "--json":
             sys.exit(ajuda.recusar_flag("motor", "ler-fala", arg))

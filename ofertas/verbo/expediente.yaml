@@ -118,7 +118,7 @@ operacoes:
           pode_faltar: true
         - nome: laudo_fala
           tipo: object
-          significado: O laudo da fala que abriu a conversa, na forma de api:meta-motor, único campo devolvido por `expediente ler fala`. Vem nulo quando a sessão não guarda leitura.
+          significado: O laudo da fala que abriu a conversa, na forma de biblioteca:meta-motor, único campo devolvido por `expediente ler fala`. Vem nulo quando a sessão não guarda leitura.
           pode_faltar: true
       muda: "nada"
       repeticao: so-le

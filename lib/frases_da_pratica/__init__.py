@@ -1,9 +1,8 @@
-"""Corta as falas do dono em frases pelo meta-motor e as guarda no balde `frases-da-pratica`.
+"""Corta as falas do dono em frases por `biblioteca:meta-motor` e as guarda em `frases-da-pratica`.
 
-A frase é a oração que o meta-motor cortou, e aponta a fala pela chave e pela posição: o texto da
-fala continua só no balde `falas-do-dono`. O rótulo vem da parte do laudo que casou por frase ou
-por molde, com a entrada da lista que casou. Nada do texto das falas vai para o registro: a saída
-leva só contagem e lugar.
+A frase é a oração que o meta-motor cortou em memória, apontando a fala pela chave e pela posição:
+o texto da fala continua só no balde `falas-do-dono`. Não aplica rotulagem automática de eixos
+antigos (`exploracao` ou `grau`), e nada do texto das falas vai para o registro.
 """
 from __future__ import annotations
 
@@ -20,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import meta_motor_loader
 import raizes
 
 _MOTOR = Path(__file__).resolve().parents[2] / "bin" / "_motor"
@@ -37,18 +37,13 @@ ROTA_FALAS = "/eventos/baldes/falas-do-dono"
 ROTA_EM_ESPERA = "/eventos/frases-em-espera"
 TIPO = "mensageria.transicao.servico:eventos:eventos-api"
 QUEM = "componente:carga-das-frases-da-pratica"
-QUEM_ROTULA = "motor:meta-motor:meta-motor"
 REMETENTE = "ente:dono"
 SCHEMA_V = 1
 TIMEOUT_S = 60.0
 LOTE_MAXIMO = 1000
 PROCEDENCIA_MAX = 1000
 
-_SOQUETE_META_MOTOR = "var/run/meta-motor/meta-motor.sock"
-# O meta-motor desiste da leitura aos 3 s; o resto é folga para a resposta chegar.
-_PRAZO_LAUDO_S = 5.0
-_PARTES_ROTULADAS = frozenset({"exploracao", "grau"})
-_DEGRAUS_ROTULADOS = frozenset({"frase", "molde"})
+_PRAZO_LAUDO_S = 1.0
 _RECUSADA = 422
 
 
@@ -143,31 +138,28 @@ class Eventos:
 
 
 def pedir_laudo(texto: str) -> dict[str, Any]:
-    """O laudo do meta-motor para a fala; levanta `laudo_por_soquete.SemLaudo` ou `PedidoRecusado`."""
-    entrada = json.dumps({"fala": texto, "remetente": REMETENTE}, ensure_ascii=False).encode("utf-8")
-    corpo = laudo_por_soquete.pedir_laudo(_SOQUETE_META_MOTOR, "/falas/consulta", entrada, prazo_s=_PRAZO_LAUDO_S)
-    laudo = json.loads(corpo)
+    """Lê a fala via `biblioteca:meta-motor` em memória (sem sintonia) para recortar orações."""
+    try:
+        bib = meta_motor_loader.carregar_meta_motor()
+    except (FileNotFoundError, RuntimeError, OSError) as erro:
+        raise laudo_por_soquete.SemLaudo(f"biblioteca:meta-motor indisponível: {erro}") from erro
+    try:
+        pedido = bib.Pedido(fala=texto, remetente=REMETENTE)
+    except (TypeError, ValueError) as erro:
+        raise laudo_por_soquete.PedidoRecusado(str(erro), [("", str(erro))]) from erro
+    resultado = bib.ler_fala(pedido, prazo_s=_PRAZO_LAUDO_S, usar_sintonia=False)
+    if not resultado.ok or resultado.laudo is None:
+        motivo = resultado.causa or resultado.codigo or "sem-laudo"
+        raise laudo_por_soquete.SemLaudo(motivo)
+    laudo = resultado.como_dict().get("laudo")
     if not isinstance(laudo, dict):
         raise laudo_por_soquete.SemLaudo("o meta-motor respondeu fora do contrato")
     return laudo
 
 
-def _rotulo(parte: str, valor: str) -> str | None:
-    if parte == "exploracao":
-        return valor.removeprefix("exploracao:") or None
-    if parte == "grau":
-        return f"grau-{valor}" if valor else None
-    return None
-
-
-def _dentro(trecho: dict[str, Any], oracao: dict[str, Any]) -> bool:
-    inicio = trecho.get("inicio")
-    return isinstance(inicio, int) and oracao["inicio"] <= inicio < oracao["fim"]
-
-
 @dataclass
 class Frase:
-    """Uma oração da fala, com os rótulos que o laudo deu a ela."""
+    """Uma oração da fala recortada por `biblioteca:meta-motor`."""
 
     texto: str
     inicio: int
@@ -178,12 +170,12 @@ class Frase:
 
 
 def frases_do_laudo(laudo: dict[str, Any], dia: str) -> tuple[list[Frase], str]:
-    """As frases do laudo e a geração da lista de frases que leu a fala.
+    """As frases recortadas de `material.fala.oracoes` e a geração da lista que leu a fala.
 
-    Cada oração de `material.fala.oracoes` vira uma frase. Cada parte de exploração ou de grau com
-    marca `dita`, casada por frase ou por molde, rotula a oração em que o trecho dela começa. A
-    leitura por semelhança não rotula.
+    Não aplica rotulagem automática de `exploracao` nem de `grau`; cada oração entra aguardando
+    rotulagem curada em triplas.
     """
+    del dia
     material = laudo.get("material") if isinstance(laudo.get("material"), dict) else {}
     versao = str((material.get("versoes") or {}).get("lista") or "")
     frases: list[Frase] = []
@@ -192,33 +184,17 @@ def frases_do_laudo(laudo: dict[str, Any], dia: str) -> tuple[list[Frase], str]:
         if not isinstance(trecho, dict) or not str(trecho.get("texto") or "").strip():
             continue
         frases.append(Frase(
-            texto=str(trecho["texto"]), inicio=int(trecho["inicio"]), fim=int(trecho["fim"]),
+            texto=str(trecho["texto"]),
+            inicio=int(trecho["inicio"]),
+            fim=int(trecho["fim"]),
             negada=bool(oracao.get("negada")),
         ))
-    for parte in material.get("partes") or []:
-        if not isinstance(parte, dict) or parte.get("parte") not in _PARTES_ROTULADAS:
-            continue
-        if parte.get("marca") != "dita" or parte.get("degrau") not in _DEGRAUS_ROTULADOS:
-            continue
-        rotulo = _rotulo(str(parte["parte"]), str(parte.get("valor") or ""))
-        trecho = parte.get("trecho") if isinstance(parte.get("trecho"), dict) else {}
-        casou = parte.get("casou") if isinstance(parte.get("casou"), dict) else {}
-        alvo = next((f for f in frases if _dentro(trecho, {"inicio": f.inicio, "fim": f.fim})), None)
-        if rotulo is None or alvo is None or rotulo in alvo.rotulos:
-            continue
-        alvo.rotulos.append(rotulo)
-        regra = f"{casou.get('entrada') or '?'}: {casou.get('padrao') or '?'}"
-        alvo.procedencia.append(f"{rotulo} · {QUEM_ROTULA} · {regra} · {dia}"[:PROCEDENCIA_MAX])
     return frases, versao
 
 
 @dataclass(frozen=True)
 class Leitura:
-    """O que vale para todas as frases de um texto: de onde ele veio, a lista que o leu e as datas.
-
-    `fala` é a chave no balde das falas do dono, ausente no caso da bateria sem fala achada.
-    `caso` é o nome do caso na bateria, ausente na fala que não é caso.
-    """
+    """O que vale para todas as frases de um texto: de onde ele veio, a lista que o leu e as datas."""
 
     fala: str | None
     versao: str
@@ -249,7 +225,7 @@ def _evento(chave: str, frase: Frase, leitura: Leitura) -> dict[str, Any]:
         "descricao_da_colagem": leitura.descricao_da_colagem,
         "procedencia_da_colagem": leitura.procedencia_da_colagem,
     }
-    onde = f"balde:falas-do-dono:{fala}" if fala else f"bateria:motor-da-fala#{leitura.caso}"
+    onde = f"balde:falas-do-dono:{fala}" if fala else f"bateria:traducao-da-fala#{leitura.caso}"
     return {
         "evento_id": evento_id,
         "ts": agora.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
@@ -311,11 +287,7 @@ def estacionar(eventos: Eventos, frases: list[Frase], leitura: Leitura, motivo: 
 
 
 def cortar_ou_estacionar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int, str | None]:
-    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde, motivo).
-
-    Falas que casam uma regra de espera ou passam de 20 orações fora das exceções do dono vão para
-    `negocio.frase_em_espera` e devolvem zero em frases novas no balde.
-    """
+    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde, motivo)."""
     agora = datetime.now(timezone.utc)
     frases, versao = frases_do_laudo(pedir_laudo(texto), agora.date().isoformat())
     if not frases:
@@ -329,10 +301,6 @@ def cortar_ou_estacionar(eventos: Eventos, fala: str, texto: str, medido_em: str
 
 
 def cortar(eventos: Eventos, fala: str, texto: str, medido_em: str) -> tuple[int, int]:
-    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde).
-
-    Levanta `laudo_por_soquete.SemLaudo`, `laudo_por_soquete.PedidoRecusado`, `Recusada` ou
-    `SemBalde`. A mesma fala cortada de novo devolve zero frases novas.
-    """
+    """Corta uma fala e grava no balde ou em espera; devolve (orações, frases novas no balde)."""
     oracoes, novas, _ = cortar_ou_estacionar(eventos, fala, texto, medido_em)
     return oracoes, novas

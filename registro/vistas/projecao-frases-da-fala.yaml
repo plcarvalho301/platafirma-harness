@@ -3,7 +3,7 @@ versao: "1.1.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção transitória em depreciação (sucessora biblioteca:meta-motor) compilada em projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as frases e os moldes do meta-motor enquanto o serviço antigo atende a porta.
+resumo: Projeção compilada em projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as entradas determinísticas de alvo e ficha lidas por biblioteca:meta-motor.
 lugar: "projecoes/current/frases-da-fala.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/frases_da_fala.py"
@@ -13,7 +13,7 @@ origens:
     distribuicao: casa-fichario
     substrato: fichario
 leitor:
-  - "motor:meta-motor:meta-motor"
+  - "biblioteca:meta-motor"
   - "verbo:busca"
 procedencia:
   campos:
@@ -48,7 +48,7 @@ contrapartida:
       tipo: array
       significado: >-
         As entradas da lista, em ordem de nome, que não tem sentido na leitura. Cada uma traz nome,
-        parte do laudo (alvo, exploracao, ficha ou grau), onde pode casar (qualquer, sozinha ou
+        parte do laudo (alvo ou ficha), onde pode casar (qualquer, sozinha ou
         comeco-da-fala), frases, que casam por palavra inteira, e moldes, na escrita de
         biblioteca:comparador-de-frases. Traz também valor ou procura, e nunca os dois. O valor
         pode citar um pedaço variável do molde, como em card:<alvo>. A procura, que só existe em alvo
