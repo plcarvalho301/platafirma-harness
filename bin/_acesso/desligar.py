@@ -11,13 +11,13 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HARNESS / "lib"))
-from raizes import release  # noqa: E402
-import oplog  # noqa: E402  (o unico que le o bruto da porta)
+import oplog  # o unico que le o bruto da porta
+from raizes import release
 
 SEG = Path(os.environ.get("PF_BIN", HARNESS / "bin")) / "seg"
 if not SEG.exists():
@@ -57,41 +57,41 @@ def contas_do_realm() -> list[dict] | None:
 
 
 # --------------------------------------------------------------------------- órfãos
-def cmd_orfaos(argv: list[str]) -> int:
-    if "--sem-realm" in argv:
-        print("realm: NAO MEDIDO (--sem-realm)")
-        print("\nREPROVADO: realm NAO medido — resultado INCOMPLETO, nao vale como "
-              "'sem orfaos'. exit 5 (medicao incompleta), distinto de 0/1.")
-        return 5
-    contas = contas_do_realm()
-    if contas is None:
-        print("realm: NAO MEDIDO — kcadm nao listou as contas nesta sessao")
-        print("\nREPROVADO: realm NAO medido — resultado INCOMPLETO, nao vale como "
-              "'sem orfaos'. exit 5 (medicao incompleta), distinto de 0/1.")
-        return 5
+_REPROVADO_SEM_REALM = ("\nREPROVADO: realm NAO medido — resultado INCOMPLETO, nao vale como "
+                        "'sem orfaos'. exit 5 (medicao incompleta), distinto de 0/1.")
+
+
+def _indexar_contas(contas: list[dict]) -> dict[str, dict]:
+    """Conta do realm por id e por username, em caixa baixa."""
     por_chave: dict[str, dict] = {}
     for c in contas:
         for chave in (c.get("id"), c.get("username")):
             if chave:
                 por_chave[str(chave).lower()] = c
+    return por_chave
 
-    # Quem atuou pela porta nos ultimos dias, com o rastro (quando, quantas vezes, por onde):
-    # achado sem evidencia obriga quem o recebe a garimpar o log de novo.
-    janela = max(1, int(os.environ.get("ACESSO_DIAS", 7)))
-    hoje = date.today()
-    leitura = oplog.ler(hoje - timedelta(days=janela - 1), hoje, diretorio_=LOG_OPS)
+
+def _vistos_na_porta(leitura) -> dict[str, list]:
+    """Quem atuou pela porta, com o rastro: primeiro e ultimo registro, quantas vezes e por onde.
+
+    Achado sem evidencia obriga quem o recebe a garimpar o log de novo.
+    """
     vistos: dict[str, list] = {}
     for d in leitura:
-        if d.get("sujeito"):
-            ts = str(d.get("ts") or "?")
-            v = vistos.setdefault(str(d["sujeito"]).lower(), [ts, ts, 0, None])
-            v[1] = ts
-            v[2] += 1
-            if v[3] is None:
-                v[3] = ", ".join(f"{c}={d[c]}" for c in ("via", "azp", "username", "usuario", "tool", "path")
-                                 if d.get(c) not in (None, "-", ""))
-    n_dias = sum(1 for dia in leitura.dias.values() if dia.estado == "presente")
+        if not d.get("sujeito"):
+            continue
+        ts = str(d.get("ts") or "?")
+        v = vistos.setdefault(str(d["sujeito"]).lower(), [ts, ts, 0, None])
+        v[1] = ts
+        v[2] += 1
+        if v[3] is None:
+            v[3] = ", ".join(f"{c}={d[c]}" for c in ("via", "azp", "username", "usuario", "tool", "path")
+                             if d.get(c) not in (None, "-", ""))
+    return vistos
 
+
+def _classificar(vistos: dict[str, list], por_chave: dict[str, dict], n_dias: int) -> tuple[list, list]:
+    """Separa quem atuou com conta desabilitada (achado) de quem o realm ja nao tem (nota)."""
     achados: list[tuple[str, str]] = []
     notas: list[tuple[str, str]] = []
     for quem in sorted(set(vistos) - {"-", "desconhecido"}):
@@ -106,6 +106,22 @@ def cmd_orfaos(argv: list[str]) -> int:
         elif not conta.get("enabled", True):
             achados.append(("conta desabilitada atuou",
                             f"{quem} atuou nos ultimos {n_dias} dia(s) com a conta desabilitada no realm ({rastro})"))
+    return achados, notas
+
+
+def cmd_orfaos(argv: list[str]) -> int:
+    contas = None if "--sem-realm" in argv else contas_do_realm()
+    if contas is None:
+        motivo = "--sem-realm" if "--sem-realm" in argv else "kcadm nao listou as contas nesta sessao"
+        print(f"realm: NAO MEDIDO — {motivo}")
+        print(_REPROVADO_SEM_REALM)
+        return 5
+
+    janela = max(1, int(os.environ.get("ACESSO_DIAS", 7)))
+    hoje = date.today()
+    leitura = oplog.ler(hoje - timedelta(days=janela - 1), hoje, diretorio_=LOG_OPS)
+    n_dias = sum(1 for dia in leitura.dias.values() if dia.estado == "presente")
+    achados, notas = _classificar(_vistos_na_porta(leitura), _indexar_contas(contas), n_dias)
 
     if achados:
         largura = max(len(c) for c, _ in achados)
@@ -145,13 +161,13 @@ def cmd_desligar(argv: list[str]) -> int:
         print("\nplano medido, nada executado. Repita com --executar.")
         return 0
     if not habilitada:
-        print(f"\n{datetime.now():%Y-%m-%d %H:%M} — {uname or cid} ja estava desabilitada")
+        print(f"\n{datetime.now(UTC):%Y-%m-%d %H:%M} UTC — {uname or cid} ja estava desabilitada")
         return 0
 
     rc, saida = kcadm("update", f"users/{cid}", "-r", REALM, "-s", "enabled=false")
     print(f"  realm          conta {uname or cid} desabilitada" if rc == 0
           else f"  realm          FALHOU: {saida[:160]}")
-    print(f"\n{datetime.now():%Y-%m-%d %H:%M} — desligamento de {uname or cid}")
+    print(f"\n{datetime.now(UTC):%Y-%m-%d %H:%M} UTC — desligamento de {uname or cid}")
     if rc != 0:
         print(f"  PENDENTE  realm: {saida[:120]}")
         return 1

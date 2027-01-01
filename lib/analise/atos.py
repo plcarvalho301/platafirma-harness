@@ -730,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
             from .pouso import carregar as carregar_pouso, normalizar_tabela
 
             exigir(a.alvo and a.arquivo, "tabela-ou-arquivo-ausente")
-            tabela = normalizar_tabela(a.alvo)
+            normalizar_tabela(a.alvo)
             cat = motor.catalogo()
             try:
                 bloco = carregar_pouso(

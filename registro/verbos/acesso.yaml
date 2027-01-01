@@ -147,5 +147,5 @@ codigos:
     situacao: lugar-errado
     regra: "politica:0001-toda-acao-passa-pela-capacidade-declarada"
     diagnostico: "O ato {ato} de acesso saiu junto com a camada de regras de acesso."
-    cura: "Quem tem conta ativa no provedor de login entra com alcance total; use acesso desligar ou acesso orfaos."
+    cura: "Quem tem conta ativa no provedor de login entra com alcance total, e o ato não tem sucessor."
     proximo: "acesso orfaos --help"
