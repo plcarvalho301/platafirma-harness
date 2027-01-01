@@ -3,8 +3,8 @@
 # capacidade: acesso
 # dono: seguranca
 #
-# Ate o 2026.5120, quem tem conta ativa no provedor de login entra pela porta com alcance
-# total. Desligar um sujeito e desabilitar a conta dele no realm, e orfao e quem atuou pela
+# Sem camada de autorizacao, quem tem conta ativa no provedor de login entra pela porta com
+# alcance total. Desligar um sujeito e desabilitar a conta dele no realm, e orfao e quem atuou pela
 # porta com conta que o realm ja nao tem habilitada. Nenhum dos dois le lista de sujeitos
 # nem regra de acesso.
 import json
@@ -71,7 +71,7 @@ def _indexar_contas(contas: list[dict]) -> dict[str, dict]:
     return por_chave
 
 
-def _vistos_na_porta(leitura) -> dict[str, list]:
+def _vistos_na_porta(leitura: oplog.Leitura) -> dict[str, list]:
     """Quem atuou pela porta, com o rastro: primeiro e ultimo registro, quantas vezes e por onde.
 
     Achado sem evidencia obriga quem o recebe a garimpar o log de novo.

@@ -116,8 +116,8 @@ fonte real quando ela responde (pulado com motivo quando não). A conformidade d
 
 ## Acesso às fontes
 
-O recuperador não decide acesso. Até o 2026.5120, quem tem conta ativa no provedor de login entra
-pela porta com alcance total, e a porta só deixa chegar aqui o login válido. `sujeito` não entra no
+O recuperador não decide acesso. Sem camada de autorização, quem tem conta ativa no provedor de login
+entra pela porta com alcance total, e a porta só deixa chegar aqui o login válido. `sujeito` não entra no
 envelope.
 
 ## Cache
