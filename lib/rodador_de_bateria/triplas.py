@@ -61,6 +61,8 @@ _CLASSIFICACOES: tuple[str, ...] = (
     "disparo-em-negativo",
 )
 _PRAZO_META_MOTOR_S = 2.0
+_TAM_TUPLA_PREDICAO = 4
+_MAX_CANDIDATOS_CASO = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,7 +286,7 @@ def _classificar_caso(esperado: Sequence[TriplaEsperada], comp: Mapping[str, Any
 def _normalizar_predicao(bruto: Any) -> PredicaoTripla:
     if isinstance(bruto, PredicaoTripla):
         return bruto
-    if isinstance(bruto, tuple) and len(bruto) == 4:
+    if isinstance(bruto, tuple) and len(bruto) == _TAM_TUPLA_PREDICAO:
         return PredicaoTripla(triplas=bruto[0], degrau=bruto[1], score=bruto[2], exemplo_mais_proximo=bruto[3])
     return PredicaoTripla(triplas=(), degrau="nenhum", score=-1.0)
 
@@ -831,6 +833,32 @@ def _coletar_candidatos_bloco_laudo(
             )
 
 
+def _coletar_candidatos_mapa(bloco: Any, saida: list[dict[str, Any]]) -> None:
+    if not isinstance(bloco, Mapping):
+        return
+    for nome, item in bloco.items():
+        if not isinstance(item, Mapping):
+            continue
+        laudo_item = item.get("laudo") if isinstance(item.get("laudo"), Mapping) else item
+        if isinstance(laudo_item, Mapping):
+            _coletar_candidatos_bloco_laudo(laudo_item, str(nome), saida)
+
+
+def _deduplicar_candidatos(coletados: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    coletados.sort(key=lambda item: float(item.get("medida") or 0.0), reverse=True)
+    vistos: set[tuple[str, str, str]] = set()
+    unicos: list[dict[str, Any]] = []
+    for item in coletados:
+        chave_dedup = (str(item.get("indice")), str(item.get("chave")), str(item.get("texto")))
+        if chave_dedup in vistos:
+            continue
+        vistos.add(chave_dedup)
+        unicos.append(item)
+        if len(unicos) >= _MAX_CANDIDATOS_CASO:
+            break
+    return tuple(unicos)
+
+
 def _extrair_candidatos_laudo(material: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
     sentido = material.get("sentido")
     if not isinstance(sentido, Mapping):
@@ -841,27 +869,8 @@ def _extrair_candidatos_laudo(material: Mapping[str, Any]) -> tuple[dict[str, An
             sentido["laudo"], str(sentido.get("sintonia") or "sentido"), coletados
         )
     for chave_mapa in ("indices", "laudos"):
-        bloco = sentido.get(chave_mapa)
-        if not isinstance(bloco, Mapping):
-            continue
-        for nome, item in bloco.items():
-            if not isinstance(item, Mapping):
-                continue
-            laudo_item = item.get("laudo") if isinstance(item.get("laudo"), Mapping) else item
-            if isinstance(laudo_item, Mapping):
-                _coletar_candidatos_bloco_laudo(laudo_item, str(nome), coletados)
-    coletados.sort(key=lambda item: float(item.get("medida") or 0.0), reverse=True)
-    vistos: set[tuple[str, str, str]] = set()
-    unicos: list[dict[str, Any]] = []
-    for item in coletados:
-        assinatura = (str(item.get("indice")), str(item.get("chave")), str(item.get("texto")))
-        if assinatura in vistos:
-            continue
-        vistos.add(assinatura)
-        unicos.append(item)
-        if len(unicos) >= 6:
-            break
-    return tuple(unicos)
+        _coletar_candidatos_mapa(sentido.get(chave_mapa), coletados)
+    return _deduplicar_candidatos(coletados)
 
 
 def _extrair_triplas_laudo(material: Mapping[str, Any]) -> tuple[tuple[TriplaEsperada, ...], str, float, str]:
