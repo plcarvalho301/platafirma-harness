@@ -8,6 +8,7 @@ Regras cumpridas:
   para reconhecer bancada ou ramo já entregues; com `--tudo`, bancadas vivas também saem com resgate.
 - Pasta solta declarada nunca sai: o clone ou a bancada que toca uma fica como está.
 - Com `--relatar`, apenas relata pendências sem modificar disco ou forge.
+- Bancada viva cujo card já fechou, ou que o rastreador não conhece, sai marcada na linha dela, sem ser recolhida.
 """
 from __future__ import annotations
 
@@ -18,6 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from rastreador.cliente import ClienteRastreador, ErroAPI
+from rastreador.estagio import SituacaoCard, ler_situacao, referencia_de_card
+
 from .bancada import (
     ResultadoOperacao,
     ServicoBancada,
@@ -27,6 +31,8 @@ from .portas import DetalheErro, ErroDev, ErroForgeServidor, ForgeIndisponivel
 
 _MIN_CAMPOS_REF_REMOTA = 3
 _SEGUNDOS_POR_DIA = 86400
+_PRAZO_RASTREADOR_S = 2.0
+_PREFIXOS_RAMO_DE_CARD = ("fabrica/", "teste/")
 
 
 @dataclass
@@ -101,8 +107,33 @@ def _eh_worktree_orfa(pasta: Path) -> bool:
 class ServicoSaneamento:
     """Camada de serviço do ato `dev sanear`."""
 
-    def __init__(self, *, bancada: ServicoBancada) -> None:
+    def __init__(self, *, bancada: ServicoBancada, rastreador: ClienteRastreador | None = None) -> None:
         self.bancada = bancada
+        self._rastreador = rastreador
+        self._situacoes: dict[str, SituacaoCard | None] = {}
+
+    def _marca_do_card(self, ramo: str) -> str:
+        """Marca a bancada viva cujo card já fechou ou que o rastreador não conhece; vazio nos outros casos.
+
+        É só aviso: a bancada segue viva. Com o rastreador mudo, a linha sai sem marca.
+        """
+        prefixo = next((p for p in _PREFIXOS_RAMO_DE_CARD if ramo.startswith(p)), None)
+        ref = referencia_de_card(ramo.removeprefix(prefixo)) if prefixo else None
+        if ref is None:
+            return ""
+        if ref not in self._situacoes:
+            try:
+                if self._rastreador is None:
+                    self._rastreador = ClienteRastreador(prazo_s=_PRAZO_RASTREADOR_S)
+                self._situacoes[ref] = ler_situacao(self._rastreador, ref)
+            except (ErroAPI, OSError):
+                return ""
+        situacao = self._situacoes[ref]
+        if situacao is None:
+            return f" · card {ref} sem registro no rastreador"
+        if not situacao.aberto:
+            return f" · card {situacao.chave} fechado em {situacao.estado}"
+        return ""
 
     def _repos_alvo(self, repositorio: str | None) -> list[str]:
         if repositorio:
@@ -279,7 +310,8 @@ class ServicoSaneamento:
         atras = self.bancada._git_cmd(wt.wt_path, ["rev-list", "--count", f"HEAD..{ctx.ponta_main}"]).stdout.strip() or "0"
         frente = self.bancada._git_cmd(wt.wt_path, ["rev-list", "--count", f"{ctx.ponta_main}..HEAD"]).stdout.strip() or "0"
         rotulo_ramo = wt.ramo or "HEAD destacado"
-        ctx.resumo.vivas.append(f"{ctx.repo} {wt.wt_path.name} ({rotulo_ramo}): viva (+{frente}/-{atras})")
+        marca = self._marca_do_card(wt.ramo)
+        ctx.resumo.vivas.append(f"{ctx.repo} {wt.wt_path.name} ({rotulo_ramo}): viva (+{frente}/-{atras}){marca}")
 
     def _sanear_uma_worktree(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, vivos: set[str]) -> None:
         if not wt_path.exists():

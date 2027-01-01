@@ -1452,6 +1452,24 @@ def executar_mover(
 # --- 8. encerrar ------------------------------------------------------------
 
 
+def _avisos_bancada_aberta(chave: str) -> list[str]:
+    """Avisa da bancada que ficou aberta para o card que acabou de fechar, sem recusar o fecho.
+
+    Sem raiz de bancada na conta ou com falha na leitura do disco, o fecho segue sem aviso.
+    """
+    try:
+        from dev.bancada import resolver_raiz_bancada
+        from dev.item import bancadas_abertas_do_card
+
+        abertas = bancadas_abertas_do_card(resolver_raiz_bancada(), chave)
+    except Exception:  # noqa: BLE001 - o aviso nunca derruba o fecho do card
+        return []
+    return [
+        f"aviso: bancada aberta para o card fechado: {bancada}; mescle pela esteira ou descarte com 'dev descartar bancada {bancada}'"
+        for bancada in abertas
+    ]
+
+
 def executar_encerrar(
     cliente: ClienteRastreador,
     args: Sequence[str],
@@ -1535,6 +1553,8 @@ def executar_encerrar(
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
     card = dado.get("card") if isinstance(dado.get("card"), Mapping) else dado
     chave = str(card.get("chave") or end.chave_canonica)
+    if end.tipo == "card":
+        avisos = [*avisos, *_avisos_bancada_aberta(chave)]
     versao = str(card.get("mudado_em") or "") or None
     texto = _formatar_resultado_movimento(chave, dado, verbo_acao=destino)
     return ResultadoAto(
