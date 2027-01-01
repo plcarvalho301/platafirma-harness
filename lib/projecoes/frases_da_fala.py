@@ -33,7 +33,7 @@ _VALOR_POR_PARTE = {
 }
 _LUGARES = ("qualquer", "sozinha", "comeco-da-fala")
 _CAMPOS = frozenset({"nome", "parte", "valor", "procura", "onde", "frases", "moldes"})
-# O que o motor aceita numa procura, conforme api:meta-motor.
+# O que o motor aceita numa procura, conforme biblioteca:meta-motor.
 _PARTES_QUE_PROCURAM = ("alvo", "ficha")
 _CAMPOS_DA_PROCURA = frozenset({"tipo", "classes", "filtros", "criterio", "limite", "termo"})
 _TIPOS_DE_PROCURA = ("alvo-por-extenso", "nome-sem-chave", "grafia")
