@@ -450,7 +450,7 @@ class QuesitoResolvido:
     marca_catraca: str | None = None
     itens: tuple[str, ...] = ()
     taxa_corte: float | None = None
-    margem: float = 0.0
+    margem: float | None = None
     amostra_minima: int = 1
 
     def __post_init__(self) -> None:
@@ -464,7 +464,7 @@ class QuesitoResolvido:
             raise ValueError(f"QuesitoResolvido.contra_o_que inválido: {self.contra_o_que!r}")
         if self.amostra_minima < 1:
             raise ValueError("QuesitoResolvido.amostra_minima deve ser >= 1")
-        if self.margem < 0:
+        if self.margem is not None and self.margem < 0:
             raise ValueError("QuesitoResolvido.margem não pode ser negativa")
 
 

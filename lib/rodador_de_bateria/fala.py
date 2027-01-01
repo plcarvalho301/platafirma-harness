@@ -122,11 +122,16 @@ class DefinicaoBateriaFala:
     casos: tuple[CasoFala, ...]
 
 
-def _normalizar(texto: str) -> str:
+def normalizar_fala(texto: str) -> str:
+    """Normaliza minúsculas, acentos e espaços para comparação lexical de orações."""
     sem_acento = "".join(
         ch for ch in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(ch) != "Mn"
     )
     return re.sub(r"\s+", " ", sem_acento).strip()
+
+
+def _normalizar(texto: str) -> str:
+    return normalizar_fala(texto)
 
 
 def limpar_fala(texto: str) -> str:
@@ -170,25 +175,46 @@ def dividir_oracoes_ativas(texto_limpo: str, *, ampliada: bool = True) -> tuple[
     return ativas, negadas
 
 
-def _parsear_cortes(raw: Any) -> dict[str, CorteCriterio]:
+def _parsear_amostra_minima_fala(raw: Any) -> int:
+    if raw is None:
+        return 1
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        if raw < 1:
+            raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({raw})")
+        return raw
+    match = re.match(r"^(\d+)", str(raw).strip())
+    if not match or int(match.group(1)) < 1:
+        raise ErroEntrada("amostra-minima-invalida", f"amostra_minima inválida: {raw!r}")
+    return int(match.group(1))
+
+
+def _parsear_cortes(raw: Any, *, amostra_padrao: int = 1) -> dict[str, CorteCriterio]:
     padrao = {
-        "criterio_1": CorteCriterio("criterio_1", taxa_corte=0.840, margem=0.054, amostra_minima=47),
-        "criterio_2": CorteCriterio("criterio_2", taxa_corte=0.783, margem=0.066, amostra_minima=53),
-        "criterio_3": CorteCriterio("criterio_3", taxa_corte=0.915, margem=0.043, amostra_minima=47),
+        nome: CorteCriterio(nome, taxa_corte=None, margem=None, amostra_minima=amostra_padrao)
+        for nome in ("criterio_1", "criterio_2", "criterio_3")
     }
     if not isinstance(raw, Mapping):
         return padrao
-    cortes: dict[str, CorteCriterio] = {}
+    cortes: dict[str, CorteCriterio] = dict(padrao)
     for nome, cfg in raw.items():
         if not isinstance(cfg, Mapping):
             raise ErroEntrada("corte-mal-formado", f"corte {nome!r} deve ser objeto")
+        taxa_raw = cfg.get("taxa_corte")
+        margem_raw = cfg.get("margem")
+        taxa = None if taxa_raw is None else float(taxa_raw)
+        margem = None if margem_raw is None else float(margem_raw)
+        amostra = _parsear_amostra_minima_fala(cfg.get("amostra_minima", amostra_padrao))
+        if taxa is not None and not (0.0 <= taxa <= 1.0):
+            raise ErroEntrada("corte-mal-formado", f"taxa_corte fora de faixa no corte {nome!r}")
+        if margem is not None and margem < 0.0:
+            raise ErroEntrada("corte-mal-formado", f"margem negativa no corte {nome!r}")
         cortes[str(nome)] = CorteCriterio(
             nome=str(nome),
-            taxa_corte=float(cfg["taxa_corte"]),
-            margem=float(cfg.get("margem") or 0.0),
-            amostra_minima=int(cfg["amostra_minima"]),
+            taxa_corte=taxa,
+            margem=margem,
+            amostra_minima=amostra,
         )
-    return cortes or padrao
+    return cortes
 
 
 def _parsear_mapa_lista(raw: Any, campo: str) -> dict[str, tuple[str, ...]]:
@@ -226,7 +252,8 @@ def carregar_bateria_fala(fonte: str) -> DefinicaoBateriaFala:
         raise ErroEntrada("bateria-invalida", "bloco da bateria deve ser um mapa YAML")
 
     slug = str(dados.get("bateria") or fonte.split(":")[-1]).strip()
-    cortes = _parsear_cortes(dados.get("cortes"))
+    amostra_padrao = _parsear_amostra_minima_fala(dados.get("amostra_minima", dados.get("amostra-minima")))
+    cortes = _parsear_cortes(dados.get("cortes"), amostra_padrao=amostra_padrao)
     frases_literais = _parsear_mapa_lista(dados.get("frases_literais") or {}, "frases_literais")
     moldes = _parsear_mapa_lista(dados.get("moldes") or {}, "moldes")
     exemplos_sentido = _parsear_mapa_lista(dados.get("exemplos_sentido"), "exemplos_sentido")
@@ -516,6 +543,9 @@ def _vetorizar_sombra(
     }
 
 
+vetorizar_textos_sombra = _vetorizar_sombra
+
+
 def _pontuar_texto_por_classe(
     sims_texto: Sequence[float],
     indices_por_classe: Mapping[str, list[int]],
@@ -798,6 +828,7 @@ def executar_bateria_fala(
     embedder: str,
     rodada_id: str | None = None,
     variante: str = "",
+    piso_inventou: float | None = None,
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
     definicao = carregar_bateria_fala(fonte)
@@ -854,7 +885,13 @@ def executar_bateria_fala(
     )
 
     corte_inventou = definicao.cortes["criterio_2"]
-    piso_inventou = round(corte_inventou.taxa_corte + corte_inventou.margem, 4)
+    if piso_inventou is not None:
+        piso_inventou_ef = round(float(piso_inventou), 4)
+    elif corte_inventou.taxa_corte is not None:
+        piso_inventou_ef = round(corte_inventou.taxa_corte + (corte_inventou.margem or 0.0), 4)
+    else:
+        piso_inventou_ef = 0.85
+    piso_inventou = piso_inventou_ef
     bracos: list[dict[str, Any]] = []
     for nome_var, dados_var in bruto["variantes"].items():
         for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):

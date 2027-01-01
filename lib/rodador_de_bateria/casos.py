@@ -204,8 +204,28 @@ def _parsear_caso(raw: Any, indice: int) -> CasoBateria:
     )
 
 
-def _parsear_cortes(raw: Any) -> dict[str, CorteCriterio]:
-    cortes = dict(CORTES_PADRAO)
+def _parsear_amostra_minima(raw: Any) -> int:
+    if raw is None:
+        return 1
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        if raw < 1:
+            raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({raw})")
+        return raw
+    texto = str(raw).strip()
+    match = re.match(r"^(\d+)", texto)
+    if not match:
+        raise ErroEntrada("amostra-minima-invalida", f"amostra_minima inválida: {raw!r}")
+    valor = int(match.group(1))
+    if valor < 1:
+        raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({valor})")
+    return valor
+
+
+def _parsear_cortes(raw: Any, *, amostra_padrao: int = 1) -> dict[str, CorteCriterio]:
+    cortes = {
+        nome: CorteCriterio(nome, taxa_corte=None, margem=None, amostra_minima=amostra_padrao)
+        for nome in CORTES_PADRAO
+    }
     if raw is None:
         return cortes
     if not isinstance(raw, Mapping):
@@ -219,13 +239,17 @@ def _parsear_cortes(raw: Any) -> dict[str, CorteCriterio]:
         if not isinstance(cfg, Mapping):
             raise ErroEntrada("cortes-mal-formados", f"corte '{nome}' deve ser um objeto")
         try:
-            taxa = float(cfg["taxa_corte"])
-            margem = float(cfg.get("margem", 0.0))
-            amostra = int(cfg.get("amostra_minima", 1))
-        except (KeyError, TypeError, ValueError) as exc:
+            taxa_raw = cfg.get("taxa_corte")
+            margem_raw = cfg.get("margem")
+            taxa = None if taxa_raw is None else float(taxa_raw)
+            margem = None if margem_raw is None else float(margem_raw)
+            amostra = _parsear_amostra_minima(cfg.get("amostra_minima", amostra_padrao))
+        except (TypeError, ValueError) as exc:
             raise ErroEntrada("cortes-mal-formados", f"corte '{nome}' inválido: {exc}") from exc
-        if not (0.0 <= taxa <= 1.0) or margem < 0.0 or amostra < 1:
-            raise ErroEntrada("cortes-mal-formados", f"valores fora de faixa no corte '{nome}'")
+        if taxa is not None and not (0.0 <= taxa <= 1.0):
+            raise ErroEntrada("cortes-mal-formados", f"taxa_corte fora de faixa no corte '{nome}'")
+        if margem is not None and margem < 0.0:
+            raise ErroEntrada("cortes-mal-formados", f"margem negativa no corte '{nome}'")
         cortes[nome] = CorteCriterio(nome, taxa_corte=taxa, margem=margem, amostra_minima=amostra)
     return cortes
 
@@ -326,5 +350,6 @@ def carregar_bateria(fonte: str = "", *, caso_json: str | None = None) -> Defini
         vistos.add(caso.id)
         casos.append(caso)
     slug = _slug_seguro(str(doc.get("bateria") or origem.replace(":", "-")))
-    cortes = _parsear_cortes(doc.get("cortes"))
+    amostra_padrao = _parsear_amostra_minima(doc.get("amostra_minima", doc.get("amostra-minima")))
+    cortes = _parsear_cortes(doc.get("cortes"), amostra_padrao=amostra_padrao)
     return DefinicaoBateria(slug=slug, origem=origem, casos=tuple(casos), cortes=cortes)

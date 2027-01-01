@@ -91,14 +91,92 @@ class CasoBateria:
     esperado: tuple[TrechoEsperado, ...]
 
 
+PAPEIS_TRIPLA: tuple[str, ...] = ("sujeito", "verbo", "objeto")
+
+
 @dataclass(frozen=True, slots=True)
 class CorteCriterio:
-    """Parâmetros de fechamento por limiar de um critério em fechar_bateria."""
+    """Parâmetros opcionais de fechamento de um critério em fechar_bateria."""
 
     nome: str
-    taxa_corte: float
-    margem: float
-    amostra_minima: int
+    taxa_corte: float | None = None
+    margem: float | None = None
+    amostra_minima: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class TriplaEsperada:
+    """Oração traduzida em sujeito, verbo, objeto e marca de negação."""
+
+    sujeito: str | None = None
+    verbo: str | None = None
+    objeto: str | None = None
+    negada: bool = False
+
+    def elementos(self) -> tuple[tuple[str, str], ...]:
+        """Devolve os pares `(papel, valor)` preenchidos nesta tripla."""
+        itens: list[tuple[str, str]] = []
+        for papel in PAPEIS_TRIPLA:
+            valor = getattr(self, papel)
+            if valor:
+                itens.append((papel, valor))
+        if self.negada:
+            itens.append(("negada", "sim"))
+        return tuple(itens)
+
+    def como_dict(self) -> dict[str, Any]:
+        """Serializa a tripla omitindo campos nulos."""
+        dados: dict[str, Any] = {}
+        for papel in PAPEIS_TRIPLA:
+            valor = getattr(self, papel)
+            if valor:
+                dados[papel] = valor
+        if self.negada:
+            dados["negada"] = True
+        return dados
+
+
+@dataclass(frozen=True, slots=True)
+class ExemploTripla:
+    """Frase-exemplo ou negativo contrastivo (triplas vazias) para comparação por sentido."""
+
+    texto: str
+    triplas: tuple[TriplaEsperada, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RegraTripla:
+    """Regra determinística (frase literal ou molde) que emite triplas."""
+
+    padrao: str
+    triplas: tuple[TriplaEsperada, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CasoTripla:
+    """Caso real da bateria de tradução em triplas sujeito, verbo e objeto."""
+
+    id: str
+    fatia: str
+    bloco: str
+    fala: str
+    esperado: tuple[TriplaEsperada, ...] = ()
+    linha: int = 0
+    negacao: bool = False
+    motivo: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DefinicaoBateriaTriplas:
+    """Definição completa de uma bateria de tradução da fala em triplas."""
+
+    slug: str
+    origem: str
+    cortes: dict[str, CorteCriterio]
+    frases_literais: tuple[RegraTripla, ...]
+    moldes: tuple[RegraTripla, ...]
+    exemplos_sentido: tuple[ExemploTripla, ...]
+    casos: tuple[CasoTripla, ...]
 
 
 @dataclass(frozen=True, slots=True)

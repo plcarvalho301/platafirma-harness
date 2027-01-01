@@ -1,8 +1,8 @@
 """bateria — julgador puro de baterias probabilísticas sob `JulgadorProtocol` (card #4941).
 
-Avalia resultados de amostra contra `taxa_corte`, `margem` e `amostra_minima` declarados
-no `QuesitoResolvido`, devolvendo `ResultadoJulgamento` com `medida` estruturada e
-`metodo="probabilistico"` para fecho pelo passo 6 (`emissao.fechar_bateria`).
+Avalia resultados de amostra observando `amostra_minima` e, quando fornecidos por guarda ou
+política, `taxa_corte` e `margem` no `QuesitoResolvido`. Devolve `ResultadoJulgamento` com
+`medida` estruturada e `metodo="probabilistico"` para fecho em `emissao.fechar_bateria`.
 """
 from __future__ import annotations
 

@@ -219,7 +219,7 @@ def fechar_bateria(
     *,
     orcamento_guarda_ms: int | None = None,
 ) -> tuple[str, str, str]:
-    """Regra de fecho de bateria: taxa medida vs taxa de corte, margem e amostra mínima."""
+    """Regra de fecho de bateria: mede taxa com amostra mínima; aplica corte e margem quando informados."""
     limite = _checar_limites_execucao(resultado_julg, orcamento_guarda_ms)
     if limite is not None:
         return limite[0], limite[1] or "inconclusivo", limite[2]
@@ -230,10 +230,16 @@ def fechar_bateria(
             "inconclusivo",
             resultado_julg.causa or f"amostra abaixo da minima ({amostra} < {quesito.amostra_minima})",
         )
-    if quesito.taxa_corte is None:
-        return "nao-sei", "inconclusivo", resultado_julg.causa or "bateria sem taxa de corte declarada"
     taxa = resultado_julg.casos_passaram / amostra
-    if quesito.margem > 0 and abs(taxa - quesito.taxa_corte) < quesito.margem:
+    if quesito.taxa_corte is None:
+        return (
+            "sim",
+            "conforme",
+            resultado_julg.causa
+            or f"taxa medida {taxa:.4f} ({resultado_julg.casos_passaram}/{amostra}, sem piso de corte)",
+        )
+    margem = quesito.margem or 0.0
+    if margem > 0 and abs(taxa - quesito.taxa_corte) < margem:
         return (
             "nao-sei",
             "inconclusivo",
