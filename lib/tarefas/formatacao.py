@@ -103,35 +103,23 @@ def _chaves_ideias_vinculadas(ideias_vinc: Any) -> list[str]:
     ]
 
 
-def formatar_card_texto(card: Mapping[str, Any]) -> str:
-    """Renderiza `ler <card>` com a situação no topo seguida do documento YAML + Markdown."""
-    chave = str(card.get("chave") or "")
-    nv_selos = _fmt_nivel_selos(card.get("nivel"), card.get("selos"))
-    est = _fmt_estado_estagio(card.get("estado"), card.get("estagio"))
-    titulo = str(card.get("titulo") or "")
+def _fmt_linha_parada(parada: Any) -> str | None:
+    if not isinstance(parada, Mapping) or not parada:
+        return None
+    cod = str(parada.get("codigo") or "")
+    txt = str(parada.get("texto") or "")
+    causa = str(parada.get("causa") or "")
+    desde = _fmt_data(parada.get("desde"))
+    det = " — ".join(p for p in (cod, txt) if p)
+    if causa:
+        det = f"{det} (causa: {causa})" if det else f"causa: {causa}"
+    if desde:
+        det = f"{det} desde {desde}" if det else f"desde {desde}"
+    return f"parado: {det}" if det else None
 
-    linhas: list[str] = [f"{chave} · {nv_selos} · {est} · {titulo}".strip()]
 
-    mudou = _fmt_autor(card.get("mudou"))
-    mudado_em = _fmt_data(card.get("mudado_em"))
-    if mudou or mudado_em:
-        partes = [p for p in (mudou, mudado_em) if p]
-        linhas.append(f"última edição: {', '.join(partes)}")
-
-    parada = card.get("parada")
-    if isinstance(parada, Mapping) and parada:
-        cod = str(parada.get("codigo") or "")
-        txt = str(parada.get("texto") or "")
-        causa = str(parada.get("causa") or "")
-        desde = _fmt_data(parada.get("desde"))
-        det = " — ".join(p for p in (cod, txt) if p)
-        if causa:
-            det = f"{det} (causa: {causa})" if det else f"causa: {causa}"
-        if desde:
-            det = f"{det} desde {desde}" if det else f"desde {desde}"
-        if det:
-            linhas.append(f"parado: {det}")
-
+def _fmt_linhas_destinos_e_bloqueios(card: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
     destinos = card.get("destinos")
     if isinstance(destinos, list) and destinos:
         anda = [str(d.get("estado")) for d in destinos if isinstance(d, Mapping) and d.get("operacao") == "mover" and d.get("estado")]
@@ -140,20 +128,16 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
             linhas.append(f"anda para: {', '.join(anda)}")
         if fecha:
             linhas.append(f"fecha em: {', '.join(fecha)}")
+    for rotulo, chave_c in (("espera por", "bloqueado_por"), ("bloqueia", "bloqueia")):
+        itens = card.get(chave_c)
+        if isinstance(itens, list) and itens:
+            chaves = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in itens]
+            linhas.append(f"{rotulo}: {', '.join(chaves)}")
+    return linhas
 
-    bloqueado_por = card.get("bloqueado_por")
-    if isinstance(bloqueado_por, list) and bloqueado_por:
-        chaves_bp = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in bloqueado_por]
-        linhas.append(f"espera por: {', '.join(chaves_bp)}")
 
-    bloqueia = card.get("bloqueia")
-    if isinstance(bloqueia, list) and bloqueia:
-        chaves_b = [str(x.get("chave") if isinstance(x, Mapping) else x) for x in bloqueia]
-        linhas.append(f"bloqueia: {', '.join(chaves_b)}")
-
-    if linha_vinc := _fmt_vinculada_a(card.get("vinculada_a")):
-        linhas.append(linha_vinc)
-
+def _fmt_linhas_tarefas_e_contagem(card: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
     tarefas = card.get("tarefas") if card.get("tarefas") is not None else card.get("tasks")
     if isinstance(tarefas, list) and tarefas:
         resumo_t: list[str] = []
@@ -162,12 +146,9 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
                 continue
             parte = f"t{t.get('numero', '?')} {t.get('estado', '')}".strip()
             com_t = str(t.get("com_quem_esta") or "").strip()
-            if com_t:
-                parte = f"{parte} ({com_t})"
-            resumo_t.append(parte)
+            resumo_t.append(f"{parte} ({com_t})" if com_t else parte)
         if resumo_t:
             linhas.append(f"tarefas: {', '.join(resumo_t)}")
-
     contagem = card.get("contagem")
     if isinstance(contagem, Mapping):
         partes_tem: list[str] = []
@@ -179,50 +160,39 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
             partes_tem.append(f"{com} comentário" if com == 1 else f"{com} comentários")
         if partes_tem:
             linhas.append(f"tem: {', '.join(partes_tem)}")
+    return linhas
 
-    em_branco = card.get("campos_em_branco")
-    if isinstance(em_branco, list) and em_branco:
-        linhas.append(f"em branco: {', '.join(str(c) for c in em_branco)}")
 
+def _fmt_linhas_filhas_e_lote(card: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
     restauracao = card.get("restauracao")
     if isinstance(restauracao, Mapping) and restauracao:
         tipo_r = str(restauracao.get("tipo") or "")
-        medida = bool(restauracao.get("medida"))
         minutos = restauracao.get("minutos")
-        if medida and minutos is not None:
+        if bool(restauracao.get("medida")) and minutos is not None:
             linhas.append(f"restauração: {tipo_r} · {minutos} min".strip(" ·"))
         elif tipo_r:
             linhas.append(f"restauração: {tipo_r} · não medida")
-
     filhas = card.get("filhas")
     if isinstance(filhas, list) and filhas:
         linhas.append("filhas:")
         for f in filhas:
             if isinstance(f, Mapping):
-                f_ch = str(f.get("chave") or "")
                 f_nv = _fmt_nivel_selos(f.get("nivel"), f.get("selos"))
                 f_est = _fmt_estado_estagio(f.get("estado"), f.get("estagio"))
-                f_tit = str(f.get("titulo") or "")
-                linhas.append(f"  {f_ch} · {f_nv} · {f_est} · {f_tit}")
-
+                linhas.append(f"  {f.get('chave') or ''} · {f_nv} · {f_est} · {f.get('titulo') or ''}")
     lote = card.get("lote")
     if isinstance(lote, list) and lote:
         linhas.append("lote:")
         for it in lote:
             if isinstance(it, Mapping):
-                balde = str(it.get("balde") or "")
-                ch_it = str(it.get("chave") or "")
-                sit = str(it.get("situacao") or "")
-                mot = str(it.get("motivo") or "")
-                det = f" ({mot})" if mot else ""
-                linhas.append(f"  {balde}:{ch_it} · {sit}{det}".lstrip(":"))
+                det = f" ({it['motivo']})" if it.get("motivo") else ""
+                linhas.append(f"  {it.get('balde') or ''}:{it.get('chave') or ''} · {it.get('situacao') or ''}{det}".lstrip(":"))
+    return linhas
 
-    linhas.extend(_fmt_linhas_ideias(card.get("ideias")))
 
-    # Bloco do documento (só quando o card não veio recortado sem esses campos)
-    dados_doc: list[tuple[str, Any]] = []
-    if titulo:
-        dados_doc.append(("titulo", titulo))
+def _extrair_dados_doc_card(card: Mapping[str, Any], titulo: str) -> list[tuple[str, Any]]:
+    dados_doc: list[tuple[str, Any]] = [("titulo", titulo)] if titulo else []
     pai = card.get("pai")
     if isinstance(pai, Mapping) and pai.get("chave"):
         dados_doc.append(("pai", pai["chave"]))
@@ -237,31 +207,52 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
             dados_doc.append((k, v))
     if ideias_ativas := _chaves_ideias_vinculadas(card.get("ideias")):
         dados_doc.append(("ideias", ideias_ativas))
+    return dados_doc
 
+
+def _fmt_bloco_doc_card(card: Mapping[str, Any], titulo: str) -> list[str]:
+    dados_doc = _extrair_dados_doc_card(card, titulo)
     campos_lista = card.get("campos")
     texto_ideia = card.get("texto")
-    if dados_doc or campos_lista or texto_ideia:
-        linhas.append("")
-        linhas.append("---")
-        for k, v in dados_doc:
-            linhas.append(f"{k}: {_yaml_valor(v)}")
-        linhas.append("---")
-        if isinstance(campos_lista, list) and campos_lista:
-            for c in campos_lista:
-                if not isinstance(c, Mapping):
-                    continue
-                txt = str(c.get("texto") or "").strip()
-                if not txt:
-                    continue
-                nome_c = str(c.get("campo") or "")
-                rotulo = str(c.get("rotulo") or ROTULOS_CAMPO.get(nome_c) or nome_c)
-                linhas.append(f"## {rotulo}")
-                linhas.append("")
-                linhas.append(txt)
-                linhas.append("")
-        elif isinstance(texto_ideia, str) and texto_ideia.strip():
-            linhas.append(texto_ideia.strip())
+    if not (dados_doc or campos_lista or texto_ideia):
+        return []
+    linhas = ["", "---", *(f"{k}: {_yaml_valor(v)}" for k, v in dados_doc), "---"]
+    if isinstance(campos_lista, list) and campos_lista:
+        for c in campos_lista:
+            txt = str(c.get("texto") or "").strip() if isinstance(c, Mapping) else ""
+            if not txt:
+                continue
+            nome_c = str(c.get("campo") or "")
+            rotulo = str(c.get("rotulo") or ROTULOS_CAMPO.get(nome_c) or nome_c)
+            linhas.extend([f"## {rotulo}", "", txt, ""])
+    elif isinstance(texto_ideia, str) and texto_ideia.strip():
+        linhas.append(texto_ideia.strip())
+    return linhas
 
+
+def formatar_card_texto(card: Mapping[str, Any]) -> str:
+    """Renderiza `ler <card>` com a situação no topo seguida do documento YAML + Markdown."""
+    chave = str(card.get("chave") or "")
+    nv_selos = _fmt_nivel_selos(card.get("nivel"), card.get("selos"))
+    est = _fmt_estado_estagio(card.get("estado"), card.get("estagio"))
+    titulo = str(card.get("titulo") or "")
+    linhas: list[str] = [f"{chave} · {nv_selos} · {est} · {titulo}".strip()]
+
+    partes_ed = [p for p in (_fmt_autor(card.get("mudou")), _fmt_data(card.get("mudado_em"))) if p]
+    if partes_ed:
+        linhas.append(f"última edição: {', '.join(partes_ed)}")
+    if linha_par := _fmt_linha_parada(card.get("parada")):
+        linhas.append(linha_par)
+    linhas.extend(_fmt_linhas_destinos_e_bloqueios(card))
+    if linha_vinc := _fmt_vinculada_a(card.get("vinculada_a")):
+        linhas.append(linha_vinc)
+    linhas.extend(_fmt_linhas_tarefas_e_contagem(card))
+    em_branco = card.get("campos_em_branco")
+    if isinstance(em_branco, list) and em_branco:
+        linhas.append(f"em branco: {', '.join(str(c) for c in em_branco)}")
+    linhas.extend(_fmt_linhas_filhas_e_lote(card))
+    linhas.extend(_fmt_linhas_ideias(card.get("ideias")))
+    linhas.extend(_fmt_bloco_doc_card(card, titulo))
     return "\n".join(linhas).rstrip() + "\n"
 
 
@@ -307,53 +298,46 @@ def formatar_lista_tarefas_texto(
     return "\n".join(linhas) + "\n"
 
 
+def _fmt_meta_insumo(insumo: Mapping[str, Any]) -> list[str]:
+    linhas: list[str] = []
+    for rotulo, campo in (("card", "card"), ("posição", "posicao"), ("com quem está", "com_quem_esta")):
+        if insumo.get(campo):
+            linhas.append(f"{rotulo}: {insumo[campo]}")
+    if insumo.get("tarefa") is not None:
+        linhas.insert(1 if insumo.get("card") else 0, f"tarefa: t{insumo['tarefa']}")
+    if vira := insumo.get("vira"):
+        linhas.append(f"vira: {_fmt_ref_resolvida(vira)}")
+    for rotulo, campo, fmt_item in (
+        ("alvos", "alvos", str),
+        ("gera", "gera", _fmt_ref_resolvida),
+        ("destinos", "destinos", _fmt_ref_resolvida),
+    ):
+        vals = insumo.get(campo)
+        if isinstance(vals, list) and vals:
+            linhas.append(f"{rotulo}: {', '.join(fmt_item(x) for x in vals)}")
+    if insumo.get("motivo_descarte"):
+        linhas.append(f"motivo do descarte: {insumo['motivo_descarte']}")
+    partes_ed = [p for p in (_fmt_autor(insumo.get("autor")), _fmt_data(insumo.get("mudado_em") or insumo.get("criado_em"))) if p]
+    if partes_ed:
+        linhas.append(f"última edição: {', '.join(partes_ed)}")
+    return linhas
+
+
 def formatar_insumo_texto(insumo: Mapping[str, Any]) -> str:
     num = insumo.get("numero")
     chave = f"insumo:{num}" if num is not None else "insumo"
-    estado = str(insumo.get("estado") or "")
     titulo = str(insumo.get("titulo") or "")
-    card = str(insumo.get("card") or "")
-    linhas = [f"{chave} · {estado} · {titulo}".strip()]
-    if card:
-        linhas.append(f"card: {card}")
-    if insumo.get("tarefa") is not None:
-        linhas.append(f"tarefa: t{insumo['tarefa']}")
-    if insumo.get("posicao"):
-        linhas.append(f"posição: {insumo['posicao']}")
-    if insumo.get("com_quem_esta"):
-        linhas.append(f"com quem está: {insumo['com_quem_esta']}")
-    vira = insumo.get("vira")
-    if vira:
-        linhas.append(f"vira: {_fmt_ref_resolvida(vira)}")
-    alvos = insumo.get("alvos")
-    if isinstance(alvos, list) and alvos:
-        linhas.append(f"alvos: {', '.join(str(a) for a in alvos)}")
-    gera = insumo.get("gera")
-    if isinstance(gera, list) and gera:
-        linhas.append(f"gera: {', '.join(_fmt_ref_resolvida(g) for g in gera)}")
-    destinos = insumo.get("destinos")
-    if isinstance(destinos, list) and destinos:
-        linhas.append(f"destinos: {', '.join(_fmt_ref_resolvida(d) for d in destinos)}")
-    if insumo.get("motivo_descarte"):
-        linhas.append(f"motivo do descarte: {insumo['motivo_descarte']}")
-    autor = _fmt_autor(insumo.get("autor"))
-    mudado = _fmt_data(insumo.get("mudado_em") or insumo.get("criado_em"))
-    if autor or mudado:
-        linhas.append(f"última edição: {', '.join(p for p in (autor, mudado) if p)}")
-
+    linhas = [f"{chave} · {insumo.get('estado') or ''} · {titulo}".strip(), *_fmt_meta_insumo(insumo)]
     texto = str(insumo.get("texto") or "").strip()
     if texto:
-        linhas.append("")
-        linhas.append("---")
-        linhas.append(f"titulo: {_yaml_valor(titulo)}")
-        if isinstance(vira, Mapping) and vira.get("chave"):
-            linhas.append(f"vira: {_yaml_valor(vira['chave'])}")
-        elif isinstance(vira, str) and vira:
-            linhas.append(f"vira: {_yaml_valor(vira)}")
+        vira = insumo.get("vira")
+        linhas.extend(["", "---", f"titulo: {_yaml_valor(titulo)}"])
+        vira_ch = vira.get("chave") if isinstance(vira, Mapping) else (vira if isinstance(vira, str) else "")
+        if vira_ch:
+            linhas.append(f"vira: {_yaml_valor(vira_ch)}")
         if insumo.get("tarefa") is not None:
             linhas.append(f"tarefa: {insumo['tarefa']}")
-        linhas.append("---")
-        linhas.append(texto)
+        linhas.extend(["---", texto])
     return "\n".join(linhas).rstrip() + "\n"
 
 

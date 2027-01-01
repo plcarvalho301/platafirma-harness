@@ -206,6 +206,230 @@ def _traduzir_args_listar_antigo(args: Sequence[str]) -> tuple[list[str], bool]:
     return novos, alterou
 
 
+def _eh_ref_card_simples(alvo: str) -> bool:
+    return bool(alvo) and (alvo.lstrip("#").isdigit() or "." in alvo or alvo.startswith("card:"))
+
+
+def _traduzir_carteira(args: Sequence[str]) -> TraducaoLeitura:
+    pos, vals, bools = _consumir_flags_simples(
+        args, frozenset({"--cadeira", "--limite", "--cursor"}), frozenset({"--json"})
+    )
+    cad = (vals.get("--cadeira") or [None])[-1] or (pos[0] if pos else "") or os.environ.get("PF_CADEIRA", "").strip()
+    novos = ["--carteira", cad] if cad else []
+    for f in ("--limite", "--cursor"):
+        if f in vals:
+            novos.extend([f, vals[f][-1]])
+    if "--json" in bools:
+        novos.append("--json")
+    cmd = _fmt_cmd("listar", novos)
+    return TraducaoLeitura("listar", tuple(novos), f"aviso: 'carteira' foi substituído; use: {cmd}")
+
+
+def _traduzir_fluxo_antigo(args: Sequence[str]) -> TraducaoLeitura:
+    if not args or args[0] == "listar":
+        novos = ["fluxo", *(a for a in args[1:] if a == "--json")]
+        return TraducaoLeitura("listar", tuple(novos), f"aviso: 'fluxo listar' foi substituído; use: {_fmt_cmd('listar', novos)}")
+    if args[0] == "ler" and len(args) >= 2:
+        novos = [f"fluxo:{args[1].removeprefix('fluxo:')}", *(a for a in args[2:] if a == "--json")]
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: 'fluxo ler' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    if args[0] == "trocar":
+        card = args[1] if len(args) >= 2 else "<card>"
+        raise _recusar_escrita_antiga(
+            "fluxo trocar",
+            cura="A troca de fluxo saiu do rastreador. Para mudar o nível em proposto, use trocar; depois disso abra um card novo.",
+            comando=f"tarefas trocar {card}",
+            stdin_doc="---\nnivel: <nivel>\n---",
+        )
+    alvo = args[0]
+    if _eh_ref_card_simples(alvo):
+        novos = [alvo, *(a for a in args[1:] if a == "--json")]
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: 'fluxo <card>' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    novos = [f"fluxo:{alvo.removeprefix('fluxo:')}", *(a for a in args[1:] if a == "--json")]
+    return TraducaoLeitura("ler", tuple(novos), f"aviso: 'fluxo' foi substituído; use: {_fmt_cmd('ler', novos)}")
+
+
+def _traduzir_leitura_antiga(ato: str, args: Sequence[str], stdin_texto: str) -> TraducaoLeitura | None:
+    if ato == "ver":
+        return TraducaoLeitura("ler", tuple(args), f"aviso: 'ver' foi substituído; use: {_fmt_cmd('ler', args)}")
+    if ato == "comentarios":
+        if not args:
+            raise _recusar_escrita_antiga(
+                "comentarios", cura="Use 'tarefas listar comentario --card <card>'.", comando="tarefas listar comentario --card <card>"
+            )
+        novos = ["comentario", "--card", args[0], *args[1:]]
+        return TraducaoLeitura("listar", tuple(novos), f"aviso: 'comentarios' foi substituído; use: {_fmt_cmd('listar', novos)}")
+    if ato == "listar-tudo":
+        trad, _ = _traduzir_args_listar_antigo(args)
+        return TraducaoLeitura("listar", tuple(trad), f"aviso: 'listar-tudo' foi substituído; use: {_fmt_cmd('listar', trad)}")
+    if ato == "espera-dono":
+        novos = ["--visao", "espera-dono", *args]
+        return TraducaoLeitura("listar", tuple(novos), f"aviso: 'espera-dono' foi substituído; use: {_fmt_cmd('listar', novos)}")
+    if ato == "carteira":
+        return _traduzir_carteira(args)
+    if ato == "compromisso":
+        novos = ["fluxo:entregar-valor", *(a for a in args if a == "--json")]
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: 'compromisso' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    return _traduzir_leitura_antiga_extra(ato, args, stdin_texto)
+
+
+def _traduzir_leitura_antiga_extra(ato: str, args: Sequence[str], stdin_texto: str) -> TraducaoLeitura | None:
+    if ato == "modelo":
+        pos, vals, bools = _consumir_flags_simples(args, frozenset({"--fluxo"}), frozenset({"--json"}))
+        fluxo = (vals.get("--fluxo") or [None])[-1] or ("restabelecer-producao" if (pos and pos[0].lower() == "incidente") else "entregar-valor")
+        novos = [f"fluxo:{fluxo}", *(["--json"] if "--json" in bools else [])]
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: 'modelo' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    if ato == "estados":
+        pos, _, bools = _consumir_flags_simples(args, frozenset(), frozenset({"--json"}))
+        alvo = pos[0] if pos else ""
+        novos = [alvo] if _eh_ref_card_simples(alvo) else [f"fluxo:{alvo if alvo and not alvo.startswith('-') else 'entregar-valor'}"]
+        if "--json" in bools:
+            novos.append("--json")
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: 'estados' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    if ato == "fluxo":
+        return _traduzir_fluxo_antigo(args)
+    if ato == "insumo":
+        return _traduzir_insumo(args, stdin_texto)
+    return None
+
+
+def _traduzir_forma_antiga_em_ato_novo(ato: str, args: Sequence[str], stdin_texto: str) -> TraducaoLeitura | None:
+    if ato == "listar":
+        trad, alterou = _traduzir_args_listar_antigo(args)
+        return TraducaoLeitura("listar", tuple(trad), f"aviso: opções antigas em 'listar'; use: {_fmt_cmd('listar', trad)}") if alterou else None
+    if ato == "ler" and "--cabecalho" in args:
+        novos = [a for a in args if a != "--cabecalho"]
+        if "--campos" not in novos:
+            novos.extend(["--campos", "chave,titulo,nivel,selos,estado,aberto,cadeira,executor,capacidades"])
+        return TraducaoLeitura("ler", tuple(novos), f"aviso: '--cabecalho' foi substituído; use: {_fmt_cmd('ler', novos)}")
+    if ato == "verificar" and len(args) >= 2 and args[0] == "card":
+        novos = [args[1], *args[2:]]
+        return TraducaoLeitura("verificar", tuple(novos), f"aviso: 'verificar card <n>' foi substituído; use: {_fmt_cmd('verificar', novos)}")
+    return _recusar_forma_antiga_escrita_ato_novo(ato, args, stdin_texto)
+
+
+def _recusar_forma_antiga_escrita_ato_novo(ato: str, args: Sequence[str], stdin_texto: str) -> TraducaoLeitura | None:
+    if ato == "mover" and len(args) >= 2:
+        _verificar_mover_antigo(args, stdin_texto)
+    if ato == "criar" and args:
+        primeiro = args[0].strip().lower()
+        if primeiro not in _TIPOS_CRIAR_NOVOS or any(
+            a.startswith(("--nivel", "--desc", "--secao", "--cadeira", "--pai", "--capacidade", "--fluxo", "--executor", "--produto", "--incidente", "--originacao"))
+            for a in args
+        ):
+            return _recusar_criar_antigo(args, stdin_texto)
+    if ato == "ordenar" and any(a in ("--antes", "--depois") or a.startswith(("--antes=", "--depois=")) for a in args):
+        pos, vals, _ = _consumir_flags_simples(args, frozenset({"--antes", "--depois"}), frozenset({"--json"}))
+        card = pos[0] if pos else "<card>"
+        cmd = f"tarefas ordenar {card} antes {vals['--antes'][-1]}" if "--antes" in vals else (f"tarefas ordenar {card} depois {vals['--depois'][-1]}" if "--depois" in vals else f"tarefas ordenar {card} antes <outro>")
+        raise _recusar_escrita_antiga("ordenar", codigo="flag-desconhecida", cura="Use a forma posicional 'tarefas ordenar <card> antes|depois <outro>'.", comando=cmd)
+    return None
+
+
+def _verificar_mover_antigo(args: Sequence[str], stdin_texto: str) -> None:
+    alvo, destino = args[0], args[1].strip().lower()
+    _, vals, _ = _consumir_flags_simples(args[2:], frozenset({"--motivo"}), frozenset({"--cascata", "--encadear", "--json"}))
+    motivo = (vals.get("--motivo") or [""])[-1] or stdin_texto.strip()
+    if destino in ESTADOS_FINAIS_CONHECIDOS:
+        raise _recusar_escrita_antiga(
+            "mover",
+            codigo="combinacao-invalida",
+            cura=f"Estado final '{destino}' usa o ato 'encerrar', e não 'mover'.",
+            comando=f"tarefas encerrar {alvo} {destino}",
+            stdin_doc=motivo or None,
+        )
+    if any(f in args[2:] for f in ("--motivo", "--cascata", "--encadear")):
+        stdin_doc = f"---\nmotivo: {motivo}\n---" if destino == "despriorizada" and motivo else (motivo or None)
+        raise _recusar_escrita_antiga(
+            "mover",
+            codigo="flag-desconhecida",
+            cura="O motivo agora vai na entrada padrão, e --cascata/--encadear foram retirados.",
+            comando=f"tarefas mover {alvo} {destino}",
+            stdin_doc=stdin_doc,
+        )
+
+
+def _recusar_escrita_nome_antigo(ato: str, args: Sequence[str], stdin_texto: str) -> TraducaoLeitura | None:
+    if ato == "editar":
+        return _recusar_editar_antigo(args, stdin_texto)
+    if ato == "fechar":
+        pos, vals, _ = _consumir_flags_simples(args, frozenset({"--motivo"}), frozenset({"--cascata", "--json"}))
+        motivo = (vals.get("--motivo") or [""])[-1] or stdin_texto.strip()
+        raise _recusar_escrita_antiga(
+            "fechar",
+            cura="'fechar' foi substituído por 'encerrar'.",
+            comando=f"tarefas encerrar {pos[0] if pos else '<card>'} {pos[1] if len(pos) >= 2 else 'entregue'}",
+            stdin_doc=motivo or None,
+        )
+    if ato == "pedir":
+        return _recusar_pedir_antigo(args, stdin_texto)
+    if ato == "sub":
+        return _recusar_sub_antigo(args)
+    if ato == "abrange":
+        pos, vals, _ = _consumir_flags_simples(args, frozenset({"--componente", "--adicionar", "--retirar"}), frozenset({"--json"}))
+        comps = vals.get("--componente") or vals.get("--adicionar") or pos[1:] or ["componente:<slug>"]
+        raise _recusar_escrita_antiga(
+            "abrange",
+            cura="'abrange' foi substituído pelo dado 'componentes' em 'trocar'.",
+            comando=f"tarefas trocar {pos[0] if pos else '<story>'}",
+            stdin_doc=_montar_yaml_md({"componentes": comps}),
+        )
+    if ato in ("converter", "inventario", "aceite"):
+        dicas = {
+            "converter": ("A conversão de incidente em story saiu do rastreador; encerre o incidente em descartada e crie a story.", "tarefas criar story"),
+            "inventario": ("O inventário saiu do rastreador; registre peças e regras nos Compromissos do card com 'tarefas trocar <card>.compromissos'.", "tarefas trocar <card>.compromissos"),
+            "aceite": ("O ato 'aceite' saiu do rastreador; registre o veredito na Avaliação com 'tarefas trocar <card>.avaliacao'.", "tarefas trocar <card>.avaliacao"),
+        }
+        cura, prox = dicas[ato]
+        raise _recusar_escrita_antiga(ato, cura=cura, comando=prox)
+    return None
+
+
+def _recusar_pedir_antigo(args: Sequence[str], stdin_texto: str) -> TraducaoLeitura:
+    pos, vals, _ = _consumir_flags_simples(
+        args,
+        frozenset({"--nivel", "--fluxo", "--titulo", "--pai", "--cadeira", "--executor", "--capacidade", "--desc"}),
+        frozenset({"--desc-stdin", "--json"}),
+    )
+    nivel = (vals.get("--nivel") or ["story"])[-1]
+    dados: dict[str, object] = {"ideia": pos[0] if pos else "<ideia>"}
+    for flag, chave in (("--titulo", "titulo"), ("--pai", "pai"), ("--cadeira", "cadeira"), ("--executor", "executor")):
+        if flag in vals:
+            dados[chave] = vals[flag][-1]
+    if "--capacidade" in vals:
+        dados["capacidades"] = vals["--capacidade"]
+    corpo = (vals.get("--desc") or [""])[-1] or stdin_texto.strip()
+    raise _recusar_escrita_antiga(
+        "pedir",
+        cura="'pedir' foi substituído por 'criar <nivel>' com 'ideia:' nos dados do documento.",
+        comando=f"tarefas criar {nivel}",
+        stdin_doc=_montar_yaml_md(dados, corpo),
+    )
+
+
+def _recusar_sub_antigo(args: Sequence[str]) -> TraducaoLeitura:
+    pos, vals, _ = _consumir_flags_simples(args, frozenset({"--pai", "--titulo", "--desc"}), frozenset({"--sem-pai", "--json"}))
+    if "--sem-pai" in vals or (args and "--sem-pai" in args):
+        raise _recusar_escrita_antiga(
+            "sub",
+            cura="Para remover o pai de um card, use 'trocar' com 'pai: null'.",
+            comando=f"tarefas trocar {pos[0] if pos else '<card>'}",
+            stdin_doc="---\npai: null\n---",
+        )
+    if len(pos) >= 2:
+        raise _recusar_escrita_antiga(
+            "sub",
+            cura="Para subordinar um card a um pai, use 'trocar' com o dado 'pai'. Para tarefa, use 'criar tarefa <card>'.",
+            comando=f"tarefas trocar {pos[1]}",
+            stdin_doc=f"---\npai: {pos[0]}\n---",
+        )
+    raise _recusar_escrita_antiga(
+        "sub",
+        cura="'sub' foi substituído por 'criar tarefa <card>' (e trocar/mover/encerrar sobre <card>.t<n>) ou 'trocar <filho>' com 'pai:'.",
+        comando=f"tarefas criar tarefa {pos[0] if pos else '<card>'}",
+        stdin_doc="---\ntitulo: <título da tarefa>\n---",
+    )
+
+
 def traduzir_chamada_antiga(
     ato: str, args: Sequence[str], stdin_texto: str = ""
 ) -> TraducaoLeitura | None:
@@ -226,332 +450,11 @@ def traduzir_chamada_antiga(
             proximo="fila listar balde",
             fatos={"verbo": "tarefas", "ato": ato, "verbo_dono": "fila"},
         )
-
-    # --- Leituras antigas (executam e avisam) -------------------------------
-
-    if ato == "ver":
-        cmd = _fmt_cmd("ler", args)
-        return TraducaoLeitura("ler", tuple(args), f"aviso: 'ver' foi substituído; use: {cmd}")
-
-    if ato == "comentarios":
-        if not args:
-            raise _recusar_escrita_antiga(
-                "comentarios",
-                cura="Use 'tarefas listar comentario --card <card>'.",
-                comando="tarefas listar comentario --card <card>",
-            )
-        card = args[0]
-        resto = list(args[1:])
-        novos = ["comentario", "--card", card, *resto]
-        cmd = _fmt_cmd("listar", novos)
-        return TraducaoLeitura(
-            "listar", tuple(novos), f"aviso: 'comentarios' foi substituído; use: {cmd}"
-        )
-
-    if ato == "listar-tudo":
-        trad, _ = _traduzir_args_listar_antigo(args)
-        cmd = _fmt_cmd("listar", trad)
-        return TraducaoLeitura(
-            "listar", tuple(trad), f"aviso: 'listar-tudo' foi substituído; use: {cmd}"
-        )
-
-    if ato == "espera-dono":
-        novos = ["--visao", "espera-dono", *args]
-        cmd = _fmt_cmd("listar", novos)
-        return TraducaoLeitura(
-            "listar", tuple(novos), f"aviso: 'espera-dono' foi substituído; use: {cmd}"
-        )
-
-    if ato == "carteira":
-        pos, vals, bools = _consumir_flags_simples(
-            args, frozenset({"--cadeira", "--limite", "--cursor"}), frozenset({"--json"})
-        )
-        cad = (vals.get("--cadeira") or [None])[-1] or (pos[0] if pos else "") or os.environ.get("PF_CADEIRA", "").strip()
-        novos = []
-        if cad:
-            novos.extend(["--carteira", cad])
-        for f in ("--limite", "--cursor"):
-            if f in vals:
-                novos.extend([f, vals[f][-1]])
-        if "--json" in bools:
-            novos.append("--json")
-        cmd = _fmt_cmd("listar", novos)
-        return TraducaoLeitura(
-            "listar", tuple(novos), f"aviso: 'carteira' foi substituído; use: {cmd}"
-        )
-
-    if ato == "compromisso":
-        novos = ["fluxo:entregar-valor", *(a for a in args if a == "--json")]
-        cmd = _fmt_cmd("ler", novos)
-        return TraducaoLeitura(
-            "ler", tuple(novos), f"aviso: 'compromisso' foi substituído; use: {cmd}"
-        )
-
-    if ato == "modelo":
-        pos, vals, bools = _consumir_flags_simples(args, frozenset({"--fluxo"}), frozenset({"--json"}))
-        fluxo = (vals.get("--fluxo") or [None])[-1]
-        if not fluxo:
-            nivel = pos[0].lower() if pos else ""
-            fluxo = "restabelecer-producao" if nivel == "incidente" else "entregar-valor"
-        novos = [f"fluxo:{fluxo}"]
-        if "--json" in bools:
-            novos.append("--json")
-        cmd = _fmt_cmd("ler", novos)
-        return TraducaoLeitura(
-            "ler", tuple(novos), f"aviso: 'modelo' foi substituído; use: {cmd}"
-        )
-
-    if ato == "estados":
-        pos, _, bools = _consumir_flags_simples(args, frozenset(), frozenset({"--json"}))
-        alvo = pos[0] if pos else ""
-        if alvo and (alvo.lstrip("#").isdigit() or "." in alvo or alvo.startswith("card:")):
-            novos = [alvo]
-        else:
-            fluxo = alvo if alvo and not alvo.startswith("-") else "entregar-valor"
-            novos = [f"fluxo:{fluxo}"]
-        if "--json" in bools:
-            novos.append("--json")
-        cmd = _fmt_cmd("ler", novos)
-        return TraducaoLeitura(
-            "ler", tuple(novos), f"aviso: 'estados' foi substituído; use: {cmd}"
-        )
-
-    if ato == "fluxo":
-        if not args or args[0] == "listar":
-            novos = ["fluxo", *(a for a in args[1:] if a == "--json")]
-            cmd = _fmt_cmd("listar", novos)
-            return TraducaoLeitura(
-                "listar", tuple(novos), f"aviso: 'fluxo listar' foi substituído; use: {cmd}"
-            )
-        if args[0] == "ler" and len(args) >= 2:
-            slug = args[1].removeprefix("fluxo:")
-            novos = [f"fluxo:{slug}", *(a for a in args[2:] if a == "--json")]
-            cmd = _fmt_cmd("ler", novos)
-            return TraducaoLeitura(
-                "ler", tuple(novos), f"aviso: 'fluxo ler' foi substituído; use: {cmd}"
-            )
-        if args[0] == "trocar":
-            card = args[1] if len(args) >= 2 else "<card>"
-            raise _recusar_escrita_antiga(
-                "fluxo trocar",
-                cura="A troca de fluxo saiu do rastreador. Para mudar o nível em proposto, use trocar; depois disso abra um card novo.",
-                comando=f"tarefas trocar {card}",
-                stdin_doc="---\nnivel: <nivel>\n---",
-            )
-        # `tarefas fluxo <card>` → lê o card (que traz fluxo e destinos) ou fluxo:<slug>
-        alvo = args[0]
-        if alvo.lstrip("#").isdigit() or "." in alvo or alvo.startswith("card:"):
-            novos = [alvo, *(a for a in args[1:] if a == "--json")]
-            cmd = _fmt_cmd("ler", novos)
-            return TraducaoLeitura(
-                "ler", tuple(novos), f"aviso: 'fluxo <card>' foi substituído; use: {cmd}"
-            )
-        novos = [f"fluxo:{alvo.removeprefix('fluxo:')}", *(a for a in args[1:] if a == "--json")]
-        cmd = _fmt_cmd("ler", novos)
-        return TraducaoLeitura(
-            "ler", tuple(novos), f"aviso: 'fluxo' foi substituído; use: {cmd}"
-        )
-
-    if ato == "insumo":
-        return _traduzir_insumo(args, stdin_texto)
-
-    # --- Formas antigas em atos novos que LÊEM ------------------------------
-
-    if ato == "listar":
-        trad, alterou = _traduzir_args_listar_antigo(args)
-        if alterou:
-            cmd = _fmt_cmd("listar", trad)
-            return TraducaoLeitura(
-                "listar", tuple(trad), f"aviso: opções antigas em 'listar'; use: {cmd}"
-            )
-        return None
-
-    if ato == "ler" and "--cabecalho" in args:
-        novos = [
-            a
-            for a in args
-            if a != "--cabecalho"
-        ]
-        if "--campos" not in novos:
-            novos.extend(
-                ["--campos", "chave,titulo,nivel,selos,estado,aberto,cadeira,executor,capacidades"]
-            )
-        cmd = _fmt_cmd("ler", novos)
-        return TraducaoLeitura(
-            "ler", tuple(novos), f"aviso: '--cabecalho' foi substituído; use: {cmd}"
-        )
-
-    if ato == "verificar" and len(args) >= 2 and args[0] == "card":
-        novos = [args[1], *args[2:]]
-        cmd = _fmt_cmd("verificar", novos)
-        return TraducaoLeitura(
-            "verificar", tuple(novos), f"aviso: 'verificar card <n>' foi substituído; use: {cmd}"
-        )
-
-    # --- Formas antigas em atos novos que GRAVAM (saída 2 sem executar) -----
-
-    if ato == "mover" and len(args) >= 2:
-        alvo = args[0]
-        destino = args[1].strip().lower()
-        if destino in ESTADOS_FINAIS_CONHECIDOS:
-            _, vals, _ = _consumir_flags_simples(
-                args[2:], frozenset({"--motivo"}), frozenset({"--cascata", "--encadear", "--json"})
-            )
-            motivo = (vals.get("--motivo") or [""])[-1] or stdin_texto.strip()
-            raise _recusar_escrita_antiga(
-                "mover",
-                codigo="combinacao-invalida",
-                cura=f"Estado final '{destino}' usa o ato 'encerrar', e não 'mover'.",
-                comando=f"tarefas encerrar {alvo} {destino}",
-                stdin_doc=motivo or None,
-            )
-        if "--motivo" in args[2:] or "--cascata" in args[2:] or "--encadear" in args[2:]:
-            _, vals, _ = _consumir_flags_simples(
-                args[2:], frozenset({"--motivo"}), frozenset({"--cascata", "--encadear", "--json"})
-            )
-            motivo = (vals.get("--motivo") or [""])[-1] or stdin_texto.strip()
-            stdin_doc = (
-                f"---\nmotivo: {motivo}\n---" if destino == "despriorizada" and motivo else (motivo or None)
-            )
-            raise _recusar_escrita_antiga(
-                "mover",
-                codigo="flag-desconhecida",
-                cura="O motivo agora vai na entrada padrão, e --cascata/--encadear foram retirados.",
-                comando=f"tarefas mover {alvo} {destino}",
-                stdin_doc=stdin_doc,
-            )
-
-    if ato == "criar" and args:
-        primeiro = args[0].strip().lower()
-        if primeiro not in _TIPOS_CRIAR_NOVOS or any(
-            a.startswith(("--nivel", "--desc", "--secao", "--cadeira", "--pai", "--capacidade", "--fluxo", "--executor", "--produto", "--incidente", "--originacao"))
-            for a in args
-        ):
-            return _recusar_criar_antigo(args, stdin_texto)
-
-    if ato == "ordenar" and any(a in ("--antes", "--depois") or a.startswith(("--antes=", "--depois=")) for a in args):
-        pos, vals, _ = _consumir_flags_simples(
-            args, frozenset({"--antes", "--depois"}), frozenset({"--json"})
-        )
-        card = pos[0] if pos else "<card>"
-        if "--antes" in vals:
-            cmd = f"tarefas ordenar {card} antes {vals['--antes'][-1]}"
-        elif "--depois" in vals:
-            cmd = f"tarefas ordenar {card} depois {vals['--depois'][-1]}"
-        else:
-            cmd = f"tarefas ordenar {card} antes <outro>"
-        raise _recusar_escrita_antiga(
-            "ordenar",
-            codigo="flag-desconhecida",
-            cura="Use a forma posicional 'tarefas ordenar <card> antes|depois <outro>'.",
-            comando=cmd,
-        )
-
-    # --- Escritas antigas (saída 2 sem executar) ----------------------------
-
-    if ato == "editar":
-        return _recusar_editar_antigo(args, stdin_texto)
-
-    if ato == "fechar":
-        pos, vals, _ = _consumir_flags_simples(
-            args, frozenset({"--motivo"}), frozenset({"--cascata", "--json"})
-        )
-        card = pos[0] if len(pos) >= 1 else "<card>"
-        estado = pos[1] if len(pos) >= 2 else "entregue"
-        motivo = (vals.get("--motivo") or [""])[-1] or stdin_texto.strip()
-        raise _recusar_escrita_antiga(
-            "fechar",
-            cura="'fechar' foi substituído por 'encerrar'.",
-            comando=f"tarefas encerrar {card} {estado}",
-            stdin_doc=motivo or None,
-        )
-
-    if ato == "pedir":
-        pos, vals, _ = _consumir_flags_simples(
-            args,
-            frozenset({"--nivel", "--fluxo", "--titulo", "--pai", "--cadeira", "--executor", "--capacidade", "--desc"}),
-            frozenset({"--desc-stdin", "--json"}),
-        )
-        ideia = pos[0] if pos else "<ideia>"
-        nivel = (vals.get("--nivel") or ["story"])[-1]
-        dados: dict[str, object] = {"ideia": ideia}
-        if "--titulo" in vals:
-            dados["titulo"] = vals["--titulo"][-1]
-        if "--pai" in vals:
-            dados["pai"] = vals["--pai"][-1]
-        if "--cadeira" in vals:
-            dados["cadeira"] = vals["--cadeira"][-1]
-        if "--executor" in vals:
-            dados["executor"] = vals["--executor"][-1]
-        if "--capacidade" in vals:
-            dados["capacidades"] = vals["--capacidade"]
-        corpo = (vals.get("--desc") or [""])[-1] or stdin_texto.strip()
-        raise _recusar_escrita_antiga(
-            "pedir",
-            cura="'pedir' foi substituído por 'criar <nivel>' com 'ideia:' nos dados do documento.",
-            comando=f"tarefas criar {nivel}",
-            stdin_doc=_montar_yaml_md(dados, corpo),
-        )
-
-    if ato == "sub":
-        pos, vals, _ = _consumir_flags_simples(
-            args,
-            frozenset({"--pai", "--titulo", "--desc"}),
-            frozenset({"--sem-pai", "--json"}),
-        )
-        if "--sem-pai" in vals or (args and "--sem-pai" in args):
-            card = pos[0] if pos else "<card>"
-            raise _recusar_escrita_antiga(
-                "sub",
-                cura="Para remover o pai de um card, use 'trocar' com 'pai: null'.",
-                comando=f"tarefas trocar {card}",
-                stdin_doc="---\npai: null\n---",
-            )
-        if len(pos) >= 2:
-            pai, filho = pos[0], pos[1]
-            raise _recusar_escrita_antiga(
-                "sub",
-                cura="Para subordinar um card a um pai, use 'trocar' com o dado 'pai'. Para tarefa, use 'criar tarefa <card>'.",
-                comando=f"tarefas trocar {filho}",
-                stdin_doc=f"---\npai: {pai}\n---",
-            )
-        card = pos[0] if pos else "<card>"
-        raise _recusar_escrita_antiga(
-            "sub",
-            cura="'sub' foi substituído por 'criar tarefa <card>' (e trocar/mover/encerrar sobre <card>.t<n>) ou 'trocar <filho>' com 'pai:'.",
-            comando=f"tarefas criar tarefa {card}",
-            stdin_doc="---\ntitulo: <título da tarefa>\n---",
-        )
-
-    if ato == "abrange":
-        pos, vals, _ = _consumir_flags_simples(
-            args,
-            frozenset({"--componente", "--adicionar", "--retirar"}),
-            frozenset({"--json"}),
-        )
-        story = pos[0] if pos else "<story>"
-        comps = vals.get("--componente") or vals.get("--adicionar") or pos[1:] or ["componente:<slug>"]
-        raise _recusar_escrita_antiga(
-            "abrange",
-            cura="'abrange' foi substituído pelo dado 'componentes' em 'trocar'.",
-            comando=f"tarefas trocar {story}",
-            stdin_doc=_montar_yaml_md({"componentes": comps}),
-        )
-
-    if ato in ("converter", "inventario", "aceite"):
-        dicas = {
-            "converter": "A conversão de incidente em story saiu do rastreador; encerre o incidente em descartada e crie a story.",
-            "inventario": "O inventário saiu do rastreador; registre peças e regras nos Compromissos do card com 'tarefas trocar <card>.compromissos'.",
-            "aceite": "O ato 'aceite' saiu do rastreador; registre o veredito na Avaliação com 'tarefas trocar <card>.avaliacao'.",
-        }
-        prox = {
-            "converter": "tarefas criar story",
-            "inventario": "tarefas trocar <card>.compromissos",
-            "aceite": "tarefas trocar <card>.avaliacao",
-        }
-        raise _recusar_escrita_antiga(ato, cura=dicas[ato], comando=prox[ato])
-
-    return None
+    if trad := _traduzir_leitura_antiga(ato, args, stdin_texto):
+        return trad
+    if trad := _traduzir_forma_antiga_em_ato_novo(ato, args, stdin_texto):
+        return trad
+    return _recusar_escrita_nome_antigo(ato, args, stdin_texto)
 
 
 def _traduzir_insumo(args: Sequence[str], stdin_texto: str) -> TraducaoLeitura:
@@ -712,6 +615,31 @@ def _traduzir_insumo(args: Sequence[str], stdin_texto: str) -> TraducaoLeitura:
     )
 
 
+def _coletar_dados_criar_antigo(pos: Sequence[str], vals: Mapping[str, list[str]]) -> dict[str, object]:
+    dados: dict[str, object] = {}
+    if pos and pos[0].lower() not in _TIPOS_CRIAR_NOVOS:
+        dados["titulo"] = pos[0]
+    for flag, chave in (("--pai", "pai"), ("--cadeira", "cadeira"), ("--executor", "executor"), ("--produto", "produto"), ("--alvo", "alvo")):
+        if flag in vals:
+            dados[chave] = vals[flag][-1]
+    if "--capacidade" in vals:
+        dados["capacidades"] = vals["--capacidade"]
+    return dados
+
+
+def _coletar_corpo_criar_antigo(vals: Mapping[str, list[str]], stdin_texto: str) -> list[str]:
+    partes = [
+        f"## {chave.strip()}\n\n{txt.strip()}"
+        for s in vals.get("--secao", ())
+        for chave, _, txt in (s.partition("="),)
+        if chave.strip()
+    ]
+    desc = (vals.get("--desc") or [""])[-1] or stdin_texto.strip()
+    if desc:
+        partes.append(desc)
+    return partes
+
+
 def _recusar_criar_antigo(args: Sequence[str], stdin_texto: str) -> TraducaoLeitura:
     pos, vals, bools = _consumir_flags_simples(
         args,
@@ -756,31 +684,8 @@ def _recusar_criar_antigo(args: Sequence[str], stdin_texto: str) -> TraducaoLeit
             stdin_doc=_montar_yaml_md(dados, corpo),
         )
 
-    dados = {}
-    if pos and pos[0].lower() not in _TIPOS_CRIAR_NOVOS:
-        dados["titulo"] = pos[0]
-    if "--pai" in vals:
-        dados["pai"] = vals["--pai"][-1]
-    if "--cadeira" in vals:
-        dados["cadeira"] = vals["--cadeira"][-1]
-    if "--executor" in vals:
-        dados["executor"] = vals["--executor"][-1]
-    if "--capacidade" in vals:
-        dados["capacidades"] = vals["--capacidade"]
-    if "--produto" in vals:
-        dados["produto"] = vals["--produto"][-1]
-    if "--alvo" in vals:
-        dados["alvo"] = vals["--alvo"][-1]
-
-    partes_corpo: list[str] = []
-    if "--secao" in vals:
-        for s in vals["--secao"]:
-            chave, _, txt = s.partition("=")
-            if chave.strip():
-                partes_corpo.append(f"## {chave.strip()}\n\n{txt.strip()}")
-    desc = (vals.get("--desc") or [""])[-1] or stdin_texto.strip()
-    if desc:
-        partes_corpo.append(desc)
+    dados = _coletar_dados_criar_antigo(pos, vals)
+    partes_corpo = _coletar_corpo_criar_antigo(vals, stdin_texto)
 
     raise _recusar_escrita_antiga(
         "criar",

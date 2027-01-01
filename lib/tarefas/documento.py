@@ -420,6 +420,109 @@ def _normalizar_texto_escalar(valor: Any, *, campo: str, ato: str) -> str | None
     return str(valor).strip()
 
 
+def _copiar_textos_nao_vazios(dados: Mapping[str, Any], payload: dict[str, Any], campos: Sequence[str]) -> None:
+    for c in campos:
+        if c in dados and dados[c] is not None:
+            val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
+            if val:
+                payload[c] = val
+
+
+def _copiar_lista_com_classe(
+    dados: Mapping[str, Any], payload: dict[str, Any], campo: str, classe: str
+) -> None:
+    if campo in dados:
+        payload[campo] = [
+            normalizar_chave_com_classe(x, classe, campo=campo, ato="criar")
+            for x in _como_lista_str(dados[campo], campo=campo, ato="criar")
+        ]
+
+
+def _montar_payload_criar_tarefa(dados: Mapping[str, Any], corpo: str, alvo_extra: str) -> dict[str, Any]:
+    payload: dict[str, Any] = {"nivel": "tarefa", "card": alvo_extra}
+    _copiar_textos_nao_vazios(dados, payload, ("titulo", "com_quem_esta"))
+    if "estado" in dados and dados["estado"] is not None:
+        est = _normalizar_texto_escalar(dados["estado"], campo="estado", ato="criar")
+        if est:
+            payload["estado"] = est.lower()
+    if corpo.strip():
+        payload["texto"] = corpo.strip()
+    return payload
+
+
+def _montar_payload_criar_insumo(dados: Mapping[str, Any], corpo: str) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    for c in ("titulo", "vira", "posicao", "com_quem_esta"):
+        if c in dados and dados[c] is not None:
+            val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
+            if val is not None:
+                payload[c] = val
+    if "tarefa" in dados and dados["tarefa"] is not None:
+        payload["tarefa"] = normalizar_num_tarefa(dados["tarefa"], ato="criar")
+    if "alvos" in dados:
+        payload["alvos"] = [
+            validar_chave_inteira(x, campo="alvos", ato="criar")
+            for x in _como_lista_str(dados["alvos"], campo="alvos", ato="criar")
+        ]
+    if "gera" in dados:
+        payload["gera"] = [
+            validar_chave_inteira(x, campo="gera", ato="criar", aceita_classe_solta=True)
+            for x in _como_lista_str(dados["gera"], campo="gera", ato="criar")
+        ]
+    if corpo.strip():
+        payload["texto"] = corpo.strip()
+    return payload
+
+
+def _montar_payload_criar_lote(dados: Mapping[str, Any], corpo: str, linha_corpo: int) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if "itens" in dados:
+        payload["itens"] = _como_lista_str(dados["itens"], campo="itens", ato="criar")
+    _copiar_textos_nao_vazios(dados, payload, ("titulo", "cadeira", "executor"))
+    _copiar_lista_com_classe(dados, payload, "capacidades", "capacidade")
+    campos = extrair_campos_corpo_card(corpo, linha_base=linha_corpo, ato="criar")
+    if campos:
+        payload["campos"] = campos
+    return payload
+
+
+def _montar_payload_criar_ideia(dados: Mapping[str, Any], corpo: str) -> dict[str, Any]:
+    payload: dict[str, Any] = {"nivel": "ideia"}
+    _copiar_textos_nao_vazios(dados, payload, ("titulo", "cadeira"))
+    _copiar_lista_com_classe(dados, payload, "capacidades", "capacidade")
+    if "produto" in dados and dados["produto"] is not None:
+        val = _normalizar_texto_escalar(dados["produto"], campo="produto", ato="criar")
+        if val:
+            payload["produto"] = normalizar_chave_com_classe(val, "produto", campo="produto", ato="criar")
+    if corpo.strip():
+        payload["texto"] = corpo.strip()
+    return payload
+
+
+def _montar_payload_criar_card(
+    tipo: str, dados: Mapping[str, Any], corpo: str, linha_corpo: int
+) -> tuple[dict[str, Any], str | None]:
+    nivel_api = "story" if tipo == "incidente" else tipo
+    fluxo_padrao = "restabelecer-producao" if tipo == "incidente" else "entregar-valor"
+    payload: dict[str, Any] = {
+        "nivel": nivel_api,
+        "fluxo": _normalizar_texto_escalar(dados.get("fluxo"), campo="fluxo", ato="criar") or fluxo_padrao,
+    }
+    _copiar_textos_nao_vazios(dados, payload, ("titulo", "cadeira", "executor"))
+    _copiar_lista_com_classe(dados, payload, "capacidades", "capacidade")
+    _copiar_lista_com_classe(dados, payload, "componentes", "componente")
+    if "pai" in dados and dados["pai"] is not None:
+        payload["pai"] = _normalizar_ref_card_dado(dados["pai"], campo="pai", ato="criar")
+    if "alvo" in dados and dados["alvo"] is not None:
+        val = _normalizar_texto_escalar(dados["alvo"], campo="alvo", ato="criar")
+        if val:
+            payload["alvo"] = validar_chave_inteira(val, campo="alvo", ato="criar")
+    campos = extrair_campos_corpo_card(corpo, linha_base=linha_corpo, ato="criar")
+    if campos:
+        payload["campos"] = campos
+    return payload, _extrair_ideias_criar(dados, payload, tipo)
+
+
 def montar_payload_criar(
     tipo: str, texto_stdin: str, *, alvo_extra: str = ""
 ) -> tuple[dict[str, Any], str | None]:
@@ -437,138 +540,17 @@ def montar_payload_criar(
         )
 
     dados, corpo, linha_corpo = separar_documento(texto_stdin, ato="criar")
-    aceitas = _CAMPOS_YAML_CRIAR[tipo]
-    _validar_chaves_conhecidas(dados, aceitas, ato="criar", contexto=f"criar {tipo}")
+    _validar_chaves_conhecidas(dados, _CAMPOS_YAML_CRIAR[tipo], ato="criar", contexto=f"criar {tipo}")
 
     if tipo in ("tarefa", "task"):
-        payload: dict[str, Any] = {"nivel": "tarefa", "card": alvo_extra}
-        if "titulo" in dados:
-            titulo = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="criar")
-            if titulo:
-                payload["titulo"] = titulo
-        if "estado" in dados and dados["estado"] is not None:
-            est = _normalizar_texto_escalar(dados["estado"], campo="estado", ato="criar")
-            if est:
-                payload["estado"] = est.lower()
-        if "com_quem_esta" in dados and dados["com_quem_esta"] is not None:
-            com = _normalizar_texto_escalar(dados["com_quem_esta"], campo="com_quem_esta", ato="criar")
-            if com:
-                payload["com_quem_esta"] = com
-        if corpo.strip():
-            payload["texto"] = corpo.strip()
-        return payload, None
-
+        return _montar_payload_criar_tarefa(dados, corpo, alvo_extra), None
     if tipo == "insumo":
-        payload = {}
-        for c in ("titulo", "vira", "posicao", "com_quem_esta"):
-            if c in dados and dados[c] is not None:
-                val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
-                if val is not None:
-                    payload[c] = val
-        if "tarefa" in dados and dados["tarefa"] is not None:
-            payload["tarefa"] = normalizar_num_tarefa(dados["tarefa"], ato="criar")
-        if "alvos" in dados:
-            payload["alvos"] = [
-                validar_chave_inteira(x, campo="alvos", ato="criar")
-                for x in _como_lista_str(dados["alvos"], campo="alvos", ato="criar")
-            ]
-        if "gera" in dados:
-            payload["gera"] = [
-                validar_chave_inteira(x, campo="gera", ato="criar", aceita_classe_solta=True)
-                for x in _como_lista_str(dados["gera"], campo="gera", ato="criar")
-            ]
-        if corpo.strip():
-            payload["texto"] = corpo.strip()
-        return payload, None
-
+        return _montar_payload_criar_insumo(dados, corpo), None
     if tipo == "lote":
-        payload = {}
-        if "itens" in dados:
-            payload["itens"] = _como_lista_str(dados["itens"], campo="itens", ato="criar")
-        if "titulo" in dados and dados["titulo"] is not None:
-            val = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="criar")
-            if val:
-                payload["titulo"] = val
-        if "capacidades" in dados:
-            payload["capacidades"] = [
-                normalizar_chave_com_classe(x, "capacidade", campo="capacidades", ato="criar")
-                for x in _como_lista_str(dados["capacidades"], campo="capacidades", ato="criar")
-            ]
-        for c in ("cadeira", "executor"):
-            if c in dados and dados[c] is not None:
-                val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
-                if val:
-                    payload[c] = val
-        campos = extrair_campos_corpo_card(corpo, linha_base=linha_corpo, ato="criar")
-        if campos:
-            payload["campos"] = campos
-        return payload, None
-
+        return _montar_payload_criar_lote(dados, corpo, linha_corpo), None
     if tipo == "ideia":
-        payload = {"nivel": "ideia"}
-        if "titulo" in dados and dados["titulo"] is not None:
-            val = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="criar")
-            if val:
-                payload["titulo"] = val
-        if "capacidades" in dados:
-            payload["capacidades"] = [
-                normalizar_chave_com_classe(x, "capacidade", campo="capacidades", ato="criar")
-                for x in _como_lista_str(dados["capacidades"], campo="capacidades", ato="criar")
-            ]
-        if "cadeira" in dados and dados["cadeira"] is not None:
-            val = _normalizar_texto_escalar(dados["cadeira"], campo="cadeira", ato="criar")
-            if val:
-                payload["cadeira"] = val
-        if "produto" in dados and dados["produto"] is not None:
-            val = _normalizar_texto_escalar(dados["produto"], campo="produto", ato="criar")
-            if val:
-                payload["produto"] = normalizar_chave_com_classe(
-                    val, "produto", campo="produto", ato="criar"
-                )
-        if corpo.strip():
-            payload["texto"] = corpo.strip()
-        return payload, None
-
-    # Card em fluxo: epico, solucao, feature, story, incidente
-    nivel_api = "story" if tipo == "incidente" else tipo
-    fluxo_padrao = "restabelecer-producao" if tipo == "incidente" else "entregar-valor"
-    payload = {
-        "nivel": nivel_api,
-        "fluxo": _normalizar_texto_escalar(dados.get("fluxo"), campo="fluxo", ato="criar")
-        or fluxo_padrao,
-    }
-    if "titulo" in dados and dados["titulo"] is not None:
-        val = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="criar")
-        if val:
-            payload["titulo"] = val
-    if "capacidades" in dados:
-        payload["capacidades"] = [
-            normalizar_chave_com_classe(x, "capacidade", campo="capacidades", ato="criar")
-            for x in _como_lista_str(dados["capacidades"], campo="capacidades", ato="criar")
-        ]
-    if "componentes" in dados:
-        payload["componentes"] = [
-            normalizar_chave_com_classe(x, "componente", campo="componentes", ato="criar")
-            for x in _como_lista_str(dados["componentes"], campo="componentes", ato="criar")
-        ]
-    if "pai" in dados and dados["pai"] is not None:
-        payload["pai"] = _normalizar_ref_card_dado(dados["pai"], campo="pai", ato="criar")
-    if "alvo" in dados and dados["alvo"] is not None:
-        val = _normalizar_texto_escalar(dados["alvo"], campo="alvo", ato="criar")
-        if val:
-            payload["alvo"] = validar_chave_inteira(val, campo="alvo", ato="criar")
-    for c in ("cadeira", "executor"):
-        if c in dados and dados[c] is not None:
-            val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
-            if val:
-                payload[c] = val
-
-    campos = extrair_campos_corpo_card(corpo, linha_base=linha_corpo, ato="criar")
-    if campos:
-        payload["campos"] = campos
-
-    ref_ideia = _extrair_ideias_criar(dados, payload, tipo)
-    return payload, ref_ideia
+        return _montar_payload_criar_ideia(dados, corpo), None
+    return _montar_payload_criar_card(tipo, dados, corpo, linha_corpo)
 
 
 def _normalizar_lista_ideias(valor: Any, *, ato: str) -> list[str]:
@@ -724,15 +706,12 @@ def normalizar_num_tarefa(
             proximo=f"tarefas {ato} --help",
             fatos={"campo": campo, "valor": "null", "validos": "inteiro >= 1 ou t<n>"},
         )
-    if isinstance(valor, bool):
-        num = 0
-    elif isinstance(valor, int):
+    num = 0
+    if type(valor) is int:
         num = valor
-    elif isinstance(valor, str):
+    elif type(valor) is str:
         m = _RE_NUM_TAREFA.fullmatch(valor.strip().lstrip("#").strip())
         num = int(m.group(1)) if m else 0
-    else:
-        num = 0
     if num < 1:
         raise Recusa(
             2,
