@@ -453,6 +453,49 @@ def _tipo_origem(receita: Mapping[str, Any], origens: Mapping[str, Mapping[str, 
     return ""
 
 
+def _decodificar_pagina_tesauro(bruto: bytes, rota: str) -> tuple[list[dict[str, Any]], str | None]:
+    try:
+        doc = json.loads(bruto.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ErroLeitorIndisponivel(f"API do acervo devolveu JSON inválido em {rota}: {exc}") from exc
+    itens = doc.get("itens") if isinstance(doc, Mapping) else None
+    if not isinstance(itens, list):
+        raise ErroLeitorIndisponivel(f"API do acervo devolveu formato inesperado em {rota}")
+    proximo = doc.get("proximo")
+    prox_str = str(proximo) if proximo is not None and str(proximo).strip() else None
+    return [item for item in itens if isinstance(item, dict)], prox_str
+
+
+def _requisitar_pagina_tesauro(
+    partes: urllib.parse.SplitResult,
+    prefixo: str,
+    cursor: str | None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    params: dict[str, str] = {
+        "campos": "codigo,estado,ficha,nomes",
+        "limite": str(_LIMITE_PAGINA_TESAURO),
+    }
+    if cursor is not None:
+        params["cursor"] = cursor
+    rota = f"{prefixo}/api/tesauro/conceitos"
+    alvo = f"{rota}?{urllib.parse.urlencode(sorted(params.items()))}"
+    conn_cls = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(partes.hostname or "", partes.port, timeout=_TIMEOUT_ACERVO_S)
+    try:
+        conn.request("GET", alvo, headers={"Accept": "application/json"})
+        resp = conn.getresponse()
+        bruto, status = resp.read(), resp.status
+    except (OSError, TimeoutError, http.client.HTTPException) as exc:
+        raise ErroLeitorIndisponivel(f"API do acervo indisponível em {rota}: {exc}") from exc
+    finally:
+        conn.close()
+    if status >= _HTTP_ERRO_SERVIDOR:
+        raise ErroLeitorIndisponivel(f"API do acervo respondeu {status} em {rota}")
+    if status != _HTTP_OK:
+        raise ErroCompilacaoProjecao(f"API do acervo recusou leitura em {alvo} (HTTP {status})")
+    return _decodificar_pagina_tesauro(bruto, rota)
+
+
 def _criar_leitor_tesauro(env: Mapping[str, str] | None) -> LeitorTesauro:
     amb = os.environ if env is None else env
     base_url = (amb.get("ACERVO_API_URL") or ACERVO_API_PADRAO).strip().rstrip("/")
@@ -461,45 +504,11 @@ def _criar_leitor_tesauro(env: Mapping[str, str] | None) -> LeitorTesauro:
         raise ErroCompilacaoProjecao(f"ACERVO_API_URL inválida: {base_url!r}")
     prefixo = partes.path.rstrip("/")
 
-    def _ler_pagina(cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
-        params: dict[str, str] = {
-            "campos": "codigo,estado,ficha,nomes",
-            "limite": str(_LIMITE_PAGINA_TESAURO),
-        }
-        if cursor is not None:
-            params["cursor"] = cursor
-        rota = f"{prefixo}/api/tesauro/conceitos"
-        alvo = f"{rota}?{urllib.parse.urlencode(sorted(params.items()))}"
-        conn_cls = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
-        conn = conn_cls(partes.hostname or "", partes.port, timeout=_TIMEOUT_ACERVO_S)
-        try:
-            conn.request("GET", alvo, headers={"Accept": "application/json"})
-            resp = conn.getresponse()
-            bruto, status = resp.read(), resp.status
-        except (OSError, TimeoutError, http.client.HTTPException) as exc:
-            raise ErroLeitorIndisponivel(f"API do acervo indisponível em {rota}: {exc}") from exc
-        finally:
-            conn.close()
-        if status >= _HTTP_ERRO_SERVIDOR:
-            raise ErroLeitorIndisponivel(f"API do acervo respondeu {status} em {rota}")
-        if status != _HTTP_OK:
-            raise ErroCompilacaoProjecao(f"API do acervo recusou leitura em {alvo} (HTTP {status})")
-        try:
-            doc = json.loads(bruto.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
-            raise ErroLeitorIndisponivel(f"API do acervo devolveu JSON inválido em {rota}: {exc}") from exc
-        itens = doc.get("itens") if isinstance(doc, Mapping) else None
-        if not isinstance(itens, list):
-            raise ErroLeitorIndisponivel(f"API do acervo devolveu formato inesperado em {rota}")
-        proximo = doc.get("proximo")
-        prox_str = str(proximo) if proximo is not None and str(proximo).strip() else None
-        return [item for item in itens if isinstance(item, dict)], prox_str
-
     def _ler_todos() -> list[dict[str, Any]]:
         acumulado: list[dict[str, Any]] = []
         cursor: str | None = None
         for _ in range(_MAX_PAGINAS_TESAURO):
-            pagina, cursor = _ler_pagina(cursor)
+            pagina, cursor = _requisitar_pagina_tesauro(partes, prefixo, cursor)
             acumulado.extend(pagina)
             if cursor is None or not pagina:
                 break
