@@ -23,6 +23,7 @@ from .fala import (
 )
 from .motor import consultar_placar, executar_rodada, formatar_placar_texto
 from .triplas import (
+    OpcoesBateriaTriplas,
     eh_fonte_triplas,
     executar_bateria_triplas,
     formatar_comparativo_triplas,
@@ -98,6 +99,63 @@ def _parsear_lista_casos(bruto: str) -> list[str] | None:
     return itens or None
 
 
+def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
+    if args.ato == "rodar":
+        placar = executar_rodada(
+            fonte=args.fonte,
+            caso_json=args.caso_json,
+            leitor=args.leitor,
+            rodada_id=args.rodada,
+            nova=args.nova,
+            casos_filtro=_parsear_lista_casos(args.casos),
+            repeticoes=args.repeticoes,
+            paralelo=args.paralelo,
+            orcamento_s=args.orcamento_s,
+            base_dir=args.base_dir,
+        )
+        return placar, formatar_placar_texto(placar)
+    if args.ato == "placar":
+        placar = consultar_placar(
+            fonte=args.fonte,
+            caso_json=args.caso_json,
+            leitor=args.leitor,
+            rodada_id=args.rodada,
+            caso_unico=args.caso,
+            base_dir=args.base_dir,
+        )
+        return placar, formatar_placar_texto(placar)
+    if args.ato == "fala":
+        if eh_fonte_triplas(args.fonte):
+            opts = OpcoesBateriaTriplas(rodada_id=args.rodada, variante=args.variante, base_dir=args.base_dir)
+            placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
+            return placar, formatar_relatorio_triplas(placar)
+        placar = executar_bateria_fala(
+            fonte=args.fonte,
+            embedder=args.embedder,
+            rodada_id=args.rodada,
+            variante=args.variante,
+            piso_inventou=args.piso_inventou,
+            base_dir=args.base_dir,
+        )
+        return placar, formatar_relatorio_fala(placar)
+    if args.ato == "triplas":
+        opts = OpcoesBateriaTriplas(
+            rodada_id=args.rodada,
+            variante=args.variante,
+            fatia=args.fatia,
+            limiar=args.limiar,
+            folga=args.folga,
+            base_dir=args.base_dir,
+        )
+        placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
+        return placar, formatar_relatorio_triplas(placar)
+    if args.ato == "placar-triplas":
+        placar = listar_placar_triplas(fonte=args.fonte, base_dir=args.base_dir)
+        return placar, formatar_comparativo_triplas(placar)
+    placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
+    return placar, formatar_comparativo_fala(placar)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _montar_parser()
     try:
@@ -110,68 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         return SAIDA_USO
 
     try:
-        if args.ato == "rodar":
-            placar = executar_rodada(
-                fonte=args.fonte,
-                caso_json=args.caso_json,
-                leitor=args.leitor,
-                rodada_id=args.rodada,
-                nova=args.nova,
-                casos_filtro=_parsear_lista_casos(args.casos),
-                repeticoes=args.repeticoes,
-                paralelo=args.paralelo,
-                orcamento_s=args.orcamento_s,
-                base_dir=args.base_dir,
-            )
-            saida_txt = formatar_placar_texto(placar)
-        elif args.ato == "placar":
-            placar = consultar_placar(
-                fonte=args.fonte,
-                caso_json=args.caso_json,
-                leitor=args.leitor,
-                rodada_id=args.rodada,
-                caso_unico=args.caso,
-                base_dir=args.base_dir,
-            )
-            saida_txt = formatar_placar_texto(placar)
-        elif args.ato == "fala":
-            if eh_fonte_triplas(args.fonte):
-                placar = executar_bateria_triplas(
-                    fonte=args.fonte,
-                    embedder=args.embedder,
-                    rodada_id=args.rodada,
-                    variante=args.variante,
-                    base_dir=args.base_dir,
-                )
-                saida_txt = formatar_relatorio_triplas(placar)
-            else:
-                placar = executar_bateria_fala(
-                    fonte=args.fonte,
-                    embedder=args.embedder,
-                    rodada_id=args.rodada,
-                    variante=args.variante,
-                    piso_inventou=args.piso_inventou,
-                    base_dir=args.base_dir,
-                )
-                saida_txt = formatar_relatorio_fala(placar)
-        elif args.ato == "triplas":
-            placar = executar_bateria_triplas(
-                fonte=args.fonte,
-                embedder=args.embedder,
-                rodada_id=args.rodada,
-                variante=args.variante,
-                fatia=args.fatia,
-                limiar=args.limiar,
-                folga=args.folga,
-                base_dir=args.base_dir,
-            )
-            saida_txt = formatar_relatorio_triplas(placar)
-        elif args.ato == "placar-triplas":
-            placar = listar_placar_triplas(fonte=args.fonte, base_dir=args.base_dir)
-            saida_txt = formatar_comparativo_triplas(placar)
-        else:
-            placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
-            saida_txt = formatar_comparativo_fala(placar)
+        placar, saida_txt = _despachar_ato(args)
     except ErroRodador as exc:
         if getattr(args, "como_json", False):
             sys.stderr.write(

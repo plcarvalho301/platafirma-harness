@@ -258,7 +258,7 @@ def julgar_rodada(
     )
 
 
-def _fechar_um_criterio(
+def fechar_criterio_bateria(
     bateria_slug: str,
     corte: CorteCriterio,
     *,
@@ -266,6 +266,7 @@ def _fechar_um_criterio(
     erros: int,
     versao_servico: str,
 ) -> dict[str, Any]:
+    """Fecha um critério de bateria pelo `fechar_bateria`, com ou sem piso de corte."""
     total = acertos + erros
     quesito = QuesitoResolvido(
         chave=f"bateria:{bateria_slug}:{corte.nome}",
@@ -464,21 +465,21 @@ def fechar_placar(
                 c1_erros += 1
 
     criterios = {
-        "criterio_1": _fechar_um_criterio(
+        "criterio_1": fechar_criterio_bateria(
             definicao.slug,
             definicao.cortes["criterio_1"],
             acertos=c1_acertos,
             erros=c1_erros,
             versao_servico=versao_servico,
         ),
-        "criterio_2": _fechar_um_criterio(
+        "criterio_2": fechar_criterio_bateria(
             definicao.slug,
             definicao.cortes["criterio_2"],
             acertos=c2_acertos,
             erros=c2_erros,
             versao_servico=versao_servico,
         ),
-        "criterio_3": _fechar_um_criterio(
+        "criterio_3": fechar_criterio_bateria(
             definicao.slug,
             definicao.cortes["criterio_3"],
             acertos=c3_acertos,

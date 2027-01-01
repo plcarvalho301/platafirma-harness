@@ -204,53 +204,58 @@ def _parsear_caso(raw: Any, indice: int) -> CasoBateria:
     )
 
 
-def _parsear_amostra_minima(raw: Any) -> int:
+def parsear_amostra_minima(raw: Any) -> int:
+    """Converte `amostra_minima` (inteiro ou prefixo numérico) validando piso >= 1."""
     if raw is None:
         return 1
     if isinstance(raw, int) and not isinstance(raw, bool):
         if raw < 1:
             raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({raw})")
         return raw
-    texto = str(raw).strip()
-    match = re.match(r"^(\d+)", texto)
-    if not match:
+    match = re.match(r"^(\d+)", str(raw).strip())
+    if not match or int(match.group(1)) < 1:
         raise ErroEntrada("amostra-minima-invalida", f"amostra_minima inválida: {raw!r}")
-    valor = int(match.group(1))
-    if valor < 1:
-        raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({valor})")
-    return valor
+    return int(match.group(1))
 
 
-def _parsear_cortes(raw: Any, *, amostra_padrao: int = 1) -> dict[str, CorteCriterio]:
+def parsear_cortes_bateria(
+    raw: Any,
+    nomes_validos: Sequence[str],
+    *,
+    amostra_padrao: int = 1,
+) -> dict[str, CorteCriterio]:
+    """Lê cortes opcionais por critério sem exigir `taxa_corte` nem `margem`."""
+    aceitos = set(nomes_validos)
     cortes = {
         nome: CorteCriterio(nome, taxa_corte=None, margem=None, amostra_minima=amostra_padrao)
-        for nome in CORTES_PADRAO
+        for nome in nomes_validos
     }
     if raw is None:
         return cortes
     if not isinstance(raw, Mapping):
         raise ErroEntrada("cortes-mal-formados", "'cortes' deve ser um objeto por critério")
     for nome, cfg in raw.items():
-        if nome not in CORTES_PADRAO:
+        chave = str(nome)
+        if chave not in aceitos:
             raise ErroEntrada(
                 "corte-desconhecido",
-                f"critério desconhecido em cortes: {nome!r} (aceitos: {sorted(CORTES_PADRAO)})",
+                f"critério desconhecido em cortes: {chave!r} (aceitos: {sorted(aceitos)})",
             )
         if not isinstance(cfg, Mapping):
-            raise ErroEntrada("cortes-mal-formados", f"corte '{nome}' deve ser um objeto")
+            raise ErroEntrada("cortes-mal-formados", f"corte '{chave}' deve ser um objeto")
         try:
             taxa_raw = cfg.get("taxa_corte")
             margem_raw = cfg.get("margem")
             taxa = None if taxa_raw is None else float(taxa_raw)
             margem = None if margem_raw is None else float(margem_raw)
-            amostra = _parsear_amostra_minima(cfg.get("amostra_minima", amostra_padrao))
+            amostra = parsear_amostra_minima(cfg.get("amostra_minima", amostra_padrao))
         except (TypeError, ValueError) as exc:
-            raise ErroEntrada("cortes-mal-formados", f"corte '{nome}' inválido: {exc}") from exc
+            raise ErroEntrada("cortes-mal-formados", f"corte '{chave}' inválido: {exc}") from exc
         if taxa is not None and not (0.0 <= taxa <= 1.0):
-            raise ErroEntrada("cortes-mal-formados", f"taxa_corte fora de faixa no corte '{nome}'")
+            raise ErroEntrada("cortes-mal-formados", f"taxa_corte fora de faixa no corte '{chave}'")
         if margem is not None and margem < 0.0:
-            raise ErroEntrada("cortes-mal-formados", f"margem negativa no corte '{nome}'")
-        cortes[nome] = CorteCriterio(nome, taxa_corte=taxa, margem=margem, amostra_minima=amostra)
+            raise ErroEntrada("cortes-mal-formados", f"margem negativa no corte '{chave}'")
+        cortes[chave] = CorteCriterio(chave, taxa_corte=taxa, margem=margem, amostra_minima=amostra)
     return cortes
 
 
@@ -350,6 +355,6 @@ def carregar_bateria(fonte: str = "", *, caso_json: str | None = None) -> Defini
         vistos.add(caso.id)
         casos.append(caso)
     slug = _slug_seguro(str(doc.get("bateria") or origem.replace(":", "-")))
-    amostra_padrao = _parsear_amostra_minima(doc.get("amostra_minima", doc.get("amostra-minima")))
-    cortes = _parsear_cortes(doc.get("cortes"), amostra_padrao=amostra_padrao)
+    amostra_padrao = parsear_amostra_minima(doc.get("amostra_minima", doc.get("amostra-minima")))
+    cortes = parsear_cortes_bateria(doc.get("cortes"), tuple(CORTES_PADRAO), amostra_padrao=amostra_padrao)
     return DefinicaoBateria(slug=slug, origem=origem, casos=tuple(casos), cortes=cortes)

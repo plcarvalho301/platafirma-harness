@@ -34,11 +34,11 @@ from typing import Any
 import yaml
 
 import raizes
-from verificador.emissao import fechar_bateria
-from verificador.tipos import QuesitoResolvido, ResultadoJulgamento
 
 from . import CorteCriterio, ErroDependencia, ErroEntrada
 from .armazenamento import _validar_id_rodada, raiz_bateria
+from .casos import parsear_amostra_minima, parsear_cortes_bateria
+from .comparador import fechar_criterio_bateria
 from .fontes import ler_documento_casa
 
 _SERVICO_MOTOR = "motor:harness:rodador-de-bateria"
@@ -130,8 +130,27 @@ def normalizar_fala(texto: str) -> str:
     return re.sub(r"\s+", " ", sem_acento).strip()
 
 
-def _normalizar(texto: str) -> str:
-    return normalizar_fala(texto)
+def ler_bloco_yaml_bateria(fonte: str) -> tuple[Mapping[str, Any], str]:
+    """Lê e valida o bloco YAML principal de uma bateria (`bateria:<slug>` ou arquivo)."""
+    origem = (fonte or "").strip()
+    if not origem:
+        raise ErroEntrada("fonte-ausente", "informe --fonte bateria:<slug> ou caminho de arquivo")
+    if origem.startswith("bateria:"):
+        texto = ler_documento_casa(origem)
+    else:
+        arq = Path(origem.removeprefix("arquivo:"))
+        if not arq.is_file():
+            raise ErroEntrada("arquivo-inexistente", f"arquivo de bateria não encontrado: {origem}")
+        texto = arq.read_text(encoding="utf-8")
+    blocos = _RE_BLOCO_YAML.findall(texto)
+    corpo_yaml = blocos[-1] if blocos else texto
+    try:
+        dados = yaml.safe_load(corpo_yaml)
+    except yaml.YAMLError as exc:
+        raise ErroEntrada("yaml-invalido", f"YAML da bateria inválido: {exc}") from exc
+    if not isinstance(dados, Mapping):
+        raise ErroEntrada("bateria-invalida", "bloco da bateria deve ser um mapa YAML")
+    return dados, origem
 
 
 def limpar_fala(texto: str) -> str:
@@ -175,46 +194,39 @@ def dividir_oracoes_ativas(texto_limpo: str, *, ampliada: bool = True) -> tuple[
     return ativas, negadas
 
 
-def _parsear_amostra_minima_fala(raw: Any) -> int:
-    if raw is None:
-        return 1
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        if raw < 1:
-            raise ErroEntrada("amostra-minima-invalida", f"amostra_minima deve ser >= 1 ({raw})")
-        return raw
-    match = re.match(r"^(\d+)", str(raw).strip())
-    if not match or int(match.group(1)) < 1:
-        raise ErroEntrada("amostra-minima-invalida", f"amostra_minima inválida: {raw!r}")
-    return int(match.group(1))
+_CRITERIOS_FALA: tuple[str, ...] = ("criterio_1", "criterio_2", "criterio_3")
 
 
-def _parsear_cortes(raw: Any, *, amostra_padrao: int = 1) -> dict[str, CorteCriterio]:
-    padrao = {
-        nome: CorteCriterio(nome, taxa_corte=None, margem=None, amostra_minima=amostra_padrao)
-        for nome in ("criterio_1", "criterio_2", "criterio_3")
-    }
-    if not isinstance(raw, Mapping):
-        return padrao
-    cortes: dict[str, CorteCriterio] = dict(padrao)
-    for nome, cfg in raw.items():
-        if not isinstance(cfg, Mapping):
-            raise ErroEntrada("corte-mal-formado", f"corte {nome!r} deve ser objeto")
-        taxa_raw = cfg.get("taxa_corte")
-        margem_raw = cfg.get("margem")
-        taxa = None if taxa_raw is None else float(taxa_raw)
-        margem = None if margem_raw is None else float(margem_raw)
-        amostra = _parsear_amostra_minima_fala(cfg.get("amostra_minima", amostra_padrao))
-        if taxa is not None and not (0.0 <= taxa <= 1.0):
-            raise ErroEntrada("corte-mal-formado", f"taxa_corte fora de faixa no corte {nome!r}")
-        if margem is not None and margem < 0.0:
-            raise ErroEntrada("corte-mal-formado", f"margem negativa no corte {nome!r}")
-        cortes[str(nome)] = CorteCriterio(
-            nome=str(nome),
-            taxa_corte=taxa,
-            margem=margem,
-            amostra_minima=amostra,
-        )
-    return cortes
+def _parsear_caso_fala(item: Any, idx: int, vistos: set[str]) -> CasoFala:
+    if not isinstance(item, Mapping):
+        raise ErroEntrada("caso-invalido", f"caso #{idx} deve ser objeto")
+    cid = str(item.get("id") or "").strip()
+    if not cid or cid in vistos:
+        raise ErroEntrada("caso-id-invalido", f"caso #{idx} com id ausente ou duplicado: {cid!r}")
+    vistos.add(cid)
+    fatia = str(item.get("fatia") or "").strip().lower()
+    bloco = str(item.get("bloco") or "").strip().lower()
+    esperado = str(item.get("esperado") or "").strip().lower()
+    fala = str(item.get("fala") or "").strip()
+    if fatia not in _FATIAS_VALIDAS:
+        raise ErroEntrada("fatia-invalida", f"caso {cid}: fatia inválida {fatia!r}")
+    if bloco not in _BLOCOS_VALIDOS:
+        raise ErroEntrada("bloco-invalido", f"caso {cid}: bloco inválido {bloco!r}")
+    if esperado not in _ESPERADOS_VALIDOS:
+        raise ErroEntrada("esperado-invalido", f"caso {cid}: esperado inválido {esperado!r}")
+    if not fala:
+        raise ErroEntrada("fala-vazia", f"caso {cid}: fala vazia")
+    return CasoFala(
+        id=cid,
+        linha=int(item.get("linha") or 0),
+        fatia=fatia,
+        bloco=bloco,
+        esperado=esperado,
+        fala=fala,
+        hibrido=bool(item.get("hibrido", False)),
+        negacao=bool(item.get("negacao", False)),
+        motivo=str(item.get("motivo") or ""),
+    )
 
 
 def _parsear_mapa_lista(raw: Any, campo: str) -> dict[str, tuple[str, ...]]:
@@ -231,82 +243,28 @@ def _parsear_mapa_lista(raw: Any, campo: str) -> dict[str, tuple[str, ...]]:
 
 def carregar_bateria_fala(fonte: str) -> DefinicaoBateriaFala:
     """Lê a bateria de fala a partir de `bateria:<slug>` ou arquivo local YAML/Markdown."""
-    fonte = (fonte or "").strip()
-    if not fonte:
-        raise ErroEntrada("fonte-ausente", "informe --fonte bateria:<slug> ou caminho de arquivo")
-    if fonte.startswith("bateria:"):
-        texto = ler_documento_casa(fonte)
-    else:
-        arq = Path(fonte)
-        if not arq.is_file():
-            raise ErroEntrada("arquivo-inexistente", f"arquivo de bateria não encontrado: {fonte}")
-        texto = arq.read_text(encoding="utf-8")
-
-    blocos = _RE_BLOCO_YAML.findall(texto)
-    corpo_yaml = blocos[-1] if blocos else texto
-    try:
-        dados = yaml.safe_load(corpo_yaml)
-    except yaml.YAMLError as exc:
-        raise ErroEntrada("yaml-invalido", f"YAML da bateria inválido: {exc}") from exc
-    if not isinstance(dados, Mapping):
-        raise ErroEntrada("bateria-invalida", "bloco da bateria deve ser um mapa YAML")
-
-    slug = str(dados.get("bateria") or fonte.split(":")[-1]).strip()
-    amostra_padrao = _parsear_amostra_minima_fala(dados.get("amostra_minima", dados.get("amostra-minima")))
-    cortes = _parsear_cortes(dados.get("cortes"), amostra_padrao=amostra_padrao)
+    dados, origem = ler_bloco_yaml_bateria(fonte)
+    slug = str(dados.get("bateria") or origem.split(":")[-1]).strip()
+    amostra_padrao = parsear_amostra_minima(dados.get("amostra_minima", dados.get("amostra-minima")))
+    cortes = parsear_cortes_bateria(dados.get("cortes"), _CRITERIOS_FALA, amostra_padrao=amostra_padrao)
     frases_literais = _parsear_mapa_lista(dados.get("frases_literais") or {}, "frases_literais")
     moldes = _parsear_mapa_lista(dados.get("moldes") or {}, "moldes")
     exemplos_sentido = _parsear_mapa_lista(dados.get("exemplos_sentido"), "exemplos_sentido")
     if not any(exemplos_sentido.values()):
         raise ErroEntrada("exemplos-vazios", "exemplos_sentido precisa ter frases de exemplo")
-
     casos_raw = dados.get("casos")
     if not isinstance(casos_raw, list) or not casos_raw:
         raise ErroEntrada("casos-ausentes", "bateria sem lista de casos")
-
     vistos: set[str] = set()
-    casos: list[CasoFala] = []
-    for idx, item in enumerate(casos_raw, start=1):
-        if not isinstance(item, Mapping):
-            raise ErroEntrada("caso-invalido", f"caso #{idx} deve ser objeto")
-        cid = str(item.get("id") or "").strip()
-        if not cid or cid in vistos:
-            raise ErroEntrada("caso-id-invalido", f"caso #{idx} com id ausente ou duplicado: {cid!r}")
-        vistos.add(cid)
-        fatia = str(item.get("fatia") or "").strip().lower()
-        bloco = str(item.get("bloco") or "").strip().lower()
-        esperado = str(item.get("esperado") or "").strip().lower()
-        fala = str(item.get("fala") or "").strip()
-        if fatia not in _FATIAS_VALIDAS:
-            raise ErroEntrada("fatia-invalida", f"caso {cid}: fatia inválida {fatia!r}")
-        if bloco not in _BLOCOS_VALIDOS:
-            raise ErroEntrada("bloco-invalido", f"caso {cid}: bloco inválido {bloco!r}")
-        if esperado not in _ESPERADOS_VALIDOS:
-            raise ErroEntrada("esperado-invalido", f"caso {cid}: esperado inválido {esperado!r}")
-        if not fala:
-            raise ErroEntrada("fala-vazia", f"caso {cid}: fala vazia")
-        casos.append(
-            CasoFala(
-                id=cid,
-                linha=int(item.get("linha") or 0),
-                fatia=fatia,
-                bloco=bloco,
-                esperado=esperado,
-                fala=fala,
-                hibrido=bool(item.get("hibrido", False)),
-                negacao=bool(item.get("negacao", False)),
-                motivo=str(item.get("motivo") or ""),
-            )
-        )
-
+    casos = tuple(_parsear_caso_fala(item, idx, vistos) for idx, item in enumerate(casos_raw, start=1))
     return DefinicaoBateriaFala(
         slug=slug,
-        origem=fonte,
+        origem=origem,
         cortes=cortes,
         frases_literais=frases_literais,
         moldes=moldes,
         exemplos_sentido=exemplos_sentido,
-        casos=tuple(casos),
+        casos=casos,
     )
 
 
@@ -316,11 +274,11 @@ def _casar_degraus_1_2(
     moldes: Mapping[str, Sequence[str]],
 ) -> tuple[str, str, str]:
     """Devolve (classe, degrau, trecho) pelos degraus 1 (literal) e 2 (molde)."""
-    norm_oracoes = [_normalizar(o) for o in oracoes]
+    norm_oracoes = [normalizar_fala(o) for o in oracoes]
     achados_1: list[tuple[int, str, str]] = []
     for classe in _CLASSES_PEDIDO:
         for frase in frases_literais.get(classe) or ():
-            fn = _normalizar(frase)
+            fn = normalizar_fala(frase)
             if not fn:
                 continue
             for o in norm_oracoes:
@@ -769,39 +727,16 @@ def _fechar_criterios(
         "criterio_2": (metricas["c2_acertos"], metricas["c2_erros"]),
         "criterio_3": (metricas["c3_acertos"], metricas["c3_erros"]),
     }
-    saida: dict[str, dict[str, Any]] = {}
-    for nome, (acertos, erros) in mapa.items():
-        corte = cortes[nome]
-        total = acertos + erros
-        quesito = QuesitoResolvido(
-            chave=f"bateria:{slug}:{nome}",
-            versao="1",
-            forma="bateria",
-            taxa_corte=corte.taxa_corte,
-            margem=corte.margem,
-            amostra_minima=corte.amostra_minima,
-        )
-        res_julg = ResultadoJulgamento(
-            servico=_SERVICO_MOTOR,
+    return {
+        nome: fechar_criterio_bateria(
+            slug,
+            cortes[nome],
+            acertos=acertos,
+            erros=erros,
             versao_servico=versao_servico,
-            casos_total=total,
-            casos_passaram=acertos,
-            casos_falharam=erros,
         )
-        veredito, constatacao, causa = fechar_bateria(quesito, res_julg)
-        saida[nome] = {
-            "acertos": acertos,
-            "erros": erros,
-            "medidos": total,
-            "taxa": round(acertos / total, 4) if total else None,
-            "taxa_corte": corte.taxa_corte,
-            "margem": corte.margem,
-            "amostra_minima": corte.amostra_minima,
-            "resultado": veredito,
-            "constatacao": constatacao,
-            "causa": causa,
-        }
-    return saida
+        for nome, (acertos, erros) in mapa.items()
+    }
 
 
 def _percentil(valores: Sequence[float], q: float) -> float | None:
@@ -822,6 +757,105 @@ def _dir_fala(bateria_slug: str, base_dir: Path | None = None) -> Path:
     return d
 
 
+def _resolver_piso_inventou(corte: CorteCriterio, piso_informado: float | None) -> float:
+    if piso_informado is not None:
+        return round(float(piso_informado), 4)
+    if corte.taxa_corte is not None:
+        return round(corte.taxa_corte + (corte.margem or 0.0), 4)
+    return 0.85
+
+
+def _preparar_matriz_fala(
+    definicao: DefinicaoBateriaFala,
+    ajuste: Sequence[CasoFala],
+) -> tuple[
+    list[str],
+    dict[str, list[int]],
+    list[str],
+    dict[str, list[int]],
+    dict[str, list[int]],
+    dict[str, tuple[str, str, str]],
+    dict[str, list[tuple[int, str]]],
+    list[str],
+]:
+    exemplos_flat: list[str] = []
+    indices_por_classe: dict[str, list[int]] = {c: [] for c in _CLASSES_PEDIDO}
+    for classe in _CLASSES_PEDIDO:
+        for ex in definicao.exemplos_sentido[classe]:
+            indices_por_classe[classe].append(len(exemplos_flat))
+            exemplos_flat.append(ex)
+    textos_unicos: list[str] = []
+    indice_texto: dict[str, int] = {}
+    mapa_inteira: dict[str, list[int]] = {}
+    mapa_oracoes: dict[str, list[int]] = {}
+    mudados: list[str] = []
+    deg12: dict[str, tuple[str, str, str]] = {}
+    for caso in definicao.casos:
+        limpo = limpar_fala(caso.fala)
+        oracoes, _neg = dividir_oracoes_ativas(limpo)
+        if oracoes != dividir_oracoes_ativas(limpo, ampliada=False)[0]:
+            mudados.append(caso.id)
+        deg12[caso.id] = _casar_degraus_1_2(oracoes, definicao.frases_literais, definicao.moldes)
+        for texto in (([limpo] if limpo else []) + oracoes):
+            if texto not in indice_texto:
+                indice_texto[texto] = len(textos_unicos)
+                textos_unicos.append(texto)
+        mapa_inteira[caso.id] = [indice_texto[limpo]] if limpo else []
+        mapa_oracoes[caso.id] = [indice_texto[o] for o in oracoes]
+    negativos: dict[str, list[tuple[int, str]]] = {"oracoes": [], "fala_inteira": []}
+    for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
+        for caso in ajuste:
+            if caso.esperado == "nenhuma":
+                for ui in mapa_u[caso.id]:
+                    negativos[unidade].append((len(exemplos_flat), caso.id))
+                    exemplos_flat.append(textos_unicos[ui])
+    return exemplos_flat, indices_por_classe, textos_unicos, mapa_inteira, mapa_oracoes, deg12, negativos, mudados
+
+
+def _escolher_calibracao_fala(
+    ajuste: Sequence[CasoFala],
+    bruto: Mapping[str, Any],
+    mapas: Mapping[str, Mapping[str, list[int]]],
+    indices_por_classe: Mapping[str, list[int]],
+    negativos: Mapping[str, Sequence[tuple[int, str]]],
+    exemplos_flat: Sequence[str],
+    deg12: Mapping[str, tuple[str, str, str]],
+    piso: float,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    bracos: list[dict[str, Any]] = []
+    for nome_var, dados_var in bruto["variantes"].items():
+        for unidade, mapa_u in mapas.items():
+            for agregador in ("max", "top2"):
+                unid_ajuste = _unidades_pontuadas(
+                    ajuste, mapa_u, dados_var["similaridades"], indices_por_classe,
+                    negativos[unidade], exemplos_flat, agregador,
+                )
+                for margens in (_PASSOS_MARGEM, (None,)):
+                    braco = _calibrar_braco(ajuste, unid_ajuste, deg12, margens, piso)
+                    if braco is not None:
+                        bracos.append({
+                            "variante": nome_var,
+                            "prefixo_fala": dados_var["prefixo_fala"],
+                            "prefixo_exemplo": dados_var["prefixo_exemplo"],
+                            "dimensao": dados_var["dimensao"],
+                            "unidade": unidade,
+                            "agregador": agregador,
+                            **braco,
+                        })
+    if not bracos:
+        raise ErroEntrada(
+            "piso-inalcancavel",
+            f"nenhum limiar no ajuste segura inventou em {piso}; os degraus 1 e 2 já passam do piso",
+        )
+    melhor = max(
+        bracos,
+        key=lambda b: (
+            b["ouvidos_degrau3"], b["ouvidos_motor"], b["quietos_motor"], b["contraste"], b["pontos_no_plato"],
+        ),
+    )
+    return {**melhor, "piso_inventou": piso}, bracos
+
+
 def executar_bateria_fala(
     *,
     fonte: str,
@@ -836,95 +870,22 @@ def executar_bateria_fala(
     avaliacao = [c for c in definicao.casos if c.fatia == "avaliacao"]
     if not ajuste or not avaliacao:
         raise ErroEntrada("fatias-incompletas", "a bateria precisa de casos nas fatias 'ajuste' e 'avaliacao'")
-
-    exemplos_flat: list[str] = []
-    indices_por_classe: dict[str, list[int]] = {c: [] for c in _CLASSES_PEDIDO}
-    for classe in _CLASSES_PEDIDO:
-        for ex in definicao.exemplos_sentido[classe]:
-            indices_por_classe[classe].append(len(exemplos_flat))
-            exemplos_flat.append(ex)
-
-    textos_unicos: list[str] = []
-    indice_texto: dict[str, int] = {}
-
-    def _registrar_texto(t: str) -> int:
-        if t not in indice_texto:
-            indice_texto[t] = len(textos_unicos)
-            textos_unicos.append(t)
-        return indice_texto[t]
-
-    mapa_inteira: dict[str, list[int]] = {}
-    mudados_pela_negacao: list[str] = []
-    mapa_oracoes: dict[str, list[int]] = {}
-    deg12_por_caso: dict[str, tuple[str, str, str]] = {}
-
-    for caso in definicao.casos:
-        limpo = limpar_fala(caso.fala)
-        oracoes, _neg = dividir_oracoes_ativas(limpo)
-        if oracoes != dividir_oracoes_ativas(limpo, ampliada=False)[0]:
-            mudados_pela_negacao.append(caso.id)
-        deg12_por_caso[caso.id] = _casar_degraus_1_2(oracoes, definicao.frases_literais, definicao.moldes)
-        mapa_inteira[caso.id] = [_registrar_texto(limpo)] if limpo else []
-        mapa_oracoes[caso.id] = [_registrar_texto(o) for o in oracoes]
-
-    # Os negativos entram como colunas a mais da mesma matriz, depois dos exemplos de sentido.
-    negativos_por_unidade: dict[str, list[tuple[int, str]]] = {"oracoes": [], "fala_inteira": []}
-    for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
-        for caso in ajuste:
-            if caso.esperado != "nenhuma":
-                continue
-            for ui in mapa_u[caso.id]:
-                negativos_por_unidade[unidade].append((len(exemplos_flat), caso.id))
-                exemplos_flat.append(textos_unicos[ui])
-
-    bruto = _vetorizar_sombra(
-        embedder,
+    (
         exemplos_flat,
+        indices_por_classe,
         textos_unicos,
-        variante=variante,
+        mapa_inteira,
+        mapa_oracoes,
+        deg12_por_caso,
+        negativos_por_unidade,
+        mudados_pela_negacao,
+    ) = _preparar_matriz_fala(definicao, ajuste)
+    bruto = _vetorizar_sombra(embedder, exemplos_flat, textos_unicos, variante=variante)
+    piso = _resolver_piso_inventou(definicao.cortes["criterio_2"], piso_inventou)
+    melhor_cfg, bracos = _escolher_calibracao_fala(
+        ajuste, bruto, {"oracoes": mapa_oracoes, "fala_inteira": mapa_inteira},
+        indices_por_classe, negativos_por_unidade, exemplos_flat, deg12_por_caso, piso,
     )
-
-    corte_inventou = definicao.cortes["criterio_2"]
-    if piso_inventou is not None:
-        piso_inventou_ef = round(float(piso_inventou), 4)
-    elif corte_inventou.taxa_corte is not None:
-        piso_inventou_ef = round(corte_inventou.taxa_corte + (corte_inventou.margem or 0.0), 4)
-    else:
-        piso_inventou_ef = 0.85
-    piso_inventou = piso_inventou_ef
-    bracos: list[dict[str, Any]] = []
-    for nome_var, dados_var in bruto["variantes"].items():
-        for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
-            for agregador in ("max", "top2"):
-                unid_ajuste = _unidades_pontuadas(
-                    ajuste, mapa_u, dados_var["similaridades"], indices_por_classe,
-                    negativos_por_unidade[unidade], exemplos_flat, agregador,
-                )
-                for margens in (_PASSOS_MARGEM, (None,)):
-                    braco = _calibrar_braco(ajuste, unid_ajuste, deg12_por_caso, margens, piso_inventou)
-                    if braco is None:
-                        continue
-                    bracos.append({
-                        "variante": nome_var,
-                        "prefixo_fala": dados_var["prefixo_fala"],
-                        "prefixo_exemplo": dados_var["prefixo_exemplo"],
-                        "dimensao": dados_var["dimensao"],
-                        "unidade": unidade,
-                        "agregador": agregador,
-                        **braco,
-                    })
-    if not bracos:
-        raise ErroEntrada(
-            "piso-inalcancavel",
-            f"nenhum limiar no ajuste segura inventou em {piso_inventou}; os degraus 1 e 2 já passam do piso",
-        )
-    melhor_cfg = max(
-        bracos,
-        key=lambda b: (
-            b["ouvidos_degrau3"], b["ouvidos_motor"], b["quietos_motor"], b["contraste"], b["pontos_no_plato"],
-        ),
-    )
-    melhor_cfg = {**melhor_cfg, "piso_inventou": piso_inventou}
 
     mapa_sel = mapa_oracoes if melhor_cfg["unidade"] == "oracoes" else mapa_inteira
     unid_sel = _unidades_pontuadas(
