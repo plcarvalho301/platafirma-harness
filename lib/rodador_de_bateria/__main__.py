@@ -14,6 +14,7 @@ from . import (
     REPETICOES_PADRAO,
     SAIDA_OK,
     SAIDA_USO,
+    ErroEntrada,
     ErroRodador,
 )
 from .fala import (
@@ -26,6 +27,7 @@ from .motor import consultar_placar, executar_rodada, formatar_placar_texto
 from .triplas import (
     OpcoesBateriaTriplas,
     eh_fonte_triplas,
+    executar_bateria_meta_motor,
     executar_bateria_triplas,
     formatar_comparativo_triplas,
     formatar_relatorio_triplas,
@@ -75,9 +77,15 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_pfala.add_argument("--base-dir", type=Path, default=None)
     p_pfala.add_argument("--json", action="store_true", dest="como_json")
 
-    p_triplas = sub.add_parser("triplas", help="Roda bateria de tradução em triplas contra um embedder, em sombra.")
+    p_triplas = sub.add_parser(
+        "triplas",
+        help="Roda bateria de tradução em triplas contra embedder em sombra ou contra biblioteca:meta-motor.",
+    )
     p_triplas.add_argument("--fonte", required=True, help="Origem: bateria:<slug> ou arquivo YAML/MD")
-    p_triplas.add_argument("--embedder", required=True, help="Slug, nome no hub ou rótulo do embedder registrado")
+    p_triplas.add_argument("--embedder", default="", help="Slug, nome no hub ou rótulo do embedder registrado")
+    p_triplas.add_argument("--meta-motor", action="store_true", help="Executa contra biblioteca:meta-motor em memória")
+    p_triplas.add_argument("--motor-dir", type=Path, default=None, help="Diretório alternativo de platafirma-motor")
+    p_triplas.add_argument("--modo-saida", default=None, help="Modo de saída opcional do meta-motor")
     p_triplas.add_argument("--rodada", default=None, help="Identificador da rodada")
     p_triplas.add_argument("--variante", default="", help="Força nome da variante no relatório")
     p_triplas.add_argument("--fatia", default="avaliacao", choices=["ajuste", "avaliacao"])
@@ -138,6 +146,10 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
         )
         return placar, formatar_relatorio_fala(placar)
     if args.ato == "triplas":
+        if not args.meta_motor and not args.embedder:
+            raise ErroEntrada("executor-ausente", "informe --embedder <modelo> ou --meta-motor")
+        if args.meta_motor and args.embedder:
+            raise ErroEntrada("executor-ambiguo", "use --embedder ou --meta-motor, não ambos")
         opts = OpcoesBateriaTriplas(
             rodada_id=args.rodada,
             variante=args.variante,
@@ -145,8 +157,14 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
             limiar=args.limiar,
             folga=args.folga,
             base_dir=args.base_dir,
+            meta_motor=args.meta_motor,
+            motor_dir=args.motor_dir,
+            modo_saida=args.modo_saida,
         )
-        placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
+        if args.meta_motor:
+            placar = executar_bateria_meta_motor(args.fonte, opts)
+        else:
+            placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
         return placar, formatar_relatorio_triplas(placar)
     if args.ato == "placar-triplas":
         placar = listar_placar_triplas(fonte=args.fonte, base_dir=args.base_dir)

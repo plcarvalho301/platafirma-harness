@@ -11,6 +11,7 @@ import json
 import math
 import re
 import statistics
+import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -18,11 +19,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import meta_motor_loader
+import raizes
+
 from . import (
     PAPEIS_TRIPLA,
     CasoTripla,
     CorteCriterio,
     DefinicaoBateriaTriplas,
+    ErroDependencia,
     ErroEntrada,
     ExemploTripla,
     RegraTripla,
@@ -48,6 +53,16 @@ _PASSOS_FOLGA = tuple(round(p * 0.01, 2) for p in range(21))
 _SEM_NEGATIVO = -1.0
 
 
+_CLASSIFICACOES: tuple[str, ...] = (
+    "acerto",
+    "omissao",
+    "troca",
+    "invencao",
+    "disparo-em-negativo",
+)
+_PRAZO_META_MOTOR_S = 2.0
+
+
 @dataclass(frozen=True, slots=True)
 class OpcoesBateriaTriplas:
     """Parâmetros de execução de uma rodada de bateria em triplas."""
@@ -58,6 +73,20 @@ class OpcoesBateriaTriplas:
     limiar: float | None = None
     folga: float | None = None
     base_dir: Path | None = None
+    meta_motor: bool = False
+    motor_dir: Path | None = None
+    modo_saida: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PredicaoTripla:
+    """Saída medida de um caso individual da bateria em triplas."""
+
+    triplas: tuple[TriplaEsperada, ...]
+    degrau: str
+    score: float
+    exemplo_mais_proximo: str = ""
+    candidatos: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +96,7 @@ class _OracaoPontuada:
     exemplo_pos: str
     score_neg: float
     exemplo_neg: str
+    candidatos: tuple[dict[str, Any], ...] = ()
 
 
 def eh_bateria_triplas(dados: Mapping[str, Any]) -> bool:
@@ -237,11 +267,59 @@ def comparar_triplas(
     }
 
 
+def _classificar_caso(esperado: Sequence[TriplaEsperada], comp: Mapping[str, Any]) -> str:
+    omitidos = comp["elementos_omitidos"]
+    extras = comp["elementos_inventados_ou_trocados"]
+    if omitidos == 0 and extras == 0:
+        return "acerto"
+    if not esperado:
+        return "disparo-em-negativo"
+    if omitidos > 0 and extras == 0:
+        return "omissao"
+    if omitidos == 0 and extras > 0:
+        return "invencao"
+    return "troca"
+
+
+def _normalizar_predicao(bruto: Any) -> PredicaoTripla:
+    if isinstance(bruto, PredicaoTripla):
+        return bruto
+    if isinstance(bruto, tuple) and len(bruto) == 4:
+        return PredicaoTripla(triplas=bruto[0], degrau=bruto[1], score=bruto[2], exemplo_mais_proximo=bruto[3])
+    return PredicaoTripla(triplas=(), degrau="nenhum", score=-1.0)
+
+
+def _montar_registro_caso(
+    caso: CasoTripla,
+    pred: PredicaoTripla,
+    comp: Mapping[str, Any],
+    classificacao: str,
+) -> dict[str, Any]:
+    devolvido = [t.como_dict() for t in pred.triplas]
+    return {
+        "id": caso.id,
+        "bloco": caso.bloco,
+        "classificacao": classificacao,
+        "fala": caso.fala,
+        "esperado": [t.como_dict() for t in caso.esperado],
+        "devolvido": devolvido,
+        "previsto": devolvido,
+        "degrau": pred.degrau,
+        "score": round(pred.score, 4),
+        "exemplo_mais_proximo": pred.exemplo_mais_proximo,
+        "candidatos": list(pred.candidatos),
+        "omitidos": comp["faltantes"],
+        "inventados_ou_trocados": comp["extras_ou_trocados"],
+    }
+
+
 def avaliar_predicoes_triplas(
     casos: Sequence[CasoTripla],
-    predicoes: Mapping[str, tuple[tuple[TriplaEsperada, ...], str, float, str]],
+    predicoes: Mapping[str, Any],
+    *,
+    detalhar: bool = True,
 ) -> dict[str, Any]:
-    """Agrega taxas separadas de omissão e invenção/troca sobre um conjunto de casos."""
+    """Agrega taxas e classifica todos os casos avaliados com fala inteira e candidatos."""
     esp_tot = emi_tot = ace_tot = omi_tot = inv_tot = 0
     casos_exatos = sem_tripla = silencio_certo = silencio_inventou = 0
     por_papel = {
@@ -249,23 +327,27 @@ def avaliar_predicoes_triplas(
         for p in _PAPEIS_TODOS
     }
     por_bloco: dict[str, dict[str, int]] = {}
+    por_classificacao: dict[str, int] = {nome: 0 for nome in _CLASSIFICACOES}
+    casos_avaliados: list[dict[str, Any]] = []
     erros: list[dict[str, Any]] = []
 
     for caso in casos:
-        prev, deg, score, exemplo = predicoes.get(caso.id, ((), "nenhum", -1.0, ""))
-        comp = comparar_triplas(caso.esperado, prev)
+        pred = _normalizar_predicao(predicoes.get(caso.id))
+        comp = comparar_triplas(caso.esperado, pred.triplas)
         esp_tot += comp["elementos_esperados"]
         emi_tot += comp["elementos_emitidos"]
         ace_tot += comp["elementos_acertados"]
         omi_tot += comp["elementos_omitidos"]
         inv_tot += comp["elementos_inventados_ou_trocados"]
 
-        exato = comp["elementos_omitidos"] == 0 and comp["elementos_inventados_ou_trocados"] == 0
+        classificacao = _classificar_caso(caso.esperado, comp)
+        por_classificacao[classificacao] += 1
+        exato = classificacao == "acerto"
         casos_exatos += int(exato)
         if not caso.esperado:
             sem_tripla += 1
-            silencio_certo += int(not prev)
-            silencio_inventou += int(bool(prev))
+            silencio_certo += int(not pred.triplas)
+            silencio_inventou += int(bool(pred.triplas))
 
         bl = por_bloco.setdefault(
             caso.bloco,
@@ -280,21 +362,11 @@ def avaliar_predicoes_triplas(
             for chave, valor in cont.items():
                 por_papel[papel][chave] += valor
 
-        if not exato:
-            erros.append(
-                {
-                    "id": caso.id,
-                    "bloco": caso.bloco,
-                    "degrau": deg,
-                    "score": round(score, 4),
-                    "exemplo_mais_proximo": exemplo,
-                    "esperado": [t.como_dict() for t in caso.esperado],
-                    "previsto": [t.como_dict() for t in prev],
-                    "omitidos": comp["faltantes"],
-                    "inventados_ou_trocados": comp["extras_ou_trocados"],
-                    "fala": caso.fala[:160],
-                }
-            )
+        if detalhar:
+            registro = _montar_registro_caso(caso, pred, comp, classificacao)
+            casos_avaliados.append(registro)
+            if not exato:
+                erros.append(registro)
 
     por_papel_com_taxas = {
         papel: {
@@ -322,8 +394,10 @@ def avaliar_predicoes_triplas(
         "taxa_cobertura": round(ace_tot / esp_tot, 4) if esp_tot else 1.0,
         "taxa_invencao_ou_troca": round(inv_tot / emi_tot, 4) if emi_tot else 0.0,
         "taxa_precisao": round(ace_tot / emi_tot, 4) if emi_tot else 1.0,
+        "por_classificacao": por_classificacao,
         "por_papel": por_papel_com_taxas,
         "por_bloco": por_bloco,
+        "casos": casos_avaliados,
         "erros": erros,
     }
 
@@ -407,6 +481,40 @@ def _casar_degraus_1_2(
     return (), "nenhum", ""
 
 
+def _top_candidatos_sombra(
+    linha: Sequence[float],
+    positivos: Sequence[tuple[int, ExemploTripla]],
+    cols_neg: Sequence[tuple[int, str]],
+    limite: int = 3,
+) -> tuple[dict[str, Any], ...]:
+    itens: list[tuple[float, dict[str, Any]]] = [
+        (
+            linha[col],
+            {
+                "indice": "exemplos_sentido",
+                "tipo": "positivo",
+                "texto": ex.texto,
+                "medida": round(linha[col], 4),
+            },
+        )
+        for col, ex in positivos
+    ]
+    itens.extend(
+        (
+            linha[col],
+            {
+                "indice": "exemplos_sentido",
+                "tipo": "negativo",
+                "texto": txt,
+                "medida": round(linha[col], 4),
+            },
+        )
+        for col, txt in cols_neg
+    )
+    itens.sort(key=lambda par: par[0], reverse=True)
+    return tuple(item for _, item in itens[:limite])
+
+
 def _pontuar_oracoes(
     casos: Sequence[CasoTripla],
     mapa_oracoes: Mapping[str, list[int]],
@@ -438,6 +546,7 @@ def _pontuar_oracoes(
                     exemplo_pos=ex_pos.texto if ex_pos is not None else "",
                     score_neg=sc_neg,
                     exemplo_neg=txt_neg,
+                    candidatos=_top_candidatos_sombra(linha, positivos, cols_neg),
                 )
             )
         saida[caso.id] = lista
@@ -448,18 +557,26 @@ def _prever_caso_degrau3(
     oracoes: Sequence[_OracaoPontuada],
     limiar: float,
     folga: float | None,
-) -> tuple[tuple[TriplaEsperada, ...], float, str]:
+) -> PredicaoTripla:
     triplas: list[TriplaEsperada] = []
     melhor_score = -1.0
     melhor_ex = ""
+    melhores_cands: tuple[dict[str, Any], ...] = ()
     for item in oracoes:
         if item.score_pos > melhor_score:
             melhor_score = item.score_pos
             melhor_ex = item.exemplo_pos
+            melhores_cands = item.candidatos
         passou_folga = folga is None or (item.score_pos - item.score_neg >= folga)
         if item.score_pos >= limiar and passou_folga:
             _acumular_triplas(triplas, item.triplas_pos)
-    return tuple(triplas), melhor_score, melhor_ex
+    return PredicaoTripla(
+        triplas=tuple(triplas),
+        degrau="sentido" if triplas else "nenhum",
+        score=melhor_score,
+        exemplo_mais_proximo=melhor_ex,
+        candidatos=melhores_cands,
+    )
 
 
 def _calibrar_ajuste(
@@ -474,15 +591,14 @@ def _calibrar_ajuste(
     plato: list[tuple[float, float | None]] = []
     for folga in folgas:
         for limiar in _PASSOS_LIMIAR:
-            preds: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
+            preds: dict[str, PredicaoTripla] = {}
             for c in ajuste:
                 t12, d12, tr12 = deg12[c.id]
                 if t12:
-                    preds[c.id] = (t12, d12, 1.0, tr12)
+                    preds[c.id] = PredicaoTripla(triplas=t12, degrau=d12, score=1.0, exemplo_mais_proximo=tr12)
                 else:
-                    t3, sc, ex = _prever_caso_degrau3(pontuadas[c.id], limiar, folga)
-                    preds[c.id] = (t3, "sentido" if t3 else "nenhum", sc, ex)
-            met = avaliar_predicoes_triplas(ajuste, preds)
+                    preds[c.id] = _prever_caso_degrau3(pontuadas[c.id], limiar, folga)
+            met = avaliar_predicoes_triplas(ajuste, preds, detalhar=False)
             erros_tot = met["elementos_omitidos"] + met["elementos_inventados_ou_trocados"]
             chave = (-erros_tot, -met["elementos_inventados_ou_trocados"], met["casos_silencio_certo"])
             if melhor_chave is None or chave > melhor_chave:
@@ -573,15 +689,16 @@ def _medir_modos_triplas(
     ajuste: tuple[float, float | None, str],
 ) -> dict[str, dict[str, Any]]:
     limiar, folga, versao_svc = ajuste
-    preds_12: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
-    preds_d3: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
-    preds_3d: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
+    preds_12: dict[str, PredicaoTripla] = {}
+    preds_d3: dict[str, PredicaoTripla] = {}
+    preds_3d: dict[str, PredicaoTripla] = {}
     for c in casos_alvo:
         t12, d12, tr12 = deg12[c.id]
-        t3, sc, ex = _prever_caso_degrau3(pontuadas[c.id], limiar, folga)
-        preds_12[c.id] = (t12, d12, 1.0 if t12 else 0.0, tr12)
-        preds_d3[c.id] = (t3, "sentido" if t3 else "nenhum", sc, ex)
-        preds_3d[c.id] = preds_12[c.id] if t12 else preds_d3[c.id]
+        p3 = _prever_caso_degrau3(pontuadas[c.id], limiar, folga)
+        p12 = PredicaoTripla(triplas=t12, degrau=d12, score=1.0 if t12 else 0.0, exemplo_mais_proximo=tr12)
+        preds_12[c.id] = p12
+        preds_d3[c.id] = p3
+        preds_3d[c.id] = p12 if t12 else p3
 
     saida: dict[str, dict[str, Any]] = {}
     for chave, preds, versao in (
@@ -683,31 +800,316 @@ def listar_placar_triplas(*, fonte: str, base_dir: Path | None = None) -> dict[s
     return {"bateria": slug, "modo": "triplas", "rodadas": rodadas}
 
 
+def _coletar_candidatos_bloco_laudo(
+    laudo_sintonia: Mapping[str, Any],
+    indice_padrao: str,
+    saida: list[dict[str, Any]],
+) -> None:
+    mat = laudo_sintonia.get("material")
+    if not isinstance(mat, Mapping):
+        return
+    indice_info = mat.get("indice")
+    nome_indice = (
+        str(indice_info.get("ficha") or indice_padrao)
+        if isinstance(indice_info, Mapping)
+        else indice_padrao
+    )
+    for entrada in mat.get("entradas") or ():
+        if not isinstance(entrada, Mapping):
+            continue
+        for cand in (entrada.get("candidatos") or ())[:3]:
+            if not isinstance(cand, Mapping):
+                continue
+            saida.append(
+                {
+                    "indice": nome_indice,
+                    "chave": str(cand.get("chave") or ""),
+                    "texto": str(cand.get("texto") or ""),
+                    "medida": round(float(cand.get("medida") or 0.0), 4),
+                    "rotulos": cand.get("rotulos"),
+                }
+            )
+
+
+def _extrair_candidatos_laudo(material: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
+    sentido = material.get("sentido")
+    if not isinstance(sentido, Mapping):
+        return ()
+    coletados: list[dict[str, Any]] = []
+    if isinstance(sentido.get("laudo"), Mapping):
+        _coletar_candidatos_bloco_laudo(
+            sentido["laudo"], str(sentido.get("sintonia") or "sentido"), coletados
+        )
+    for chave_mapa in ("indices", "laudos"):
+        bloco = sentido.get(chave_mapa)
+        if not isinstance(bloco, Mapping):
+            continue
+        for nome, item in bloco.items():
+            if not isinstance(item, Mapping):
+                continue
+            laudo_item = item.get("laudo") if isinstance(item.get("laudo"), Mapping) else item
+            if isinstance(laudo_item, Mapping):
+                _coletar_candidatos_bloco_laudo(laudo_item, str(nome), coletados)
+    coletados.sort(key=lambda item: float(item.get("medida") or 0.0), reverse=True)
+    vistos: set[tuple[str, str, str]] = set()
+    unicos: list[dict[str, Any]] = []
+    for item in coletados:
+        assinatura = (str(item.get("indice")), str(item.get("chave")), str(item.get("texto")))
+        if assinatura in vistos:
+            continue
+        vistos.add(assinatura)
+        unicos.append(item)
+        if len(unicos) >= 6:
+            break
+    return tuple(unicos)
+
+
+def _extrair_triplas_laudo(material: Mapping[str, Any]) -> tuple[tuple[TriplaEsperada, ...], str, float, str]:
+    triplas: list[TriplaEsperada] = []
+    degraus: list[str] = []
+    melhor_score = -1.0
+    melhor_ex = ""
+    for frase in material.get("frases") or ():
+        if not isinstance(frase, Mapping):
+            continue
+        sujeito = str(frase.get("sujeito") or "").strip() or None
+        verbo = str(frase.get("verbo") or "").strip() or None
+        objeto = str(frase.get("objeto") or "").strip() or None
+        negada = bool(frase.get("negada", False))
+        if any((sujeito, verbo, objeto)):
+            tripla = TriplaEsperada(sujeito=sujeito, verbo=verbo, objeto=objeto, negada=negada)
+            if tripla not in triplas:
+                triplas.append(tripla)
+        deg = str(frase.get("degrau") or "").strip()
+        if deg and deg not in degraus:
+            degraus.append(deg)
+        ex = frase.get("exemplo_mais_proximo")
+        if isinstance(ex, Mapping):
+            med = float(ex.get("medida") or -1.0)
+            if med > melhor_score:
+                melhor_score = med
+                melhor_ex = str(ex.get("texto") or ex.get("chave") or "")
+    degrau_txt = "+".join(degraus) if degraus else "nenhum"
+    return tuple(triplas), degrau_txt, melhor_score, melhor_ex
+
+
+def _executar_caso_meta_motor(
+    bib: meta_motor_loader.MetaMotorCarregado,
+    caso: CasoTripla,
+    opts: OpcoesBateriaTriplas,
+    socket_sintonia: Path,
+) -> tuple[PredicaoTripla, float]:
+    kwargs: dict[str, Any] = {}
+    if opts.limiar is not None:
+        kwargs["limiar"] = float(opts.limiar)
+    if opts.folga is not None:
+        kwargs["folga"] = float(opts.folga)
+    if opts.modo_saida:
+        kwargs["modo_saida"] = opts.modo_saida
+    try:
+        pedido = bib.Pedido(fala=caso.fala, remetente="ente:dono", **kwargs)
+    except (TypeError, ValueError) as exc:
+        raise ErroEntrada("pedido-meta-motor-invalido", str(exc)) from exc
+
+    inicio = time.perf_counter()
+    resultado = bib.ler_fala(
+        pedido,
+        prazo_s=_PRAZO_META_MOTOR_S,
+        caminho_socket_sintonia=socket_sintonia,
+    )
+    dur_ms = round((time.perf_counter() - inicio) * 1000.0, 2)
+    if not resultado.ok or resultado.laudo is None:
+        motivo = str(resultado.causa or resultado.codigo or "sem-laudo")
+        return PredicaoTripla(triplas=(), degrau="erro", score=-1.0, exemplo_mais_proximo=motivo), dur_ms
+
+    dados = resultado.como_dict()["laudo"]
+    material = dados.get("material") if isinstance(dados, Mapping) else {}
+    if not isinstance(material, Mapping):
+        return PredicaoTripla(triplas=(), degrau="nenhum", score=-1.0), dur_ms
+    triplas, degrau, score, exemplo = _extrair_triplas_laudo(material)
+    candidatos = _extrair_candidatos_laudo(material)
+    if score < 0.0 and candidatos:
+        score = float(candidatos[0].get("medida") or -1.0)
+        exemplo = str(candidatos[0].get("texto") or candidatos[0].get("chave") or "")
+    return (
+        PredicaoTripla(
+            triplas=triplas,
+            degrau=degrau,
+            score=score,
+            exemplo_mais_proximo=exemplo,
+            candidatos=candidatos,
+        ),
+        dur_ms,
+    )
+
+
+def executar_bateria_meta_motor(
+    fonte: str,
+    opcoes: OpcoesBateriaTriplas | None = None,
+) -> dict[str, Any]:
+    """Executa a bateria de tradução em triplas diretamente contra `biblioteca:meta-motor`."""
+    opts = opcoes or OpcoesBateriaTriplas(meta_motor=True)
+    fatia_alvo = (opts.fatia or "avaliacao").strip().lower()
+    if fatia_alvo not in _FATIAS_VALIDAS:
+        raise ErroEntrada("fatia-invalida", f"--fatia deve ser 'ajuste' ou 'avaliacao' (recebido {opts.fatia!r})")
+    definicao = carregar_bateria_triplas(fonte)
+    casos_alvo = [c for c in definicao.casos if c.fatia == fatia_alvo]
+    if not casos_alvo:
+        raise ErroEntrada("fatia-vazia", f"nenhum caso encontrado na fatia '{fatia_alvo}'")
+    try:
+        bib = meta_motor_loader.carregar_meta_motor(opts.motor_dir)
+    except (FileNotFoundError, RuntimeError, OSError) as exc:
+        raise ErroDependencia("meta-motor-indisponivel", str(exc)) from exc
+
+    socket_sintonia = raizes.instancia() / "var" / "sintonia" / "sintonia.sock"
+    predicoes: dict[str, PredicaoTripla] = {}
+    latencias: list[float] = []
+    for caso in casos_alvo:
+        pred, dur_ms = _executar_caso_meta_motor(bib, caso, opts, socket_sintonia)
+        predicoes[caso.id] = pred
+        latencias.append(dur_ms)
+
+    versao_svc = f"meta-motor@{bib.revisao[:12]}"
+    met = avaliar_predicoes_triplas(casos_alvo, predicoes)
+    medicao = {
+        "tres_degraus": {
+            **met,
+            "criterios": fechar_criterios_triplas(definicao.slug, definicao.cortes, met, versao_svc),
+        }
+    }
+    ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    rid = _validar_rodada(opts.rodada_id) if opts.rodada_id else f"{ts_id}-meta-motor-{fatia_alvo}"
+    relatorio: dict[str, Any] = {
+        "bateria": definicao.slug,
+        "modo": "triplas",
+        "executor": "biblioteca:meta-motor",
+        "fatia_medida": fatia_alvo,
+        "rodada_id": rid,
+        "executada_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "embedder": {
+            "modelo": "biblioteca:meta-motor",
+            "rotulo": versao_svc,
+            "revisao": bib.revisao,
+            "device": "sintonia",
+            "dtype": "-",
+            "dimensao": None,
+            "carga_ms": None,
+            "latencia_p50_ms": _percentil(latencias, 0.50),
+            "latencia_p95_ms": _percentil(latencias, 0.95),
+        },
+        "calibracao_ajuste": {
+            "variante": opts.variante or "meta-motor",
+            "limiar": opts.limiar,
+            "folga": opts.folga,
+            "modo_saida": opts.modo_saida,
+        },
+        "medicao": medicao,
+    }
+    destino = _dir_triplas(definicao.slug, opts.base_dir) / f"{rid}.json"
+    destino.write_text(json.dumps(relatorio, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    relatorio["arquivo"] = str(destino)
+    return relatorio
+
+
+def _formatar_triplas_linha(triplas: Sequence[Mapping[str, Any]]) -> str:
+    if not triplas:
+        return "(vazio)"
+    partes: list[str] = []
+    for item in triplas:
+        campos = [f"{p}={item[p]}" for p in PAPEIS_TRIPLA if item.get(p)]
+        if item.get("negada"):
+            campos.append("negada=sim")
+        partes.append("("+ ", ".join(campos) + ")")
+    return " ; ".join(partes)
+
+
+def _formatar_pares_erro(itens: Sequence[Mapping[str, Any]]) -> str:
+    return ", ".join(f"{it.get('papel')}={it.get('valor')}" for it in itens)
+
+
+def _formatar_candidatos_linha(candidatos: Sequence[Mapping[str, Any]]) -> str:
+    trechos: list[str] = []
+    for cand in candidatos[:4]:
+        ind = str(cand.get("indice") or "").removeprefix("indice:")
+        chave = str(cand.get("chave") or "")
+        texto = str(cand.get("texto") or "")
+        medida = cand.get("medida")
+        prefixo = f"{ind}:{chave}" if chave else ind
+        rotulo = f"{prefixo} «{texto}»" if texto else prefixo
+        trechos.append(f"{rotulo} ({medida})")
+    return " | ".join(trechos)
+
+
+def _formatar_bloco_caso(item: Mapping[str, Any], *, mostrar_detalhes: bool) -> list[str]:
+    cls = str(item.get("classificacao") or ("erro" if item.get("omitidos") or item.get("inventados_ou_trocados") else "acerto"))
+    devolvido = item.get("devolvido") if "devolvido" in item else item.get("previsto", [])
+    linhas = [
+        f"[{cls}] {item['id']} ({item['bloco']}) · degrau={item['degrau']} · score={item['score']}",
+        f"  fala: {item['fala']}",
+        f"  esperado: {_formatar_triplas_linha(item.get('esperado') or ())}",
+        f"  devolvido: {_formatar_triplas_linha(devolvido or ())}",
+    ]
+    if mostrar_detalhes:
+        if item.get("omitidos"):
+            linhas.append(f"  omitidos: {_formatar_pares_erro(item['omitidos'])}")
+        if item.get("inventados_ou_trocados"):
+            linhas.append(f"  extras/trocados: {_formatar_pares_erro(item['inventados_ou_trocados'])}")
+    candidatos = item.get("candidatos") or ()
+    if candidatos and mostrar_detalhes:
+        linhas.append(f"  candidatos: {_formatar_candidatos_linha(candidatos)}")
+    elif mostrar_detalhes and item.get("exemplo_mais_proximo"):
+        linhas.append(f"  proximo: {item['exemplo_mais_proximo']}")
+    return linhas
+
+
 def formatar_relatorio_triplas(rel: Mapping[str, Any]) -> str:
-    """Formata o relatório de medição em triplas separando omissão e invenção/troca."""
+    """Formata o relatório caso a caso com resumo compacto no topo, erros primeiro e acertos depois."""
     emb = rel["embedder"]
     cal = rel["calibracao_ajuste"]
+    principal = rel["medicao"]["tres_degraus"]
+    cont = principal.get("por_classificacao") or {}
+    resumo_cls = " · ".join(f"{nome}={cont.get(nome, 0)}" for nome in _CLASSIFICACOES)
     linhas = [
-        f"bateria: {rel['bateria']} · rodada: {rel['rodada_id']} · modo: triplas · fatia: {rel['fatia_medida']}",
-        f"embedder: {emb['modelo']} ({emb['rotulo']}) · dim={emb['dimensao']} · p50={emb['latencia_p50_ms']} ms",
-        f"calibracao (ajuste): variante={cal['variante']} · limiar={cal['limiar']} · folga={cal['folga']}",
+        (
+            f"bateria: {rel['bateria']} · rodada: {rel['rodada_id']} · fatia: {rel['fatia_medida']} "
+            f"· executor: {emb['rotulo']} (p50={emb['latencia_p50_ms']} ms)"
+        ),
+        f"resumo: {principal['casos_exatos']}/{principal['casos_total']} exatos · {resumo_cls}",
+        (
+            f"taxas: omissao={principal['elementos_omitidos']}/{principal['elementos_esperados']} "
+            f"({principal['taxa_omissao']}) · invencao/troca={principal['elementos_inventados_ou_trocados']}/"
+            f"{principal['elementos_emitidos']} ({principal['taxa_invencao_ou_troca']}) · "
+            f"silencio={principal['casos_silencio_certo']}/{principal['casos_sem_tripla']}"
+        ),
+        f"calibracao: variante={cal.get('variante')} · limiar={cal.get('limiar')} · folga={cal.get('folga')}",
     ]
-    for chave, rotulo in (
-        ("degraus_1_2", "degraus 1+2 (sem embedder)"),
-        ("degrau3_isolado", "degrau 3 isolado (sentido)"),
-        ("tres_degraus", "motor completo (1+2+3)"),
-    ):
-        bl = rel["medicao"][chave]
-        linhas.append(f"\n[{rotulo}]")
+    if "degraus_1_2" in rel["medicao"] and "degrau3_isolado" in rel["medicao"]:
+        d12 = rel["medicao"]["degraus_1_2"]
+        d3 = rel["medicao"]["degrau3_isolado"]
         linhas.append(
-            f"  omissao: {bl['elementos_omitidos']}/{bl['elementos_esperados']} "
-            f"(taxa {bl['taxa_omissao']}) · invencao/troca: {bl['elementos_inventados_ou_trocados']}/"
-            f"{bl['elementos_emitidos']} (taxa {bl['taxa_invencao_ou_troca']}) · "
-            f"silencio: {bl['casos_silencio_certo']}/{bl['casos_sem_tripla']}"
+            f"referencia: 1+2={d12['casos_exatos']}/{d12['casos_total']} exatos · "
+            f"degrau3={d3['casos_exatos']}/{d3['casos_total']} exatos"
         )
-        for cn in _CRITERIOS_TRIPLAS:
-            c = bl["criterios"][cn]
-            linhas.append(f"  {cn}: {c['resultado']} ({c['constatacao']}) · {c['causa']}")
+
+    casos = principal.get("casos")
+    if isinstance(casos, list) and casos:
+        erros = [c for c in casos if c.get("classificacao") != "acerto"]
+        acertos = [c for c in casos if c.get("classificacao") == "acerto"]
+    else:
+        erros = list(principal.get("erros") or ())
+        acertos = []
+
+    linhas.append(f"\n== ERROS ({len(erros)}) ==")
+    if not erros:
+        linhas.append("(nenhum erro)")
+    for item in erros:
+        linhas.extend(_formatar_bloco_caso(item, mostrar_detalhes=True))
+
+    linhas.append(f"\n== ACERTOS ({len(acertos)}) ==")
+    if not acertos:
+        linhas.append("(nenhum acerto registrado)")
+    for item in acertos:
+        linhas.extend(_formatar_bloco_caso(item, mostrar_detalhes=False))
     return "\n".join(linhas)
 
 
