@@ -72,7 +72,6 @@ POR_HEALTHCHECK = {
     "keycloak": "keycloak",
     "keycloak-db": "keycloak-db",
     "landing": "landing",
-    "motor-busca": "motor-busca",
     "acervo": "acervo",
     "casa-db": "casa-db",
     "analise-db": "analise-db",

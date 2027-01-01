@@ -417,7 +417,6 @@ permitido:
     substrato:analise: todos
     substrato:balde-acervo: todos
     substrato:biblioteca: todos
-    substrato:cache-busca: todos
     substrato:casa:claudinho: todos
     substrato:estado-do-host: todos
     substrato:eventos: todos
@@ -426,7 +425,6 @@ permitido:
     substrato:idp: todos
     substrato:malha: todos
     substrato:memoria-do-motor: todos
-    substrato:motor: todos
     substrato:rastreador: todos
     substrato:release: todos
     substrato:sessao: todos

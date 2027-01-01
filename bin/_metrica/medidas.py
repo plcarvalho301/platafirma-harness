@@ -70,7 +70,6 @@ FICHA_DO_SERVICO = {
     "keycloak": "servico:iam:keycloak",
     "keycloak-db": "stack:iam",
     "landing": "servico:taipa:landing",
-    "motor-busca": "stack:busca",
     "acervo": "servico:acervo:acervo",
     "casa-db": "servico:casa-db:casa-db",
     "analise-db": "servico:analise-db:analise-db",

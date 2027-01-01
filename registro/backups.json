@@ -145,12 +145,6 @@
       },
       "_nota": "platafirma-harness:bin/_infra/backup-rastreador.sh (#4881). O dono ligou a cópia diária em 2026-12-14; o piso (64 KiB) repete o PISO_BYTES do script."
     },
-    "motor-db": {
-      "o_que": "Postgres do motor de busca (schema motor: índice, trecho e vetor)",
-      "cobertura": "nenhuma",
-      "alcance": "aqui",
-      "_nota": "Materialização reproduzível a partir do acervo e do balde (motor indexar); entra no registro para cobrir os 10 Postgres de registro/bancos.json."
-    },
     "identidade-db": {
       "o_que": "Postgres de identidade interna, concessão e correlação externa (schema identidade)",
       "cobertura": "timer iam-backup-identidade-db do claudinho, 04:12",

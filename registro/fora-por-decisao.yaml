@@ -4,9 +4,6 @@
 #
 # peca: o nome do serviço no arquivo do sinal, ou borda:<hostname> para um endereço público do ingress.
 pecas:
-  - peca: motor-busca
-    desde: 2026-12-28
-    motivo: Busca da biblioteca espera a volta do acervo e o driver da placa liberado ao Docker.
   - peca: analise-db
     desde: 2026-12-28
     motivo: Banco das análises ainda não restaurado depois da queda de 26/12/2026.
