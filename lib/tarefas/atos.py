@@ -326,10 +326,19 @@ def _validar_tipo_e_opcoes_criar(
     return tipo, eh_tarefa, ""
 
 
+@dataclass(frozen=True)
+class _AlvoCriar:
+    tipo: str
+    eh_tarefa: bool
+    alvo_extra: str
+    ref_ideia: str | None = None
+    pedido: str = ""
+
+
 def _aplicar_flags_criar(
-    tipo: str, eh_tarefa: bool, vals: Mapping[str, list[str]], payload: dict[str, Any]
+    alvo: _AlvoCriar, vals: Mapping[str, list[str]], payload: dict[str, Any]
 ) -> None:
-    if eh_tarefa:
+    if alvo.eh_tarefa:
         if "--estado" in vals:
             est = vals["--estado"][0].strip().lower()
             if est not in ESTADOS_TAREFA_CRIAR:
@@ -347,28 +356,24 @@ def _aplicar_flags_criar(
         if "--com-quem-esta" in vals:
             com = vals["--com-quem-esta"][0].strip()
             payload["com_quem_esta"] = None if com.lower() == "null" else com
-    elif tipo == "insumo" and "--tarefa" in vals:
+    elif alvo.tipo == "insumo" and "--tarefa" in vals:
         payload["tarefa"] = normalizar_num_tarefa(vals["--tarefa"][0], ato="criar", campo="--tarefa")
 
 
 def _despachar_criar(
     cliente: ClienteRastreador,
-    tipo: str,
-    eh_tarefa: bool,
-    alvo_extra: str,
-    ref_ideia: str | None,
+    alvo: _AlvoCriar,
     payload: Mapping[str, Any],
-    pedido: str,
 ) -> tuple[Any, str]:
-    if tipo == "lote":
-        return cliente.despachar_lote(payload, pedido=pedido), "card"
-    if tipo == "insumo":
-        return cliente.criar_insumo(alvo_extra, payload, pedido=pedido), "insumo"
-    if eh_tarefa:
-        return cliente.criar_item(payload, pedido=pedido), "tarefa"
-    if ref_ideia:
-        return cliente.pedir_ideia(ref_ideia, payload, pedido=pedido), "card"
-    return cliente.criar_item(payload, pedido=pedido), "card"
+    if alvo.tipo == "lote":
+        return cliente.despachar_lote(payload, pedido=alvo.pedido), "card"
+    if alvo.tipo == "insumo":
+        return cliente.criar_insumo(alvo.alvo_extra, payload, pedido=alvo.pedido), "insumo"
+    if alvo.eh_tarefa:
+        return cliente.criar_item(payload, pedido=alvo.pedido), "tarefa"
+    if alvo.ref_ideia:
+        return cliente.pedir_ideia(alvo.ref_ideia, payload, pedido=alvo.pedido), "card"
+    return cliente.criar_item(payload, pedido=alvo.pedido), "card"
 
 
 def _formatar_recibo_criar(classe: str, dado: Mapping[str, Any]) -> tuple[str, str | None, str]:
@@ -428,8 +433,9 @@ def executar_criar(
     tipo, eh_tarefa, alvo_extra = _validar_tipo_e_opcoes_criar(pos, vals)
     pedido = _resolver_pedido(vals, "criar")
     payload, ref_ideia = montar_payload_criar(tipo, stdin_texto, alvo_extra=alvo_extra)
-    _aplicar_flags_criar(tipo, eh_tarefa, vals, payload)
-    resp, classe = _despachar_criar(cliente, tipo, eh_tarefa, alvo_extra, ref_ideia, payload, pedido)
+    alvo = _AlvoCriar(tipo=tipo, eh_tarefa=eh_tarefa, alvo_extra=alvo_extra, ref_ideia=ref_ideia, pedido=pedido)
+    _aplicar_flags_criar(alvo, vals, payload)
+    resp, classe = _despachar_criar(cliente, alvo, payload)
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
     chave, versao, texto = _formatar_recibo_criar(classe, dado)
     json_out = (
@@ -598,19 +604,57 @@ def _montar_proxima_pagina(
     return " ".join(partes)
 
 
+@dataclass(frozen=True)
+class _CtxListar:
+    cliente: ClienteRastreador
+    args: Sequence[str]
+    vals: Mapping[str, list[str]]
+    bools: set[str]
+    limite: int | None
+    cursor: str | None
+    avisos: Sequence[str]
+
+
+_PERMITIDAS_POR_MODO_LISTAR: dict[str, frozenset[str]] = {
+    "card": frozenset(
+        {
+            "--nivel", "--selo", "--estado", "--cadeira", "--executor", "--carteira",
+            "--capacidade", "--produto", "--pai", "--fluxo", "--termo", "--chaves",
+            "--incluir-ideias", "--campos", "--limite", "--cursor",
+        }
+    ),
+    "quadro": frozenset({"--visao", "--nivel", "--selo", "--cadeira", "--executor", "--carteira"}),
+    "espera-dono": frozenset({"--visao", "--limite", "--cursor"}),
+    "tarefa": frozenset({"--card", "--estado", "--com-quem-esta", "--campos"}),
+    "insumo": frozenset(
+        {"--card", "--tarefa", "--alvo", "--estado", "--posicao", "--com-quem-esta", "--todos", "--limite", "--cursor"}
+    ),
+    "comentario": frozenset({"--card", "--limite", "--cursor"}),
+    "transicao": frozenset({"--card", "--limite", "--cursor"}),
+    "fluxo": frozenset(),
+}
+
+
+def _params_paginacao(ctx: _CtxListar) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if ctx.limite is not None:
+        params["limite"] = ctx.limite
+    if ctx.cursor:
+        params["cursor"] = ctx.cursor
+    return params
+
+
 def _montar_resultado_lista(
+    ctx: _CtxListar,
     classe: str,
     bruto: Any,
-    args: Sequence[str],
-    bools: set[str],
-    avisos: Sequence[str],
     formatador: Any,
 ) -> ResultadoAto:
     dado = bruto if isinstance(bruto, Mapping) else {}
     itens = dado.get("itens") if isinstance(dado.get("itens"), list) else []
     total = int(dado.get("total", len(itens)))
     prox_cur = dado.get("proximo")
-    prox_cmd = _montar_proxima_pagina(classe, args, str(prox_cur) if prox_cur else None)
+    prox_cmd = _montar_proxima_pagina(classe, ctx.args, str(prox_cur) if prox_cur else None)
     texto = formatador(itens, total=total, proxima_chamada=prox_cmd)
     json_out = (
         envelope_json_listar(
@@ -619,13 +663,13 @@ def _montar_resultado_lista(
             total=total,
             parcial=bool(prox_cur),
             cursor=str(prox_cur) if prox_cur else None,
-            avisos=avisos,
+            avisos=ctx.avisos,
             proximo=prox_cmd,
         )
-        if "--json" in bools
+        if "--json" in ctx.bools
         else None
     )
-    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
+    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(ctx.avisos))
 
 
 def _aplicar_nivel_e_selo(vals: Mapping[str, list[str]], params: dict[str, Any]) -> None:
@@ -659,32 +703,21 @@ def _aplicar_nivel_e_selo(vals: Mapping[str, list[str]], params: dict[str, Any])
         params["selo"] = sl
 
 
-def _listar_fluxos(
-    cliente: ClienteRastreador, bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
-    bruto = cliente.obter_fluxos().dados
+def _listar_fluxos(ctx: _CtxListar) -> ResultadoAto:
+    bruto = ctx.cliente.obter_fluxos().dados
     itens = bruto.get("itens", []) if isinstance(bruto, Mapping) else (bruto if isinstance(bruto, list) else [])
     total = int(bruto.get("total", len(itens))) if isinstance(bruto, Mapping) else len(itens)
     texto = formatar_lista_fluxos_texto(itens)
     json_out = (
-        envelope_json_listar(classe="fluxo", itens=itens, total=total, parcial=False, cursor=None, avisos=avisos, proximo=None)
-        if "--json" in bools
+        envelope_json_listar(classe="fluxo", itens=itens, total=total, parcial=False, cursor=None, avisos=ctx.avisos, proximo=None)
+        if "--json" in ctx.bools
         else None
     )
-    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
+    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(ctx.avisos))
 
 
-def _listar_comentarios_ou_transicoes(
-    cliente: ClienteRastreador,
-    classe: str,
-    args: Sequence[str],
-    vals: Mapping[str, list[str]],
-    bools: set[str],
-    limite: int | None,
-    cursor: str | None,
-    avisos: Sequence[str],
-) -> ResultadoAto:
-    card_opt = (vals.get("--card") or [None])[0]
+def _listar_comentarios_ou_transicoes(ctx: _CtxListar, classe: str) -> ResultadoAto:
+    card_opt = (ctx.vals.get("--card") or [None])[0]
     if not card_opt:
         raise Recusa(
             2,
@@ -697,24 +730,14 @@ def _listar_comentarios_ou_transicoes(
             fatos={"esperado": "--card <chave>"},
         )
     card_ref = analisar_endereco(card_opt, aceitos=("card",), ato="listar").ref
-    params: dict[str, Any] = {}
-    if limite is not None:
-        params["limite"] = limite
-    if cursor:
-        params["cursor"] = cursor
-    resp = cliente.listar_comentarios(card_ref, params) if classe == "comentario" else cliente.listar_transicoes(card_ref, params)
+    params = _params_paginacao(ctx)
+    resp = ctx.cliente.listar_comentarios(card_ref, params) if classe == "comentario" else ctx.cliente.listar_transicoes(card_ref, params)
     fmt = formatar_lista_comentarios_texto if classe == "comentario" else formatar_lista_transicoes_texto
-    return _montar_resultado_lista(classe, resp.dados, args, bools, avisos, fmt)
+    return _montar_resultado_lista(ctx, classe, resp.dados, fmt)
 
 
-def _listar_tarefas(
-    cliente: ClienteRastreador,
-    args: Sequence[str],
-    vals: Mapping[str, list[str]],
-    bools: set[str],
-    avisos: Sequence[str],
-) -> ResultadoAto:
-    card_opt = (vals.get("--card") or [None])[0]
+def _listar_tarefas(ctx: _CtxListar) -> ResultadoAto:
+    card_opt = (ctx.vals.get("--card") or [None])[0]
     if not card_opt:
         raise Recusa(
             2,
@@ -728,8 +751,8 @@ def _listar_tarefas(
         )
     card_ref = analisar_endereco(card_opt, aceitos=("card",), ato="listar").ref
     params: dict[str, Any] = {}
-    if "--estado" in vals:
-        est = vals["--estado"][0].strip().lower()
+    if "--estado" in ctx.vals:
+        est = ctx.vals["--estado"][0].strip().lower()
         if est not in ESTADOS_TAREFA_FILTRO:
             raise Recusa(
                 2,
@@ -743,26 +766,16 @@ def _listar_tarefas(
             )
         params["estado"] = est
     for flag, chave in (("--com-quem-esta", "com_quem_esta"), ("--campos", "campos")):
-        if flag in vals:
-            params[chave] = vals[flag][0].strip()
-    resp = cliente.listar_tarefas_card(card_ref, params)
-    return _montar_resultado_lista("tarefa", resp.dados, args, bools, avisos, formatar_lista_tarefas_texto)
+        if flag in ctx.vals:
+            params[chave] = ctx.vals[flag][0].strip()
+    resp = ctx.cliente.listar_tarefas_card(card_ref, params)
+    return _montar_resultado_lista(ctx, "tarefa", resp.dados, formatar_lista_tarefas_texto)
 
 
-def _listar_insumos(
-    cliente: ClienteRastreador,
-    args: Sequence[str],
-    vals: Mapping[str, list[str]],
-    bools: set[str],
-    limite: int | None,
-    cursor: str | None,
-    avisos: Sequence[str],
-) -> ResultadoAto:
-    params: dict[str, Any] = {}
-    card_opt = (vals.get("--card") or [None])[0]
-    card_ref = analisar_endereco(card_opt, aceitos=("card",), ato="listar").ref if card_opt else None
-    if "--estado" in vals:
-        est = vals["--estado"][0].strip().lower()
+def _montar_params_insumos(ctx: _CtxListar) -> dict[str, Any]:
+    params = _params_paginacao(ctx)
+    if "--estado" in ctx.vals:
+        est = ctx.vals["--estado"][0].strip().lower()
         if est not in ESTADOS_INSUMO_FILTRO:
             raise Recusa(
                 2,
@@ -775,37 +788,38 @@ def _listar_insumos(
                 fatos={"campo": "--estado", "valor": est, "validos": ", ".join(sorted(ESTADOS_INSUMO_FILTRO))},
             )
         params["estado"] = est
-    if "--tarefa" in vals:
-        params["tarefa"] = normalizar_num_tarefa(vals["--tarefa"][0], ato="listar", campo="--tarefa")
+    if "--tarefa" in ctx.vals:
+        params["tarefa"] = normalizar_num_tarefa(ctx.vals["--tarefa"][0], ato="listar", campo="--tarefa")
     for flag, chave in (("--posicao", "posicao"), ("--com-quem-esta", "com_quem_esta")):
-        if flag in vals:
-            params[chave] = vals[flag][0].strip()
-    if "--alvo" in vals:
-        params["alvo"] = validar_chave_inteira(vals["--alvo"][0], campo="--alvo", ato="listar")
-    if "--todos" in bools:
+        if flag in ctx.vals:
+            params[chave] = ctx.vals[flag][0].strip()
+    if "--alvo" in ctx.vals:
+        params["alvo"] = validar_chave_inteira(ctx.vals["--alvo"][0], campo="--alvo", ato="listar")
+    if "--todos" in ctx.bools:
         params["abertos"] = False
-    if limite is not None:
-        params["limite"] = limite
-    if cursor:
-        params["cursor"] = cursor
-    if card_ref and "--alvo" not in vals and "--todos" not in bools:
-        resp = cliente.listar_insumos_card(card_ref, params)
+    return params
+
+
+def _listar_insumos(ctx: _CtxListar) -> ResultadoAto:
+    card_opt = (ctx.vals.get("--card") or [None])[0]
+    card_ref = analisar_endereco(card_opt, aceitos=("card",), ato="listar").ref if card_opt else None
+    params = _montar_params_insumos(ctx)
+    if card_ref and "--alvo" not in ctx.vals and "--todos" not in ctx.bools:
+        resp = ctx.cliente.listar_insumos_card(card_ref, params)
     else:
         if card_ref:
             params["card"] = card_ref
-        resp = cliente.listar_insumos(params)
-    return _montar_resultado_lista("insumo", resp.dados, args, bools, avisos, formatar_lista_insumos_texto)
+        resp = ctx.cliente.listar_insumos(params)
+    return _montar_resultado_lista(ctx, "insumo", resp.dados, formatar_lista_insumos_texto)
 
 
-def _listar_quadro(
-    cliente: ClienteRastreador, vals: Mapping[str, list[str]], bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
+def _listar_quadro(ctx: _CtxListar) -> ResultadoAto:
     params: dict[str, Any] = {}
-    _aplicar_nivel_e_selo(vals, params)
+    _aplicar_nivel_e_selo(ctx.vals, params)
     for f, k in (("--cadeira", "cadeira"), ("--executor", "executor"), ("--carteira", "carteira")):
-        if f in vals:
-            params[k] = vals[f][0].strip()
-    dado = cliente.obter_quadro("todos", params).dados
+        if f in ctx.vals:
+            params[k] = ctx.vals[f][0].strip()
+    dado = ctx.cliente.obter_quadro("todos", params).dados
     dado_m = dado if isinstance(dado, Mapping) else {}
     raias = dado_m.get("raias") if isinstance(dado_m.get("raias"), list) else []
     total = sum(
@@ -817,128 +831,72 @@ def _listar_quadro(
     )
     texto = formatar_quadro_texto(dado_m)
     json_out = (
-        envelope_json_listar(classe="quadro", itens=raias, total=total, parcial=False, cursor=None, avisos=avisos, proximo=None)
-        if "--json" in bools
+        envelope_json_listar(classe="quadro", itens=raias, total=total, parcial=False, cursor=None, avisos=ctx.avisos, proximo=None)
+        if "--json" in ctx.bools
         else None
     )
-    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
+    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(ctx.avisos))
 
 
-def _listar_espera_dono(
-    cliente: ClienteRastreador,
-    args: Sequence[str],
-    bools: set[str],
-    limite: int | None,
-    cursor: str | None,
-    avisos: Sequence[str],
-) -> ResultadoAto:
-    params: dict[str, Any] = {}
-    if limite is not None:
-        params["limite"] = limite
-    if cursor:
-        params["cursor"] = cursor
-    dado = cliente.obter_espera_dono(params).dados
+def _listar_espera_dono(ctx: _CtxListar) -> ResultadoAto:
+    dado = ctx.cliente.obter_espera_dono(_params_paginacao(ctx)).dados
     dado_m = dado if isinstance(dado, Mapping) else {}
     itens = dado_m.get("itens") if isinstance(dado_m.get("itens"), list) else []
     total = int(dado_m.get("total", len(itens)))
     prox_cur = dado_m.get("proximo")
-    prox_cmd = _montar_proxima_pagina("card", args, str(prox_cur) if prox_cur else None)
+    prox_cmd = _montar_proxima_pagina("card", ctx.args, str(prox_cur) if prox_cur else None)
     texto = formatar_espera_dono_texto(dado_m, proxima_chamada=prox_cmd)
     json_out = (
         {
             **envelope_json_listar(
-                classe="espera-dono", itens=itens, total=total, parcial=bool(prox_cur), cursor=str(prox_cur) if prox_cur else None, avisos=avisos, proximo=prox_cmd
+                classe="espera-dono", itens=itens, total=total, parcial=bool(prox_cur), cursor=str(prox_cur) if prox_cur else None, avisos=ctx.avisos, proximo=prox_cmd
             ),
             "orfaos": int(dado_m.get("orfaos") or 0),
         }
-        if "--json" in bools
+        if "--json" in ctx.bools
         else None
     )
-    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
+    return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(ctx.avisos))
 
 
-def _listar_cards(
-    cliente: ClienteRastreador,
-    args: Sequence[str],
-    vals: Mapping[str, list[str]],
-    bools: set[str],
-    limite: int | None,
-    cursor: str | None,
-    avisos: Sequence[str],
-) -> ResultadoAto:
-    params: dict[str, Any] = {}
-    _aplicar_nivel_e_selo(vals, params)
+def _montar_params_cards(ctx: _CtxListar) -> dict[str, Any]:
+    params = _params_paginacao(ctx)
+    _aplicar_nivel_e_selo(ctx.vals, params)
     for f, k in (("--estado", "estado"), ("--cadeira", "cadeira"), ("--executor", "executor"), ("--carteira", "carteira"), ("--fluxo", "fluxo"), ("--termo", "termo"), ("--campos", "campos")):
-        if f in vals:
-            params[k] = vals[f][0].strip()
-    if "--pai" in vals:
-        params["pai"] = analisar_endereco(vals["--pai"][0], aceitos=("card",), ato="listar").ref
-    if "--capacidade" in vals:
-        params["capacidade"] = [normalizar_chave_com_classe(c, "capacidade", campo="--capacidade", ato="listar") for c in vals["--capacidade"]]
-    if "--produto" in vals:
-        params["produto"] = normalizar_chave_com_classe(vals["--produto"][0], "produto", campo="--produto", ato="listar")
-    if "--chaves" in vals:
+        if f in ctx.vals:
+            params[k] = ctx.vals[f][0].strip()
+    if "--pai" in ctx.vals:
+        params["pai"] = analisar_endereco(ctx.vals["--pai"][0], aceitos=("card",), ato="listar").ref
+    if "--capacidade" in ctx.vals:
+        params["capacidade"] = [normalizar_chave_com_classe(c, "capacidade", campo="--capacidade", ato="listar") for c in ctx.vals["--capacidade"]]
+    if "--produto" in ctx.vals:
+        params["produto"] = normalizar_chave_com_classe(ctx.vals["--produto"][0], "produto", campo="--produto", ato="listar")
+    if "--chaves" in ctx.vals:
         chaves_limpas = [
             analisar_endereco(ped.strip(), aceitos=("card",), ato="listar").ref
-            for bloco in vals["--chaves"]
+            for bloco in ctx.vals["--chaves"]
             for ped in bloco.split(",")
             if ped.strip()
         ]
         if chaves_limpas:
             params["chaves"] = ",".join(chaves_limpas)
-    if "--incluir-ideias" in bools:
+    if "--incluir-ideias" in ctx.bools:
         params["incluir_ideias"] = True
-    if limite is not None:
-        params["limite"] = limite
-    if cursor:
-        params["cursor"] = cursor
-    resp = cliente.listar_itens(params)
+    return params
+
+
+def _listar_cards(ctx: _CtxListar) -> ResultadoAto:
+    params = _montar_params_cards(ctx)
+    resp = ctx.cliente.listar_itens(params)
     por_prod = params.get("nivel") == "ideia" or "produto" in params
     return _montar_resultado_lista(
-        "card", resp.dados, args, bools, avisos, lambda itens, total, proxima_chamada: formatar_lista_cards_texto(itens, total=total, proxima_chamada=proxima_chamada, por_produto=por_prod)
+        ctx, "card", resp.dados, lambda itens, total, proxima_chamada: formatar_lista_cards_texto(itens, total=total, proxima_chamada=proxima_chamada, por_produto=por_prod)
     )
 
 
-def executar_listar(
-    cliente: ClienteRastreador,
-    args: Sequence[str],
-    avisos: Sequence[str] = (),
-) -> ResultadoAto:
-    com_valor = frozenset(
-        {
-            "--visao",
-            "--nivel",
-            "--selo",
-            "--estado",
-            "--cadeira",
-            "--executor",
-            "--carteira",
-            "--capacidade",
-            "--produto",
-            "--pai",
-            "--fluxo",
-            "--termo",
-            "--chaves",
-            "--campos",
-            "--card",
-            "--tarefa",
-            "--alvo",
-            "--posicao",
-            "--com-quem-esta",
-            "--limite",
-            "--cursor",
-        }
-    )
-    sem_valor = frozenset({"--incluir-ideias", "--todos", "--json"})
-    pos, vals, bools = _analisar_opcoes(
-        "listar",
-        args,
-        com_valor=com_valor,
-        sem_valor=sem_valor,
-        repetiveis=frozenset({"--capacidade", "--chaves"}),
-    )
-    _garantir_posicionais("listar", pos, 0, 1, "tarefas listar [card|tarefa|insumo|comentario|transicao|fluxo] [filtros]")
-
+def _validar_modo_listar(
+    pos: Sequence[str], vals: Mapping[str, list[str]], bools: set[str]
+) -> tuple[str, str | None]:
     classe = pos[0].strip().lower() if pos else "card"
     if classe not in CLASSES_LISTAR:
         raise Recusa(
@@ -951,15 +909,8 @@ def executar_listar(
             proximo="tarefas listar --help",
             fatos={"campo": "classe", "valor": pos[0], "validos": ", ".join(sorted(CLASSES_LISTAR_CANONICAS))},
         )
-    if classe == "task":
-        classe = "tarefa"
-
-    limite: int | None = None
-    if "--limite" in vals:
-        limite = _parse_int_opcao("listar", "--limite", vals["--limite"][0], minimo=LIMITE_MIN, maximo=LIMITE_MAX)
-    cursor = (vals.get("--cursor") or [None])[0]
+    classe = "tarefa" if classe == "task" else classe
     visao = (vals.get("--visao") or [None])[0]
-
     if visao and classe != "card":
         raise Recusa(
             2,
@@ -982,54 +933,8 @@ def executar_listar(
             proximo="tarefas listar --help",
             fatos={"campo": "--visao", "valor": visao, "validos": "quadro, espera-dono"},
         )
-
-    # Validar opções compatíveis por classe/visão
-    usadas = set(vals.keys()) | (bools - {"--json"})
-    permitidas_por_modo: dict[str, frozenset[str]] = {
-        "card": frozenset(
-            {
-                "--nivel",
-                "--selo",
-                "--estado",
-                "--cadeira",
-                "--executor",
-                "--carteira",
-                "--capacidade",
-                "--produto",
-                "--pai",
-                "--fluxo",
-                "--termo",
-                "--chaves",
-                "--incluir-ideias",
-                "--campos",
-                "--limite",
-                "--cursor",
-            }
-        ),
-        "quadro": frozenset(
-            {"--visao", "--nivel", "--selo", "--cadeira", "--executor", "--carteira"}
-        ),
-        "espera-dono": frozenset({"--visao", "--limite", "--cursor"}),
-        "tarefa": frozenset({"--card", "--estado", "--com-quem-esta", "--campos"}),
-        "insumo": frozenset(
-            {
-                "--card",
-                "--tarefa",
-                "--alvo",
-                "--estado",
-                "--posicao",
-                "--com-quem-esta",
-                "--todos",
-                "--limite",
-                "--cursor",
-            }
-        ),
-        "comentario": frozenset({"--card", "--limite", "--cursor"}),
-        "transicao": frozenset({"--card", "--limite", "--cursor"}),
-        "fluxo": frozenset(),
-    }
     modo = visao if visao else classe
-    proibidas = usadas - permitidas_por_modo[modo]
+    proibidas = (set(vals.keys()) | (bools - {"--json"})) - _PERMITIDAS_POR_MODO_LISTAR[modo]
     if proibidas:
         lista_proibidas = sorted(proibidas)
         raise Recusa(
@@ -1045,20 +950,58 @@ def executar_listar(
                 "motivo_conflito": f"não combinam com 'tarefas listar' no modo '{modo}'",
             },
         )
+    return classe, visao
 
+
+def executar_listar(
+    cliente: ClienteRastreador,
+    args: Sequence[str],
+    avisos: Sequence[str] = (),
+) -> ResultadoAto:
+    com_valor = frozenset(
+        {
+            "--visao", "--nivel", "--selo", "--estado", "--cadeira", "--executor",
+            "--carteira", "--capacidade", "--produto", "--pai", "--fluxo", "--termo",
+            "--chaves", "--campos", "--card", "--tarefa", "--alvo", "--posicao",
+            "--com-quem-esta", "--limite", "--cursor",
+        }
+    )
+    pos, vals, bools = _analisar_opcoes(
+        "listar",
+        args,
+        com_valor=com_valor,
+        sem_valor=frozenset({"--incluir-ideias", "--todos", "--json"}),
+        repetiveis=frozenset({"--capacidade", "--chaves"}),
+    )
+    _garantir_posicionais("listar", pos, 0, 1, "tarefas listar [card|tarefa|insumo|comentario|transicao|fluxo] [filtros]")
+    classe, visao = _validar_modo_listar(pos, vals, bools)
+    limite = (
+        _parse_int_opcao("listar", "--limite", vals["--limite"][0], minimo=LIMITE_MIN, maximo=LIMITE_MAX)
+        if "--limite" in vals
+        else None
+    )
+    ctx = _CtxListar(
+        cliente=cliente,
+        args=args,
+        vals=vals,
+        bools=bools,
+        limite=limite,
+        cursor=(vals.get("--cursor") or [None])[0],
+        avisos=avisos,
+    )
     if classe == "fluxo":
-        return _listar_fluxos(cliente, bools, avisos)
+        return _listar_fluxos(ctx)
     if classe in ("comentario", "transicao"):
-        return _listar_comentarios_ou_transicoes(cliente, classe, args, vals, bools, limite, cursor, avisos)
+        return _listar_comentarios_ou_transicoes(ctx, classe)
     if classe == "tarefa":
-        return _listar_tarefas(cliente, args, vals, bools, avisos)
+        return _listar_tarefas(ctx)
     if classe == "insumo":
-        return _listar_insumos(cliente, args, vals, bools, limite, cursor, avisos)
+        return _listar_insumos(ctx)
     if visao == "quadro":
-        return _listar_quadro(cliente, vals, bools, avisos)
+        return _listar_quadro(ctx)
     if visao == "espera-dono":
-        return _listar_espera_dono(cliente, args, bools, limite, cursor, avisos)
-    return _listar_cards(cliente, args, vals, bools, limite, cursor, avisos)
+        return _listar_espera_dono(ctx)
+    return _listar_cards(ctx)
 
 
 # --- 4. verificar -----------------------------------------------------------
@@ -1121,90 +1064,102 @@ def executar_verificar(
 # --- 5. trocar --------------------------------------------------------------
 
 
-def _resultado_troca(
-    chave: str, classe: str, texto: str, versao: str | None, pedido: str | None, resp: Any, dado: Mapping[str, Any], bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
+@dataclass(frozen=True)
+class _CtxTrocar:
+    cliente: ClienteRastreador
+    end: Endereco
+    vals: Mapping[str, list[str]]
+    stdin_texto: str
+    pedido: str | None
+    bools: set[str]
+    avisos: Sequence[str]
+
+
+@dataclass(frozen=True)
+class _ReciboTroca:
+    chave: str
+    classe: str
+    texto: str
+    versao: str | None
+    resp: Any
+    dado: Mapping[str, Any]
+
+
+def _resultado_troca(ctx: _CtxTrocar, recibo: _ReciboTroca) -> ResultadoAto:
     return ResultadoAto(
-        texto=texto,
+        texto=recibo.texto,
         json_payload=(
             envelope_json_escrita(
-                chave=chave, classe=classe, forma="trocar", versao=versao, pedido=pedido, alterou=resp.alterou, avisos=avisos, dado=dado
+                chave=recibo.chave, classe=recibo.classe, forma="trocar", versao=recibo.versao,
+                pedido=ctx.pedido, alterou=recibo.resp.alterou, avisos=ctx.avisos, dado=recibo.dado,
             )
-            if "--json" in bools
+            if "--json" in ctx.bools
             else None
         ),
-        avisos=list(avisos),
+        avisos=list(ctx.avisos),
     )
 
 
-def _trocar_campo(
-    cliente: ClienteRastreador, end: Endereco, stdin_texto: str, pedido: str | None, bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
-    if not stdin_texto or not stdin_texto.strip():
+def _trocar_campo(ctx: _CtxTrocar) -> ResultadoAto:
+    if not ctx.stdin_texto or not ctx.stdin_texto.strip():
         raise Recusa(
             2,
             "argumento-ausente",
-            onde=f"tarefas trocar {end.chave_canonica}",
+            onde=f"tarefas trocar {ctx.end.chave_canonica}",
             recebido="",
             regra="verbo:tarefas#trocar",
             cura="Entrada vazia recusada. Para esvaziar o campo, use 'tarefas trocar <card>' com '<campo>: null' nos dados YAML.",
             proximo="tarefas trocar --help",
             fatos={"campo": "stdin"},
         )
-    validar_sem_h2_fora_de_codigo(stdin_texto, ato="trocar", alvo=end.chave_canonica)
-    resp = cliente.gravar_secao(end.card, end.campo, stdin_texto.strip())
+    validar_sem_h2_fora_de_codigo(ctx.stdin_texto, ato="trocar", alvo=ctx.end.chave_canonica)
+    resp = ctx.cliente.gravar_secao(ctx.end.card, ctx.end.campo, ctx.stdin_texto.strip())
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
-    return _resultado_troca(end.chave_canonica, "card", f"{end.chave_canonica} · atualizado\n", str(dado.get("gravado_em") or "") or None, pedido, resp, dado, bools, avisos)
+    return _resultado_troca(ctx, _ReciboTroca(ctx.end.chave_canonica, "card", f"{ctx.end.chave_canonica} · atualizado\n", str(dado.get("gravado_em") or "") or None, resp, dado))
 
 
-def _trocar_tarefa(
-    cliente: ClienteRastreador, end: Endereco, vals: Mapping[str, list[str]], stdin_texto: str, pedido: str | None, bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
-    mudanca = montar_payload_trocar_tarefa(stdin_texto) if stdin_texto and stdin_texto.strip() else {}
-    if "--com-quem-esta" in vals:
-        com = vals["--com-quem-esta"][0].strip()
+def _trocar_tarefa(ctx: _CtxTrocar) -> ResultadoAto:
+    mudanca = montar_payload_trocar_tarefa(ctx.stdin_texto) if ctx.stdin_texto and ctx.stdin_texto.strip() else {}
+    if "--com-quem-esta" in ctx.vals:
+        com = ctx.vals["--com-quem-esta"][0].strip()
         mudanca["com_quem_esta"] = None if com.lower() == "null" else com
     if not mudanca:
-        mudanca = montar_payload_trocar_tarefa(stdin_texto)
-    resp = cliente.patch_item(end.ref, {"operacao": "editar", **mudanca}, pedido=pedido, passo=f"trocar {end.ref}")
+        mudanca = montar_payload_trocar_tarefa(ctx.stdin_texto)
+    resp = ctx.cliente.patch_item(ctx.end.ref, {"operacao": "editar", **mudanca}, pedido=ctx.pedido, passo=f"trocar {ctx.end.ref}")
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
-    chave = str(dado.get("chave") or end.chave_canonica)
-    return _resultado_troca(chave, "tarefa", f"{chave} · atualizado ({', '.join(mudanca.keys())})\n", None, pedido, resp, dado, bools, avisos)
+    chave = str(dado.get("chave") or ctx.end.chave_canonica)
+    return _resultado_troca(ctx, _ReciboTroca(chave, "tarefa", f"{chave} · atualizado ({', '.join(mudanca.keys())})\n", None, resp, dado))
 
 
-def _trocar_insumo(
-    cliente: ClienteRastreador, end: Endereco, vals: Mapping[str, list[str]], stdin_texto: str, pedido: str | None, bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
-    mudanca = montar_payload_trocar_insumo(stdin_texto) if stdin_texto and stdin_texto.strip() else {}
-    if "--tarefa" in vals:
-        val_t = vals["--tarefa"][0].strip()
+def _trocar_insumo(ctx: _CtxTrocar) -> ResultadoAto:
+    mudanca = montar_payload_trocar_insumo(ctx.stdin_texto) if ctx.stdin_texto and ctx.stdin_texto.strip() else {}
+    if "--tarefa" in ctx.vals:
+        val_t = ctx.vals["--tarefa"][0].strip()
         mudanca["tarefa"] = None if val_t.lower() == "null" else normalizar_num_tarefa(val_t, ato="trocar", campo="--tarefa")
     if not mudanca:
-        mudanca = montar_payload_trocar_insumo(stdin_texto)
-    caminho, _ = _resolver_caminho_insumo(cliente, end.ref)
-    resp = cliente.patch_por_caminho(caminho, {"operacao": "editar", **mudanca}, pedido=pedido, passo=f"trocar insumo:{end.ref}")
+        mudanca = montar_payload_trocar_insumo(ctx.stdin_texto)
+    caminho, _ = _resolver_caminho_insumo(ctx.cliente, ctx.end.ref)
+    resp = ctx.cliente.patch_por_caminho(caminho, {"operacao": "editar", **mudanca}, pedido=ctx.pedido, passo=f"trocar insumo:{ctx.end.ref}")
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
-    chave = f"insumo:{dado.get('numero', end.ref)}"
-    return _resultado_troca(chave, "insumo", f"{chave} · atualizado ({', '.join(mudanca.keys())})\n", str(dado.get("mudado_em") or "") or None, pedido, resp, dado, bools, avisos)
+    chave = f"insumo:{dado.get('numero', ctx.end.ref)}"
+    return _resultado_troca(ctx, _ReciboTroca(chave, "insumo", f"{chave} · atualizado ({', '.join(mudanca.keys())})\n", str(dado.get("mudado_em") or "") or None, resp, dado))
 
 
-def _trocar_card(
-    cliente: ClienteRastreador, end: Endereco, stdin_texto: str, pedido: str | None, bools: set[str], avisos: Sequence[str]
-) -> ResultadoAto:
+def _trocar_card(ctx: _CtxTrocar) -> ResultadoAto:
     try:
-        mudanca = montar_payload_trocar_card(stdin_texto, eh_ideia=False)
+        mudanca = montar_payload_trocar_card(ctx.stdin_texto, eh_ideia=False)
     except Recusa as rec:
         if rec.fatos.get("linha") is None:
             raise
-        info_ch = cliente.resolver_chave(end.ref).dados
+        info_ch = ctx.cliente.resolver_chave(ctx.end.ref).dados
         if not (isinstance(info_ch, Mapping) and str(info_ch.get("nivel") or "") == "ideia"):
             raise
-        mudanca = montar_payload_trocar_card(stdin_texto, eh_ideia=True)
-    resp = cliente.patch_item(end.ref, {"operacao": "editar", **mudanca}, pedido=pedido, passo=f"trocar {end.ref}")
+        mudanca = montar_payload_trocar_card(ctx.stdin_texto, eh_ideia=True)
+    resp = ctx.cliente.patch_item(ctx.end.ref, {"operacao": "editar", **mudanca}, pedido=ctx.pedido, passo=f"trocar {ctx.end.ref}")
     dado = resp.dados if isinstance(resp.dados, Mapping) else {}
-    chave = str(dado.get("chave") or end.chave_canonica)
+    chave = str(dado.get("chave") or ctx.end.chave_canonica)
     partes_m = [sub for k, v in mudanca.items() for sub in (v.keys() if k == "campos" and isinstance(v, Mapping) else (k,))]
-    return _resultado_troca(chave, "card", f"{chave} · atualizado ({', '.join(partes_m)})\n", str(dado.get("mudado_em") or "") or None, pedido, resp, dado, bools, avisos)
+    return _resultado_troca(ctx, _ReciboTroca(chave, "card", f"{chave} · atualizado ({', '.join(partes_m)})\n", str(dado.get("mudado_em") or "") or None, resp, dado))
 
 
 def executar_trocar(
@@ -1305,14 +1260,14 @@ def executar_trocar(
             avisos=list(avisos),
         )
 
-    # Modo documento / texto de campo
+    ctx = _CtxTrocar(cliente=cliente, end=end, vals=vals, stdin_texto=stdin_texto, pedido=pedido, bools=bools, avisos=avisos)
     if end.tipo == "campo":
-        return _trocar_campo(cliente, end, stdin_texto, pedido, bools, avisos)
+        return _trocar_campo(ctx)
     if end.tipo == "tarefa":
-        return _trocar_tarefa(cliente, end, vals, stdin_texto, pedido, bools, avisos)
+        return _trocar_tarefa(ctx)
     if end.tipo == "insumo":
-        return _trocar_insumo(cliente, end, vals, stdin_texto, pedido, bools, avisos)
-    return _trocar_card(cliente, end, stdin_texto, pedido, bools, avisos)
+        return _trocar_insumo(ctx)
+    return _trocar_card(ctx)
 
 
 # --- 6. comentar ------------------------------------------------------------
@@ -1411,9 +1366,12 @@ def _formatar_resultado_movimento(
     est, estagio = str(card.get("estado") or ""), str(card.get("estagio") or "")
     est_txt = f"{est} ({estagio})" if estagio and estagio != est else est
     linhas = [f"{chave_ef} · {est_txt or verbo_acao}"]
-    if isinstance(passagens := dado.get("passagens"), list) and passagens:
-        if trilha := " -> ".join(str(p.get("para") or "") for p in passagens if isinstance(p, Mapping)):
-            linhas.append(f"passagens: {trilha}")
+    if (
+        isinstance(passagens := dado.get("passagens"), list)
+        and passagens
+        and (trilha := " -> ".join(str(p.get("para") or "") for p in passagens if isinstance(p, Mapping)))
+    ):
+        linhas.append(f"passagens: {trilha}")
     linhas.extend(_linhas_efeitos_movimento(dado, card))
     pai = dado.get("pai")
     if isinstance(pai, Mapping) and pai.get("chave") and (sit := str(pai.get("situacao") or "")):

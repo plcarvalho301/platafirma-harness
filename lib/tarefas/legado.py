@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from cliente_io.recusa import Recusa
@@ -56,6 +56,7 @@ ESTADOS_FINAIS_CONHECIDOS: frozenset[str] = frozenset(
 _TIPOS_CRIAR_NOVOS: frozenset[str] = frozenset(
     {"epico", "solucao", "feature", "story", "incidente", "ideia", "lote", "tarefa", "task", "insumo"}
 )
+_MIN_ARGS_PAR = 2
 
 
 @dataclass(frozen=True)
@@ -229,11 +230,11 @@ def _traduzir_fluxo_antigo(args: Sequence[str]) -> TraducaoLeitura:
     if not args or args[0] == "listar":
         novos = ["fluxo", *(a for a in args[1:] if a == "--json")]
         return TraducaoLeitura("listar", tuple(novos), f"aviso: 'fluxo listar' foi substituído; use: {_fmt_cmd('listar', novos)}")
-    if args[0] == "ler" and len(args) >= 2:
+    if args[0] == "ler" and len(args) >= _MIN_ARGS_PAR:
         novos = [f"fluxo:{args[1].removeprefix('fluxo:')}", *(a for a in args[2:] if a == "--json")]
         return TraducaoLeitura("ler", tuple(novos), f"aviso: 'fluxo ler' foi substituído; use: {_fmt_cmd('ler', novos)}")
     if args[0] == "trocar":
-        card = args[1] if len(args) >= 2 else "<card>"
+        card = args[1] if len(args) >= _MIN_ARGS_PAR else "<card>"
         raise _recusar_escrita_antiga(
             "fluxo trocar",
             cura="A troca de fluxo saiu do rastreador. Para mudar o nível em proposto, use trocar; depois disso abra um card novo.",
@@ -357,7 +358,7 @@ def _recusar_escrita_nome_antigo(ato: str, args: Sequence[str], stdin_texto: str
         raise _recusar_escrita_antiga(
             "fechar",
             cura="'fechar' foi substituído por 'encerrar'.",
-            comando=f"tarefas encerrar {pos[0] if pos else '<card>'} {pos[1] if len(pos) >= 2 else 'entregue'}",
+            comando=f"tarefas encerrar {pos[0] if pos else '<card>'} {pos[1] if len(pos) >= _MIN_ARGS_PAR else 'entregue'}",
             stdin_doc=motivo or None,
         )
     if ato == "pedir":
@@ -415,7 +416,7 @@ def _recusar_sub_antigo(args: Sequence[str]) -> TraducaoLeitura:
             comando=f"tarefas trocar {pos[0] if pos else '<card>'}",
             stdin_doc="---\npai: null\n---",
         )
-    if len(pos) >= 2:
+    if len(pos) >= _MIN_ARGS_PAR:
         raise _recusar_escrita_antiga(
             "sub",
             cura="Para subordinar um card a um pai, use 'trocar' com o dado 'pai'. Para tarefa, use 'criar tarefa <card>'.",
