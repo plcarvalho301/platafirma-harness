@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import (
     LEITORES_VALIDOS,
@@ -66,7 +67,6 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_fala.add_argument("--embedder", required=True, help="Slug, nome no hub ou rótulo do embedder registrado")
     p_fala.add_argument("--rodada", default=None, help="Identificador da rodada")
     p_fala.add_argument("--variante", default="", help="Força nome da variante no relatório")
-    p_fala.add_argument("--piso-inventou", type=float, default=None, help="Piso opcional de silêncio no ajuste")
     p_fala.add_argument("--base-dir", type=Path, default=None)
     p_fala.add_argument("--json", action="store_true", dest="como_json")
 
@@ -134,7 +134,6 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
             embedder=args.embedder,
             rodada_id=args.rodada,
             variante=args.variante,
-            piso_inventou=args.piso_inventou,
             base_dir=args.base_dir,
         )
         return placar, formatar_relatorio_fala(placar)

@@ -757,27 +757,41 @@ def _dir_fala(bateria_slug: str, base_dir: Path | None = None) -> Path:
     return d
 
 
-def _resolver_piso_inventou(corte: CorteCriterio, piso_informado: float | None) -> float:
-    if piso_informado is not None:
-        return round(float(piso_informado), 4)
+@dataclass(frozen=True, slots=True)
+class _MatrizFala:
+    exemplos_flat: list[str]
+    indices_por_classe: dict[str, list[int]]
+    textos_unicos: list[str]
+    mapa_inteira: dict[str, list[int]]
+    mapa_oracoes: dict[str, list[int]]
+    deg12: dict[str, tuple[str, str, str]]
+    negativos: dict[str, list[tuple[int, str]]]
+    mudados: list[str]
+
+
+def _resolver_piso_inventou(corte: CorteCriterio) -> float:
     if corte.taxa_corte is not None:
         return round(corte.taxa_corte + (corte.margem or 0.0), 4)
     return 0.85
 
 
-def _preparar_matriz_fala(
-    definicao: DefinicaoBateriaFala,
+def _anexar_negativos_ajuste(
     ajuste: Sequence[CasoFala],
-) -> tuple[
-    list[str],
-    dict[str, list[int]],
-    list[str],
-    dict[str, list[int]],
-    dict[str, list[int]],
-    dict[str, tuple[str, str, str]],
-    dict[str, list[tuple[int, str]]],
-    list[str],
-]:
+    mapas: Mapping[str, Mapping[str, list[int]]],
+    textos_unicos: Sequence[str],
+    exemplos_flat: list[str],
+) -> dict[str, list[tuple[int, str]]]:
+    negativos: dict[str, list[tuple[int, str]]] = {"oracoes": [], "fala_inteira": []}
+    for unidade, mapa_u in mapas.items():
+        for caso in ajuste:
+            if caso.esperado == "nenhuma":
+                for ui in mapa_u[caso.id]:
+                    negativos[unidade].append((len(exemplos_flat), caso.id))
+                    exemplos_flat.append(textos_unicos[ui])
+    return negativos
+
+
+def _preparar_matriz_fala(definicao: DefinicaoBateriaFala, ajuste: Sequence[CasoFala]) -> _MatrizFala:
     exemplos_flat: list[str] = []
     indices_por_classe: dict[str, list[int]] = {c: [] for c in _CLASSES_PEDIDO}
     for classe in _CLASSES_PEDIDO:
@@ -802,36 +816,31 @@ def _preparar_matriz_fala(
                 textos_unicos.append(texto)
         mapa_inteira[caso.id] = [indice_texto[limpo]] if limpo else []
         mapa_oracoes[caso.id] = [indice_texto[o] for o in oracoes]
-    negativos: dict[str, list[tuple[int, str]]] = {"oracoes": [], "fala_inteira": []}
-    for unidade, mapa_u in (("oracoes", mapa_oracoes), ("fala_inteira", mapa_inteira)):
-        for caso in ajuste:
-            if caso.esperado == "nenhuma":
-                for ui in mapa_u[caso.id]:
-                    negativos[unidade].append((len(exemplos_flat), caso.id))
-                    exemplos_flat.append(textos_unicos[ui])
-    return exemplos_flat, indices_por_classe, textos_unicos, mapa_inteira, mapa_oracoes, deg12, negativos, mudados
+    negativos = _anexar_negativos_ajuste(
+        ajuste, {"oracoes": mapa_oracoes, "fala_inteira": mapa_inteira}, textos_unicos, exemplos_flat
+    )
+    return _MatrizFala(
+        exemplos_flat, indices_por_classe, textos_unicos, mapa_inteira, mapa_oracoes, deg12, negativos, mudados
+    )
 
 
 def _escolher_calibracao_fala(
     ajuste: Sequence[CasoFala],
     bruto: Mapping[str, Any],
-    mapas: Mapping[str, Mapping[str, list[int]]],
-    indices_por_classe: Mapping[str, list[int]],
-    negativos: Mapping[str, Sequence[tuple[int, str]]],
-    exemplos_flat: Sequence[str],
-    deg12: Mapping[str, tuple[str, str, str]],
+    matriz: _MatrizFala,
     piso: float,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    mapas = {"oracoes": matriz.mapa_oracoes, "fala_inteira": matriz.mapa_inteira}
     bracos: list[dict[str, Any]] = []
     for nome_var, dados_var in bruto["variantes"].items():
         for unidade, mapa_u in mapas.items():
             for agregador in ("max", "top2"):
                 unid_ajuste = _unidades_pontuadas(
-                    ajuste, mapa_u, dados_var["similaridades"], indices_por_classe,
-                    negativos[unidade], exemplos_flat, agregador,
+                    ajuste, mapa_u, dados_var["similaridades"], matriz.indices_por_classe,
+                    matriz.negativos[unidade], matriz.exemplos_flat, agregador,
                 )
                 for margens in (_PASSOS_MARGEM, (None,)):
-                    braco = _calibrar_braco(ajuste, unid_ajuste, deg12, margens, piso)
+                    braco = _calibrar_braco(ajuste, unid_ajuste, matriz.deg12, margens, piso)
                     if braco is not None:
                         bracos.append({
                             "variante": nome_var,
@@ -862,7 +871,6 @@ def executar_bateria_fala(
     embedder: str,
     rodada_id: str | None = None,
     variante: str = "",
-    piso_inventou: float | None = None,
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
     definicao = carregar_bateria_fala(fonte)
@@ -870,22 +878,17 @@ def executar_bateria_fala(
     avaliacao = [c for c in definicao.casos if c.fatia == "avaliacao"]
     if not ajuste or not avaliacao:
         raise ErroEntrada("fatias-incompletas", "a bateria precisa de casos nas fatias 'ajuste' e 'avaliacao'")
-    (
-        exemplos_flat,
-        indices_por_classe,
-        textos_unicos,
-        mapa_inteira,
-        mapa_oracoes,
-        deg12_por_caso,
-        negativos_por_unidade,
-        mudados_pela_negacao,
-    ) = _preparar_matriz_fala(definicao, ajuste)
-    bruto = _vetorizar_sombra(embedder, exemplos_flat, textos_unicos, variante=variante)
-    piso = _resolver_piso_inventou(definicao.cortes["criterio_2"], piso_inventou)
-    melhor_cfg, bracos = _escolher_calibracao_fala(
-        ajuste, bruto, {"oracoes": mapa_oracoes, "fala_inteira": mapa_inteira},
-        indices_por_classe, negativos_por_unidade, exemplos_flat, deg12_por_caso, piso,
-    )
+    matriz = _preparar_matriz_fala(definicao, ajuste)
+    exemplos_flat = matriz.exemplos_flat
+    indices_por_classe = matriz.indices_por_classe
+    mapa_inteira = matriz.mapa_inteira
+    mapa_oracoes = matriz.mapa_oracoes
+    deg12_por_caso = matriz.deg12
+    negativos_por_unidade = matriz.negativos
+    mudados_pela_negacao = matriz.mudados
+    bruto = _vetorizar_sombra(embedder, exemplos_flat, matriz.textos_unicos, variante=variante)
+    piso = _resolver_piso_inventou(definicao.cortes["criterio_2"])
+    melhor_cfg, bracos = _escolher_calibracao_fala(ajuste, bruto, matriz, piso)
 
     mapa_sel = mapa_oracoes if melhor_cfg["unidade"] == "oracoes" else mapa_inteira
     unid_sel = _unidades_pontuadas(

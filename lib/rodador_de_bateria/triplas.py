@@ -570,11 +570,9 @@ def _medir_modos_triplas(
     casos_alvo: Sequence[CasoTripla],
     deg12: Mapping[str, tuple[tuple[TriplaEsperada, ...], str, str]],
     pontuadas: Mapping[str, list[_OracaoPontuada]],
-    *,
-    limiar: float,
-    folga: float | None,
-    versao_svc: str,
+    ajuste: tuple[float, float | None, str],
 ) -> dict[str, dict[str, Any]]:
+    limiar, folga, versao_svc = ajuste
     preds_12: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
     preds_d3: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
     preds_3d: dict[str, tuple[tuple[TriplaEsperada, ...], str, float, str]] = {}
@@ -636,7 +634,7 @@ def executar_bateria_triplas(
 
     versao_svc = f"{bruto['rotulo']}@{bruto.get('revisao') or 'sombra'}"
     medicao = _medir_modos_triplas(
-        definicao, casos_alvo, deg12, pontuadas, limiar=limiar_ef, folga=folga_ef, versao_svc=versao_svc
+        definicao, casos_alvo, deg12, pontuadas, (limiar_ef, folga_ef, versao_svc)
     )
     latencias = bruto.get("latencias_ms") or []
     ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
