@@ -19,6 +19,7 @@ _CHAVES_PEDIDO = frozenset({
     "execucao",
     "limiar",
     "folga",
+    "modo_saida",
 })
 
 
