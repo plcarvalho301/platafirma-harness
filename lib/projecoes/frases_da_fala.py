@@ -29,9 +29,7 @@ _RE_PEDACO = re.compile(r"<([a-z][a-z0-9_]*)[^<>]*>")
 # A forma do valor de cada parte do laudo, com os pedaços variáveis já trocados por «0».
 _VALOR_POR_PARTE = {
     "alvo": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
-    "exploracao": re.compile(r"exploracao:[a-z0-9][a-z0-9-]*"),
     "ficha": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
-    "grau": re.compile(r"baixo|medio|alto"),
 }
 _LUGARES = ("qualquer", "sozinha", "comeco-da-fala")
 _CAMPOS = frozenset({"nome", "parte", "valor", "procura", "onde", "frases", "moldes"})
