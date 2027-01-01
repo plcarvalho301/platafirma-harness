@@ -154,15 +154,19 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
     if linha_vinc := _fmt_vinculada_a(card.get("vinculada_a")):
         linhas.append(linha_vinc)
 
-    tasks = card.get("tasks")
-    if isinstance(tasks, list) and tasks:
-        resumo_t = [
-            f"t{t.get('numero', '?')} {t.get('estado', '')}".strip()
-            for t in tasks
-            if isinstance(t, Mapping)
-        ]
+    tarefas = card.get("tarefas") if card.get("tarefas") is not None else card.get("tasks")
+    if isinstance(tarefas, list) and tarefas:
+        resumo_t: list[str] = []
+        for t in tarefas:
+            if not isinstance(t, Mapping):
+                continue
+            parte = f"t{t.get('numero', '?')} {t.get('estado', '')}".strip()
+            com_t = str(t.get("com_quem_esta") or "").strip()
+            if com_t:
+                parte = f"{parte} ({com_t})"
+            resumo_t.append(parte)
         if resumo_t:
-            linhas.append(f"tasks: {', '.join(resumo_t)}")
+            linhas.append(f"tarefas: {', '.join(resumo_t)}")
 
     contagem = card.get("contagem")
     if isinstance(contagem, Mapping):
@@ -261,23 +265,46 @@ def formatar_card_texto(card: Mapping[str, Any]) -> str:
     return "\n".join(linhas).rstrip() + "\n"
 
 
-def formatar_task_texto(task: Mapping[str, Any]) -> str:
-    chave = str(task.get("chave") or "")
-    estado = str(task.get("estado") or "")
-    titulo = str(task.get("titulo") or "")
-    story = str(task.get("story") or "")
-    linhas = [f"{chave} · task · {estado} · {titulo}".strip()]
-    if story:
-        linhas.append(f"story: {story}")
+def formatar_tarefa_texto(tarefa: Mapping[str, Any]) -> str:
+    chave = str(tarefa.get("chave") or "")
+    estado = str(tarefa.get("estado") or "")
+    titulo = str(tarefa.get("titulo") or "")
+    card = str(tarefa.get("card") or tarefa.get("story") or "")
+    com_quem_esta = str(tarefa.get("com_quem_esta") or "").strip()
+    linhas = [f"{chave} · tarefa · {estado} · {titulo}".strip()]
+    if card:
+        linhas.append(f"card: {card}")
+    if com_quem_esta:
+        linhas.append(f"com quem está: {com_quem_esta}")
     linhas.append("")
     linhas.append("---")
     if titulo:
         linhas.append(f"titulo: {_yaml_valor(titulo)}")
+    if com_quem_esta:
+        linhas.append(f"com_quem_esta: {_yaml_valor(com_quem_esta)}")
     linhas.append("---")
-    texto = str(task.get("texto") or "").strip()
+    texto = str(tarefa.get("texto") or "").strip()
     if texto:
         linhas.append(texto)
     return "\n".join(linhas).rstrip() + "\n"
+
+
+def formatar_lista_tarefas_texto(
+    itens: Sequence[Mapping[str, Any]],
+    *,
+    total: int,
+    proxima_chamada: str | None = None,
+) -> str:
+    linhas = [f"tarefas · {len(itens)} de {total}"]
+    for it in itens:
+        chave = str(it.get("chave") or "")
+        est = str(it.get("estado") or "")
+        com = str(it.get("com_quem_esta") or "-")
+        tit = str(it.get("titulo") or "")
+        linhas.append(f"{chave}\t{est}\t{com}\t{tit}")
+    if proxima_chamada:
+        linhas.append(f"próxima página: {proxima_chamada}")
+    return "\n".join(linhas) + "\n"
 
 
 def formatar_insumo_texto(insumo: Mapping[str, Any]) -> str:
@@ -289,6 +316,8 @@ def formatar_insumo_texto(insumo: Mapping[str, Any]) -> str:
     linhas = [f"{chave} · {estado} · {titulo}".strip()]
     if card:
         linhas.append(f"card: {card}")
+    if insumo.get("tarefa") is not None:
+        linhas.append(f"tarefa: t{insumo['tarefa']}")
     if insumo.get("posicao"):
         linhas.append(f"posição: {insumo['posicao']}")
     if insumo.get("com_quem_esta"):
@@ -321,6 +350,8 @@ def formatar_insumo_texto(insumo: Mapping[str, Any]) -> str:
             linhas.append(f"vira: {_yaml_valor(vira['chave'])}")
         elif isinstance(vira, str) and vira:
             linhas.append(f"vira: {_yaml_valor(vira)}")
+        if insumo.get("tarefa") is not None:
+            linhas.append(f"tarefa: {insumo['tarefa']}")
         linhas.append("---")
         linhas.append(texto)
     return "\n".join(linhas).rstrip() + "\n"
@@ -494,10 +525,19 @@ def formatar_espera_dono_texto(
         motivo = str(it.get("motivo") or "")
         desde = _fmt_data(it.get("desde"))
         card = it.get("card")
+        tarefa = it.get("tarefa")
         rasc = it.get("rascunho")
         alvo = ""
         tit = ""
-        if isinstance(rasc, Mapping) and rasc.get("numero") is not None:
+        if isinstance(tarefa, Mapping) and (tarefa.get("chave") or tarefa.get("numero") is not None):
+            if tarefa.get("chave"):
+                alvo = str(tarefa["chave"])
+            elif isinstance(card, Mapping) and card.get("chave"):
+                alvo = f"{card['chave']}.t{tarefa['numero']}"
+            else:
+                alvo = f"t{tarefa['numero']}"
+            tit = str(tarefa.get("titulo") or "")
+        elif isinstance(rasc, Mapping) and rasc.get("numero") is not None:
             alvo = f"insumo:{rasc['numero']}"
             tit = str(rasc.get("titulo") or "")
             if isinstance(card, Mapping) and card.get("chave"):
@@ -522,10 +562,9 @@ def formatar_lista_insumos_texto(
         num = it.get("numero")
         card = str(it.get("card") or "")
         est = str(it.get("estado") or "")
-        pos = str(it.get("posicao") or "-")
-        com = str(it.get("com_quem_esta") or "-")
+        tar = f"t{it['tarefa']}" if it.get("tarefa") is not None else "-"
         tit = str(it.get("titulo") or "")
-        linhas.append(f"insumo:{num}\t{card}\t{est}\t{pos}\t{com}\t{tit}")
+        linhas.append(f"insumo:{num}\t{card}\t{est}\t{tar}\t{tit}")
     if proxima_chamada:
         linhas.append(f"próxima página: {proxima_chamada}")
     return "\n".join(linhas) + "\n"

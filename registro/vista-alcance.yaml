@@ -300,6 +300,7 @@ outros_verbos:
     - epico
     - feature
     - story
+    - tarefa
     - task
     - ideia
     - incidente

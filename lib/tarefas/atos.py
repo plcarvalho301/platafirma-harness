@@ -22,7 +22,8 @@ from .documento import (
     montar_payload_criar,
     montar_payload_trocar_card,
     montar_payload_trocar_insumo,
-    montar_payload_trocar_task,
+    montar_payload_trocar_tarefa,
+    normalizar_num_tarefa,
     validar_sem_h2_fora_de_codigo,
 )
 from .enderecos import (
@@ -44,21 +45,28 @@ from .formatacao import (
     formatar_lista_comentarios_texto,
     formatar_lista_fluxos_texto,
     formatar_lista_insumos_texto,
+    formatar_lista_tarefas_texto,
     formatar_lista_transicoes_texto,
     formatar_quadro_texto,
-    formatar_task_texto,
+    formatar_tarefa_texto,
 )
 
 TIPOS_CRIAR_CARD: frozenset[str] = frozenset(
     {"epico", "solucao", "feature", "story", "incidente", "ideia", "lote"}
 )
-TIPOS_CRIAR_TODOS: frozenset[str] = TIPOS_CRIAR_CARD | frozenset({"task", "insumo"})
-CLASSES_LISTAR: frozenset[str] = frozenset(
-    {"card", "insumo", "comentario", "transicao", "fluxo"}
+TIPOS_CRIAR_CANONICOS: frozenset[str] = TIPOS_CRIAR_CARD | frozenset({"tarefa", "insumo"})
+TIPOS_CRIAR_TODOS: frozenset[str] = TIPOS_CRIAR_CANONICOS | frozenset({"task"})
+CLASSES_LISTAR_CANONICAS: frozenset[str] = frozenset(
+    {"card", "tarefa", "insumo", "comentario", "transicao", "fluxo"}
 )
+CLASSES_LISTAR: frozenset[str] = CLASSES_LISTAR_CANONICAS | frozenset({"task"})
 VISOES_LISTAR: frozenset[str] = frozenset({"quadro", "espera-dono"})
 SELOS_VALIDOS: frozenset[str] = frozenset({"incidente", "pequena-entrega"})
 NIVEIS_FILTRO: frozenset[str] = frozenset({"epico", "solucao", "feature", "story", "ideia"})
+ESTADOS_TAREFA_CRIAR: frozenset[str] = frozenset(
+    {"recortada", "refinada", "executando", "concluida", "priorizada", "em-execucao"}
+)
+ESTADOS_TAREFA_FILTRO: frozenset[str] = ESTADOS_TAREFA_CRIAR | frozenset({"entregue", "cancelada"})
 ESTADOS_INSUMO_FILTRO: frozenset[str] = frozenset({"em-escrita", "integrado", "descartado"})
 LIMITE_MIN = 1
 LIMITE_MAX = 200
@@ -281,7 +289,7 @@ def executar_criar(
     pos, vals, bools = _analisar_opcoes(
         "criar",
         args,
-        com_valor=frozenset({"--pedido"}),
+        com_valor=frozenset({"--pedido", "--estado", "--com-quem-esta", "--tarefa"}),
         sem_valor=frozenset({"--json"}),
     )
     _garantir_posicionais(
@@ -289,7 +297,7 @@ def executar_criar(
         pos,
         1,
         2,
-        "tarefas criar epico|solucao|feature|story|incidente|ideia|lote | task <story> | insumo <card>",
+        "tarefas criar epico|solucao|feature|story|incidente|ideia|lote | tarefa <card> | insumo <card>",
     )
     tipo = pos[0].strip().lower()
     if tipo not in TIPOS_CRIAR_TODOS:
@@ -299,13 +307,38 @@ def executar_criar(
             onde="tarefas criar",
             recebido=pos[0],
             regra="verbo:tarefas#criar",
-            cura=f"Tipo '{pos[0]}' desconhecido. Aceitos: {', '.join(sorted(TIPOS_CRIAR_TODOS))}.",
+            cura=f"Tipo '{pos[0]}' desconhecido. Aceitos: {', '.join(sorted(TIPOS_CRIAR_CANONICOS))}.",
             proximo="tarefas criar --help",
-            fatos={"campo": "tipo", "valor": pos[0], "validos": ", ".join(sorted(TIPOS_CRIAR_TODOS))},
+            fatos={"campo": "tipo", "valor": pos[0], "validos": ", ".join(sorted(TIPOS_CRIAR_CANONICOS))},
+        )
+
+    eh_tarefa = tipo in ("tarefa", "task")
+    if ("--estado" in vals or "--com-quem-esta" in vals) and not eh_tarefa:
+        usadas_t = [f for f in ("--estado", "--com-quem-esta") if f in vals]
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde="tarefas criar",
+            recebido=" ".join(usadas_t),
+            regra="verbo:tarefas#criar",
+            cura=f"As opções {', '.join(usadas_t)} só se aplicam em 'tarefas criar tarefa <card>'.",
+            proximo="tarefas criar --help",
+            fatos={"opcoes": [*usadas_t, tipo], "motivo_conflito": "só se aplicam em 'tarefas criar tarefa'"},
+        )
+    if "--tarefa" in vals and tipo != "insumo":
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde="tarefas criar",
+            recebido="--tarefa",
+            regra="verbo:tarefas#criar",
+            cura="'--tarefa' só se aplica em 'tarefas criar insumo <card>'.",
+            proximo="tarefas criar --help",
+            fatos={"opcoes": ["--tarefa", tipo], "motivo_conflito": "'--tarefa' só se aplica em 'tarefas criar insumo'"},
         )
 
     alvo_extra = ""
-    if tipo in ("task", "insumo"):
+    if eh_tarefa or tipo == "insumo":
         _garantir_posicionais("criar", pos, 2, 2, f"tarefas criar {tipo} <card>")
         alvo_extra = analisar_endereco(pos[1], aceitos=("card",), ato="criar").ref
     else:
@@ -313,6 +346,26 @@ def executar_criar(
 
     pedido = _resolver_pedido(vals, "criar")
     payload, ref_ideia = montar_payload_criar(tipo, stdin_texto, alvo_extra=alvo_extra)
+    if eh_tarefa:
+        if "--estado" in vals:
+            est = vals["--estado"][0].strip().lower()
+            if est not in ESTADOS_TAREFA_CRIAR:
+                raise Recusa(
+                    2,
+                    "valor-fora-da-lista",
+                    onde="tarefas criar tarefa",
+                    recebido=est,
+                    regra="verbo:tarefas#criar",
+                    cura=f"Estado de tarefa '{est}' inválido. Aceitos: {', '.join(sorted(ESTADOS_TAREFA_CRIAR))}.",
+                    proximo="tarefas criar --help",
+                    fatos={"campo": "--estado", "valor": est, "validos": ", ".join(sorted(ESTADOS_TAREFA_CRIAR))},
+                )
+            payload["estado"] = est
+        if "--com-quem-esta" in vals:
+            com = vals["--com-quem-esta"][0].strip()
+            payload["com_quem_esta"] = None if com.lower() == "null" else com
+    elif tipo == "insumo" and "--tarefa" in vals:
+        payload["tarefa"] = normalizar_num_tarefa(vals["--tarefa"][0], ato="criar", campo="--tarefa")
 
     if tipo == "lote":
         resp = cliente.despachar_lote(payload, pedido=pedido)
@@ -320,9 +373,9 @@ def executar_criar(
     elif tipo == "insumo":
         resp = cliente.criar_insumo(alvo_extra, payload, pedido=pedido)
         classe = "insumo"
-    elif tipo == "task":
+    elif eh_tarefa:
         resp = cliente.criar_item(payload, pedido=pedido)
-        classe = "task"
+        classe = "tarefa"
     elif ref_ideia:
         resp = cliente.pedir_ideia(ref_ideia, payload, pedido=pedido)
         classe = "card"
@@ -341,10 +394,13 @@ def executar_criar(
         for g in dado.get("gera") or []:
             if isinstance(g, Mapping) and g.get("a_nascer"):
                 linhas.append(f"gera a nascer: {g.get('chave')}")
-    elif classe == "task":
+    elif classe == "tarefa":
         chave = str(dado.get("chave") or "")
         versao = None
-        linhas = [f"{chave} · task · {dado.get('estado', 'priorizada')} · {dado.get('titulo', '')}"]
+        linhas = [f"{chave} · tarefa · {dado.get('estado', 'refinada')} · {dado.get('titulo', '')}"]
+        com_t = str(dado.get("com_quem_esta") or "").strip()
+        if com_t:
+            linhas.append(f"com quem está: {com_t}")
     else:
         chave = str(dado.get("chave") or "")
         versao = str(dado.get("mudado_em") or dado.get("criado_em") or "") or None
@@ -399,16 +455,16 @@ def executar_ler(
     end = analisar_endereco(pos[0], ato="ler")
 
     campos_opt = (vals.get("--campos") or [None])[0]
-    if campos_opt and end.tipo not in ("card", "task"):
+    if campos_opt and end.tipo not in ("card", "tarefa"):
         raise Recusa(
             2,
             "combinacao-invalida",
             onde="tarefas ler",
             recebido="--campos",
             regra="verbo:tarefas#ler",
-            cura="'--campos' só se aplica na leitura de card ou task.",
+            cura="'--campos' só se aplica na leitura de card ou tarefa.",
             proximo="tarefas ler --help",
-            fatos={"opcoes": [end.tipo, "--campos"], "motivo_conflito": "'--campos' só se aplica na leitura de card ou task"},
+            fatos={"opcoes": [end.tipo, "--campos"], "motivo_conflito": "'--campos' só se aplica na leitura de card ou tarefa"},
         )
 
     if end.tipo == "card":
@@ -417,12 +473,12 @@ def executar_ler(
         chave = str(dado.get("chave") or end.chave_canonica)
         versao = str(dado.get("mudado_em") or dado.get("criado_em") or "") or None
         texto = formatar_card_texto(dado)
-    elif end.tipo == "task":
+    elif end.tipo == "tarefa":
         resp = cliente.obter_item(end.ref, campos=campos_opt)
         dado = resp.dados if isinstance(resp.dados, Mapping) else {}
         chave = str(dado.get("chave") or end.chave_canonica)
         versao = None
-        texto = formatar_task_texto(dado)
+        texto = formatar_tarefa_texto(dado)
     elif end.tipo == "campo":
         resp = cliente.obter_secao(end.card, end.campo)
         dado = resp.dados if isinstance(resp.dados, Mapping) else {}
@@ -557,6 +613,7 @@ def executar_listar(
             "--chaves",
             "--campos",
             "--card",
+            "--tarefa",
             "--alvo",
             "--posicao",
             "--com-quem-esta",
@@ -572,7 +629,7 @@ def executar_listar(
         sem_valor=sem_valor,
         repetiveis=frozenset({"--capacidade", "--chaves"}),
     )
-    _garantir_posicionais("listar", pos, 0, 1, "tarefas listar [card|insumo|comentario|transicao|fluxo] [filtros]")
+    _garantir_posicionais("listar", pos, 0, 1, "tarefas listar [card|tarefa|insumo|comentario|transicao|fluxo] [filtros]")
 
     classe = pos[0].strip().lower() if pos else "card"
     if classe not in CLASSES_LISTAR:
@@ -582,10 +639,12 @@ def executar_listar(
             onde="tarefas listar",
             recebido=pos[0],
             regra="verbo:tarefas#listar",
-            cura=f"Classe '{pos[0]}' desconhecida. Aceitas: {', '.join(sorted(CLASSES_LISTAR))}.",
+            cura=f"Classe '{pos[0]}' desconhecida. Aceitas: {', '.join(sorted(CLASSES_LISTAR_CANONICAS))}.",
             proximo="tarefas listar --help",
-            fatos={"campo": "classe", "valor": pos[0], "validos": ", ".join(sorted(CLASSES_LISTAR))},
+            fatos={"campo": "classe", "valor": pos[0], "validos": ", ".join(sorted(CLASSES_LISTAR_CANONICAS))},
         )
+    if classe == "task":
+        classe = "tarefa"
 
     limite: int | None = None
     if "--limite" in vals:
@@ -643,8 +702,19 @@ def executar_listar(
             {"--visao", "--nivel", "--selo", "--cadeira", "--executor", "--carteira"}
         ),
         "espera-dono": frozenset({"--visao", "--limite", "--cursor"}),
+        "tarefa": frozenset({"--card", "--estado", "--com-quem-esta", "--campos"}),
         "insumo": frozenset(
-            {"--card", "--alvo", "--estado", "--posicao", "--com-quem-esta", "--todos", "--limite", "--cursor"}
+            {
+                "--card",
+                "--tarefa",
+                "--alvo",
+                "--estado",
+                "--posicao",
+                "--com-quem-esta",
+                "--todos",
+                "--limite",
+                "--cursor",
+            }
         ),
         "comentario": frozenset({"--card", "--limite", "--cursor"}),
         "transicao": frozenset({"--card", "--limite", "--cursor"}),
@@ -738,6 +808,61 @@ def executar_listar(
         )
         return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
 
+    if classe == "tarefa":
+        card_opt = (vals.get("--card") or [None])[0]
+        if not card_opt:
+            raise Recusa(
+                2,
+                "argumento-ausente",
+                onde="tarefas listar tarefa",
+                recebido="",
+                regra="verbo:tarefas#listar",
+                cura="'tarefas listar tarefa' exige '--card <chave>'.",
+                proximo="tarefas listar tarefa --card <chave>",
+                fatos={"esperado": "--card <chave>"},
+            )
+        card_ref = analisar_endereco(card_opt, aceitos=("card",), ato="listar").ref
+        params = {}
+        if "--estado" in vals:
+            est = vals["--estado"][0].strip().lower()
+            if est not in ESTADOS_TAREFA_FILTRO:
+                raise Recusa(
+                    2,
+                    "valor-fora-da-lista",
+                    onde="tarefas listar tarefa",
+                    recebido=est,
+                    regra="verbo:tarefas#listar",
+                    cura=f"Estado de tarefa '{est}' inválido. Aceitos: {', '.join(sorted(ESTADOS_TAREFA_FILTRO))}.",
+                    proximo="tarefas listar --help",
+                    fatos={"campo": "--estado", "valor": est, "validos": ", ".join(sorted(ESTADOS_TAREFA_FILTRO))},
+                )
+            params["estado"] = est
+        if "--com-quem-esta" in vals:
+            params["com_quem_esta"] = vals["--com-quem-esta"][0].strip()
+        if "--campos" in vals:
+            params["campos"] = vals["--campos"][0].strip()
+        resp = cliente.listar_tarefas_card(card_ref, params)
+        bruto = resp.dados if isinstance(resp.dados, Mapping) else {}
+        itens = bruto.get("itens") if isinstance(bruto.get("itens"), list) else []
+        total = int(bruto.get("total", len(itens)))
+        prox_cur = bruto.get("proximo")
+        prox_cmd = _montar_proxima_pagina("tarefa", args, str(prox_cur) if prox_cur else None)
+        texto = formatar_lista_tarefas_texto(itens, total=total, proxima_chamada=prox_cmd)
+        json_out = (
+            envelope_json_listar(
+                classe="tarefa",
+                itens=itens,
+                total=total,
+                parcial=bool(prox_cur),
+                cursor=str(prox_cur) if prox_cur else None,
+                avisos=avisos,
+                proximo=prox_cmd,
+            )
+            if "--json" in bools
+            else None
+        )
+        return ResultadoAto(texto=texto, json_payload=json_out, avisos=list(avisos))
+
     if classe == "insumo":
         params = {}
         card_opt = (vals.get("--card") or [None])[0]
@@ -756,6 +881,8 @@ def executar_listar(
                     fatos={"campo": "--estado", "valor": est, "validos": ", ".join(sorted(ESTADOS_INSUMO_FILTRO))},
                 )
             params["estado"] = est
+        if "--tarefa" in vals:
+            params["tarefa"] = normalizar_num_tarefa(vals["--tarefa"][0], ato="listar", campo="--tarefa")
         if "--posicao" in vals:
             params["posicao"] = vals["--posicao"][0].strip()
         if "--com-quem-esta" in vals:
@@ -1053,11 +1180,11 @@ def executar_trocar(
     pos, vals, bools = _analisar_opcoes(
         "trocar",
         args,
-        com_valor=frozenset({"--formato", "--pedido"}),
+        com_valor=frozenset({"--formato", "--pedido", "--com-quem-esta", "--tarefa"}),
         sem_valor=frozenset({"--json"}),
     )
     _garantir_posicionais("trocar", pos, 1, 1, "tarefas trocar <endereco> [--formato trecho] [--pedido <uuid>] [--json]")
-    end = analisar_endereco(pos[0], aceitos=("card", "campo", "task", "insumo"), ato="trocar")
+    end = analisar_endereco(pos[0], aceitos=("card", "campo", "tarefa", "insumo"), ato="trocar")
 
     formato = (vals.get("--formato") or [None])[0]
     if formato is not None and formato != "trecho":
@@ -1070,6 +1197,28 @@ def executar_trocar(
             cura=f"Formato '{formato}' desconhecido. Aceito: trecho.",
             proximo="tarefas trocar --help",
             fatos={"campo": "--formato", "valor": formato, "validos": "trecho"},
+        )
+    if "--com-quem-esta" in vals and (end.tipo != "tarefa" or formato == "trecho"):
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde="tarefas trocar",
+            recebido="--com-quem-esta",
+            regra="verbo:tarefas#trocar",
+            cura="'--com-quem-esta' só se aplica na edição direta de tarefa (sem '--formato trecho').",
+            proximo="tarefas trocar --help",
+            fatos={"opcoes": ["--com-quem-esta", end.tipo], "motivo_conflito": "só se aplica na edição direta de tarefa"},
+        )
+    if "--tarefa" in vals and (end.tipo != "insumo" or formato == "trecho"):
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde="tarefas trocar",
+            recebido="--tarefa",
+            regra="verbo:tarefas#trocar",
+            cura="'--tarefa' só se aplica na edição direta de insumo (sem '--formato trecho').",
+            proximo="tarefas trocar --help",
+            fatos={"opcoes": ["--tarefa", end.tipo], "motivo_conflito": "só se aplica na edição direta de insumo"},
         )
 
     pedido = _resolver_pedido(vals, "trocar") if (formato == "trecho" or "--pedido" in vals) else None
@@ -1157,8 +1306,13 @@ def executar_trocar(
             avisos=list(avisos),
         )
 
-    if end.tipo == "task":
-        mudanca = montar_payload_trocar_task(stdin_texto)
+    if end.tipo == "tarefa":
+        mudanca = montar_payload_trocar_tarefa(stdin_texto) if stdin_texto and stdin_texto.strip() else {}
+        if "--com-quem-esta" in vals:
+            com = vals["--com-quem-esta"][0].strip()
+            mudanca["com_quem_esta"] = None if com.lower() == "null" else com
+        if not mudanca:
+            mudanca = montar_payload_trocar_tarefa(stdin_texto)
         resp = cliente.patch_item(
             end.ref, {"operacao": "editar", **mudanca}, pedido=pedido, passo=f"trocar {end.ref}"
         )
@@ -1171,7 +1325,7 @@ def executar_trocar(
             json_payload=(
                 envelope_json_escrita(
                     chave=chave,
-                    classe="task",
+                    classe="tarefa",
                     forma="trocar",
                     versao=None,
                     pedido=pedido,
@@ -1186,7 +1340,14 @@ def executar_trocar(
         )
 
     if end.tipo == "insumo":
-        mudanca = montar_payload_trocar_insumo(stdin_texto)
+        mudanca = montar_payload_trocar_insumo(stdin_texto) if stdin_texto and stdin_texto.strip() else {}
+        if "--tarefa" in vals:
+            val_t = vals["--tarefa"][0].strip()
+            mudanca["tarefa"] = (
+                None if val_t.lower() == "null" else normalizar_num_tarefa(val_t, ato="trocar", campo="--tarefa")
+            )
+        if not mudanca:
+            mudanca = montar_payload_trocar_insumo(stdin_texto)
         caminho, _ = _resolver_caminho_insumo(cliente, end.ref)
         resp = cliente.patch_por_caminho(
             caminho,
@@ -1356,12 +1517,14 @@ def _formatar_resultado_movimento(
     if isinstance(com_apag, int) and com_apag > 0:
         linhas.append(f"comentários apagados: {com_apag}")
 
-    for rotulo, campo in (
-        ("filhas abertas", "filhas_abertas"),
-        ("tasks abertas", "tasks_abertas"),
-    ):
-        if linha := _linha_chaves_movimento(rotulo, dado.get(campo)):
-            linhas.append(linha)
+    if linha := _linha_chaves_movimento("filhas abertas", dado.get("filhas_abertas")):
+        linhas.append(linha)
+
+    tarefas_ab = dado.get("tarefas_abertas")
+    if tarefas_ab is None:
+        tarefas_ab = dado.get("tasks_abertas")
+    if linha := _linha_chaves_movimento("tarefas abertas", tarefas_ab):
+        linhas.append(linha)
 
     rasc_esc = dado.get("rascunhos_em_escrita")
     if isinstance(rasc_esc, list) and rasc_esc:
@@ -1371,11 +1534,17 @@ def _formatar_resultado_movimento(
         ]
         linhas.append(f"rascunhos em escrita: {', '.join(chaves_re)}")
 
-    task_exec = dado.get("task_em_execucao")
-    if isinstance(task_exec, Mapping) and task_exec.get("chave"):
-        linhas.append(f"próxima task em execução: {task_exec['chave']}")
-    elif isinstance(task_exec, str) and task_exec:
-        linhas.append(f"próxima task em execução: {task_exec}")
+    tarefa_exec = dado.get("tarefa_em_execucao")
+    if tarefa_exec is None:
+        tarefa_exec = dado.get("task_em_execucao")
+    if isinstance(tarefa_exec, Mapping) and tarefa_exec.get("chave"):
+        linhas.append(f"próxima tarefa em execução: {tarefa_exec['chave']}")
+    elif isinstance(tarefa_exec, str) and tarefa_exec:
+        linhas.append(f"próxima tarefa em execução: {tarefa_exec}")
+
+    com_q = str(card.get("com_quem_esta") or "").strip()
+    if com_q and card.get("nivel") in ("tarefa", "task"):
+        linhas.append(f"com quem está: {com_q}")
 
     pai = dado.get("pai")
     if isinstance(pai, Mapping) and pai.get("chave"):
@@ -1395,15 +1564,32 @@ def executar_mover(
     pos, vals, bools = _analisar_opcoes(
         "mover",
         args,
-        com_valor=frozenset({"--pedido"}),
+        com_valor=frozenset({"--pedido", "--com-quem-esta"}),
         sem_valor=frozenset({"--json"}),
     )
-    _garantir_posicionais("mover", pos, 2, 2, "tarefas mover <card|task> <estado> [--pedido <uuid>] [--json]")
-    end = analisar_endereco(pos[0], aceitos=("card", "task"), ato="mover")
+    _garantir_posicionais(
+        "mover", pos, 2, 2, "tarefas mover <card|tarefa> <estado> [--com-quem-esta <quem>] [--pedido <uuid>] [--json]"
+    )
+    end = analisar_endereco(pos[0], aceitos=("card", "tarefa"), ato="mover")
     destino = pos[1].strip()
     pedido = _resolver_pedido(vals, "mover") if "--pedido" in vals else None
 
+    if "--com-quem-esta" in vals and end.tipo != "tarefa":
+        raise Recusa(
+            2,
+            "combinacao-invalida",
+            onde="tarefas mover",
+            recebido="--com-quem-esta",
+            regra="verbo:tarefas#mover",
+            cura="'--com-quem-esta' só se aplica ao mover tarefa.",
+            proximo="tarefas mover --help",
+            fatos={"opcoes": ["--com-quem-esta", end.tipo], "motivo_conflito": "'--com-quem-esta' só se aplica ao mover tarefa"},
+        )
+
     corpo: dict[str, Any] = {"operacao": "mover", "estado": destino}
+    if "--com-quem-esta" in vals:
+        com = vals["--com-quem-esta"][0].strip()
+        corpo["com_quem_esta"] = None if com.lower() == "null" else com
     if destino.lower() == "despriorizada":
         motivo_codigo, explicacao = analisar_documento_despriorizada(stdin_texto)
         if motivo_codigo:
@@ -1454,8 +1640,8 @@ def executar_encerrar(
         com_valor=frozenset({"--pedido"}),
         sem_valor=frozenset({"--json"}),
     )
-    _garantir_posicionais("encerrar", pos, 2, 2, "tarefas encerrar <card|task|insumo> <estado> [--pedido <uuid>] [--json]")
-    end = analisar_endereco(pos[0], aceitos=("card", "task", "insumo"), ato="encerrar")
+    _garantir_posicionais("encerrar", pos, 2, 2, "tarefas encerrar <card|tarefa|insumo> <estado> [--pedido <uuid>] [--json]")
+    end = analisar_endereco(pos[0], aceitos=("card", "tarefa", "insumo"), ato="encerrar")
     destino = pos[1].strip().lower()
 
     if end.tipo == "insumo":
@@ -1516,7 +1702,7 @@ def executar_encerrar(
             avisos=list(avisos),
         )
 
-    # Card ou task
+    # Card ou tarefa
     pedido = _resolver_pedido(vals, "encerrar") if "--pedido" in vals else None
     corpo: dict[str, Any] = {"operacao": "encerrar", "estado": destino}
     if stdin_texto and stdin_texto.strip():

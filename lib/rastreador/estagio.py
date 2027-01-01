@@ -41,7 +41,7 @@ def referencia_de_card(chave: str) -> str | None:
     """A chave do card como o serviço a aceita, ou `None` quando a chave não é de card.
 
     Chave de balde (`2026.1962.dt`, `dt-1962`) e chave própria da bancada não são de card. A
-    task responde pela story dela.
+    tarefa responde pelo card dela.
     """
     achado = _RE_CARD.match((chave or "").strip())
     return achado.group(1).lower() if achado else None

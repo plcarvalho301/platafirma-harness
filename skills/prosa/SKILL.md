@@ -28,7 +28,7 @@ Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência 
 | Feature | `card.md`, `card/feature.md`, `generos/proposta.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-proposta --regua gabarito:prosa-card-feature` e `tarefas verificar <n>` |
 | Story | `card.md` e `card/story.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card --regua gabarito:prosa-card-story` e `tarefas verificar <n>` |
 | Corpo de ideia | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
-| Corpo de task ou de pequena entrega | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br` e, na pequena entrega, `tarefas verificar <n>` |
+| Corpo de tarefa ou de pequena entrega | `card.md` | `casa verificar prosa --regua gabarito:marcas-pt-br` e, na pequena entrega, `tarefas verificar <n>` |
 | Peça, regra ou documento nos Compromissos da feature | `card.md` (seção Peças, regras e documentos da feature); em regra de negócio, também `generos/diretriz.md` e `vozes/impositiva.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
 | Comentário no rastreador | `generos/micropublicacao.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-micropublicacao --regua gabarito:card` |
 | Carta da fila, passagem de trabalho ou item de balde | `generos/micropublicacao.md` e `vozes/argumentativa.md` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-micropublicacao` |

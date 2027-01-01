@@ -54,7 +54,7 @@ ESTADOS_FINAIS_CONHECIDOS: frozenset[str] = frozenset(
 )
 
 _TIPOS_CRIAR_NOVOS: frozenset[str] = frozenset(
-    {"epico", "solucao", "feature", "story", "incidente", "ideia", "lote", "task", "insumo"}
+    {"epico", "solucao", "feature", "story", "incidente", "ideia", "lote", "tarefa", "task", "insumo"}
 )
 
 
@@ -511,16 +511,16 @@ def traduzir_chamada_antiga(
             pai, filho = pos[0], pos[1]
             raise _recusar_escrita_antiga(
                 "sub",
-                cura="Para subordinar um card a um pai, use 'trocar' com o dado 'pai'. Para task, use 'criar task <story>'.",
+                cura="Para subordinar um card a um pai, use 'trocar' com o dado 'pai'. Para tarefa, use 'criar tarefa <card>'.",
                 comando=f"tarefas trocar {filho}",
                 stdin_doc=f"---\npai: {pai}\n---",
             )
-        story = pos[0] if pos else "<story>"
+        card = pos[0] if pos else "<card>"
         raise _recusar_escrita_antiga(
             "sub",
-            cura="'sub' foi substituído por 'criar task <story>' (e trocar/mover/encerrar sobre <story>.t<n>) ou 'trocar <filho>' com 'pai:'.",
-            comando=f"tarefas criar task {story}",
-            stdin_doc="---\ntitulo: <título da task>\n---",
+            cura="'sub' foi substituído por 'criar tarefa <card>' (e trocar/mover/encerrar sobre <card>.t<n>) ou 'trocar <filho>' com 'pai:'.",
+            comando=f"tarefas criar tarefa {card}",
+            stdin_doc="---\ntitulo: <título da tarefa>\n---",
         )
 
     if ato == "abrange":
@@ -742,8 +742,8 @@ def _recusar_criar_antigo(args: Sequence[str], stdin_texto: str) -> TraducaoLeit
         nv = nv.replace("é", "e").replace("ç", "c").replace("ã", "a")
         tipo = nv if nv in _TIPOS_CRIAR_NOVOS else "story"
 
-    if tipo == "task":
-        story = (vals.get("--pai") or ["<story>"])[-1]
+    if tipo in ("tarefa", "task"):
+        card = (vals.get("--pai") or ["<card>"])[-1]
         dados: dict[str, object] = {}
         if pos:
             dados["titulo"] = pos[0]
@@ -752,7 +752,7 @@ def _recusar_criar_antigo(args: Sequence[str], stdin_texto: str) -> TraducaoLeit
             "criar",
             codigo="flag-desconhecida",
             cura="'criar' agora recebe o tipo na linha e os dados no documento em stdin.",
-            comando=f"tarefas criar task {story}",
+            comando=f"tarefas criar tarefa {card}",
             stdin_doc=_montar_yaml_md(dados, corpo),
         )
 

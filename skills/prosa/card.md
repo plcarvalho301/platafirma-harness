@@ -52,14 +52,14 @@ O título é o rótulo do cartão no quadro e nomeia a mudança que o card traz,
 - **Na solução:** o que se vai desenhar, pelo nome comum, sem o nome da alternativa escolhida.
 - **Na feature:** a coisa que passa a existir ou a mudar, pelo nome que quem a usa daria a ela.
 - **Na story:** o verbo da mudança e onde ela acontece («Remover a trava que impede esvaziar seção de card»), sem nome interno de arquivo, metáfora nem dois-pontos seguido de lista.
-- **Na task:** o passo com verbo, o que muda e onde.
+- **Na tarefa:** o passo com verbo, o que muda e onde.
 - **Na ideia:** o nome da mudança como ela se enxerga na captura; a explicação vai ao corpo livre.
 
 O título nomeia a mudança, e não a solução que a cadeira escolheu: o nome de uma alternativa da comparação não vira o nome do card. Ele acompanha o escopo. Quem muda o Pedido, o Problema, as Propostas ou os Compromissos relê o título no mesmo ato e o troca com `tarefas trocar <card>`, com `titulo` nos dados, quando o escopo cresceu, encolheu ou mudou de lugar.
 
-## Task, ideia e pequena entrega
+## Tarefa, ideia e pequena entrega
 
-- **Task:** diga o que muda naquele passo, em que arquivos, que referência abrir se travar e como se vê que deu certo. A task com plano de vários passos é story.
+- **Tarefa:** diga o que muda naquele passo, em que arquivos, que referência abrir se travar e como se vê que deu certo. A tarefa com plano de vários passos é story.
 - **Ideia:** o título basta, com o produto quando já se sabe qual é. O corpo é um texto só, sem os oito campos.
 - **Pequena entrega:** o plano vai na tabela dos Compromissos, uma linha por conserto, e a Avaliação recebe o que se viu de cada um no ar.
 

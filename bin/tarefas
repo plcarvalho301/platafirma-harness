@@ -3,23 +3,23 @@
 # capacidade: tarefas
 # dono: gestao-operacional
 # classe: B
-# use para: SEMPRE que o assunto for card (épico, solução, feature, story, incidente, ideia ou lote), task, rascunho ou comentário; criar, ler, listar, conferir, trocar, comentar, mover, encerrar, apagar rascunho, bloquear, desbloquear e ordenar cards no rastreador
+# use para: SEMPRE que o assunto for card (épico, solução, feature, story, incidente, ideia ou lote), tarefa, rascunho ou comentário; criar, ler, listar, conferir, trocar, comentar, mover, encerrar, apagar rascunho, bloquear, desbloquear e ordenar cards no rastreador
 # atos: criar (escrita, card), ler (leitura, card), listar (leitura, card), verificar (leitura, card), trocar (escrita, card), comentar (escrita, card), mover (escrita, card), encerrar (escrita, card), apagar (escrita, insumo), bloquear (escrita, card), desbloquear (escrita, card), ordenar (escrita, card)
 #
 # Texto do controle. Todo ato cai na face Entrega.
-# rotulo: criar=Criar card, task ou rascunho
-# rotulo: ler=Ler card, campo, task, rascunho, comentário ou fluxo
-# rotulo: listar=Listar card, rascunho, comentário, transição ou fluxo
+# rotulo: criar=Criar card, tarefa ou rascunho
+# rotulo: ler=Ler card, campo, tarefa, rascunho, comentário ou fluxo
+# rotulo: listar=Listar card, tarefa, rascunho, comentário, transição ou fluxo
 # rotulo: verificar=Verificar card
-# rotulo: trocar=Trocar card, campo, task ou rascunho
+# rotulo: trocar=Trocar card, campo, tarefa ou rascunho
 # rotulo: comentar=Comentar card
-# rotulo: mover=Mover card ou task
-# rotulo: encerrar=Encerrar card, task ou rascunho
+# rotulo: mover=Mover card ou tarefa
+# rotulo: encerrar=Encerrar card, tarefa ou rascunho
 # rotulo: apagar=Apagar rascunho
 # rotulo: bloquear=Bloquear card
 # rotulo: desbloquear=Desbloquear card
 # rotulo: ordenar=Ordenar card
-# volta: criar=nao — encerre o card em descartada ou a task em cancelada
+# volta: criar=nao — encerre o card em descartada ou a tarefa em cancelada
 # volta: ler=sim — só lê
 # volta: listar=sim — só lê
 # volta: verificar=sim — só lê
@@ -32,7 +32,7 @@
 # volta: desbloquear=sim — tarefas bloquear
 # volta: ordenar=sim — tarefas ordenar ao lado do vizinho de antes
 # forma: texto
-# escreve: cards, tasks, rascunhos e comentários no rastreador (`api:rastreador-v2`)
+# escreve: cards, tarefas, rascunhos e comentários no rastreador (`api:rastreador-v2`)
 # consome: api:rastreador-v2 e verificador da casa
 # ambiente: RASTREADOR_URL (URL base sem /api), PF_SUJEITO, PF_CADEIRA, PF_SESSAO
 from __future__ import annotations

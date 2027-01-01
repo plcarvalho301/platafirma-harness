@@ -29,6 +29,7 @@ CLASSES_CARD = frozenset({
     "feature",
     "solucao",
     "epico",
+    "tarefa",
     "task",
     "ideia",
     "incidente",

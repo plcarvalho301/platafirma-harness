@@ -23,8 +23,17 @@ REGRA_LER = "interface-de-verbo:busca#leitura-pela-chave"
 REGRA_LISTAR = "interface-de-verbo:busca#listagem-de-chaves"
 CLASSE_COMENTARIO = "comentario"
 CLASSE_INCIDENTE = "incidente"
-_NIVEIS = ("epico", "solucao", "feature", "story", "ideia", "task")
-CLASSES_DO_RASTREADOR = frozenset({"card", CLASSE_INCIDENTE, CLASSE_COMENTARIO, *_NIVEIS})
+CLASSE_TAREFA = "tarefa"
+_ALIASES_CLASSE: Mapping[str, str] = {"task": CLASSE_TAREFA}
+_NIVEIS = ("epico", "solucao", "feature", "story", "ideia")
+CLASSES_DO_RASTREADOR = frozenset(
+    {"card", CLASSE_INCIDENTE, CLASSE_COMENTARIO, CLASSE_TAREFA, *_ALIASES_CLASSE, *_NIVEIS}
+)
+
+
+def _normalizar_classe(classe: str) -> str:
+    """Resolve aliases de entrada (como `task`) para a classe canônica (`tarefa`)."""
+    return _ALIASES_CLASSE.get(classe, classe)
 CURA_FORA_DO_RASTREADOR = (
     "O rastreador em uso não tem o card {card}. Isso não prova que ele nunca existiu: a história dos cards "
     "fechados antes da troca de 29/12/2026 está no banco de eventos. Leia-a com acervo consultar eventos "
@@ -47,7 +56,7 @@ def chave_do_rastreador(chave: str, classe: str | None = None) -> tuple[str, str
     else:
         return None
     cls, ref = cls.strip().lower(), ref.strip().lstrip("#").strip()
-    return (cls, ref) if cls in CLASSES_DO_RASTREADOR and ref else None
+    return (_normalizar_classe(cls), ref) if cls in CLASSES_DO_RASTREADOR and ref else None
 
 
 def _ref_da_api(ref: str) -> str:
@@ -115,10 +124,11 @@ def _buscar_objeto(cliente: ClienteRastreador, classe: str, ref: str) -> Mapping
 
 def _aviso_de_nivel(classe: str, objeto: Mapping[str, Any]) -> list[str]:
     """Avisa quando a classe pedida não é o nível do card que a chave abriu."""
+    cls_canon = _normalizar_classe(classe)
     nivel = str(objeto.get("nivel") or "")
-    if classe not in _NIVEIS or not nivel or nivel == classe:
+    if (cls_canon not in _NIVEIS and cls_canon != CLASSE_TAREFA) or not nivel or nivel == cls_canon:
         return []
-    return [f"a chave pediu {classe}, e o card é de nível {nivel}"]
+    return [f"a chave pediu {cls_canon}, e o card é de nível {nivel}"]
 
 
 def _linhas_do_termo(texto: str, termo: str) -> tuple[str, int]:
@@ -332,16 +342,66 @@ def _card_dos_comentarios(filtros: Sequence[Any]) -> str:
     )
 
 
+def _card_e_params_das_tarefas(classe_pedida: str, filtros: Sequence[Any]) -> tuple[str, dict[str, Any]]:
+    ref: str | None = None
+    params: dict[str, Any] = {}
+    for f in filtros:
+        if f.tipo == "filhas" and f.nome != "sim":
+            ref = _ref_da_api(f.nome)
+        elif f.tipo == "estado":
+            params["estado"] = f.nome
+        elif f.tipo == "prop" and f.nome == "com_quem_esta":
+            params["com_quem_esta"] = f.valor
+        else:
+            raise _recusa_de_filtro(CLASSE_TAREFA, f)
+    if not ref:
+        raise Recusa(
+            2, "filtro-nao-suportado", onde=f"busca listar {classe_pedida}", recebido=classe_pedida, regra=REGRA_LISTAR,
+            cura="tarefa se lista pelo card dela, com --filhas <card>",
+            proximo="busca listar tarefa --filhas card:<chave>",
+        )
+    return ref, params
+
+
+def _listar_tarefas(
+    cliente: ClienteRastreador, ref: str, params: Mapping[str, Any], *, termo: str | None, limite: int
+) -> tuple[list[Mapping[str, Any]], int, str | None]:
+    dados = cliente.listar_tarefas_card(ref, params).dados
+    if not isinstance(dados, Mapping):
+        raise ErroAPI(saida=3, codigo="rastreador-indisponivel", detail="listagem de tarefas sem dados")
+    itens = [it for it in dados.get("itens") or () if isinstance(it, Mapping)]
+    if termo:
+        alvo = dobrar_texto(termo)
+        itens = [
+            it for it in itens
+            if alvo in dobrar_texto(f"{it.get('titulo') or ''} {it.get('texto') or ''}")
+        ]
+        total = len(itens)
+    else:
+        total = int(dados.get("total") or len(itens))
+    proximo = str(dados["proximo"]) if dados.get("proximo") is not None else None
+    return itens[:limite], total, proximo
+
+
 def listar(cliente: ClienteRastreador, classe: str, pedido: Any, cursor: str | None) -> dict[str, Any]:
-    """Lista uma página de cards ou de comentários na forma do leitor único."""
+    """Lista uma página de cards, tarefas ou comentários na forma do leitor único."""
+    classe_canon = _normalizar_classe(classe)
     try:
-        ref = _card_dos_comentarios(pedido.filtros) if classe == CLASSE_COMENTARIO else None
-        params = {} if ref is not None else _parametros(classe, pedido.filtros, pedido.termo)
+        ref: str | None = None
+        params: dict[str, Any] = {}
         try:
-            itens, total, proximo = _paginar(cliente, params, ref=ref, limite=pedido.limite, cursor=cursor)
+            if classe_canon == CLASSE_TAREFA:
+                ref, params = _card_e_params_das_tarefas(classe, pedido.filtros)
+                itens, total, proximo = _listar_tarefas(
+                    cliente, ref, params, termo=pedido.termo, limite=pedido.limite
+                )
+            else:
+                ref = _card_dos_comentarios(pedido.filtros) if classe_canon == CLASSE_COMENTARIO else None
+                params = {} if ref is not None else _parametros(classe_canon, pedido.filtros, pedido.termo)
+                itens, total, proximo = _paginar(cliente, params, ref=ref, limite=pedido.limite, cursor=cursor)
         except ErroAPI as exc:
             alvo = str(exc.fatos.get("ref") or ref or params.get("pai") or "")
-            raise _recusa_do_servico(exc, chave=f"listar:{classe}", ref=alvo, regra=REGRA_LISTAR) from exc
+            raise _recusa_do_servico(exc, chave=f"listar:{classe_canon}", ref=alvo, regra=REGRA_LISTAR) from exc
     except Recusa as rec:
         return {
             "ok": False, "exit_code": rec.saida, "recusa": {**rec.campos(), "fatos": dict(rec.fatos)},
@@ -350,15 +410,15 @@ def listar(cliente: ClienteRastreador, classe: str, pedido: Any, cursor: str | N
         "ok": True,
         "exit_code": 0,
         "resultado": {
-            "cabecalho": f"{classe} · {len(itens)} de {total}{' (parcial)' if proximo else ''}",
-            "classe": classe,
+            "cabecalho": f"{classe_canon} · {len(itens)} de {total}{' (parcial)' if proximo else ''}",
+            "classe": classe_canon,
             "versao": max((str(it.get("mudado_em") or it.get("criado_em") or "") for it in itens), default=""),
             "universo_fechado": False,
             "total": total,
-            "itens": [_item_da_lista(classe, it) for it in itens],
+            "itens": [_item_da_lista(classe_canon, it) for it in itens],
             "parcial": proximo is not None,
             "avisos": list(pedido.avisos_borda),
-            "proximo": _chamada_da_proxima(classe, pedido, proximo) if proximo else None,
+            "proximo": _chamada_da_proxima(classe_canon, pedido, proximo) if proximo else None,
             "cursor": proximo,
         },
     }

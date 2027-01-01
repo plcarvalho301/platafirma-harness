@@ -1,17 +1,23 @@
 verbo: tarefas
-resumo: conduz cards (épico, solução, feature, story, incidente, ideia e lote), tasks, rascunhos e comentários no rastreador
+resumo: conduz cards (épico, solução, feature, story, incidente, ideia e lote), tarefas, rascunhos e comentários no rastreador
 
 operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    operacao: a criação de card, task ou rascunho
-    resumo: cria card (epico, solucao, feature, story, incidente, ideia ou lote; aceita dado ideias em solucao e feature), task ou insumo lendo o documento YAML + Markdown da entrada padrão
+    operacao: a criação de card, tarefa ou rascunho
+    resumo: cria card (epico, solucao, feature, story, incidente, ideia ou lote; aceita dado ideias em solucao e feature), tarefa (task aceito como alias) ou insumo lendo o documento YAML + Markdown da entrada padrão
     uso:
       - "tarefas criar epico|solucao|feature|story|incidente|ideia|lote [--pedido <uuid>] [--json]"
-      - "tarefas criar task <story> [--pedido <uuid>] [--json]"
-      - "tarefas criar insumo <card> [--pedido <uuid>] [--json]"
+      - "tarefas criar tarefa <card> [--estado <e>] [--com-quem-esta <q>] [--pedido <uuid>] [--json]"
+      - "tarefas criar insumo <card> [--tarefa <n>] [--pedido <uuid>] [--json]"
     flags:
+      - flag: "--estado <e>"
+        resumo: "estado inicial da tarefa (recortada, refinada, executando ou concluida)"
+      - flag: "--com-quem-esta <q>"
+        resumo: cadeira ou dono com quem a tarefa nasce
+      - flag: "--tarefa <n>"
+        resumo: número da tarefa do card à qual o insumo se vincula
       - flag: "--pedido <uuid>"
         resumo: chave de idempotência para repetição segura
       - flag: "--json"
@@ -32,12 +38,12 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura pelo endereço
-    resumo: lê card, campo do corpo, task, rascunho, comentário ou fluxo pelo endereço
+    resumo: lê card, campo do corpo, tarefa, rascunho, comentário ou fluxo pelo endereço
     uso:
       - "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     flags:
       - flag: "--campos <lista>"
-        resumo: projeta apenas os campos listados na leitura de card ou task
+        resumo: projeta apenas os campos listados na leitura de card ou tarefa
       - flag: "--linhas <faixa>"
         resumo: "recorta a saída pelo intervalo de linhas (ex.: 1-80)"
       - flag: "--offset <bytes>"
@@ -57,10 +63,11 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem no rastreador
-    resumo: lista cards, quadro, espera-dono, insumos, comentários, transições ou fluxos
+    resumo: lista cards, quadro, espera-dono, tarefas (task aceito como alias), insumos, comentários, transições ou fluxos
     uso:
       - "tarefas listar [card] [--visao quadro|espera-dono] [filtros] [--limite <n>] [--cursor <c>] [--json]"
-      - "tarefas listar insumo [--card <c>] [--alvo <k>] [--estado <e>] [--posicao <p>] [--com-quem-esta <q>] [--todos] [--json]"
+      - "tarefas listar tarefa --card <c> [--estado <e>] [--com-quem-esta <q>] [--campos <l>] [--json]"
+      - "tarefas listar insumo [--card <c>] [--tarefa <n>] [--alvo <k>] [--estado <e>] [--posicao <p>] [--com-quem-esta <q>] [--todos] [--json]"
       - "tarefas listar comentario|transicao --card <c> [--limite <n>] [--cursor <c>] [--json]"
       - "tarefas listar fluxo [--json]"
     flags:
@@ -95,13 +102,15 @@ operacoes:
       - flag: "--campos <l>"
         resumo: campos projetados
       - flag: "--card <c>"
-        resumo: card dono
+        resumo: card dono de tarefas, insumos, comentários ou transições
+      - flag: "--tarefa <n>"
+        resumo: número da tarefa vinculada (em listar insumo)
       - flag: "--alvo <k>"
         resumo: alvo do insumo
       - flag: "--posicao <p>"
         resumo: posição do insumo
       - flag: "--com-quem-esta <q>"
-        resumo: cadeira ou dono
+        resumo: cadeira ou dono (em listar tarefa ou insumo)
       - flag: "--todos"
         resumo: inclui insumos de cards fechados (somente em listar insumo)
       - flag: "--limite <n>"
@@ -132,13 +141,17 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a alteração do objeto
-    resumo: altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, task ou insumo lendo a mudança da entrada padrão
+    resumo: altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, tarefa ou insumo lendo a mudança da entrada padrão
     uso:
       - "tarefas trocar <card> [--formato trecho] [--pedido <uuid>] [--json]"
       - "tarefas trocar <card>.<campo> [--formato trecho] [--pedido <uuid>] [--json]"
-      - "tarefas trocar <story>.t<n> [--formato trecho] [--pedido <uuid>] [--json]"
-      - "tarefas trocar insumo:<n> [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar <card>.t<n> [--com-quem-esta <q>] [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar insumo:<n> [--tarefa <n>] [--formato trecho] [--pedido <uuid>] [--json]"
     flags:
+      - flag: "--com-quem-esta <q>"
+        resumo: cadeira ou dono com quem a tarefa fica (ou null para limpar)
+      - flag: "--tarefa <n>"
+        resumo: número da tarefa vinculada ao insumo (ou null para desvincular)
       - flag: "--formato <formato>"
         resumo: "use 'trecho' para trocar um trecho único via JSON {\"antes\": ..., \"depois\": ...}"
       - flag: "--pedido <uuid>"
@@ -173,10 +186,12 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: a transição para estado aberto
-    resumo: leva card ou task a outro estado aberto, lendo motivo opcional (ou documento YAML em despriorizada) da entrada padrão
+    resumo: leva card ou tarefa a outro estado aberto (inclusive volta de concluida para executando na tarefa), lendo motivo opcional (ou documento YAML em despriorizada) da entrada padrão
     uso:
-      - "tarefas mover <card|task> <estado> [--pedido <uuid>] [--json]"
+      - "tarefas mover <card|tarefa> <estado> [--com-quem-esta <q>] [--pedido <uuid>] [--json]"
     flags:
+      - flag: "--com-quem-esta <q>"
+        resumo: cadeira ou dono com quem a tarefa fica ao mover (ou null para limpar)
       - flag: "--pedido <uuid>"
         resumo: chave de idempotência para repetição segura
       - flag: "--json"
@@ -187,9 +202,9 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     operacao: o encerramento sem volta
-    resumo: fecha card, task ou insumo em estado final, lendo motivo ou chaves de destino da entrada padrão quando exigido
+    resumo: fecha card, tarefa ou insumo em estado final, lendo motivo ou chaves de destino da entrada padrão quando exigido
     uso:
-      - "tarefas encerrar <card|task> <estado> [--pedido <uuid>] [--json]"
+      - "tarefas encerrar <card|tarefa> <estado> [--pedido <uuid>] [--json]"
       - "tarefas encerrar insumo:<n> integrado|descartado [--pedido <uuid>] [--json]"
     flags:
       - flag: "--pedido <uuid>"
@@ -314,13 +329,13 @@ codigos:
   - codigo: filhas-abertas-impedem
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"
-    diagnostico: "Tasks abertas impedem levar a story a apresentado ou entregue."
-    cura: "Encerre as tasks abertas antes de repetir."
+    diagnostico: "Tarefas ou filhas abertas impedem levar o card a apresentado ou entregue."
+    cura: "Encerre as tarefas ou filhas abertas antes de repetir."
     proximo: "tarefas ler <card>"
   - codigo: card-entregue
     situacao: estado-nao-permite
     regra: "api:rastreador-v2"
-    diagnostico: "Card fechado não recebe comentário, rascunho, task, filha nem bloqueio, nem permite apagar rascunho."
+    diagnostico: "Card fechado não recebe comentário, rascunho, tarefa, filha nem bloqueio, nem permite apagar rascunho."
     cura: "Abra um card novo quando houver trabalho adicional."
     proximo: "tarefas criar story"
   - codigo: dependencia-circular

@@ -86,7 +86,7 @@ passagens:
     condicoes:
       - predicado: sem_insumos_em_escrita
         parametros:
-          permitir_em_task: false
+          permitir_em_tarefa: false
       - predicado: secoes_obrigatorias_do_estagio
   - de: em-execucao
     para: priorizada

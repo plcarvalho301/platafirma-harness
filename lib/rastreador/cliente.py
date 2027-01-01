@@ -599,6 +599,14 @@ class ClienteRastreador:
             passo=f"ler comentario:{cid}",
         )
 
+    def listar_tarefas_card(self, ref: str, params: Mapping[str, Any] | None = None) -> RespostaAPI:
+        return self.requisitar(
+            "GET",
+            f"/itens/{urllib.parse.quote(ref, safe='')}/tarefas",
+            params=params,
+            passo=f"listar tarefas de {ref}",
+        )
+
     def listar_insumos_card(self, ref: str, params: Mapping[str, Any] | None = None) -> RespostaAPI:
         return self.requisitar(
             "GET",

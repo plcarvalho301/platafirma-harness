@@ -164,17 +164,17 @@ passagens:
           tipos: [pergunta, buraco, requisito]
       - predicado: sem_insumos_em_escrita
         parametros:
-          permitir_em_task: true
+          permitir_em_tarefa: true
       - predicado: secoes_obrigatorias_do_estagio
   - de: em-execucao
     para: entregue
     condicoes:
       - predicado: sem_filhas_abertas
         parametros:
-          nivel: task
+          nivel: tarefa
       - predicado: sem_insumos_em_escrita
         parametros:
-          permitir_em_task: false
+          permitir_em_tarefa: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-execucao
@@ -186,13 +186,13 @@ passagens:
           exige_formalizada: false
       - predicado: sem_insumos_em_escrita
         parametros:
-          permitir_em_task: false
+          permitir_em_tarefa: false
   - de: em-homologacao
     para: entregue
     condicoes:
       - predicado: sem_filhas_abertas
         parametros:
-          nivel: task
+          nivel: tarefa
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-homologacao

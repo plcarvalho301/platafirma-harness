@@ -25,7 +25,7 @@ _CARD = (
     r"|(?:pe|inc|ideia)-(?:(?:\d{4}|\d{2})\.)?\d+)"
 )
 _RE_CARD_REF = re.compile(rf"^{_CARD}$")
-_RE_TASK = re.compile(rf"^(?:card:)?({_CARD})\.(t\d+)$")
+_RE_TAREFA = re.compile(rf"^(?:card:)?({_CARD})\.(t\d+)$")
 _RE_CAMPO = re.compile(rf"^(?:card:)?({_CARD})\.([a-z][a-z0-9-]*)$")
 _RE_INSUMO = re.compile(r"^insumo:(\d+)$")
 _RE_COMENTARIO = re.compile(r"^comentario:(\d+)$")
@@ -34,7 +34,7 @@ _RE_CHAVE_FICHA = re.compile(r"^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9.:/_-]*$")
 _RE_SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
 
 FORMAS_ENDERECO_TEXTO = (
-    "<n>, <ano>.<n>, pe-<n>, inc-<n>, ideia-<n>, card:<n>, <card>.<campo>, <story>.t<n>, "
+    "<n>, <ano>.<n>, pe-<n>, inc-<n>, ideia-<n>, card:<n>, <card>.<campo>, <card>.t<n>, "
     "insumo:<n>, comentario:<n> ou fluxo:<slug>"
 )
 
@@ -43,12 +43,12 @@ FORMAS_ENDERECO_TEXTO = (
 class Endereco:
     """Endereço tipado do rastreador após validação sintática."""
 
-    tipo: str  # card, campo, task, insumo, comentario, fluxo
+    tipo: str  # card, campo, tarefa, insumo, comentario, fluxo
     bruto: str
     ref: str  # referência normalizada (ex.: '5230', '5231.t1', '478', 'entregar-valor')
     card: str = ""
     campo: str = ""
-    task_num: str = ""
+    tarefa_num: str = ""
 
     @property
     def chave_canonica(self) -> str:
@@ -56,8 +56,8 @@ class Endereco:
             return self.ref
         if self.tipo == "campo":
             return f"{self.card}.{self.campo}"
-        if self.tipo == "task":
-            return f"{self.card}.{self.task_num}"
+        if self.tipo == "tarefa":
+            return f"{self.card}.{self.tarefa_num}"
         if self.tipo == "insumo":
             return f"insumo:{self.ref}"
         if self.tipo == "comentario":
@@ -108,15 +108,15 @@ def analisar_endereco(
         end = Endereco(tipo="fluxo", bruto=bruto, ref=m_fluxo.group(1))
         return _conferir_tipo(end, aceitos, ato)
 
-    m_task = _RE_TASK.fullmatch(tok)
-    if m_task:
-        card_ref, t_part = m_task.group(1), m_task.group(2)
+    m_tarefa = _RE_TAREFA.fullmatch(tok)
+    if m_tarefa:
+        card_ref, t_part = m_tarefa.group(1), m_tarefa.group(2)
         end = Endereco(
-            tipo="task",
+            tipo="tarefa",
             bruto=bruto,
             ref=f"{card_ref}.{t_part}",
             card=card_ref,
-            task_num=t_part,
+            tarefa_num=t_part,
         )
         return _conferir_tipo(end, aceitos, ato)
 
@@ -181,7 +181,7 @@ def _conferir_tipo(
         dica = (
             "apagar aceita apenas insumo:<n>. "
             "Card fecha com 'tarefas encerrar <card> descartada', "
-            "task fecha com 'tarefas encerrar <story>.t<n> cancelada' "
+            "tarefa fecha com 'tarefas encerrar <card>.t<n> cancelada' "
             "e comentário não se apaga."
         )
     else:

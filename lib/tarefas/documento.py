@@ -56,8 +56,9 @@ _CAMPOS_YAML_CRIAR: dict[str, frozenset[str]] = {
     ),
     "ideia": frozenset({"titulo", "capacidades", "cadeira", "produto"}),
     "lote": frozenset({"itens", "titulo", "capacidades", "cadeira", "executor"}),
-    "task": frozenset({"titulo"}),
-    "insumo": frozenset({"titulo", "vira", "alvos", "posicao", "com_quem_esta", "gera"}),
+    "tarefa": frozenset({"titulo", "estado", "com_quem_esta"}),
+    "task": frozenset({"titulo", "estado", "com_quem_esta"}),
+    "insumo": frozenset({"titulo", "vira", "alvos", "tarefa", "posicao", "com_quem_esta", "gera"}),
 }
 
 _CAMPOS_YAML_TROCAR_CARD: frozenset[str] = frozenset(
@@ -75,10 +76,11 @@ _CAMPOS_YAML_TROCAR_CARD: frozenset[str] = frozenset(
         *CAMPOS_CORPO,
     }
 )
-_CAMPOS_YAML_TROCAR_TASK: frozenset[str] = frozenset({"titulo"})
+_CAMPOS_YAML_TROCAR_TAREFA: frozenset[str] = frozenset({"titulo", "com_quem_esta"})
 _CAMPOS_YAML_TROCAR_INSUMO: frozenset[str] = frozenset(
-    {"titulo", "vira", "alvos", "posicao", "com_quem_esta", "gera", "destinos"}
+    {"titulo", "vira", "alvos", "tarefa", "posicao", "com_quem_esta", "gera", "destinos"}
 )
+_RE_NUM_TAREFA = re.compile(r"^(?:[^\s]+\.)?t?(\d+)$", re.IGNORECASE)
 
 
 class _CarregadorSemDuplicata(yaml.SafeLoader):
@@ -438,12 +440,20 @@ def montar_payload_criar(
     aceitas = _CAMPOS_YAML_CRIAR[tipo]
     _validar_chaves_conhecidas(dados, aceitas, ato="criar", contexto=f"criar {tipo}")
 
-    if tipo == "task":
-        payload: dict[str, Any] = {"nivel": "task", "story": alvo_extra}
+    if tipo in ("tarefa", "task"):
+        payload: dict[str, Any] = {"nivel": "tarefa", "card": alvo_extra}
         if "titulo" in dados:
             titulo = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="criar")
             if titulo:
                 payload["titulo"] = titulo
+        if "estado" in dados and dados["estado"] is not None:
+            est = _normalizar_texto_escalar(dados["estado"], campo="estado", ato="criar")
+            if est:
+                payload["estado"] = est.lower()
+        if "com_quem_esta" in dados and dados["com_quem_esta"] is not None:
+            com = _normalizar_texto_escalar(dados["com_quem_esta"], campo="com_quem_esta", ato="criar")
+            if com:
+                payload["com_quem_esta"] = com
         if corpo.strip():
             payload["texto"] = corpo.strip()
         return payload, None
@@ -455,6 +465,8 @@ def montar_payload_criar(
                 val = _normalizar_texto_escalar(dados[c], campo=c, ato="criar")
                 if val is not None:
                     payload[c] = val
+        if "tarefa" in dados and dados["tarefa"] is not None:
+            payload["tarefa"] = normalizar_num_tarefa(dados["tarefa"], ato="criar")
         if "alvos" in dados:
             payload["alvos"] = [
                 validar_chave_inteira(x, campo="alvos", ato="criar")
@@ -695,8 +707,48 @@ def montar_payload_trocar_card(
     return payload
 
 
-def montar_payload_trocar_task(texto_stdin: str) -> dict[str, Any]:
-    """Monta `EdicaoDeTask` (sem `operacao`) a partir do documento em stdin."""
+def normalizar_num_tarefa(
+    valor: Any, *, ato: str, campo: str = "tarefa", permitir_nulo: bool = False
+) -> int | None:
+    """Aceita inteiro positivo, `t<n>` ou `<card>.t<n>` e devolve o número inteiro da tarefa."""
+    if valor is None:
+        if permitir_nulo:
+            return None
+        raise Recusa(
+            2,
+            "valor-fora-da-lista",
+            onde=f"tarefas {ato}",
+            recebido="null",
+            regra="verbo:tarefas#o-documento",
+            cura=f"Em '{campo}', informe o número da tarefa (ex.: 1, t1 ou <card>.t1).",
+            proximo=f"tarefas {ato} --help",
+            fatos={"campo": campo, "valor": "null", "validos": "inteiro >= 1 ou t<n>"},
+        )
+    if isinstance(valor, bool):
+        num = 0
+    elif isinstance(valor, int):
+        num = valor
+    elif isinstance(valor, str):
+        m = _RE_NUM_TAREFA.fullmatch(valor.strip().lstrip("#").strip())
+        num = int(m.group(1)) if m else 0
+    else:
+        num = 0
+    if num < 1:
+        raise Recusa(
+            2,
+            "valor-fora-da-lista",
+            onde=f"tarefas {ato}",
+            recebido=str(valor),
+            regra="verbo:tarefas#o-documento",
+            cura=f"Em '{campo}', informe o número da tarefa (inteiro a partir de 1, ex.: 1, t1 ou <card>.t1).",
+            proximo=f"tarefas {ato} --help",
+            fatos={"campo": campo, "valor": str(valor), "validos": "inteiro >= 1 ou t<n>"},
+        )
+    return num
+
+
+def montar_payload_trocar_tarefa(texto_stdin: str) -> dict[str, Any]:
+    """Monta `EdicaoDeTarefa` (sem `operacao`) a partir do documento em stdin."""
     if not texto_stdin or not texto_stdin.strip():
         raise Recusa(
             2,
@@ -704,15 +756,19 @@ def montar_payload_trocar_task(texto_stdin: str) -> dict[str, Any]:
             onde="tarefas trocar",
             recebido="",
             regra="verbo:tarefas#trocar",
-            cura="Entrada vazia recusada. Envie o título nos dados e/ou o texto da task.",
+            cura="Entrada vazia recusada. Envie os dados que mudam e/ou o texto da tarefa.",
             proximo="tarefas trocar --help",
             fatos={"campo": "stdin"},
         )
     dados, corpo, _ = separar_documento(texto_stdin, ato="trocar")
-    _validar_chaves_conhecidas(dados, _CAMPOS_YAML_TROCAR_TASK, ato="trocar", contexto="task")
+    _validar_chaves_conhecidas(dados, _CAMPOS_YAML_TROCAR_TAREFA, ato="trocar", contexto="tarefa")
     payload: dict[str, Any] = {}
     if "titulo" in dados and dados["titulo"] is not None:
         payload["titulo"] = _normalizar_texto_escalar(dados["titulo"], campo="titulo", ato="trocar")
+    if "com_quem_esta" in dados:
+        payload["com_quem_esta"] = _normalizar_texto_escalar(
+            dados["com_quem_esta"], campo="com_quem_esta", ato="trocar"
+        )
     if corpo.strip():
         payload["texto"] = corpo.strip()
     if not payload:
@@ -722,7 +778,7 @@ def montar_payload_trocar_task(texto_stdin: str) -> dict[str, Any]:
             onde="tarefas trocar",
             recebido="",
             regra="verbo:tarefas#trocar",
-            cura="Nenhuma alteração encontrada para a task na entrada padrão.",
+            cura="Nenhuma alteração encontrada para a tarefa na entrada padrão.",
             proximo="tarefas trocar --help",
             fatos={"campo": "stdin"},
         )
@@ -748,6 +804,8 @@ def montar_payload_trocar_insumo(texto_stdin: str) -> dict[str, Any]:
     for c in ("titulo", "vira", "posicao", "com_quem_esta"):
         if c in dados:
             payload[c] = _normalizar_texto_escalar(dados[c], campo=c, ato="trocar")
+    if "tarefa" in dados:
+        payload["tarefa"] = normalizar_num_tarefa(dados["tarefa"], ato="trocar", permitir_nulo=True)
     if "alvos" in dados:
         payload["alvos"] = [
             validar_chave_inteira(x, campo="alvos", ato="trocar")

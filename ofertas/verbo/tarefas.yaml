@@ -1,6 +1,6 @@
 verbo: tarefas
 versao: "3.0.0"
-resumo: Conduz cards (épico, solução, feature, story, incidente, ideia e lote), tasks, rascunhos e comentários no rastreador em doze atos.
+resumo: Conduz cards (épico, solução, feature, story, incidente, ideia e lote), tarefas, rascunhos e comentários no rastreador em doze atos.
 atendente: servico:verbos:tarefas
 capacidades:
   - capacidade:tarefas
@@ -39,12 +39,18 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria card (epico, solucao, feature, story, incidente, ideia ou lote — com dado ideias em solucao/feature), task ou insumo a partir de documento YAML + Markdown na entrada padrão.
+    resumo: Cria card (epico, solucao, feature, story, incidente, ideia ou lote — com dado ideias em solucao/feature), tarefa (task aceito como alias) ou insumo a partir de documento YAML + Markdown na entrada padrão.
     forma:
       - "tarefas criar epico|solucao|feature|story|incidente|ideia|lote [--pedido <uuid>] [--json]"
-      - "tarefas criar task <story> [--pedido <uuid>] [--json]"
-      - "tarefas criar insumo <card> [--pedido <uuid>] [--json]"
+      - "tarefas criar tarefa <card> [--estado <estado>] [--com-quem-esta <quem>] [--pedido <uuid>] [--json]"
+      - "tarefas criar insumo <card> [--tarefa <n>] [--pedido <uuid>] [--json]"
     opcoes:
+      - opcao: "--estado <estado>"
+        resumo: Estado inicial da tarefa (recortada, refinada, executando ou concluida).
+      - opcao: "--com-quem-esta <quem>"
+        resumo: Cadeira ou dono com quem a tarefa nasce.
+      - opcao: "--tarefa <n>"
+        resumo: Número da tarefa do card à qual o insumo se vincula.
       - opcao: "--pedido <uuid>"
         resumo: Chave de idempotência para repetição segura.
       - opcao: "--json"
@@ -54,7 +60,7 @@ operacoes:
       manda:
         - nome: tipo
           tipo: string
-          significado: O que nasce (epico, solucao, feature, story, incidente, ideia, lote, task ou insumo).
+          significado: O que nasce (epico, solucao, feature, story, incidente, ideia, lote, tarefa — task aceito como alias — ou insumo).
           pode_faltar: false
       credencial: Sessão ativa com concessão de escrita na capacidade de tarefas.
       antes: []
@@ -64,7 +70,7 @@ operacoes:
           tipo: object
           significado: Objeto criado devolvido pela API v2 do rastreador.
           pode_faltar: false
-      muda: Grava o card, task ou rascunho novo no rastreador (e despacha itens do balde em lote).
+      muda: Grava o card, tarefa ou rascunho novo no rastreador (e despacha itens do balde em lote).
       repeticao: repete-com-a-mesma-chave
     recusas:
       - campo-ausente
@@ -81,12 +87,12 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê card, campo do corpo, task, rascunho, comentário ou fluxo pelo endereço.
+    resumo: Lê card, campo do corpo, tarefa, rascunho, comentário ou fluxo pelo endereço.
     forma:
       - "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     opcoes:
       - opcao: "--campos <lista>"
-        resumo: Projeta apenas os campos listados na leitura de card ou task.
+        resumo: Projeta apenas os campos listados na leitura de card ou tarefa.
       - opcao: "--linhas <faixa>"
         resumo: Recorta a saída pelo intervalo de linhas.
       - opcao: "--offset <bytes>"
@@ -104,7 +110,7 @@ operacoes:
       manda:
         - nome: endereco
           tipo: string
-          significado: Endereço do card, campo, task, insumo, comentário ou fluxo.
+          significado: Endereço do card, campo, tarefa, insumo, comentário ou fluxo.
           pode_faltar: false
       credencial: Sessão ativa com concessão de leitura na capacidade de tarefas.
       antes: []
@@ -129,9 +135,9 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista cards (incluindo visões quadro e espera-dono), insumos, comentários, transições ou fluxos.
+    resumo: Lista cards (incluindo visões quadro e espera-dono), tarefas (task aceito como alias), insumos, comentários, transições ou fluxos.
     forma:
-      - "tarefas listar [card|insumo|comentario|transicao|fluxo] [filtros] [--limite <n>] [--cursor <c>] [--json]"
+      - "tarefas listar [card|tarefa|insumo|comentario|transicao|fluxo] [filtros] [--limite <n>] [--cursor <c>] [--json]"
     opcoes:
       - opcao: "--visao <visao>"
         resumo: Visão de cards (quadro ou espera-dono).
@@ -164,13 +170,15 @@ operacoes:
       - opcao: "--campos <lista>"
         resumo: Projeta apenas os campos solicitados no banco.
       - opcao: "--card <card>"
-        resumo: Card dono de comentários, transições ou insumos.
+        resumo: Card dono de tarefas, comentários, transições ou insumos.
+      - opcao: "--tarefa <n>"
+        resumo: Filtra insumos pelo número da tarefa vinculada.
       - opcao: "--alvo <chave>"
         resumo: Filtra insumos pelo alvo.
       - opcao: "--posicao <posicao>"
         resumo: Filtra insumos pela posição.
       - opcao: "--com-quem-esta <quem>"
-        resumo: Filtra insumos pela cadeira atual ou dono.
+        resumo: Filtra tarefas ou insumos pela cadeira atual ou dono.
       - opcao: "--todos"
         resumo: Inclui insumos de cards fechados.
       - opcao: "--limite <n>"
@@ -234,10 +242,14 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, task ou rascunho a partir da entrada padrão.
+    resumo: Altera dados (inclusive ideias em pré-aposta), campos ou texto de card, campo, tarefa ou rascunho a partir da entrada padrão.
     forma:
-      - "tarefas trocar <endereco> [--formato trecho] [--pedido <uuid>] [--json]"
+      - "tarefas trocar <endereco> [--com-quem-esta <quem>] [--tarefa <n>] [--formato trecho] [--pedido <uuid>] [--json]"
     opcoes:
+      - opcao: "--com-quem-esta <quem>"
+        resumo: Atualiza com quem a tarefa está (ou null para limpar).
+      - opcao: "--tarefa <n>"
+        resumo: Vincula o insumo à tarefa indicada (ou null para desvincular).
       - opcao: "--formato <formato>"
         resumo: "Use 'trecho' para substituição exata via JSON com chaves antes e depois."
       - opcao: "--pedido <uuid>"
@@ -249,7 +261,7 @@ operacoes:
       manda:
         - nome: endereco
           tipo: string
-          significado: Endereço do card, campo, task ou insumo.
+          significado: Endereço do card, campo, tarefa ou insumo.
           pode_faltar: false
       credencial: Sessão ativa com concessão de escrita na capacidade de tarefas.
       antes: []
@@ -308,10 +320,12 @@ operacoes:
   - nome: mover
     ato_catalogo: escrever
     modo: escrita
-    resumo: Leva card ou task a outro estado aberto, aceitando motivo opcional (ou documento YAML em despriorizada) na entrada padrão.
+    resumo: Leva card ou tarefa a outro estado aberto (inclusive volta de concluida para executando na tarefa), aceitando motivo opcional (ou documento YAML em despriorizada) na entrada padrão.
     forma:
-      - "tarefas mover <card|task> <estado> [--pedido <uuid>] [--json]"
+      - "tarefas mover <card|tarefa> <estado> [--com-quem-esta <quem>] [--pedido <uuid>] [--json]"
     opcoes:
+      - opcao: "--com-quem-esta <quem>"
+        resumo: Atualiza com quem a tarefa fica ao mover (ou null para limpar).
       - opcao: "--pedido <uuid>"
         resumo: Chave de idempotência para repetição segura.
       - opcao: "--json"
@@ -321,7 +335,7 @@ operacoes:
       manda:
         - nome: alvo
           tipo: string
-          significado: Endereço do card ou task.
+          significado: Endereço do card ou tarefa.
           pode_faltar: false
         - nome: estado
           tipo: string
@@ -335,7 +349,7 @@ operacoes:
           tipo: object
           significado: ResultadoDoMovimento devolvido pela API v2.
           pode_faltar: false
-      muda: Grava as passagens de estado e efeitos em filhas ou tasks.
+      muda: Grava as passagens de estado e efeitos em filhas ou tarefas.
       repeticao: repete-sem-efeito-novo
     recusas:
       - passagem-inexistente
@@ -348,9 +362,9 @@ operacoes:
   - nome: encerrar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Fecha card, task ou rascunho em estado final sem volta, lendo motivo ou destinos da entrada padrão quando exigido.
+    resumo: Fecha card, tarefa ou rascunho em estado final sem volta, lendo motivo ou destinos da entrada padrão quando exigido.
     forma:
-      - "tarefas encerrar <card|task|insumo> <estado> [--pedido <uuid>] [--json]"
+      - "tarefas encerrar <card|tarefa|insumo> <estado> [--pedido <uuid>] [--json]"
     opcoes:
       - opcao: "--pedido <uuid>"
         resumo: Chave de idempotência para repetição segura.
@@ -361,7 +375,7 @@ operacoes:
       manda:
         - nome: alvo
           tipo: string
-          significado: Endereço do card, task ou insumo.
+          significado: Endereço do card, tarefa ou insumo.
           pode_faltar: false
         - nome: estado
           tipo: string
@@ -595,14 +609,14 @@ codigos:
     classe_saida: engano
     saida: 1
     regra: "api:rastreador-v2"
-    diagnostico: "Tasks abertas impedem levar a story a apresentado ou entregue."
-    cura: "Encerre as tasks abertas antes de repetir."
+    diagnostico: "Tarefas ou filhas abertas impedem levar o card a apresentado ou entregue."
+    cura: "Encerre as tarefas ou filhas abertas antes de repetir."
     proximo: "tarefas ler <card>"
   - codigo: card-entregue
     classe_saida: engano
     saida: 1
     regra: "api:rastreador-v2"
-    diagnostico: "Card fechado não recebe comentário, rascunho, task, filha nem bloqueio, nem permite apagar rascunho."
+    diagnostico: "Card fechado não recebe comentário, rascunho, tarefa, filha nem bloqueio, nem permite apagar rascunho."
     cura: "Abra um card novo quando houver trabalho adicional."
     proximo: "tarefas criar story"
   - codigo: dependencia-circular
