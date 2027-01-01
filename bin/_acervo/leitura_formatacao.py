@@ -148,8 +148,8 @@ def _linhas_conceitos_secoes_obra(cod: str, obra: Mapping[str, Any]) -> list[str
 
 def _linhas_ficha_obra(obra: Mapping[str, Any]) -> list[str]:
     campos = (
-        "titulo", "subtitulo", "titulo_traduzido", "tipo_documento", "vinculacao",
-        "genero_prosa", "lingua", "edicao", "data_publicacao", "publicador",
+        "titulo", "subtitulo", "titulo_traduzido", "tipo_documento", "familia_documento",
+        "vinculacao", "genero_prosa", "lingua", "edicao", "data_publicacao", "publicador",
         "publicado_em", "documento_casa",
     )
     linhas = ["", "---"]
