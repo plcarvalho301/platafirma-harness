@@ -452,75 +452,90 @@ def executar_ler(
     if pref is not None:
         return pref
 
-    return _ler_consumo(cli, alvo, vals, bools, faixa_linhas, consumo_ok=consumo_ok)
+    return _ler_consumo(cli, _PedidoLer(alvo, vals, bools, faixa_linhas, consumo_ok=consumo_ok))
 
 
-def _ler_secao_consumo(
-    cli: ClienteAcervo,
-    alvo: str,
-    vals: Mapping[str, str],
-    faixa_linhas: str | None,
-    *,
-    quer_json: bool,
-    consumo_ok: bool,
-) -> ResultadoLeitura:
-    ref_secao = alvo.removeprefix("secao:").removeprefix("obra:")
-    if not consumo_ok:
-        raise _recusar_leitura_fora("ler", recebido=alvo, classe="seção", comando=f"busca ler secao:{ref_secao}")
+@dataclass(frozen=True)
+class _PedidoLer:
+    alvo: str
+    vals: Mapping[str, str]
+    bools: set[str]
+    faixa_linhas: str | None
+    consumo_ok: bool
+
+    @property
+    def quer_json(self) -> bool:
+        return "--json" in self.bools
+
+
+def _ler_secao_consumo(cli: ClienteAcervo, ped: _PedidoLer) -> ResultadoLeitura:
+    ref_secao = ped.alvo.removeprefix("secao:").removeprefix("obra:")
+    if not ped.consumo_ok:
+        raise _recusar_leitura_fora("ler", recebido=ped.alvo, classe="seção", comando=f"busca ler secao:{ref_secao}")
     obra_ref, _, ancora = ref_secao.partition("#")
     if not obra_ref or not ancora:
-        raise recusa_forma("ler", "forma-invalida", alvo, "Endereço de seção exige <obra>#<âncora>.")
-    resp = cli.ler_secao(obra_ref, ancora, recorte=vals.get("--recorte"), faixa=vals.get("--faixa"), if_match=vals.get("--se-hash"))
-    txt, linhas_info, parcial = formatar_secao_texto(obra_ref, resp.dados, faixa_linhas=faixa_linhas)
-    return _res_ler(EnvelopeLeitura(chave=f"{obra_ref}#{ancora}", classe="secao", versao=resp.etag or None, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados), quer_json=quer_json)
+        raise recusa_forma("ler", "forma-invalida", ped.alvo, "Endereço de seção exige <obra>#<âncora>.")
+    resp = cli.ler_secao(
+        obra_ref,
+        ancora,
+        recorte=ped.vals.get("--recorte"),
+        faixa=ped.vals.get("--faixa"),
+        if_match=ped.vals.get("--se-hash"),
+    )
+    txt, linhas_info, parcial = formatar_secao_texto(obra_ref, resp.dados, faixa_linhas=ped.faixa_linhas)
+    env = EnvelopeLeitura(
+        chave=f"{obra_ref}#{ancora}",
+        classe="secao",
+        versao=resp.etag or None,
+        conteudo=txt,
+        linhas=linhas_info,
+        parcial=parcial,
+        dado=resp.dados,
+    )
+    return _res_ler(env, quer_json=ped.quer_json)
 
 
 def _ler_conceito_consumo(
     cli: ClienteAcervo,
-    alvo: str,
+    ped: _PedidoLer,
     cand_cod: str,
-    vals: Mapping[str, str],
-    faixa_linhas: str | None,
     *,
     so_verbete: bool,
-    quer_json: bool,
-    consumo_ok: bool,
 ) -> ResultadoLeitura:
-    if not consumo_ok:
+    if not ped.consumo_ok:
         cls_nome = "verbete" if so_verbete else "conceito"
-        raise _recusar_leitura_fora("ler", recebido=alvo, classe=cls_nome, comando=f"busca ler conceito:{cand_cod}")
-    resp = cli.ler_conceito(cand_cod, campos=vals.get("--campos"))
+        raise _recusar_leitura_fora("ler", recebido=ped.alvo, classe=cls_nome, comando=f"busca ler conceito:{cand_cod}")
+    resp = cli.ler_conceito(cand_cod, campos=ped.vals.get("--campos"))
     ver_str = str(resp.dados["versao"]) if resp.dados.get("versao") is not None else None
     if so_verbete:
-        txt, linhas_info, parcial = formatar_verbete_texto(resp.dados, faixa_linhas=faixa_linhas)
-        return _res_ler(EnvelopeLeitura(chave=f"{cand_cod}.verbete", classe="verbete", versao=ver_str, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados.get("verbete")), quer_json=quer_json)
-    return _res_ler(EnvelopeLeitura(chave=cand_cod, classe="conceito", versao=ver_str, conteudo=formatar_conceito_texto(resp.dados), dado=resp.dados), quer_json=quer_json)
+        txt, linhas_info, parcial = formatar_verbete_texto(resp.dados, faixa_linhas=ped.faixa_linhas)
+        env = EnvelopeLeitura(
+            chave=f"{cand_cod}.verbete",
+            classe="verbete",
+            versao=ver_str,
+            conteudo=txt,
+            linhas=linhas_info,
+            parcial=parcial,
+            dado=resp.dados.get("verbete"),
+        )
+        return _res_ler(env, quer_json=ped.quer_json)
+    env = EnvelopeLeitura(chave=cand_cod, classe="conceito", versao=ver_str, conteudo=formatar_conceito_texto(resp.dados), dado=resp.dados)
+    return _res_ler(env, quer_json=ped.quer_json)
 
 
-def _ler_consumo(
-    cli: ClienteAcervo,
-    alvo: str,
-    vals: Mapping[str, str],
-    bools: set[str],
-    faixa_linhas: str | None,
-    *,
-    consumo_ok: bool,
-) -> ResultadoLeitura:
-    quer_json = "--json" in bools
-    if "#" in alvo or alvo.startswith("secao:"):
-        return _ler_secao_consumo(cli, alvo, vals, faixa_linhas, quer_json=quer_json, consumo_ok=consumo_ok)
-    sem_pref_c = alvo.removeprefix("conceito:")
+def _ler_consumo(cli: ClienteAcervo, ped: _PedidoLer) -> ResultadoLeitura:
+    if "#" in ped.alvo or ped.alvo.startswith("secao:"):
+        return _ler_secao_consumo(cli, ped)
+    sem_pref_c = ped.alvo.removeprefix("conceito:")
     so_verbete = sem_pref_c.endswith(".verbete")
     cand_cod = sem_pref_c.removesuffix(".verbete") if so_verbete else sem_pref_c
-    if alvo.startswith("conceito:") or so_verbete or _RE_CONCEITO.match(cand_cod):
-        return _ler_conceito_consumo(
-            cli, alvo, cand_cod, vals, faixa_linhas, so_verbete=so_verbete, quer_json=quer_json, consumo_ok=consumo_ok
-        )
-    if not consumo_ok:
-        obra_cod = alvo.removeprefix("impressao:").removeprefix("obra:")
-        cls_nome = "impressão" if (alvo.startswith("impressao:") or "--impressao" in bools) else "obra"
-        raise _recusar_leitura_fora("ler", recebido=alvo, classe=cls_nome, comando=f"busca ler obra:{obra_cod}")
-    return _ler_obra_ou_texto(cli, alvo, vals, bools, faixa_linhas)
+    if ped.alvo.startswith("conceito:") or so_verbete or _RE_CONCEITO.match(cand_cod):
+        return _ler_conceito_consumo(cli, ped, cand_cod, so_verbete=so_verbete)
+    if not ped.consumo_ok:
+        obra_cod = ped.alvo.removeprefix("impressao:").removeprefix("obra:")
+        cls_nome = "impressão" if (ped.alvo.startswith("impressao:") or "--impressao" in ped.bools) else "obra"
+        raise _recusar_leitura_fora("ler", recebido=ped.alvo, classe=cls_nome, comando=f"busca ler obra:{obra_cod}")
+    return _ler_obra_ou_texto(cli, ped.alvo, ped.vals, ped.bools, ped.faixa_linhas)
 
 
 def _normalizar_args_listar(args: Sequence[str]) -> tuple[str, list[str]]:
