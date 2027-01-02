@@ -1,0 +1,87 @@
+nome: projecao-processos
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/processos.json (Política 0012, versao_formato = 1) com missões, manobras compiladas, peças de processo, estágios conhecidos e paradas de retorno.
+lugar: "projecoes/current/processos.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/processos.py"
+  - "platafirma-harness@registro/esquemas/projecao-processos.schema.json"
+origens:
+  casa:
+    conjunto_de_dados: casa
+    distribuicao: casa-fichario
+    substrato: fichario
+leitor:
+  - "componente:porta"
+  - "verbo:busca"
+  - "componente:projecoes"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa, do harness ou da porta e sob demanda pelo pipeline compilar-projecoes.
+  falha_fechada: true
+forma:
+  - "Leitura direta somente leitura de projecoes/current/processos.json."
+  - "busca ler projecao:processos [--json]"
+exemplo: "busca ler projecao:processos --json"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/processos.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de servir o engate.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: expediente
+      tipo: object
+      significado: Retrato compilado da missão do expediente, quando presente.
+      pode_faltar: true
+    - nome: estagios_conhecidos
+      tipo: array
+      significado: Lista ordenada dos estágios conhecidos extraídos de rastreador.json.
+      pode_faltar: false
+    - nome: paradas_retorno
+      tipo: array
+      significado: Chaves das paradas que encerram o turno na porta.
+      pode_faltar: false
+    - nome: missoes
+      tipo: object
+      significado: Mapa de missões com tipo-de-trabalho, entrada derivada e manobras compiladas.
+      pode_faltar: false
+    - nome: pecas
+      tipo: object
+      significado: Metadados leves das peças acionáveis (procedimento, instrucao, exploracao e habilidade).
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido, esquema violado ou versao_formato desconhecida em processos.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/processos.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato processos.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

@@ -87,6 +87,7 @@ _CLASSES_COMPOSTAS = (
     "procedimento",
     "exploracao",
     "missao",
+    "habilidade",
     "cadeira",
     "produto",
     "alavanca",
@@ -1201,6 +1202,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/esquemas/atendente.schema.json",
         "registro/esquemas/verbo.schema.json",
         "registro/esquemas/fluxos-rastreador.schema.json",
+        "registro/esquemas/projecao-processos.schema.json",
         "lib/tokenizador.py",
         "lib/stack_declara.py",
     ):
@@ -1598,6 +1600,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_porta_composto(ctx, por_classe))
     extras.update(_compilar_vistas_canal_composto(ctx, por_classe))
     extras.update(_compilar_rastreador_composto(ctx, por_classe))
+    extras.update(_compilar_processos_composto(ctx, por_classe))
     extras.update(_compilar_frases_da_fala_composto(ctx))
     extras.update(_compilar_vistas_de_dados_composto(ctx, por_classe))
     extras.update(_compilar_sintonias_composto(ctx, por_classe))
@@ -1879,6 +1882,61 @@ def _compilar_rastreador_composto(
             "arquivo": "rastreador.json",
             "ficha": fichas_rast,
             "digest": proc_rast["digest"],
+        },
+    }
+
+
+def _compilar_processos_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    esquema_proc = ctx.arvore_harness / "registro" / "esquemas" / "projecao-processos.schema.json"
+    if not esquema_proc.is_file():
+        return {}
+    if not any(por_classe.get(c) for c in ("missao", "procedimento", "instrucao", "exploracao", "parada")):
+        return {}
+    from .processos import ErroCompilacaoProcessos, compilar_processos, validar_retrato_processos
+
+    conteudo_rast: Mapping[str, Any] | None = None
+    arq_rast = ctx.estagio / "rastreador.json"
+    if arq_rast.is_file():
+        try:
+            conteudo_rast = json.loads(arq_rast.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ErroCompilacaoProjecao(f"rastreador.json ilegível ao compilar processos: {exc}") from exc
+
+    try:
+        conteudo = compilar_processos(ctx.arvore_harness, por_classe, conteudo_rast)
+    except ErroCompilacaoProcessos as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+    fichas_proc = [
+        "classe:missao",
+        "classe:procedimento",
+        "classe:instrucao",
+        "classe:exploracao",
+        "classe:habilidade",
+        "classe:parada",
+        "configuracao:fluxos-do-rastreador",
+    ]
+    proc = _construir_procedencia(
+        fichas=fichas_proc,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    payload = {"versao_formato": VERSAO_FORMATO, "procedencia": proc, **conteudo}
+    try:
+        validar_retrato_processos(ctx.arvore_harness, payload)
+    except ErroCompilacaoProcessos as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+    _gravar_json_canonico(ctx.estagio / "processos.json", payload)
+    return {
+        "processos": {
+            "arquivo": "processos.json",
+            "ficha": fichas_proc,
+            "digest": proc["digest"],
         },
     }
 

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.local/esquemas/projecao-processos.schema.json",
+  "title": "Projeção compilada de processos (processos.json)",
+  "description": "Contrato aberto da projeção compilada de processos da casa (Política 0012, versao_formato = 1).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "versao_formato",
+    "procedencia",
+    "expediente",
+    "estagios_conhecidos",
+    "paradas_retorno",
+    "missoes",
+    "pecas"
+  ],
+  "properties": {
+    "versao_formato": {"const": 1},
+    "procedencia": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["fornada", "revisao", "compilado_em", "digest", "versao_formato", "ficha"],
+      "properties": {
+        "fornada": {"type": "string", "minLength": 1},
+        "revisao": {"type": "string", "minLength": 1},
+        "compilado_em": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "versao_formato": {"const": 1},
+        "ficha": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "modo_validacao": {
+      "type": "string",
+      "enum": ["transitorio", "estrito"]
+    },
+    "expediente": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/missao_compilada"}
+      ]
+    },
+    "estagios_conhecidos": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "paradas_retorno": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^parada:[a-z0-9-]+$"}
+    },
+    "missoes": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/missao_compilada"}
+    },
+    "pecas": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/peca_compilada"}
+    }
+  },
+  "$defs": {
+    "quando_compilado": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "fases": {"type": "array", "items": {"type": "string"}},
+        "estagios": {"type": "array", "items": {"type": "string"}},
+        "niveis": {"type": "array", "items": {"type": "string"}},
+        "selos": {"type": "array", "items": {"type": "string"}},
+        "sem_selos": {"type": "array", "items": {"type": "string"}},
+        "tarefas": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "manobra_compilada": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ordem", "sinal", "aciona", "condicao", "nota", "quando", "engata_procedimento"],
+      "properties": {
+        "ordem": {"type": "string", "minLength": 1},
+        "sinal": {"type": "string", "minLength": 1},
+        "aciona": {"type": ["string", "null"]},
+        "condicao": {"type": ["string", "null"]},
+        "nota": {"type": ["string", "null"]},
+        "quando": {"$ref": "#/$defs/quando_compilado"},
+        "engata_procedimento": {"type": ["string", "null"]}
+      }
+    },
+    "entrada_missao": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["niveis", "fluxos", "selos", "patrimonios"],
+      "properties": {
+        "niveis": {"type": "array", "items": {"type": "string"}},
+        "fluxos": {"type": "array", "items": {"type": "string"}},
+        "selos": {"type": "array", "items": {"type": "string"}},
+        "patrimonios": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "missao_compilada": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "chave",
+        "rotulo",
+        "tipo_de_trabalho",
+        "guia",
+        "implementa",
+        "suprime_postura",
+        "entrada_missao",
+        "pecas_das_manobras",
+        "manobras"
+      ],
+      "properties": {
+        "chave": {"type": "string", "pattern": "^missao:[a-z0-9-]+$"},
+        "rotulo": {"type": "string"},
+        "tipo_de_trabalho": {"type": ["string", "null"]},
+        "guia": {"type": "array", "items": {"type": "string"}},
+        "implementa": {"type": "array", "items": {"type": "string"}},
+        "suprime_postura": {"type": "boolean"},
+        "o_que_entrega": {"type": "string"},
+        "versao": {"type": "string"},
+        "entrada_missao": {"$ref": "#/$defs/entrada_missao"},
+        "pecas_das_manobras": {"type": "array", "items": {"type": "string"}},
+        "manobras": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/manobra_compilada"}
+        }
+      }
+    },
+    "peca_compilada": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["chave", "classe", "rotulo", "suprime_postura"],
+      "properties": {
+        "chave": {"type": "string", "minLength": 1},
+        "classe": {"type": "string", "enum": ["procedimento", "instrucao", "exploracao", "habilidade"]},
+        "rotulo": {"type": "string"},
+        "suprime_postura": {"type": "boolean"},
+        "o_que_entrega": {"type": "string"},
+        "versao": {"type": "string"}
+      }
+    }
+  }
+}

@@ -7,12 +7,16 @@ alvo: card
 gatilhos:
   - entrada
   - chamada
+  - leitura-foco
+  - ato-trabalho
+  - virada
 parametros:
   - {nome: alvo, tipo: objeto, obrigatorio: true}
   - {nome: cadeira, tipo: texto, obrigatorio: true}
   - {nome: sessao_origem, tipo: texto, obrigatorio: true}
   - {nome: gatilho, tipo: texto, obrigatorio: true}
   - {nome: ato, tipo: objeto, obrigatorio: false}
+  - {nome: fala, tipo: objeto, obrigatorio: false}
   - {nome: estagio_dito, tipo: texto, obrigatorio: false}
   - {nome: pedido, tipo: texto, obrigatorio: true}
 tempo_maximo: 8
@@ -21,9 +25,15 @@ saida:
   valor: true
   material:
     - {nome: gatilho, tipo: texto, obrigatorio: true}
-    - {nome: papel, tipo: texto, obrigatorio: true}
+    - {nome: papel, tipo: texto, obrigatorio: false}
+    - {nome: motivo_nao, tipo: texto, obrigatorio: false}
+    - {nome: compasso, tipo: texto, obrigatorio: false}
+    - {nome: devolver_ao_dono, tipo: booleano, obrigatorio: false}
+    - {nome: proxima_tarefa, tipo: objeto, obrigatorio: false}
     - {nome: candidatos, tipo: lista, obrigatorio: true}
     - {nome: pilha, tipo: objeto, obrigatorio: true}
+    - {nome: projecao_digest, tipo: texto, obrigatorio: false}
+    - {nome: projecao_fornada, tipo: texto, obrigatorio: false}
     - {nome: fichas_lidas, tipo: lista, obrigatorio: true}
     - {nome: sessao_origem, tipo: texto, obrigatorio: false}
     - {nome: estagio_do_card, tipo: texto, obrigatorio: false}
