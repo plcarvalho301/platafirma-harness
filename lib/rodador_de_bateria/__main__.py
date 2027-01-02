@@ -78,6 +78,11 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_pfala.add_argument("--base-dir", type=Path, default=None)
     p_pfala.add_argument("--json", action="store_true", dest="como_json")
 
+    _adicionar_subcomandos_triplas(sub)
+    return parser
+
+
+def _adicionar_subcomandos_triplas(sub: Any) -> None:
     p_triplas = sub.add_parser(
         "triplas",
         help="Roda bateria de tradução em triplas contra embedder em sombra ou contra biblioteca:meta-motor.",
@@ -108,8 +113,6 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_entradas.add_argument("--amostra", type=int, default=10, help="Máximo de textos distintos na amostra")
     p_entradas.add_argument("--motor-dir", type=Path, default=None, help="Diretório alternativo de platafirma-motor")
     p_entradas.add_argument("--json", action="store_true", dest="como_json")
-
-    return parser
 
 
 def _parsear_lista_casos(bruto: str) -> list[str] | None:
@@ -155,27 +158,13 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
             base_dir=args.base_dir,
         )
         return placar, formatar_relatorio_fala(placar)
-    if args.ato == "triplas":
-        if not args.meta_motor and not args.embedder:
-            raise ErroEntrada("executor-ausente", "informe --embedder <modelo> ou --meta-motor")
-        if args.meta_motor and args.embedder:
-            raise ErroEntrada("executor-ambiguo", "use --embedder ou --meta-motor, não ambos")
-        opts = OpcoesBateriaTriplas(
-            rodada_id=args.rodada,
-            variante=args.variante,
-            fatia=args.fatia,
-            limiar=args.limiar,
-            folga=args.folga,
-            base_dir=args.base_dir,
-            meta_motor=args.meta_motor,
-            motor_dir=args.motor_dir,
-            modo_saida=args.modo_saida,
-        )
-        if args.meta_motor:
-            placar = executar_bateria_meta_motor(args.fonte, opts)
-        else:
-            placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
-        return placar, formatar_relatorio_triplas(placar)
+    if args.ato in ("triplas", "placar-triplas", "frases-por-entrada"):
+        return _despachar_triplas(args)
+    placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
+    return placar, formatar_comparativo_fala(placar)
+
+
+def _despachar_triplas(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
     if args.ato == "placar-triplas":
         placar = listar_placar_triplas(fonte=args.fonte, base_dir=args.base_dir)
         return placar, formatar_comparativo_triplas(placar)
@@ -186,8 +175,26 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
             motor_dir=args.motor_dir,
         )
         return dados, formatar_frases_por_entrada(dados)
-    placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
-    return placar, formatar_comparativo_fala(placar)
+    if not args.meta_motor and not args.embedder:
+        raise ErroEntrada("executor-ausente", "informe --embedder <modelo> ou --meta-motor")
+    if args.meta_motor and args.embedder:
+        raise ErroEntrada("executor-ambiguo", "use --embedder ou --meta-motor, não ambos")
+    opts = OpcoesBateriaTriplas(
+        rodada_id=args.rodada,
+        variante=args.variante,
+        fatia=args.fatia,
+        limiar=args.limiar,
+        folga=args.folga,
+        base_dir=args.base_dir,
+        meta_motor=args.meta_motor,
+        motor_dir=args.motor_dir,
+        modo_saida=args.modo_saida,
+    )
+    if args.meta_motor:
+        placar = executar_bateria_meta_motor(args.fonte, opts)
+    else:
+        placar = executar_bateria_triplas(args.fonte, args.embedder, opts)
+    return placar, formatar_relatorio_triplas(placar)
 
 
 def main(argv: list[str] | None = None) -> int:

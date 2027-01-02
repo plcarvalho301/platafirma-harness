@@ -91,6 +91,8 @@ def _ler_entradas_do_texto(
         usar_sintonia=False,
     )
     if not resultado.ok or resultado.laudo is None:
+        if resultado.codigo == "sem-lista":
+            raise ErroDependencia("lista-de-frases-indisponivel", str(resultado.causa or resultado.codigo))
         return ()
     dados = resultado.como_dict().get("laudo")
     material = dados.get("material") if isinstance(dados, Mapping) else None
