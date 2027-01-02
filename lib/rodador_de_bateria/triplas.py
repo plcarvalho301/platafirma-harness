@@ -944,7 +944,8 @@ def _caminho_lista_em_vigor() -> Path:
     return raizes.release_raiz() / "projecoes" / "current" / "frases-da-fala.json"
 
 
-def _carregar_projecao_lista() -> tuple[Path, dict[str, Any]]:
+def carregar_projecao_lista() -> tuple[Path, dict[str, Any]]:
+    """Lê e valida a projeção `frases-da-fala.json` vigente no ambiente ou na release."""
     caminho = _caminho_lista_em_vigor()
     try:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
@@ -1078,7 +1079,7 @@ def executar_bateria_meta_motor(
         bib = meta_motor_loader.carregar_meta_motor(opts.motor_dir)
     except (FileNotFoundError, RuntimeError, OSError) as exc:
         raise ErroDependencia("meta-motor-indisponivel", str(exc)) from exc
-    caminho_lista, projecao_lista = _carregar_projecao_lista()
+    caminho_lista, projecao_lista = carregar_projecao_lista()
 
     ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     rid = _validar_rodada(opts.rodada_id) if opts.rodada_id else f"{ts_id}-meta-motor-{fatia_alvo}"

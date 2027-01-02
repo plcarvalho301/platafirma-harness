@@ -17,6 +17,7 @@ from . import (
     ErroEntrada,
     ErroRodador,
 )
+from .entradas import formatar_frases_por_entrada, listar_frases_por_entrada
 from .fala import (
     executar_bateria_fala,
     formatar_comparativo_fala,
@@ -99,6 +100,15 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_ptriplas.add_argument("--base-dir", type=Path, default=None)
     p_ptriplas.add_argument("--json", action="store_true", dest="como_json")
 
+    p_entradas = sub.add_parser(
+        "frases-por-entrada",
+        help="Lista, por entrada de parte tripla, as frases guardadas e os casos da bateria que ela casa.",
+    )
+    p_entradas.add_argument("--fonte", required=True, help="Origem: bateria:<slug> ou arquivo YAML/MD")
+    p_entradas.add_argument("--amostra", type=int, default=10, help="Máximo de textos distintos na amostra")
+    p_entradas.add_argument("--motor-dir", type=Path, default=None, help="Diretório alternativo de platafirma-motor")
+    p_entradas.add_argument("--json", action="store_true", dest="como_json")
+
     return parser
 
 
@@ -169,6 +179,13 @@ def _despachar_ato(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
     if args.ato == "placar-triplas":
         placar = listar_placar_triplas(fonte=args.fonte, base_dir=args.base_dir)
         return placar, formatar_comparativo_triplas(placar)
+    if args.ato == "frases-por-entrada":
+        dados = listar_frases_por_entrada(
+            fonte=args.fonte,
+            amostra=args.amostra,
+            motor_dir=args.motor_dir,
+        )
+        return dados, formatar_frases_por_entrada(dados)
     placar = listar_placar_fala(fonte=args.fonte, base_dir=args.base_dir)
     return placar, formatar_comparativo_fala(placar)
 
