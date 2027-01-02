@@ -1425,24 +1425,14 @@ ler_etapa_pendente() {  # $1=repo $2=sha ; preenche ETAPA_PENDENTE e ETAPA_ATUAL
 # ---- passo pós-promoção: regenerar o posto e publicá-lo ----
 # O posto roda na máquina de quem opera e não tem linha na release. A porta lê o manifesto dele para
 # conferir o carimbo na abertura, e por isso a árvore nova sobe como fonte da stack da porta.
-_posto_verbos_da_porta() {  # $1=espelho $2=sha ; imprime os verbos de registro/porta.yaml, separados por espaço
-  local lista
-  lista="$("$GIT" --git-dir="$1" show "$2:registro/porta.yaml" 2>/dev/null | awk '
-    /^verbos:/ { dentro = 1; next }
-    /^[^[:space:]#]/ { dentro = 0 }
-    dentro && /^  [A-Za-z0-9_-]+:/ { sub(/:.*/, ""); printf "%s ", $1 }')" || return 1
-  [ -n "$lista" ] || return 1
-  printf '%s' "$lista"
-}
-
-# Conta o arquivo que o gerador lê (gerador/fontes.py e gerador/registro.py, no platafirma-posto) e o
-# próprio gerador. O gatilho de verbo e o programa que não é verbo da porta não entram no posto.
+# Conta apenas o que muda o comportamento das cadeiras no posto local (cultura, arranque, habilidades e
+# seus gatilhos, catálogo de verbos) ou a própria estrutura do posto (gerador e tabela de harnesses).
 _posto_fontes_mudaram() {  # $1=repo $2=sha_anterior $3=sha_novo ; 0 se alguma fonte do posto mudou
   local repo="$1" sha_ant="${2:-}" sha_novo="$3"
   if [ -z "$sha_ant" ] || [ "$sha_ant" = "$sha_novo" ]; then
     return 0
   fi
-  local esp diff_lista arq verbos=""
+  local esp diff_lista arq
   esp="$(espelho_de "$repo")"
   diff_lista="$("$GIT" --git-dir="$esp" diff --name-only "$sha_ant" "$sha_novo" 2>/dev/null)" || return 0
   while IFS= read -r arq; do
@@ -1450,20 +1440,10 @@ _posto_fontes_mudaram() {  # $1=repo $2=sha_anterior $3=sha_novo ; 0 se alguma f
     case "$repo:$arq" in
       platafirma-posto:gerador/*|platafirma-posto:harnesses/*) return 0 ;;
       platafirma-harness:skills/*|platafirma-harness:registro/porta.yaml) return 0 ;;
-      platafirma-harness:bin/*/*) ;;
-      platafirma-harness:bin/*)
-        [ -n "$verbos" ] || verbos="$(_posto_verbos_da_porta "$esp" "$sha_novo")" || return 0
-        [[ " $verbos " != *" ${arq#bin/} "* ]] || return 0 ;;
       platafirma-casa:instancias/gatilho/*)
         jq -e --arg ficha "gatilho:$(basename "$arq" .md)" 'any((.gatilhos // .).verbos[]; .ficha == $ficha)' \
           "$PROJECOES_DIR/current/gatilhos.json" >/dev/null 2>&1 || return 0 ;;
       platafirma-casa:instancias/instrucao/arranque.md|platafirma-casa:instancias/cultura/da-casa.md) return 0 ;;
-      platafirma-casa:referencias/instancias/repositorio/platafirma-posto.md) return 0 ;;
-      # Destas três pastas o gerador lê só os arquivos do primeiro nível.
-      platafirma-casa:instancias/persona/*/*|platafirma-casa:referencias/instancias/integracao/*/*) ;;
-      platafirma-casa:referencias/instancias/exposicao/*/*) ;;
-      platafirma-casa:instancias/persona/*|platafirma-casa:referencias/instancias/integracao/*) return 0 ;;
-      platafirma-casa:referencias/instancias/exposicao/*) return 0 ;;
     esac
   done <<< "$diff_lista"
   return 1

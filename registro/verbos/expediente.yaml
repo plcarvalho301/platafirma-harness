@@ -51,6 +51,11 @@ esquema_entrada:
       opcional_em:
         - abrir
       descricao: versão do posto ou do Project carregado na superfície
+    carimbo_cultura:
+      tipo: string
+      opcional_em:
+        - abrir
+      descricao: versão da cultura da casa carregada no posto local
     tem_project:
       tipo: boolean
       opcional_em:
