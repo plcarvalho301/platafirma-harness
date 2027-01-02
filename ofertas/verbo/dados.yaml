@@ -167,49 +167,56 @@ operacoes:
     recusas: [forma-invalida, chave-inexistente, acesso-negado]
 codigos:
   - codigo: tabela-fora-da-superficie
-    situacao: lugar-errado
+    classe_saida: erro
+    saida: 2
     atos: [consultar]
     regra: "verbo:dados#o-que-trava"
     diagnostico: "O objeto consultado está fora das vistas declaradas do banco {banco}."
     cura: "Consulte apenas as vistas listadas em dados ler banco {banco}."
     proximo: "dados ler banco {banco}"
   - codigo: banco-fora-da-consulta
-    situacao: lugar-errado
+    classe_saida: erro
+    saida: 2
     atos: [consultar, ler]
     regra: "verbo:dados#o-que-trava"
     diagnostico: "O banco {banco} não aceita consulta SQL nem inspeção direta."
     cura: "Leia cards pelo verbo tarefas, leia bases e resultados publicados em busca ler-analise ou prepare uma receita em dados despachar analise preparar."
     proximo: "dados listar banco"
   - codigo: banco-inexistente
-    situacao: nao-existe
+    classe_saida: engano
+    saida: 1
     atos: [consultar, ler]
     regra: "verbo:dados#o-que-trava"
     diagnostico: "O banco {banco} não existe no catálogo consultável."
     cura: "Liste os bancos consultáveis antes de repetir a chamada."
     proximo: "dados listar banco"
   - codigo: sql-invalido
-    situacao: nao-cumpre-a-regra
+    classe_saida: erro
+    saida: 2
     atos: [consultar]
     regra: "verbo:dados#o-que-trava"
     diagnostico: "A consulta SQL no banco {banco} foi recusada."
     cura: "Ajuste a consulta conforme as vistas listadas em dados ler banco {banco}."
     proximo: "dados ler banco {banco}"
   - codigo: consulta-estourou-prazo
-    situacao: nao-cumpre-a-regra
+    classe_saida: erro
+    saida: 2
     atos: [consultar]
     regra: "verbo:dados#o-que-trava"
     diagnostico: "A consulta SQL no banco {banco} excedeu o prazo limite."
     cura: "Estreite os filtros, reduza junções ou acrescente LIMIT antes de repetir."
     proximo: "dados ler banco {banco}"
   - codigo: origem-desconhecida
-    situacao: nao-cumpre-a-regra
+    classe_saida: erro
+    saida: 2
     atos: [despachar]
     regra: "declaracao:receitas-de-analise"
     diagnostico: "A origem citada pela receita não consta em analise/origens.yaml."
     cura: "Declare a origem em platafirma-conhecimento@analise/origens.yaml antes de preparar a receita."
     proximo: "dados listar banco"
   - codigo: substrato-sem-ficha
-    situacao: nao-cumpre-a-regra
+    classe_saida: erro
+    saida: 2
     atos: [despachar]
     regra: "declaracao:receitas-de-analise"
     diagnostico: "O substrato citado pela receita não está fichado na projeção de bancos."
