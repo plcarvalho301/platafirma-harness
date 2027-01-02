@@ -192,11 +192,13 @@ CLASSES_PRODUCAO_COLECAO_SEG = frozenset(
         "identidade",
         "isolacao",
         "segredo",
+        "armario",
+        "tunel",
     }
 )
 CLASSES_PRODUCAO_SEG = CLASSES_PRODUCAO_COLECAO_SEG | frozenset({"alcance", "casco"})
 CLASSES_PRODUCAO_SEG_DECLARADO = frozenset(
-    {"politica", "identidade", "casco", "isolacao", "segredo"}
+    {"politica", "identidade", "casco", "isolacao", "segredo", "armario", "tunel"}
 )
 REGUAS_PADRAO_SEG: Mapping[str, str] = MappingProxyType(
     {
@@ -208,6 +210,8 @@ REGUAS_PADRAO_SEG: Mapping[str, str] = MappingProxyType(
         "casco": REGUA_DECLARADO,
         "isolacao": REGUA_DECLARADO,
         "segredo": REGUA_DECLARADO,
+        "armario": REGUA_DECLARADO,
+        "tunel": REGUA_DECLARADO,
     }
 )
 CLASSES_PRODUCAO_COLECAO_ACERVO = frozenset({"acervo", "copia"})

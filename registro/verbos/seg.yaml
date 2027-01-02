@@ -5,11 +5,59 @@ tempo_maximo: 300s
 teto_de_saida: 51200
 
 operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    operacao: a leitura de artefatos de segurança
+    resumo: lê armário de chaves, arquivos de acesso ou trilha de segurança (release ou bancada)
+    uso:
+      - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
+    flags:
+      - flag: "--bancada <card>"
+        resumo: lê a cópia em edição na bancada de platafirma-core do card (armario e acesso)
+      - flag: "--linhas <faixa>"
+        resumo: recorta faixa de linhas (ex. 1-50, 20-, -30)
+      - flag: "--termo <padrao>"
+        resumo: filtra linhas que casam com regex (sem caixa)
+      - flag: "--literal"
+        resumo: trata --termo como texto exato
+      - flag: "--offset <bytes>"
+        resumo: desloca o início da leitura em bytes
+      - flag: "--max-bytes <n>"
+        resumo: limita bytes devolvidos
+      - flag: "--numerar"
+        resumo: prefixa cada linha com seu número
+      - flag: "--json"
+        resumo: emite a saída estruturada em JSON
+    subcomandos:
+      - armario
+      - acesso
+      - trilha
+    subcomandos_detalhe:
+      - nome: armario
+        resumo: lê deploy/armario-de-chaves.yaml (nomes e regras, sem valores)
+        uso:
+          - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--numerar] [--json]"
+        exemplo: "seg ler armario"
+      - nome: acesso
+        resumo: lista ou lê arquivos sob acesso/ em platafirma-core
+        uso:
+          - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--numerar] [--json]"
+        exemplo: "seg ler acesso"
+      - nome: trilha
+        resumo: lê arquivo da trilha em var/log/seg (padrão: arquivo do dia) ocultando senhas
+        uso:
+          - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
+        exemplo: "seg ler trilha"
+    exemplo: "seg ler armario"
+
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
     operacao: a conferência do perímetro de segurança
-    resumo: verifica perímetro (sessao-orfa, identidade, casco, isolacao, segredo)
+    resumo: verifica perímetro (sessao-orfa, identidade, casco, isolacao, segredo, armario, tunel)
     uso:
       - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
     flags:
@@ -244,12 +292,24 @@ codigos:
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "O arquivo {caminho} não foi encontrado."
     cura: "Confira o caminho do arquivo informado antes de repetir."
-    proximo: "seg segredo --help"
+    proximo: "seg ler --help"
     fatos:
       caminho:
         obrigatorio: false
         significado: "Caminho do arquivo não encontrado."
+      validos:
+        obrigatorio: false
+        significado: "Lista de moradas que seg ler atende."
     moldes:
+      - id: ler-morada-inexistente
+        atos: [ler]
+        exige_fatos: [caminho, validos]
+        cura: "'{caminho}' não é uma morada de seg ler. Use uma das aceitas: {validos}."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ler"
+          args: ["--help"]
       - id: oscap-log-ausente
         atos: [oscap]
         exige_fatos: [caminho]
@@ -259,6 +319,31 @@ codigos:
           verbo: "seg"
           ato: "oscap"
           args: ["--help"]
+  - codigo: bancada-inexistente
+    situacao: nao-existe
+    atos: [ler]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A bancada {repositorio} do card {card} não está aberta."
+    cura: "Abra a bancada do card em platafirma-core ou omita --bancada para ler da release."
+    proximo: "seg ler --help"
+    fatos:
+      repositorio:
+        obrigatorio: false
+        significado: "Repositório da bancada procurada."
+      card:
+        obrigatorio: false
+        significado: "Chave do card informada em --bancada."
+  - codigo: caminho-fora-da-raiz
+    situacao: nao-cumpre-a-regra
+    atos: [ler]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "O caminho {caminho} sai da pasta autorizada para a leitura."
+    cura: "Informe um caminho relativo dentro da morada sem '..' nem links externos."
+    proximo: "seg ler --help"
+    fatos:
+      caminho:
+        obrigatorio: false
+        significado: "Caminho recusado por escapar da raiz."
   - codigo: stack-inexistente
     situacao: nao-existe
     atos: [segredo]

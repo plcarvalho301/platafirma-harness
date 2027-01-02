@@ -247,16 +247,27 @@ def _parse_args(argv: list[str]) -> dict[str, Any]:
     return opcoes
 
 
+_RE_CHAVE_LOG_COM_SEG = re.compile(
+    r"^log:(porta|teste|release-gate|release-promover|seg)/([A-Za-z0-9][A-Za-z0-9._@-]*)$"
+)
+
+
 def _abrir_log(
-    chave: str, *, instancia_raiz: Path | None, resultado_dir: Path | None
+    chave: str,
+    *,
+    instancia_raiz: Path | None,
+    resultado_dir: Path | None,
+    permitir_seg: bool = False,
+    onde: str = _ONDE,
 ) -> tuple[str, str]:
     """Valida a chave, confina o arquivo à pasta do escopo e devolve o escopo e o texto cru.
 
     Levanta `Recusa` para chave fora do formato, link que sai da pasta, log inexistente ou ilegível.
     """
-    m = _RE_CHAVE_LOG.fullmatch(chave)
+    padrao = _RE_CHAVE_LOG_COM_SEG if permitir_seg else _RE_CHAVE_LOG
+    m = padrao.fullmatch(chave)
     if not m or (m.group(1) == "porta" and not m.group(2).endswith(".json")):
-        raise Recusa(2, "chave-mal-formada", onde=_ONDE, recebido=chave)
+        raise Recusa(2, "chave-mal-formada", onde=onde, recebido=chave)
     escopo, arquivo = m.group(1), m.group(2)
     base = resolver_diretorio_log(
         escopo, instancia_raiz=instancia_raiz, resultado_dir=resultado_dir
@@ -270,17 +281,17 @@ def _abrir_log(
             raise Recusa(
                 2,
                 "caminho-fora-da-raiz",
-                onde=_ONDE,
+                onde=onde,
                 recebido=chave,
                 fatos={"caminho": chave},
             ) from None
     if not arq.is_file():
-        raise Recusa(1, "log-inexistente", onde=_ONDE, recebido=chave)
+        raise Recusa(1, "log-inexistente", onde=onde, recebido=chave)
     try:
         return escopo, arq.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise Recusa(
-            3, "morada-sem-resposta", onde=_ONDE, recebido=chave, fatos={"morada": chave}
+            3, "morada-sem-resposta", onde=onde, recebido=chave, fatos={"morada": chave}
         ) from exc
 
 
@@ -294,10 +305,17 @@ def ler_log_publicado(
     max_bytes: int | None = None,
     instancia_raiz: Path | None = None,
     resultado_dir: Path | None = None,
+    permitir_seg: bool = False,
+    via: str = _ONDE,
+    alvo_proximo: str | None = None,
 ) -> dict[str, Any]:
     """Valida, confina e lê um log publicado; levanta `Recusa` quando não pode servir."""
     escopo, corpo = _abrir_log(
-        chave, instancia_raiz=instancia_raiz, resultado_dir=resultado_dir
+        chave,
+        instancia_raiz=instancia_raiz,
+        resultado_dir=resultado_dir,
+        permitir_seg=permitir_seg,
+        onde=via,
     )
     em_claro: list[int] = []
     avisos: list[str] = []
@@ -331,7 +349,7 @@ def ler_log_publicado(
     payload: dict[str, Any] = {
         "exit_code": 0,
         "chave": chave,
-        "via": "ops ler telemetria",
+        "via": via,
         "conteudo": conteudo,
         "offset": offset,
         "bytes_servidos": len(fatia_b),
@@ -343,7 +361,8 @@ def ler_log_publicado(
     if termo is not None and str(termo) != "":
         payload["termo"] = str(termo)
     if parcial:
-        payload["proximo"] = f"ops ler telemetria {chave} --offset {offset + len(fatia_b)}"
+        destino = alvo_proximo if alvo_proximo is not None else chave
+        payload["proximo"] = f"{via} {destino} --offset {offset + len(fatia_b)}"
     return payload
 
 

@@ -5,7 +5,7 @@
 # dono: seguranca
 # classe: B
 # use para: gerar, checar, rotacionar e destruir segredo; fixar linha de base; varrer ativo, «roda a varredura»; «avalia esse risco», a régua de segurança de um serviço; e sempre que um segredo for exposto, faltar ou vencer
-# atos: verificar (leitura, seguranca), ensaiar (leitura, sujeito), desligar (escrita, sujeito), oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
+# atos: ler (leitura, seguranca), verificar (leitura, seguranca), ensaiar (leitura, sujeito), desligar (escrita, sujeito), oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
 # folhas: oscap|ssg|isolacao -> politica/avaliacao · keycloak|openssl -> politica/acesso · segredo -> politica/segredo
 # escreve: $PLATAFIRMA_INSTANCIA/segredos/<stack>/<nome>
 # ambiente: SEG_SECRETS_DIR[=$PLATAFIRMA_INSTANCIA/segredos] · SEG_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/seg] · SEG_OSCAP_DIR[=$PLATAFIRMA_INSTANCIA/var/oscap] · SEG_SSG_DIR[=/opt/terceiros/ssg/current] · SEG_OQS_DIR[=/opt/terceiros/oqs/current] · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa]
@@ -180,6 +180,13 @@ _seg_exigir_sujeito() {
       "Execute pela porta ou com PF_SUJEITO autenticado no ambiente." \
       "seg $ato --help"
   fi
+}
+
+cmd_ler() {
+  local py
+  py="$(_pf_ajuda_python)" || exit $?
+  PYTHONPATH="$AQUI/../lib:$AQUI/_ops${PYTHONPATH:+:$PYTHONPATH}" \
+    exec "$py" -m segredo.leitura "$@"
 }
 
 cmd_verificar() {
@@ -1138,6 +1145,10 @@ SUB="${ARGS[0]}"; ATO="${ARGS[1]:-}"; ALVO="${ARGS[2]:-}"
 registra "$SUB" "${ARGS[@]:1}" "${NATIVOS[@]:-}"
 
 case "$SUB" in
+
+  ler)
+    cmd_ler "${ARGS[@]:1}"
+    ;;
 
   verificar)
     cmd_verificar "${ARGS[@]:1}"

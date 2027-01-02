@@ -12,10 +12,78 @@ exemplos:
   - "seg verificar identidade --json"
   - "seg segredo listar"
 operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê o armário de chaves, arquivos de acesso de platafirma-core ou a trilha de segurança.
+    forma:
+      - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
+    opcoes:
+      - opcao: "--bancada <card>"
+        resumo: Lê da bancada de platafirma-core do card no lugar da release.
+        se_nao_mandar: Lê da release servida.
+      - opcao: "--linhas <faixa>"
+        resumo: Recorta a faixa de linhas pedida.
+        se_nao_mandar: Lê desde o início até o teto de bytes.
+      - opcao: "--termo <padrao>"
+        resumo: Filtra linhas que casam com a expressão regular.
+        se_nao_mandar: Devolve o conteúdo sem filtro.
+      - opcao: "--literal"
+        resumo: Trata o termo como texto exato.
+        se_nao_mandar: Trata o termo como expressão regular.
+      - opcao: "--offset <bytes>"
+        resumo: Avança a leitura a partir do byte informado.
+        se_nao_mandar: Começa no byte 0.
+      - opcao: "--max-bytes <n>"
+        resumo: Limita quantos bytes voltam na resposta.
+        se_nao_mandar: Usa o teto padrão de leitura.
+      - opcao: "--numerar"
+        resumo: Prefixa cada linha com seu número.
+        se_nao_mandar: Emite o texto sem números de linha.
+      - opcao: "--json"
+        resumo: Emite o retorno estruturado em JSON.
+        se_nao_mandar: Emite texto puro.
+    exemplo: "seg ler armario"
+    obrigacao:
+      manda:
+        - nome: morada
+          tipo: string
+          significado: Qual conjunto reservado ao verbo de segurança ler.
+          valores: [armario, acesso, trilha]
+          pode_faltar: false
+        - nome: arquivo
+          tipo: string
+          significado: Arquivo relativo dentro de acesso ou da trilha.
+          pode_faltar: true
+          se_faltar: Em acesso lista os arquivos; em trilha lê a trilha do dia; em armario é recusado.
+      credencial: "Concessão de leitura em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: conteudo
+          tipo: string
+          significado: Conteúdo do arquivo pedido ou lista de arquivos de acesso, sempre sem valor de segredo.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - argumento-ausente
+      - argumento-excedente
+      - combinacao-invalida
+      - forma-invalida
+      - flag-desconhecida
+      - caminho-fora-da-raiz
+      - arquivo-inexistente
+      - bancada-inexistente
+      - dependencia-indisponivel
+      - acesso-negado
+
   - nome: verificar
     ato_catalogo: verificar
     modo: leitura
-    resumo: Verifica sessões órfãs, identidades, casco, isolação e segredos exigidos.
+    resumo: Verifica sessões órfãs, identidades, casco, isolação, segredos exigidos, armário e token do túnel.
     forma:
       - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
     opcoes:
@@ -31,7 +99,7 @@ operacoes:
         - nome: alvo
           tipo: string
           significado: Controle ou superfície de perímetro verificada; a chamada aceita mais de um.
-          valores: [alcance, pdp, sessao-orfa, politica, identidade, casco, isolacao, segredo]
+          valores: [alcance, pdp, sessao-orfa, politica, identidade, casco, isolacao, segredo, armario, tunel]
           pode_faltar: false
         - nome: regua
           tipo: string
@@ -458,8 +526,20 @@ codigos:
     classe_saida: engano
     saida: 1
     regra: "verbo:seg"
-    diagnostico: "O arquivo .env de onde importar leria os segredos não existe."
-    cura: "Confira o caminho dado em --de."
+    diagnostico: "O arquivo ou morada pedido não foi encontrado."
+    cura: "Confira o caminho informado ou a lista de moradas de seg ler."
+  - codigo: bancada-inexistente
+    classe_saida: engano
+    saida: 1
+    regra: "verbo:seg"
+    diagnostico: "A bancada de platafirma-core para o card informado não está aberta."
+    cura: "Abra a bancada do card ou omita --bancada para ler da release."
+  - codigo: caminho-fora-da-raiz
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:seg#o-que-trava"
+    diagnostico: "O caminho informado tenta sair da pasta autorizada."
+    cura: "Informe um caminho relativo sem '..' nem links que saiam da pasta."
   - codigo: permissao-insegura
     classe_saida: erro
     saida: 2

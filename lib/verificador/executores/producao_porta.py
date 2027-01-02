@@ -2,14 +2,13 @@
 
 Descobre as unidades da stack diretamente nos instaladores da release (`deploy/setup-ops.sh` e
 `deploy/setup-ops-healthcheck.sh`, via `--mostra-units`), confronta cada arquivo instalado e seu
-estado no systemd (usuário ou sistema) e valida o token do túnel (em root) e os arquivos de
-configuração declarados da porta.
+estado no systemd (usuário ou sistema) e valida a configuração do conector do túnel da porta.
+As conferências do armário de chaves e do token do túnel ficam sob `seg verificar`.
 """
 from __future__ import annotations
 
 import os
 import shlex
-import stat
 import subprocess
 import sys
 import time
@@ -291,45 +290,11 @@ def _verificar_uma_unidade(
     return item_veredito(alvo, "sim", motor, servido=servido), False
 
 
-def _verificar_tunel_token_root(s_path: Path, motor: str) -> tuple[list[VereditoItem], bool]:
-    if os.geteuid() != 0:
-        # A conta dos agentes não toca segredo da casa: a recusa de alcance é o esperado (incidente 5016).
-        return [], False
-    try:
-        st = s_path.stat()
-    except PermissionError as exc:
-        ap = (
-            "PR0",
-            str(s_path),
-            f"sem permissão para inspecionar {s_path}: {exc} (existência, dono e modo 0600 root:root não comprovados)",
-            "rode a conferência do token pela conta root, nunca pela conta dos agentes (incidente 5016)",
-        )
-        return [item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap)], True
-    except FileNotFoundError:
-        ap = ("PR7", str(s_path), f"segredo ausente: {s_path} (4406.r2)", "provisione TUNNEL_TOKEN root:root 0600")
-        return [item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap)], False
-    except OSError as exc:
-        ap = ("PR0", str(s_path), f"não consegui inspecionar {s_path}: {exc}", "verifique acesso ao diretório do segredo")
-        return [item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap)], True
-
-    modo = stat.S_IMODE(st.st_mode)
-    legivel = st.st_uid != 0 or (modo & 0o077) != 0
-    if legivel:
-        msg = f"porta/TUNNEL_TOKEN legível pela conta claudinho (uid={st.st_uid} modo={oct(modo)}; 4406.r2)"
-        ap = ("PR7", str(s_path), msg, "ajuste TUNNEL_TOKEN para root:root 0600")
-        return [item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap)], False
-    return [item_veredito("servico:porta:tunnel-token", "sim", motor)], False
-
-
 def _verificar_config_porta(prod: Path, arvore: Path, motor: str) -> tuple[list[VereditoItem], bool]:
     validador = arvore / "porta" / "configuracao.py"
     if not validador.is_file():
         ap = ("PR0", str(arvore), f"validador porta.configuracao ausente em {arvore}", "verifique a release")
-        itens_aus = [
-            item_veredito(cfg, "nao-sei", motor, apontamento=ap)
-            for cfg in ("servico:porta:armario-de-chaves", "servico:porta:conector-do-tunel")
-        ]
-        return itens_aus, True
+        return [item_veredito("servico:porta:conector-do-tunel", "nao-sei", motor, apontamento=ap)], True
 
     py_cand = prod / "current" / "venv" / "porta" / "bin" / "python"
     py = str(py_cand) if py_cand.is_file() else sys.executable
@@ -339,41 +304,29 @@ def _verificar_config_porta(prod: Path, arvore: Path, motor: str) -> tuple[list[
     conector_arq = arvore / "deploy" / "conector-do-tunel.yaml"
     if not conector_arq.is_file():
         conector_arq = arvore / "deploy" / "porta" / "conector-do-tunel.yaml"
-    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
-    if not armario_arq.is_file():
-        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
 
-    itens: list[VereditoItem] = []
-    nao_olhado = False
-    for tipo, arq, alvo_cfg in (
-        ("armario", armario_arq, "servico:porta:armario-de-chaves"),
-        ("conector", conector_arq, "servico:porta:conector-do-tunel"),
-    ):
-        try:
-            proc = subprocess.run(
-                [py, "-m", "porta.configuracao", "validar", tipo, str(arq)],
-                capture_output=True,
-                text=True,
-                env=env_val,
-                timeout=_TIMEOUT_PORTA_VALIDADOR_S,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            nao_olhado = True
-            ap = ("PR0", str(arq), f"falha ao chamar validador de {tipo}: {exc}", "verifique o venv da porta")
-            itens.append(item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap))
-            continue
-        if proc.returncode == 0:
-            itens.append(item_veredito(alvo_cfg, "sim", motor))
-        else:
-            detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
-            ap = ("PR7", str(arq), detalhe, f"corrija o esquema de {arq.name}")
-            itens.append(item_veredito(alvo_cfg, "nao", motor, apontamento=ap))
-    return itens, nao_olhado
+    alvo_cfg = "servico:porta:conector-do-tunel"
+    try:
+        proc = subprocess.run(
+            [py, "-m", "porta.configuracao", "validar", "conector", str(conector_arq)],
+            capture_output=True,
+            text=True,
+            env=env_val,
+            timeout=_TIMEOUT_PORTA_VALIDADOR_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        ap = ("PR0", str(conector_arq), f"falha ao chamar validador de conector: {exc}", "verifique o venv da porta")
+        return [item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap)], True
+    if proc.returncode == 0:
+        return [item_veredito(alvo_cfg, "sim", motor)], False
+    detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
+    ap = ("PR7", str(conector_arq), detalhe, f"corrija o esquema de {conector_arq.name}")
+    return [item_veredito(alvo_cfg, "nao", motor, apontamento=ap)], False
 
 
 def verificar_stack_porta(ctx: Any) -> tuple[list[VereditoItem], bool]:
-    """Confere todas as unidades declaradas pelos instaladores da porta, o túnel e a configuração.
+    """Confere todas as unidades declaradas pelos instaladores da porta e o conector do túnel.
 
     Usa os instaladores `deploy/setup-ops.sh --mostra-units` e `deploy/setup-ops-healthcheck.sh
     --mostra-units` da release servida como lista única de unidades da stack.
@@ -381,7 +334,6 @@ def verificar_stack_porta(ctx: Any) -> tuple[list[VereditoItem], bool]:
     prod = Path(
         (os.environ.get("PF_PROD_RAIZ") or os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip()
     )
-    instancia = Path((os.environ.get("PF_INSTANCIA_DIR") or "/srv/platafirma/casa").strip())
     arvore = _resolver_arvore_porta(prod)
     motor = ctx.regua.servico
 
@@ -400,9 +352,6 @@ def verificar_stack_porta(ctx: Any) -> tuple[list[VereditoItem], bool]:
         itens.append(item)
         nao_olhado = nao_olhado or no_u
 
-    s_path = instancia / "segredos" / "porta" / "TUNNEL_TOKEN"
-    itens_tok, no_tok = _verificar_tunel_token_root(s_path, motor)
     itens_cfg, no_cfg = _verificar_config_porta(prod, arvore, motor)
-    itens.extend(itens_tok)
     itens.extend(itens_cfg)
-    return itens, (nao_olhado or no_tok or no_cfg)
+    return itens, (nao_olhado or no_cfg)

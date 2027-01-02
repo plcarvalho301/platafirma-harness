@@ -13,9 +13,12 @@ sem criar controle novo e sem importar `bin/_release/conferir/`:
 """
 from __future__ import annotations
 
+import grp
 import json
 import os
+import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -649,6 +652,138 @@ def _verificar_segredo(
     return itens
 
 
+_TIMEOUT_ARMARIO_VALIDADOR_S = 15
+
+
+def _resolver_arvore_porta(prod: Path) -> Path:
+    env_dir = (os.environ.get("PF_PORTA_DIR") or os.environ.get("PF_CORE_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir)
+    cand_porta = prod / "current" / "porta"
+    return cand_porta if (cand_porta / "porta").is_dir() else prod / "current" / "core"
+
+
+def _nome_usuario_grupo(uid: int, gid: int) -> str:
+    try:
+        usuario = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        usuario = str(uid)
+    try:
+        grupo = grp.getgrgid(gid).gr_name
+    except KeyError:
+        grupo = str(gid)
+    return f"{usuario}:{grupo}"
+
+
+def _verificar_armario(
+    _pedido: PedidoVerificacao,
+    regua: ReguaCasada,
+    _ambiente: AmbienteVerificacao,
+) -> list[VereditoItem]:
+    """Valida o esquema de `deploy/armario-de-chaves.yaml` com `porta.configuracao`."""
+    prod = Path(
+        (os.environ.get("PF_PROD_RAIZ") or os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip()
+    )
+    arvore = _resolver_arvore_porta(prod)
+    motor = regua.servico
+    alvo_cfg = "armario:armario-de-chaves"
+    validador = arvore / "porta" / "configuracao.py"
+    if not validador.is_file():
+        ap = ("PR0", str(arvore), f"validador porta.configuracao ausente em {arvore}", "verifique a release")
+        return [item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap)]
+
+    py_cand = prod / "current" / "venv" / "porta" / "bin" / "python"
+    py = str(py_cand) if py_cand.is_file() else sys.executable
+    env_val = dict(os.environ)
+    env_val["PYTHONPATH"] = str(arvore)
+
+    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
+    if not armario_arq.is_file():
+        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
+
+    try:
+        proc = subprocess.run(
+            [py, "-m", "porta.configuracao", "validar", "armario", str(armario_arq)],
+            capture_output=True,
+            text=True,
+            env=env_val,
+            timeout=_TIMEOUT_ARMARIO_VALIDADOR_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        ap = ("PR0", str(armario_arq), f"falha ao chamar validador de armario: {exc}", "verifique o venv da porta")
+        return [item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap)]
+    if proc.returncode == 0:
+        return [item_veredito(alvo_cfg, "sim", motor, servido={"caminho": str(armario_arq)})]
+    detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
+    ap = ("PR7", str(armario_arq), detalhe, f"corrija o esquema de {armario_arq.name}")
+    return [item_veredito(alvo_cfg, "nao", motor, apontamento=ap, servido={"caminho": str(armario_arq)})]
+
+
+def _verificar_tunel(
+    _pedido: PedidoVerificacao,
+    regua: ReguaCasada,
+    _ambiente: AmbienteVerificacao,
+) -> list[VereditoItem]:
+    """Confere existência, dono e permissão de `porta/TUNNEL_TOKEN` sem nunca ler o valor."""
+    s_path = _instancia_dir() / "segredos" / "porta" / "TUNNEL_TOKEN"
+    motor = regua.servico
+    alvo = "tunel:porta/TUNNEL_TOKEN"
+    eh_root = os.geteuid() == 0
+    try:
+        st = s_path.stat()
+    except PermissionError as exc:
+        ap = (
+            "PR0",
+            str(s_path),
+            f"sem permissão para inspecionar {s_path}: {exc} (existência, dono e permissão 0600 root:root não comprovados)",
+            "rode seg verificar tunel pela conta root para comprovar existência, dono e permissão",
+        )
+        servido = {
+            "caminho": str(s_path),
+            "existe": "nao-comprovado",
+            "dono": None,
+            "permissao": None,
+            "root": eh_root,
+        }
+        return [item_veredito(alvo, "nao-sei", motor, apontamento=ap, servido=servido)]
+    except FileNotFoundError:
+        ap = ("PR7", str(s_path), f"segredo ausente: {s_path} (4406.r2)", "provisione TUNNEL_TOKEN root:root 0600")
+        servido = {"caminho": str(s_path), "existe": False, "dono": None, "permissao": None, "root": eh_root}
+        return [item_veredito(alvo, "nao", motor, apontamento=ap, servido=servido)]
+    except OSError as exc:
+        ap = ("PR0", str(s_path), f"não consegui inspecionar {s_path}: {exc}", "verifique acesso ao diretório do segredo")
+        servido = {"caminho": str(s_path), "existe": "nao-comprovado", "dono": None, "permissao": None, "root": eh_root}
+        return [item_veredito(alvo, "nao-sei", motor, apontamento=ap, servido=servido)]
+
+    modo = stat.S_IMODE(st.st_mode)
+    perm = f"{modo:04o}"
+    dono = _nome_usuario_grupo(st.st_uid, st.st_gid)
+    servido = {
+        "caminho": str(s_path),
+        "existe": True,
+        "dono": dono,
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "permissao": perm,
+        "root": eh_root,
+    }
+    legivel = st.st_uid != 0 or (modo & 0o077) != 0
+    if legivel:
+        msg = f"porta/TUNNEL_TOKEN com dono {dono} e permissão {perm} (esperado root:root 0600; 4406.r2)"
+        ap = ("PR7", str(s_path), msg, "ajuste TUNNEL_TOKEN para root:root 0600")
+        return [item_veredito(alvo, "nao", motor, apontamento=ap, servido=servido)]
+    if not eh_root:
+        ap = (
+            "PR0",
+            str(s_path),
+            f"inspecionado sem root: existe=sim, dono={dono}, permissão={perm} (conferência conclusiva exige root)",
+            "rode seg verificar tunel pela conta root",
+        )
+        return [item_veredito(alvo, "nao-sei", motor, apontamento=ap, servido=servido)]
+    return [item_veredito(alvo, "sim", motor, servido=servido)]
+
+
 _DESPACHANTES_SEG: Mapping[str, Any] = {
     "alcance": _parte_retirada,
     "pdp": _parte_retirada,
@@ -658,6 +793,8 @@ _DESPACHANTES_SEG: Mapping[str, Any] = {
     "casco": _verificar_casco,
     "isolacao": _verificar_isolacao,
     "segredo": _verificar_segredo,
+    "armario": _verificar_armario,
+    "tunel": _verificar_tunel,
 }
 
 
