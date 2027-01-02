@@ -15,9 +15,10 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê o armário de chaves, arquivos de acesso de platafirma-core ou a trilha de segurança.
+    resumo: Lê o armário de chaves, as prescrições de custódia, arquivos de acesso de platafirma-core ou a trilha de segurança.
     forma:
       - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler custodia [<slug>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
       - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
       - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
     opcoes:
@@ -51,13 +52,13 @@ operacoes:
         - nome: morada
           tipo: string
           significado: Qual conjunto reservado ao verbo de segurança ler.
-          valores: [armario, acesso, trilha]
+          valores: [armario, custodia, acesso, trilha]
           pode_faltar: false
         - nome: arquivo
           tipo: string
-          significado: Arquivo relativo dentro de acesso ou da trilha.
+          significado: Slug da prescrição em custodia ou arquivo relativo em acesso ou na trilha.
           pode_faltar: true
-          se_faltar: Em acesso lista os arquivos; em trilha lê a trilha do dia; em armario é recusado.
+          se_faltar: Em custodia lista as dez prescrições; em acesso lista os arquivos; em trilha lê a trilha do dia; em armario é recusado.
       credencial: "Concessão de leitura em controles."
       antes: []
     contrapartida:

@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from cliente_io.recusa import Recusa, escrever
 from raizes import BancadaNaoDeclarada, BancadaProibida, bancada, release
 
@@ -31,7 +32,7 @@ from ler_log_publicado import (
     ler_log_publicado,
 )
 
-MORADAS: tuple[str, ...] = ("armario", "acesso", "trilha")
+MORADAS: tuple[str, ...] = ("armario", "custodia", "acesso", "trilha")
 _TETO_PADRAO = 50_000
 _MAX_POSICIONAIS = 2
 _PREFIXO_CARD = "card:"
@@ -307,6 +308,102 @@ def ler_armario(opcoes: OpcoesLeitura | None = None) -> dict[str, Any]:
     )
 
 
+def _carregar_prescricoes(arq: Path) -> list[dict[str, Any]]:
+    if not arq.is_file():
+        raise Recusa(
+            1,
+            "arquivo-inexistente",
+            onde="seg ler custodia",
+            recebido="deploy/custodia-de-segredos.yaml",
+            fatos={"caminho": "deploy/custodia-de-segredos.yaml"},
+        )
+    try:
+        bruto = yaml.safe_load(arq.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise Recusa(
+            3,
+            "dependencia-indisponivel",
+            onde="seg ler custodia",
+            recebido="deploy/custodia-de-segredos.yaml",
+            fatos={"dependencia": f"leitura das prescrições de custódia: {exc}", "ato": "ler"},
+        ) from exc
+    itens = bruto.get("prescricoes") if isinstance(bruto, dict) else None
+    if not isinstance(itens, list):
+        raise Recusa(
+            3,
+            "dependencia-indisponivel",
+            onde="seg ler custodia",
+            recebido="deploy/custodia-de-segredos.yaml",
+            fatos={"dependencia": "formato inválido em deploy/custodia-de-segredos.yaml", "ato": "ler"},
+        )
+    return [item for item in itens if isinstance(item, dict) and item.get("slug")]
+
+
+def ler_custodia(slug: str | None = None, opcoes: OpcoesLeitura | None = None) -> dict[str, Any]:
+    """Lista as prescrições de custódia ou devolve uma prescrição completa sem resumo."""
+    op = opcoes or OpcoesLeitura()
+    raiz_core, origem = _resolver_core_raiz(op.bancada_card)
+    arq = _confinar(
+        raiz_core,
+        "deploy/custodia-de-segredos.yaml",
+        onde="seg ler custodia",
+        recebido="deploy/custodia-de-segredos.yaml",
+    )
+    prescricoes = _carregar_prescricoes(arq)
+    alvo_slug = (slug or "").strip().removeprefix("custodia-de-segredo:")
+
+    if not alvo_slug:
+        if op.linhas or (op.termo is not None and str(op.termo) != "") or op.numerar:
+            return _ler_arquivo_fatiado(
+                arq,
+                morada="custodia",
+                origem=origem,
+                caminho_logico="deploy/custodia-de-segredos.yaml",
+                op=op,
+            )
+        linhas_lista = [f"{item['slug']} · {item.get('rotulo', '')}".rstrip(" ·") for item in prescricoes]
+        corpo = ("\n".join(linhas_lista) + "\n") if linhas_lista else ""
+        total_b = len(corpo.encode("utf-8"))
+        return {
+            "exit_code": 0,
+            "morada": "custodia",
+            "origem": origem,
+            "caminho": "deploy/custodia-de-segredos.yaml",
+            "prescricoes": prescricoes,
+            "conteudo": corpo,
+            "offset": 0,
+            "bytes_servidos": total_b,
+            "bytes_total": total_b,
+            "parcial": False,
+        }
+
+    escolhida = next((item for item in prescricoes if str(item.get("slug")) == alvo_slug), None)
+    if escolhida is None:
+        validos = [str(item["slug"]) for item in prescricoes]
+        raise Recusa(
+            1,
+            "arquivo-inexistente",
+            onde="seg ler custodia",
+            recebido=alvo_slug,
+            fatos={"caminho": alvo_slug, "validos": validos},
+        )
+    texto_yaml = yaml.safe_dump(escolhida, sort_keys=False, allow_unicode=True, width=100)
+    conteudo, servidos, total, parcial = _fatiar_texto(texto_yaml, op)
+    return {
+        "exit_code": 0,
+        "morada": "custodia",
+        "origem": origem,
+        "caminho": "deploy/custodia-de-segredos.yaml",
+        "slug": alvo_slug,
+        "prescricao": escolhida,
+        "conteudo": conteudo,
+        "offset": op.offset,
+        "bytes_servidos": servidos,
+        "bytes_total": total,
+        "parcial": parcial,
+    }
+
+
 def ler_acesso(arquivo: str | None = None, opcoes: OpcoesLeitura | None = None) -> dict[str, Any]:
     """Lista ou lê arquivos sob `acesso/` em `platafirma-core` (release ou bancada do card)."""
     op = opcoes or OpcoesLeitura()
@@ -443,7 +540,7 @@ def _parse_args(argv: list[str]) -> tuple[str, str | None, OpcoesLeitura]:
             i += 1
 
     if not posicionais:
-        raise Recusa(2, "argumento-ausente", onde="seg ler", fatos={"argumento": "<armario|acesso|trilha>", "validos": list(MORADAS)})
+        raise Recusa(2, "argumento-ausente", onde="seg ler", fatos={"argumento": "<armario|custodia|acesso|trilha>", "validos": list(MORADAS)})
     if len(posicionais) > _MAX_POSICIONAIS:
         raise Recusa(
             2,
@@ -481,6 +578,8 @@ def main(argv: list[str] | None = None) -> int:
                     fatos={"excedente": arquivo, "aceitos": "seg ler armario sem arquivo posicional"},
                 )
             res = ler_armario(op)
+        elif morada == "custodia":
+            res = ler_custodia(arquivo, op)
         elif morada == "acesso":
             res = ler_acesso(arquivo, op)
         elif morada == "trilha":

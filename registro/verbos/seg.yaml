@@ -9,14 +9,15 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura de artefatos de segurança
-    resumo: lê armário de chaves, arquivos de acesso ou trilha de segurança (release ou bancada)
+    resumo: lê armário de chaves, prescrições de custódia, arquivos de acesso ou trilha de segurança (release ou bancada)
     uso:
       - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
+      - "seg ler custodia [<slug>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
       - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--numerar] [--json]"
       - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
     flags:
       - flag: "--bancada <card>"
-        resumo: lê a cópia em edição na bancada de platafirma-core do card (armario e acesso)
+        resumo: lê a cópia em edição na bancada de platafirma-core do card (armario, custodia e acesso)
       - flag: "--linhas <faixa>"
         resumo: recorta faixa de linhas (ex. 1-50, 20-, -30)
       - flag: "--termo <padrao>"
@@ -33,6 +34,7 @@ operacoes:
         resumo: emite a saída estruturada em JSON
     subcomandos:
       - armario
+      - custodia
       - acesso
       - trilha
     subcomandos_detalhe:
@@ -41,6 +43,11 @@ operacoes:
         uso:
           - "seg ler armario [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--numerar] [--json]"
         exemplo: "seg ler armario"
+      - nome: custodia
+        resumo: lista as prescrições de custódia ou lê uma prescrição completa em deploy/custodia-de-segredos.yaml
+        uso:
+          - "seg ler custodia [<slug>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--numerar] [--json]"
+        exemplo: "seg ler custodia"
       - nome: acesso
         resumo: lista ou lê arquivos sob acesso/ em platafirma-core
         uso:
