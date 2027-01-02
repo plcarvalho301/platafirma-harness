@@ -92,38 +92,38 @@ def dica_de_argumentos(dia: str) -> str:
 
 # --- os argumentos ---------------------------------------------------------------------------------
 
-def _argumentos(argv: list[str], hoje: date) -> dict:
+_OPCOES_VALOR = {
+    "--incidente": "incidente",
+    "--sessao": "sessao",
+    "--tool": "tool",
+    "--classe": "classe",
+    "--hora": "hora",
+    "--limite": "limite",
+}
+
+
+def _extrair_opcoes(argv: list[str]) -> dict:
     args = list(argv)
-
-    def valor(flag: str) -> str:
-        if not args:
-            raise Recusa(2, f"{flag} pede um valor", [USO.splitlines()[0]])
-        return args.pop(0)
-
-    dia = incidente = sessao = tool = classe = hora = None
-    limite, resumo = LIMITE_PADRAO, False
+    valores: dict = {"dia": None, "incidente": None, "sessao": None, "tool": None, "classe": None, "hora": None,
+                     "limite": LIMITE_PADRAO, "resumo": False}
     while args:
         a = args.pop(0)
-        if a == "--incidente":
-            incidente = valor(a)
-        elif a == "--sessao":
-            sessao = valor(a)
-        elif a == "--tool":
-            tool = valor(a)
-        elif a == "--classe":
-            classe = valor(a)
-        elif a == "--hora":
-            hora = valor(a)
-        elif a == "--limite":
-            limite = valor(a)
+        if a in _OPCOES_VALOR:
+            if not args:
+                raise Recusa(2, f"{a} pede um valor", [USO.splitlines()[0]])
+            valores[_OPCOES_VALOR[a]] = args.pop(0)
         elif a == "--resumo":
-            resumo = True
+            valores["resumo"] = True
         elif a.startswith("-"):
             raise Recusa(2, f"opção desconhecida «{a}»", opcao=a)
-        elif dia is not None:
+        elif valores["dia"] is not None:
             raise Recusa(2, f"argumento a mais «{a}»", [USO.splitlines()[0]])
         else:
-            dia = a
+            valores["dia"] = a
+    return valores
+
+
+def _validar_dia(dia: str | None, hoje: date) -> str:
     if dia is None:
         raise Recusa(2, "falta o dia", [USO.splitlines()[0], "o dia é obrigatório: a leitura é deliberada, sem padrão"])
     try:
@@ -132,12 +132,21 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
         raise Recusa(2, f"dia inválido «{dia}»", ["o formato é AAAA-MM-DD"]) from None
     if d > hoje:
         raise Recusa(2, f"{dia} ainda não existe (hoje é {hoje.isoformat()})", ["o dia mais novo é hoje"])
+    return dia
+
+
+def _validar_incidente(incidente: str | None) -> str:
     if incidente is None:
         raise Recusa(2, "sem --incidente: a linha inteira só sai com um card de incidente", [
             COMO_ACHAR_O_CARD, f"{VERBO} casos e {VERBO} eventos dão o giro sem conteúdo"])
     if not _CARD.fullmatch(incidente):
         raise Recusa(2, f"--incidente «{incidente}» não é chave de card",
                      ["a forma é o número ou a chave do incidente, como 5484, 2026.5484 ou 2027.0007.inc"])
+    return incidente
+
+
+def _validar_filtros(valores: dict) -> dict:
+    sessao, tool, classe, hora = valores["sessao"], valores["tool"], valores["classe"], valores["hora"]
     if sessao is not None:
         sessao = sessao.strip().lower()
         if not _SESSAO.fullmatch(sessao):
@@ -147,18 +156,27 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
     if classe is not None and classe not in oplog.CLASSES:
         raise Recusa(2, f"--classe «{classe}» fora do vocabulário", [f"as classes: {', '.join(oplog.CLASSES)}"])
     try:
-        limite = int(limite)
+        limite = int(valores["limite"])
         if not 1 <= limite <= LIMITE_MAXIMO:
             raise ValueError
     except ValueError:
-        raise Recusa(2, f"--limite «{limite}» fora de 1..{LIMITE_MAXIMO}", ["o teto de linhas devolvidas"]) from None
+        raise Recusa(2, f"--limite «{valores['limite']}» fora de 1..{LIMITE_MAXIMO}", ["o teto de linhas devolvidas"]) from None
     if hora is not None:
         faixa = _FAIXA_DE_HORA.fullmatch(hora)
         if faixa is None or faixa.group(1) > faixa.group(2):
             raise Recusa(2, f"--hora «{hora}» não é faixa de hora do dia",
                          ["a forma é HH:MM-HH:MM, da menor para a maior, como 14:30-15:00"])
-    return {"dia": dia, "incidente": incidente, "sessao": sessao, "tool": tool, "classe": classe, "hora": hora,
-            "limite": limite, "resumo": resumo}
+    return {"sessao": sessao, "tool": tool, "classe": classe, "hora": hora, "limite": limite}
+
+
+def _argumentos(argv: list[str], hoje: date) -> dict:
+    valores = _extrair_opcoes(argv)
+    return {
+        "dia": _validar_dia(valores["dia"], hoje),
+        "incidente": _validar_incidente(valores["incidente"]),
+        **_validar_filtros(valores),
+        "resumo": valores["resumo"],
+    }
 
 
 def _filtros(a: dict) -> dict:
