@@ -757,7 +757,7 @@ codigos:
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
     diagnostico: "A classe {classe} não declara uma categoria válida."
-    cura: "Declare exatamente uma categoria: coisa, conteudo, papel, disposicao ou acontecimento."
+    cura: "Declare exatamente uma categoria: coisa, conteudo, papel, disposicao, acontecimento ou compasso."
     proximo: ""
   - codigo: shape-sem-declaracao-obrigatoria
     situacao: falta-algo
@@ -883,7 +883,7 @@ codigos:
     situacao: nao-cumpre-a-regra
     regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
     diagnostico: "O tipo de ligação {ligacao} não declara origem e destino com categorias válidas."
-    cura: "Declare categorias válidas (coisa, conteudo, papel, disposicao ou acontecimento)."
+    cura: "Declare categorias válidas (coisa, conteudo, papel, disposicao, acontecimento ou compasso)."
     proximo: ""
   - codigo: ligacao-com-vigencia
     situacao: nao-cumpre-a-regra
