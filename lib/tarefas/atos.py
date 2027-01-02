@@ -36,6 +36,7 @@ from .formatacao import (
     envelope_json_escrita,
     envelope_json_ler,
     envelope_json_listar,
+    formatar_aviso_regra_passagem,
     formatar_card_texto,
     formatar_comentario_texto,
     formatar_espera_dono_texto,
@@ -1355,6 +1356,7 @@ def _linhas_efeitos_movimento(dado: Mapping[str, Any], card: Mapping[str, Any]) 
         linhas.append(f"próxima tarefa em execução: {chave_exec}")
     if (com_q := str(card.get("com_quem_esta") or "").strip()) and card.get("nivel") in ("tarefa", "task"):
         linhas.append(f"com quem está: {com_q}")
+    linhas.extend(formatar_aviso_regra_passagem(dado.get("regra_de_passagem")))
     return linhas
 
 

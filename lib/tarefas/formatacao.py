@@ -118,6 +118,59 @@ def _fmt_linha_parada(parada: Any) -> str | None:
     return f"parado: {det}" if det else None
 
 
+def _fmt_item_regra_passagem(item: Mapping[str, Any], *, marcador: str) -> str:
+    cod = str(item.get("codigo") or "")
+    txt = str(item.get("texto") or "")
+    linha = f"  - [{marcador}] {cod}: {txt}".rstrip(": ")
+    detalhes: list[str] = []
+    em_branco = item.get("campos_em_branco")
+    if isinstance(em_branco, list) and em_branco:
+        detalhes.append(f"em branco: {', '.join(str(c) for c in em_branco)}")
+    rasc = item.get("rascunhos_em_escrita")
+    if isinstance(rasc, int) and rasc > 0:
+        detalhes.append(f"rascunhos em escrita: {rasc}")
+    ideias_v = item.get("ideias_vinculadas")
+    if isinstance(ideias_v, int) and ideias_v > 0:
+        detalhes.append(f"ideias vinculadas: {ideias_v}")
+    return f"{linha} ({', '.join(detalhes)})" if detalhes else linha
+
+
+def formatar_aviso_regra_passagem(itens: Any) -> list[str]:
+    """Formata o bloco de aviso da regra de passagem para movimentos e encerramentos."""
+    if not isinstance(itens, list) or not itens:
+        return []
+    pendentes = [i for i in itens if isinstance(i, Mapping) and i.get("situacao") == "por-cumprir"]
+    leituras = [i for i in itens if isinstance(i, Mapping) and i.get("situacao") == "leitura"]
+    if not pendentes and not leituras:
+        return []
+    return [
+        "aviso — regra de passagem:",
+        *(_fmt_item_regra_passagem(i, marcador="por cumprir") for i in pendentes),
+        *(_fmt_item_regra_passagem(i, marcador="leitura") for i in leituras),
+    ]
+
+
+def _fmt_regras_pendentes_destinos(destinos: Sequence[Any]) -> list[str]:
+    linhas: list[str] = []
+    for d in destinos:
+        if not isinstance(d, Mapping) or d.get("sentido") != "adiante":
+            continue
+        regra = d.get("regra_de_passagem")
+        if not isinstance(regra, list) or not regra:
+            continue
+        pendentes = [
+            i
+            for i in regra
+            if isinstance(i, Mapping) and i.get("conferencia") == "maquina" and i.get("situacao") == "por-cumprir"
+        ]
+        if not pendentes:
+            continue
+        destino_txt = str(d.get("estado") or "")
+        linhas.append(f"regra de passagem ({destino_txt}):" if destino_txt else "regra de passagem:")
+        linhas.extend(_fmt_item_regra_passagem(i, marcador="por cumprir") for i in pendentes)
+    return linhas
+
+
 def _fmt_linhas_destinos_e_bloqueios(card: Mapping[str, Any]) -> list[str]:
     linhas: list[str] = []
     destinos = card.get("destinos")
@@ -128,6 +181,7 @@ def _fmt_linhas_destinos_e_bloqueios(card: Mapping[str, Any]) -> list[str]:
             linhas.append(f"anda para: {', '.join(anda)}")
         if fecha:
             linhas.append(f"fecha em: {', '.join(fecha)}")
+        linhas.extend(_fmt_regras_pendentes_destinos(destinos))
     for rotulo, chave_c in (("espera por", "bloqueado_por"), ("bloqueia", "bloqueia")):
         itens = card.get(chave_c)
         if isinstance(itens, list) and itens:
@@ -352,64 +406,107 @@ def formatar_comentario_texto(com: Mapping[str, Any]) -> str:
     return f"{cab}\n\n{texto}\n" if texto else f"{cab}\n"
 
 
+def _fmt_nomes_nivel_estagio(estagio: Mapping[str, Any]) -> str:
+    nomes = estagio.get("nomes") or estagio.get("nomes_por_nivel") or estagio.get("niveis") or {}
+    if not isinstance(nomes, Mapping) or not nomes:
+        return ""
+    pares: list[str] = []
+    for nivel, val in nomes.items():
+        rotulo = val.get("nome") if isinstance(val, Mapping) else val
+        if rotulo:
+            pares.append(f"{nivel}={rotulo}")
+    return f" ({', '.join(pares)})" if pares else ""
+
+
+def _fmt_estagios_fluxo(fluxo: Mapping[str, Any]) -> list[str]:
+    estagios = fluxo.get("estagios")
+    if not isinstance(estagios, list) or not estagios:
+        return []
+    linhas = ["", "Estágios:"]
+    for e in estagios:
+        if not isinstance(e, Mapping):
+            continue
+        eid = str(e.get("estado") or e.get("nome") or e.get("id") or "")
+        col = str(e.get("coluna") or e.get("fase") or "")
+        papel = str(e.get("papel") or "")
+        extra_nv = _fmt_nomes_nivel_estagio(e)
+        linhas.append(f"  {eid} · {col} · {papel}{extra_nv}".rstrip(" ·"))
+    return linhas
+
+
+def _fmt_passagem_fluxo(p: Mapping[str, Any], todos_niveis: set[str]) -> list[str]:
+    de = str(p.get("de") or p.get("origem") or "")
+    para = str(p.get("para") or p.get("destino") or "")
+    sent = str(p.get("sentido") or "")
+    nvs = p.get("niveis")
+    nv_txt = ""
+    if isinstance(nvs, list) and nvs and (not todos_niveis or {str(n) for n in nvs} != todos_niveis):
+        nv_txt = f" {{{', '.join(str(n) for n in nvs)}}}"
+    conds = p.get("condicoes") or []
+    c_txt = f" [{', '.join(str(c) for c in conds)}]" if isinstance(conds, list) and conds else ""
+    linhas = [f"  {de} -> {para} ({sent}){nv_txt}{c_txt}"]
+    regra = p.get("regra_de_passagem")
+    if isinstance(regra, list):
+        for item in regra:
+            if isinstance(item, Mapping):
+                conf = str(item.get("conferencia") or "")
+                cod = str(item.get("codigo") or "")
+                txt = str(item.get("texto") or "")
+                linhas.append(f"    - [{conf}] {cod}: {txt}".rstrip(": "))
+    return linhas
+
+
+def _fmt_passagens_fluxo(fluxo: Mapping[str, Any]) -> list[str]:
+    passagens = fluxo.get("passagens") or fluxo.get("transicoes")
+    if not isinstance(passagens, list) or not passagens:
+        return []
+    todos_niveis = {str(n) for n in (fluxo.get("niveis") or ()) if n}
+    linhas = ["", "Passagens:"]
+    for p in passagens:
+        if isinstance(p, Mapping):
+            linhas.extend(_fmt_passagem_fluxo(p, todos_niveis))
+    return linhas
+
+
+def _fmt_campos_fluxo(fluxo: Mapping[str, Any]) -> list[str]:
+    campos = fluxo.get("campos") or fluxo.get("secoes")
+    if not isinstance(campos, list) or not campos:
+        return []
+    linhas = ["", "Campos do corpo:"]
+    for c in campos:
+        if isinstance(c, Mapping):
+            cid = str(c.get("campo") or c.get("chave") or "")
+            rot = str(c.get("rotulo") or "")
+            grp = str(c.get("grupo") or "")
+            linhas.append(f"  {cid} · {rot}" + (f" [{grp}]" if grp else ""))
+    return linhas
+
+
+def _fmt_motivos_fluxo(fluxo: Mapping[str, Any]) -> list[str]:
+    motivos = fluxo.get("motivos_de_parada") or fluxo.get("motivos_parada") or fluxo.get("motivos")
+    if not isinstance(motivos, list) or not motivos:
+        return []
+    linhas = ["", "Motivos de parada:"]
+    for m in motivos:
+        if isinstance(m, Mapping):
+            desc = m.get("nome") or m.get("rotulo") or m.get("descricao") or ""
+            linhas.append(f"  {m.get('codigo', '')} · {desc}".rstrip(" ·"))
+        else:
+            linhas.append(f"  {m}")
+    return linhas
+
+
 def formatar_fluxo_texto(fluxo: Mapping[str, Any]) -> str:
     nome = str(fluxo.get("fluxo") or "")
     versao = str(fluxo.get("versao") or "")
     cab = f"fluxo:{nome} · versão {versao}" if versao else f"fluxo:{nome}"
-    linhas = [cab]
-
-    estagios = fluxo.get("estagios")
-    if isinstance(estagios, list) and estagios:
-        linhas.append("")
-        linhas.append("Estágios:")
-        for e in estagios:
-            if not isinstance(e, Mapping):
-                continue
-            eid = str(e.get("estado") or e.get("nome") or e.get("id") or "")
-            col = str(e.get("coluna") or e.get("fase") or "")
-            papel = str(e.get("papel") or "")
-            nomes = e.get("nomes_por_nivel") or e.get("niveis") or {}
-            extra_nv = ""
-            if isinstance(nomes, Mapping) and nomes:
-                pares = [f"{k}={v}" for k, v in nomes.items()]
-                extra_nv = f" ({', '.join(pares)})"
-            linhas.append(f"  {eid} · {col} · {papel}{extra_nv}".rstrip(" ·"))
-
-    passagens = fluxo.get("passagens") or fluxo.get("transicoes")
-    if isinstance(passagens, list) and passagens:
-        linhas.append("")
-        linhas.append("Passagens:")
-        for p in passagens:
-            if not isinstance(p, Mapping):
-                continue
-            de = str(p.get("de") or p.get("origem") or "")
-            para = str(p.get("para") or p.get("destino") or "")
-            sent = str(p.get("sentido") or "")
-            conds = p.get("condicoes") or []
-            c_txt = f" [{', '.join(str(c) for c in conds)}]" if isinstance(conds, list) and conds else ""
-            linhas.append(f"  {de} -> {para} ({sent}){c_txt}")
-
-    campos = fluxo.get("campos") or fluxo.get("secoes")
-    if isinstance(campos, list) and campos:
-        linhas.append("")
-        linhas.append("Campos do corpo:")
-        for c in campos:
-            if isinstance(c, Mapping):
-                cid = str(c.get("campo") or c.get("chave") or "")
-                rot = str(c.get("rotulo") or "")
-                grp = str(c.get("grupo") or "")
-                linhas.append(f"  {cid} · {rot}" + (f" [{grp}]" if grp else ""))
-
-    motivos = fluxo.get("motivos_parada") or fluxo.get("motivos")
-    if isinstance(motivos, list) and motivos:
-        linhas.append("")
-        linhas.append("Motivos de parada:")
-        for m in motivos:
-            if isinstance(m, Mapping):
-                linhas.append(f"  {m.get('codigo', '')} · {m.get('rotulo') or m.get('descricao') or ''}".rstrip(" ·"))
-            else:
-                linhas.append(f"  {m}")
-
+    linhas = [
+        cab,
+        *_fmt_estagios_fluxo(fluxo),
+        *_fmt_passagens_fluxo(fluxo),
+        *_fmt_campos_fluxo(fluxo),
+        *_fmt_motivos_fluxo(fluxo),
+    ]
     return "\n".join(linhas).rstrip() + "\n"
 
 
