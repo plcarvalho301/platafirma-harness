@@ -1895,15 +1895,20 @@ def _compilar_processos_composto(
         return {}
     if not any(por_classe.get(c) for c in ("missao", "procedimento", "instrucao", "exploracao", "parada")):
         return {}
-    from .processos import ErroCompilacaoProcessos, compilar_processos, validar_retrato_processos
+    from .processos import (
+        ErroCompilacaoProcessos,
+        compilar_processos,
+        validar_retrato_processos,
+    )
 
     conteudo_rast: Mapping[str, Any] | None = None
     arq_rast = ctx.estagio / "rastreador.json"
-    if arq_rast.is_file():
-        try:
-            conteudo_rast = json.loads(arq_rast.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ErroCompilacaoProjecao(f"rastreador.json ilegível ao compilar processos: {exc}") from exc
+    try:
+        conteudo_rast = json.loads(arq_rast.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        conteudo_rast = None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErroCompilacaoProjecao(f"rastreador.json ilegível ao compilar processos: {exc}") from exc
 
     try:
         conteudo = compilar_processos(ctx.arvore_harness, por_classe, conteudo_rast)

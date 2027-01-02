@@ -10,6 +10,7 @@ from typing import Any
 
 _ESTADOS_TAREFA_ABERTA = frozenset({"recortada", "refinada", "executando"})
 _ESTADOS_TAREFA_FEITA = frozenset({"concluida", "entregue"})
+_MINIMO_EMPATE = 2
 
 
 def _estado_tarefas(tarefas: Sequence[Mapping[str, Any]]) -> tuple[str, dict[str, Any] | None]:
@@ -18,11 +19,27 @@ def _estado_tarefas(tarefas: Sequence[Mapping[str, Any]]) -> tuple[str, dict[str
     abertas = [t for t in tarefas if str(t.get("estado") or "") in _ESTADOS_TAREFA_ABERTA]
     if abertas:
         em_exec = [t for t in abertas if str(t.get("estado") or "") == "executando"]
-        escolhida = em_exec[0] if em_exec else sorted(abertas, key=lambda t: int(t.get("numero") or 0))[0]
+        escolhida = em_exec[0] if em_exec else min(abertas, key=lambda t: int(t.get("numero") or 0))
         return "aberta", dict(escolhida)
     if any(str(t.get("estado") or "") in _ESTADOS_TAREFA_FEITA for t in tarefas):
         return "todas-concluidas", None
     return "nenhuma", None
+
+
+def _compasso_descobrir(fase: str, estado_t: str) -> tuple[str | None, bool, str | None]:
+    if fase == "pedido":
+        return ("tarefa" if estado_t == "aberta" else "turno"), False, None
+    if fase == "prometido":
+        if estado_t == "aberta":
+            return "tarefa", False, None
+        if estado_t == "todas-concluidas":
+            return "turno", True, "aposta"
+        return "turno", False, None
+    if fase == "executando":
+        return "tarefa", False, None
+    if fase == "apresentado":
+        return "turno", True, "homologacao"
+    return None, False, None
 
 
 def _derivar_compasso(
@@ -35,28 +52,13 @@ def _derivar_compasso(
         return None, False, None
     estado_t, _ = _estado_tarefas(tarefas)
     if tipo_trabalho == "descobrir":
-        if fase == "pedido":
-            return ("tarefa" if estado_t == "aberta" else "turno"), False, None
-        if fase == "prometido":
-            if estado_t == "aberta":
-                return "tarefa", False, None
-            if estado_t == "todas-concluidas":
-                return "turno", True, "aposta"
-            return "turno", False, None
-        if fase == "executando":
-            return "tarefa", False, None
-        if fase == "apresentado":
-            return "turno", True, "homologacao"
+        return _compasso_descobrir(fase, estado_t)
     if tipo_trabalho == "entregar":
-        if fase == "apresentado":
-            if "incidente" in selos:
-                return "tarefa", False, None
+        if fase == "apresentado" and "incidente" not in selos:
             return "tarefa", True, "homologacao"
         return "tarefa", False, None
     if tipo_trabalho == "governar":
-        if fase == "apresentado":
-            return "turno", True, "homologacao"
-        return "tarefa", False, None
+        return ("turno", True, "homologacao") if fase == "apresentado" else ("tarefa", False, None)
     return None, False, None
 
 
@@ -101,9 +103,13 @@ def _eleger_missao_porta_selo(
         if achadas:
             return achadas
     caps = [str(c) for c in (alvo.get("capacidades") or ())]
-    if str(alvo.get("nivel") or "") == "story" and not selos and caps == ["capacidade:ontologia"]:
-        if "missao:curar-a-ontologia" in missoes:
-            return ["missao:curar-a-ontologia"]
+    if (
+        str(alvo.get("nivel") or "") == "story"
+        and not selos
+        and caps == ["capacidade:ontologia"]
+        and "missao:curar-a-ontologia" in missoes
+    ):
+        return ["missao:curar-a-ontologia"]
     return []
 
 
@@ -132,9 +138,7 @@ def _quando_casa(quando: Mapping[str, Any], alvo: Mapping[str, Any], estado_t: s
     if quando.get("sem_selos") and (selos & set(quando["sem_selos"])):
         return False
     reqs_t = quando.get("tarefas") or []
-    if reqs_t and "qualquer" not in reqs_t and estado_t not in reqs_t:
-        return False
-    return True
+    return not (reqs_t and "qualquer" not in reqs_t and estado_t not in reqs_t)
 
 
 def _escolher_procedimento(
@@ -145,7 +149,7 @@ def _escolher_procedimento(
 ) -> str | None:
     manobras = missao.get("manobras") or ()
     selos = set(alvo.get("selos") or ())
-    ditas = set(str(x).strip() for x in (fala.get("ditas") or ()) if str(x).strip())
+    ditas = {str(x).strip() for x in (fala.get("ditas") or ()) if str(x).strip()}
     for man in manobras:
         q = man.get("quando") or {}
         if selos and q.get("selos") and _quando_casa(q, alvo, estado_t):
@@ -203,7 +207,7 @@ def julgar_retrato_processos(retrato: Mapping[str, Any], entrada: Mapping[str, A
 
 def _casos_gabarito(retrato: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
     missoes_chaves = sorted((retrato.get("missoes") or {}).keys())
-    duas_missoes = missoes_chaves[:2] if len(missoes_chaves) >= 2 else missoes_chaves
+    duas_missoes = missoes_chaves[:_MINIMO_EMPATE] if len(missoes_chaves) >= _MINIMO_EMPATE else missoes_chaves
     return [
         (
             "caso-01-story-capturando",
