@@ -8,7 +8,7 @@
 #
 # Quem está fora da lista se alcança por outro caminho, e verbo novo com `modelo: false` entra aqui com o dele:
 #   acesso       seg, nos atos de concessão, vocabulário e sujeito
-#   analise      acervo, nos atos de banco, base e receita; o resultado publicado, por busca ler-analise
+#   analise      dados, nos atos de banco, base e receita; o resultado publicado, por busca ler-analise
 #   canal        as telas, pela porta das telas; não é chamada de cadeira
 #   motor        ops despachar motor --param args='<ato> <particao>', com o texto de entrada em --param entrada;
 #                a busca pelo sentido sai por busca buscar, e a leitura da fala que abriu a conversa, por
@@ -18,7 +18,7 @@
 #   preferencia  as telas, pelo canal; é preferência da pessoa, e não da cadeira
 #   sessao       expediente, na abertura e no descanso
 #
-# Regra 2026.4748.r3: as descrições (toolstrings) dos nove verbos finais vêm das fichas canônicas
+# Regra 2026.4748.r3: as descrições (toolstrings) dos dez verbos finais vêm das fichas canônicas
 # gatilho:* (compiladas em projecoes/current/porta.json e lidas de gatilhos.json ou
 # instancias/gatilho/*.md no modo reserva), sem cópia mantida à mão neste manifesto.
 #
@@ -62,6 +62,7 @@ verbos:
       declarou cada ato na lista fechada compilada na promoção e encaminha ao verbo
       dono sob o login do sujeito autenticado pelo mesmo decisor de acesso das cadeiras
   casa: {}
+  dados: {}
   dev: {}
   expediente:
     sempre_carregada: true

@@ -30,7 +30,7 @@ ATRIBUTOS_TRANSPORTE = frozenset({"descricao", "modelo", "sempre_carregada"})
 CHAVES_TOPO_OBRIGATORIAS = frozenset({"verbos", "transporte"})
 CHAVES_TOPO_PERMITIDAS = frozenset({"verbos", "transporte", "retirados"})
 VERBOS_COM_GATILHO = frozenset(
-    {"acervo", "busca", "casa", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
+    {"acervo", "busca", "casa", "dados", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
 )
 
 
@@ -73,7 +73,7 @@ def _aplicar_gatilhos(
     for slug, info in gat_verbos.items():
         if slug not in VERBOS_COM_GATILHO:
             raise RegistroIlegivel(
-                f"{arquivo}: gatilho de porta fora dos nove verbos com gatilho: {slug!r}"
+                f"{arquivo}: gatilho de porta fora dos dez verbos com gatilho: {slug!r}"
             )
         if slug not in verbos:
             raise RegistroIlegivel(

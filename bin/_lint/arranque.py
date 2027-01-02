@@ -147,7 +147,7 @@ def _resolver_destino_porta(
             chave,
             1,
             f"{chave}: destino de porta invalido ou ausente ({verbo_slug!r})",
-            "apontar apenas um dos nove verbos com gatilho presentes em registro/porta.yaml",
+            "apontar apenas um dos dez verbos com gatilho presentes em registro/porta.yaml",
             severidade="bloqueante",
             id="GATILHO_SEM_DESTINO",
         )
@@ -265,7 +265,7 @@ def _auditar_gatilhos_json(
                 Apontamento(
                     rel,
                     1,
-                    f"gatilhos.json expoe verbo fora dos nove permitidos: {slug!r}",
+                    f"gatilhos.json expoe verbo fora dos dez permitidos: {slug!r}",
                     "remover gatilho sem destino e recompilar projecoes",
                     severidade="bloqueante",
                     id="GATILHO_SEM_DESTINO",

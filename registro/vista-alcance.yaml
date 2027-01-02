@@ -403,6 +403,7 @@ permitido:
     busca: todos
     canal: todos
     casa: todos
+    dados: todos
     dev: todos
     expediente: todos
     fila: todos

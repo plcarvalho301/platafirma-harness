@@ -539,25 +539,41 @@ def _recusa_consulta_analise(
             fatos={"banco": detalhe} if detalhe else {},
         )
     if causa_base == "banco-fora-da-consulta":
+        if detalhe == "analise":
+            cura = (
+                "As tabelas internas do banco analise ficam fora de consulta SQL; "
+                "leia bases e resultados publicados em busca ler-analise ou liste execuções em dados listar analise."
+            )
+            proximo = "dados listar analise"
+        else:
+            cura = (
+                "Leia cards pelo verbo tarefas; para analisar cards, prepare a vista por receita "
+                "com dados despachar analise preparar <receita>."
+            )
+            proximo = "tarefas listar"
         return Recusa(
             saida=2,
             codigo="banco-fora-da-consulta",
             onde=onde,
             recebido=detalhe,
-            regra="verbo:acervo#o-que-trava",
-            cura=(
-                "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, "
-                "com acervo despachar analise preparar <receita>."
-            ),
-            proximo="tarefas listar",
-            fatos={"banco": detalhe},
+            regra="verbo:dados#o-que-trava",
+            cura=cura,
+            proximo=proximo,
+            fatos={"banco": detalhe} if detalhe else {},
         )
     if causa_base == "tabela-fora-da-superficie":
+        prefixo = f"{correcao} está" if correcao else "A tabela consultada está"
         return Recusa(
             saida=2,
             codigo="tabela-fora-da-superficie",
             onde=onde,
             recebido=detalhe,
+            regra="verbo:dados#o-que-trava",
+            cura=(
+                f"{prefixo} fora das vistas de leitura do banco {detalhe}. "
+                f"Consulte apenas as vistas listadas em dados ler banco {detalhe}."
+            ),
+            proximo=f"dados ler banco {detalhe}" if detalhe else "dados listar banco",
             fatos={k: v for k, v in (("banco", detalhe), ("alvo", correcao)) if v},
         )
     if causa_base == "consulta-estourou-prazo":
@@ -716,9 +732,10 @@ def main(argv: list[str] | None = None) -> int:
                 "sql-ausente",
                 2,
                 (
-                    f"Falta a consulta SQL em acervo consultar {a.alvo}. "
-                    f'Passe a consulta após o nome do banco ou com --sql: acervo consultar {a.alvo} --sql "SELECT ...". '
-                    f"Para inspecionar tabelas do banco, use acervo ler banco {a.alvo}."
+                    f"Falta a consulta SQL em {verbo_desf} consultar {a.alvo}. "
+                    f"Use {verbo_desf} consultar apenas na exploração escavar e passe a consulta após o nome do banco "
+                    f'ou com --sql: {verbo_desf} consultar {a.alvo} --sql "SELECT ...". '
+                    f"Para inspecionar as vistas do banco, use {verbo_desf} ler banco {a.alvo}."
                 ),
             )
             rc, bloco = consultar_sql(
@@ -805,7 +822,7 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 cat.conn.close()
     except Falha as e:
-        if verbo_desf == "acervo" or os.environ.get("PF_DESFECHO_ARQUIVO"):
+        if verbo_desf in {"acervo", "dados"} or os.environ.get("PF_DESFECHO_ARQUIVO"):
             return _recusar_falha_desfechante(verbo_desf, ato, a, e)
         rc = e.exit
         bloco = {
@@ -814,7 +831,7 @@ def main(argv: list[str] | None = None) -> int:
             "correcao": e.correcao,
         }
     except Exception:
-        if verbo_desf == "acervo" or os.environ.get("PF_DESFECHO_ARQUIVO"):
+        if verbo_desf in {"acervo", "dados"} or os.environ.get("PF_DESFECHO_ARQUIVO"):
             from cliente_io.recusa import Recusa
 
             ato_desf = _ato_desfechante(ato, a)
@@ -832,7 +849,7 @@ def main(argv: list[str] | None = None) -> int:
         rc != 0
         and bloco.get("causa")
         and bloco.get("estado") not in {"pronta", "igual", "divergente", "reprovada"}
-        and (verbo_desf == "acervo" or os.environ.get("PF_DESFECHO_ARQUIVO"))
+        and (verbo_desf in {"acervo", "dados"} or os.environ.get("PF_DESFECHO_ARQUIVO"))
     ):
         return _recusar_falha_desfechante(
             verbo_desf,

@@ -41,7 +41,7 @@ VERSAO_FORMATO: int = 1
 TETO_GATILHO_CHARS: int = 1024
 COMPOSICAO_DAS_STACKS = "registro/composicao-das-stacks.yaml"
 VERBOS_COM_GATILHO: frozenset[str] = frozenset(
-    {"acervo", "busca", "casa", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
+    {"acervo", "busca", "casa", "dados", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
 )
 
 SAIDA_OK = 0
@@ -983,7 +983,7 @@ def _validar_cobertura_manifesto(
     for slug in sorted(gatilhos_verbos):
         if slug not in VERBOS_COM_GATILHO:
             raise ErroCompilacaoProjecao(
-                f"gatilho de porta fora dos nove verbos permitidos: {slug!r}"
+                f"gatilho de porta fora dos dez verbos permitidos: {slug!r}"
             )
         if slug not in verbos_brutos:
             raise ErroCompilacaoProjecao(
@@ -1025,7 +1025,7 @@ def _validar_visiveis_manifesto(
     partes: list[str] = []
     if verbos_fora:
         partes.append(
-            f"verbo(s) com modelo=true fora dos nove permitidos: {', '.join(verbos_fora)}"
+            f"verbo(s) com modelo=true fora dos dez permitidos: {', '.join(verbos_fora)}"
         )
     if transporte_visivel:
         partes.append(

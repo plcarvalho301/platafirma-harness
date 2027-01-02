@@ -1,5 +1,5 @@
 nome: manifesto-da-porta
-versao: "1.0.0"
+versao: "1.1.0"
 sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
@@ -12,7 +12,7 @@ forma:
   - "Arquivo YAML 1.2.2 em registro/porta.yaml compilado em projecoes/current/porta.json."
 exemplo: "verbos:\n  busca:\n    sempre_carregada: true\ntransporte: {}\nretirados:\n  repo: dev"
 invariantes:
-  - "Apenas os nove verbos públicos com ficha gatilho:* podem ter modelo=true."
+  - "Apenas os dez verbos públicos com ficha gatilho:* podem ter modelo=true."
   - "Nenhum item de transporte pode ter modelo=true."
 obrigacao:
   manda:
@@ -30,14 +30,14 @@ obrigacao:
       pode_faltar: true
   credencial: "Commit aprovado na esteira em platafirma-harness."
   antes:
-    - "Garantir correspondência exata com as fichas gatilho:* para os nove verbos públicos."
+    - "Garantir correspondência exata com as fichas gatilho:* para os dez verbos públicos."
 contrapartida:
   volta: []
   muda: "Compila projecoes/current/porta.json consumido por servico:porta:porta na promoção."
   repeticao: repete-sem-efeito-novo
 recusas:
   - yaml-invalido
-  - verbo-fora-dos-nove
+  - verbo-fora-dos-dez
   - transporte-visivel
 codigos:
   - codigo: yaml-invalido
@@ -45,10 +45,10 @@ codigos:
     saida: 2
     diagnostico: "registro/porta.yaml ilegível ou sem mapa verbos."
     correcao: "Corrija a estrutura YAML de registro/porta.yaml."
-  - codigo: verbo-fora-dos-nove
+  - codigo: verbo-fora-dos-dez
     classe: corrigir
     saida: 4
-    diagnostico: "Verbo com modelo=true fora dos nove verbos públicos com gatilho."
+    diagnostico: "Verbo com modelo=true fora dos dez verbos públicos com gatilho."
     correcao: "Marque modelo: false nos verbos especialistas."
   - codigo: transporte-visivel
     classe: corrigir

@@ -1,8 +1,8 @@
-"""`analise consultar`: consulta SQL ad-hoc somente de leitura nos bancos declarados (DT #1601).
+"""`dados consultar`: consulta SQL ad-hoc somente de leitura em vistas declaradas.
 
-Opera sobre os bancos da projeção `bancos.json`, menos o do rastreador, pela role `analise_leitura`,
-com `default_transaction_read_only=on`, transação `READ ONLY`, prazos locais e teto de
-linhas e bytes para proteger a fita.
+Opera sobre os bancos consultáveis da projeção `bancos.json` (sem `rastreador` nem `analise` cru),
+pela role `analise_leitura`, com `default_transaction_read_only=on`, transação `READ ONLY`, prazos
+locais e teto de linhas e bytes para proteger a fita. Uso orientado apenas pela exploração escavar.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ TETO_LINHAS_PADRAO = 200
 TETO_LINHAS_MAX = 1000
 TETO_BYTES_SAIDA = 512 * 1024
 PRAZO_CONSULTA_S = 30
-# Card se lê pelo verbo tarefas ou por vista montada com receita, nunca por SQL avulso.
-BANCOS_SEM_CONSULTA = frozenset({"rastreador"})
+# Rastreador e analise cru ficam fora da consulta SQL ad-hoc; use tarefas, receitas ou busca ler-analise.
+BANCOS_SEM_CONSULTA = frozenset({"rastreador", "analise"})
 _TETO_TRECHO_SQL = 60
 
 _RE_PREFIXO_PSQL = re.compile(r"^(?:psql:[^\s:]+:\d+:\s*)?(?:ERROR|ERRO):\s*", re.IGNORECASE)
@@ -263,7 +263,7 @@ def consultar(
         raise Falha(2, "banco-fora-da-consulta:" + slug)
     registro = bancos_registrados()
     if slug not in registro:
-        raise Falha(1, "banco-fora-do-registro:" + slug, "acervo listar banco")
+        raise Falha(1, "banco-fora-do-registro:" + slug, "dados listar banco")
 
     token = uuid.uuid4().hex
     marca_ini = f"--analise-ini-{token}--"

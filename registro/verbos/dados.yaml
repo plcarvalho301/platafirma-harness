@@ -1,0 +1,261 @@
+verbo: dados
+resumo: opera o plano de dados transversal da casa — catálogo de vistas, sondagem SQL em vistas na exploração escavar, cargas de pouso, receitas, bases, resultados e entregas
+
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    operacao: a listagem no plano de dados
+    resumo: lista bancos consultáveis ou bases, resultados e execuções analíticas
+    uso:
+      - "dados listar banco [--json]"
+      - "dados listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+    flags:
+      - {flag: "--receita <r>", resumo: "filtra itens pela receita de origem"}
+      - {flag: "--json", resumo: "emite a listagem estruturada em JSON"}
+    subcomandos:
+      - banco
+      - analise
+    subcomandos_detalhe:
+      - nome: banco
+        resumo: lista bancos consultáveis com a contagem de vistas legíveis (sem rastreador nem analise cru)
+        uso:
+          - "dados listar banco [--json]"
+        exemplo: "dados listar banco"
+      - nome: analise
+        resumo: lista bases, resultados ou execuções do catálogo analítico
+        uso:
+          - "dados listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+        exemplo: "dados listar analise bases"
+    exemplo: "dados listar banco"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    operacao: a leitura no plano de dados
+    resumo: lê as vistas declaradas de um banco ou tabela e projeção de objeto analítico
+    uso:
+      - "dados ler banco <banco> [--json]"
+      - "dados ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
+      - "dados ler analise --receita <r> [--json]"
+    flags:
+      - {flag: "--receita <r>", resumo: "sem id, devolve a última montagem viva da receita"}
+      - {flag: "--tabela <t>", resumo: "seleciona a tabela do objeto analítico"}
+      - {flag: "--linhas <a-b>", resumo: "faixa de linhas da tabela (padrão 1-50)"}
+      - {flag: "--projecao <p>", resumo: "seleciona a projeção gráfica gerada"}
+      - {flag: "--json", resumo: "emite o retorno estruturado em JSON"}
+    subcomandos:
+      - banco
+      - analise
+    subcomandos_detalhe:
+      - nome: banco
+        resumo: lista exclusivamente as vistas declaradas e colunas legíveis de um banco consultável
+        uso:
+          - "dados ler banco <banco> [--json]"
+        exemplo: "dados ler banco telemetria"
+      - nome: analise
+        resumo: lê base, resultado ou última montagem de uma receita no catálogo analítico
+        uso:
+          - "dados ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
+          - "dados ler analise --receita <r>"
+        exemplo: "dados ler analise bs-0001 --linhas 1-20"
+    exemplo: "dados ler banco telemetria"
+
+  - nome: consultar
+    ato_catalogo: ler
+    escrita: false
+    operacao: a sondagem SQL em vistas declaradas
+    resumo: executa consulta SQL somente de leitura em vistas declaradas (use apenas na exploração escavar; rastreador e analise cru são recusados)
+    uso:
+      - "dados consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
+      - "dados consultar <banco> \"SELECT ...\" [--limite <n>]"
+    flags:
+      - {flag: "--sql <consulta>", resumo: "instrução SELECT ou WITH em transação READ ONLY sobre vistas declaradas"}
+      - {flag: "--limite <n>", resumo: "teto de linhas devolvidas (padrão 200, máximo 1000)"}
+    exemplo: "dados consultar telemetria --sql \"SELECT sinal_id FROM vista.chamada LIMIT 5\""
+
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a carga de tabela de pouso analítico
+    resumo: carrega arquivo tabular ou de texto na área de pouso analítica
+    uso:
+      - "dados criar analise <tabela> --arquivo <caminho> [--formato csv|tsv|json|jsonl|texto] [--corte <c>] [--modo substituir|acrescentar]"
+    flags:
+      - {flag: "--arquivo <caminho>", resumo: "arquivo de origem a carregar (obrigatório)"}
+      - {flag: "--formato <f>", resumo: "formato do arquivo: csv, tsv, json, jsonl ou texto"}
+      - {flag: "--corte <c>", resumo: "instante de corte carimbado na carga"}
+      - {flag: "--modo <m>", resumo: "substituir (padrão) ou acrescentar"}
+    subcomandos:
+      - analise
+    exemplo: "dados criar analise indicadores --arquivo dados.csv"
+
+  - nome: despachar
+    ato_catalogo: despachar
+    escrita: true
+    operacao: a execução de receita analítica
+    resumo: prepara uma base analítica ou monta um resultado por receita registrada
+    uso:
+      - "dados despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
+      - "dados despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+    flags:
+      - {flag: "--base <base_id>", resumo: "identificador da base de entrada em montar"}
+      - {flag: "--corte <c>", resumo: "fixa o instante de corte da extração"}
+      - {flag: "--param <k=v>", resumo: "parâmetro nomeado repassado à receita (repetível)"}
+    subcomandos:
+      - analise
+    exemplo: "dados despachar analise preparar historia-do-trabalho"
+
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    operacao: a conferência de reprodutibilidade da análise
+    resumo: refaz uma execução analítica e compara o manifesto gerado contra o original
+    uso:
+      - "dados verificar analise <execucao_id> [--reler]"
+    flags:
+      - {flag: "--reler", resumo: "relê as origens antes de comparar o manifesto"}
+    subcomandos:
+      - analise
+    exemplo: "dados verificar analise ex-0001"
+
+  - nome: entregar
+    ato_catalogo: escrever
+    escrita: true
+    operacao: a entrega de objeto analítico
+    resumo: libera base ou resultado publicado para um sujeito ou para todos
+    uso:
+      - "dados entregar <objeto_id> <sujeito|todos>"
+    exemplo: "dados entregar bs-0001 todos"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    operacao: o descarte de objeto analítico
+    resumo: descarta uma base ou resultado do catálogo analítico
+    uso:
+      - "dados apagar analise <id>"
+    subcomandos:
+      - analise
+    exemplo: "dados apagar analise bs-0001"
+
+exemplos:
+  - "dados listar banco"
+  - "dados despachar analise preparar historia-do-trabalho"
+
+codigos:
+  - codigo: tabela-fora-da-superficie
+    situacao: lugar-errado
+    atos: [consultar]
+    regra: "verbo:dados#o-que-trava"
+    diagnostico: "O objeto consultado está fora das vistas declaradas do banco {banco}."
+    cura: "Consulte apenas as vistas de leitura declaradas no banco {banco}."
+    proximo: "dados ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Banco consultado pela chamada SQL."
+      alvo:
+        obrigatorio: false
+        significado: "Esquema ou tabela recusada fora das vistas declaradas."
+    moldes:
+      - id: tabela-com-alvo
+        atos: [consultar]
+        exige_fatos: [banco, alvo]
+        cura: "{alvo} está fora das vistas de leitura do banco {banco}. Consulte apenas as vistas listadas em dados ler banco {banco}."
+        proximo:
+          tipo: chama
+          verbo: "dados"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+      - id: tabela-sem-alvo
+        atos: [consultar]
+        exige_fatos: [banco]
+        cura: "A tabela consultada está fora das vistas de leitura do banco {banco}. Consulte apenas as vistas listadas em dados ler banco {banco}."
+        proximo:
+          tipo: chama
+          verbo: "dados"
+          ato: "ler"
+          args: ["banco", "{banco}"]
+  - codigo: banco-fora-da-consulta
+    situacao: lugar-errado
+    atos: [consultar, ler]
+    regra: "verbo:dados#o-que-trava"
+    diagnostico: "O banco {banco} não aceita consulta SQL nem inspeção direta."
+    cura: "Leia cards pelo verbo tarefas, leia bases e resultados publicados em busca ler-analise ou prepare uma receita em dados despachar analise preparar."
+    proximo: "dados listar banco"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Slug do banco fora da superfície consultável."
+    moldes:
+      - id: banco-fora-da-consulta
+        atos: [consultar, ler]
+        exige_fatos: [banco]
+        cura: "O banco {banco} fica fora da consulta SQL e da listagem direta. Leia cards pelo verbo tarefas, leia resultados publicados por busca ler-analise ou prepare uma receita por dados despachar analise preparar."
+        proximo:
+          tipo: chama
+          verbo: "dados"
+          ato: "listar"
+          args: ["banco"]
+  - codigo: banco-inexistente
+    situacao: nao-existe
+    atos: [consultar, ler]
+    regra: "verbo:dados#o-que-trava"
+    diagnostico: "O banco {banco} não existe no catálogo consultável."
+    cura: "Liste os bancos consultáveis antes de repetir a chamada."
+    proximo: "dados listar banco"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Slug do banco não encontrado na projeção."
+  - codigo: sql-invalido
+    situacao: nao-cumpre-a-regra
+    atos: [consultar]
+    regra: "verbo:dados#o-que-trava"
+    diagnostico: "A consulta SQL no banco {banco} foi recusada: {motivo}."
+    cura: "Ajuste a sintaxe, a vista ou a coluna conforme dados ler banco {banco}."
+    proximo: "dados ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Banco onde a consulta falhou."
+      motivo:
+        obrigatorio: false
+        significado: "Motivo resumido devolvido pelo PostgreSQL."
+  - codigo: consulta-estourou-prazo
+    situacao: nao-cumpre-a-regra
+    atos: [consultar]
+    regra: "verbo:dados#o-que-trava"
+    diagnostico: "A consulta SQL no banco {banco} excedeu o prazo de {prazo_s} segundos."
+    cura: "Estreite os filtros, reduza junções ou acrescente LIMIT antes de repetir."
+    proximo: "dados ler banco {banco}"
+    fatos:
+      banco:
+        obrigatorio: false
+        significado: "Banco onde o prazo estourou."
+      prazo_s:
+        obrigatorio: false
+        significado: "Teto de tempo em segundos aplicado à consulta."
+  - codigo: origem-desconhecida
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    regra: "declaracao:receitas-de-analise"
+    diagnostico: "A origem {origem} da receita não consta em analise/origens.yaml."
+    cura: "Declare a origem em platafirma-conhecimento@analise/origens.yaml antes de preparar a receita."
+    proximo: "dados listar banco"
+    fatos:
+      origem:
+        obrigatorio: false
+        significado: "Slug da origem ausente no arquivo de origens."
+  - codigo: substrato-sem-ficha
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    regra: "declaracao:receitas-de-analise"
+    diagnostico: "O substrato {substrato} apontado pela receita não está fichado na projeção de bancos."
+    cura: "Fiche o substrato na Olaria e promova as projeções antes de preparar a receita."
+    proximo: "dados listar banco"
+    fatos:
+      substrato:
+        obrigatorio: false
+        significado: "Chave do substrato ausente na projeção de bancos."

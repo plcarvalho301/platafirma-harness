@@ -1,0 +1,39 @@
+#!/opt/platafirma/current/venv/harness/bin/python
+# dados — opera o plano de dados transversal da casa: catálogo de vistas, sondagem SQL em vistas na exploração escavar, cargas de pouso, receitas, bases, resultados e entregas analíticas
+# capacidade: distribuicoes
+# dono: dados
+# componente: analise
+# classe: B
+# use para: listar bancos consultáveis e vistas declaradas, rodar sondagem SQL somente de leitura em vistas declaradas na exploração escavar, carregar tabela de pouso, preparar ou montar receita analítica, conferir reprodutibilidade, entregar ou descartar bases e resultados
+# atos: listar (leitura, analise), ler (leitura, analise), consultar (leitura, analise), criar (escrita, analise), despachar (escrita, analise), verificar (leitura, analise), entregar (escrita, analise), apagar (escrita, analise)
+# forma: texto
+# cauda: sim
+# le: listar=analise
+# le: ler=analise
+# le: consultar=analise
+# le: criar=analise
+# le: despachar=analise
+# le: verificar=analise
+# le: entregar=analise
+# le: apagar=analise
+# escreve: listar=nada
+# escreve: ler=nada
+# escreve: consultar=nada
+# escreve: criar=analise
+# escreve: despachar=analise
+# escreve: verificar=nada
+# escreve: entregar=analise
+# escreve: apagar=analise
+"""Ponto de entrada do executável `bin/dados`."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from analise.borda_dados import executar  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(executar(sys.argv[1:]))
