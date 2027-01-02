@@ -40,7 +40,8 @@ _TETO_PADRAO = 50_000
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)
 _ONDE = "ops ler telemetria"
 _FORMATO_CHAVE = f"log:<{_ESCOPOS_ALT}>/<arquivo>"
-_FLAGS_COM_VALOR = ("--linhas", "--offset", "--max-bytes", "--termo")
+FLAGS_COM_VALOR_LEITURA = ("--linhas", "--offset", "--max-bytes", "--termo")
+_FLAGS_COM_VALOR = FLAGS_COM_VALOR_LEITURA
 # `--ignore-case` não muda a leitura do log; aceitá-la deixa a chamada que serve à árvore da release servir aqui.
 _FLAGS_SEM_VALOR = ("--literal", "--ignore-case", "--json")
 _AVISO_DEPRECIACAO_ESCAPE = (

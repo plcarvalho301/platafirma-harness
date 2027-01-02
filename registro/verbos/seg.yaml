@@ -47,7 +47,7 @@ operacoes:
           - "seg ler acesso [<arquivo>] [--bancada <card>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--numerar] [--json]"
         exemplo: "seg ler acesso"
       - nome: trilha
-        resumo: lê arquivo da trilha em var/log/seg (padrão: arquivo do dia) ocultando senhas
+        resumo: "lê arquivo da trilha em var/log/seg (padrão: arquivo do dia) ocultando senhas"
         uso:
           - "seg ler trilha [<arquivo>] [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]"
         exemplo: "seg ler trilha"
