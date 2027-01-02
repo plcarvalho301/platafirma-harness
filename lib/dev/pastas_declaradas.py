@@ -45,10 +45,10 @@ def ler_declaradas(env: Mapping[str, str]) -> dict[str, dict[str, str]]:
 
 
 def pasta_que_toca(env: Mapping[str, str], caminho: Path) -> str | None:
-    """Nome da pasta declarada que é `caminho`, está dentro dele ou o contém."""
+    """Nome da pasta declarada que é `caminho` ou está dentro dele."""
     alvo = caminho.resolve()
     for nome, declarada in ler_declaradas(env).items():
-        pasta = Path(declarada["caminho"])
-        if alvo.is_relative_to(pasta) or pasta.is_relative_to(alvo):
+        pasta = Path(declarada["caminho"]).resolve()
+        if pasta.is_relative_to(alvo):
             return nome
     return None

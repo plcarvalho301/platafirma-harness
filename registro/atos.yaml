@@ -308,8 +308,32 @@ codigos_comuns:
     situacao: nome-errado
     regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"
     diagnostico: "O ato {ato} não está declarado no verbo {verbo}."
-    cura: "Escolha um ato declarado pelo verbo e consulte a ajuda dele."
-    proximo: "{verbo} {ato_sugerido} --help"
+    cura: "Escolha um ato listado na ajuda geral do verbo."
+    proximo: "{verbo} --help"
+    fatos:
+      ato_sugerido:
+        obrigatorio: false
+        significado: "Ato válido sugerido quando há substituto direto."
+      verbo_balde:
+        obrigatorio: false
+        significado: "Verbo que atende os baldes quando o ato retirado pertencia a outro verbo."
+    moldes:
+      - id: ato-balde-no-fila
+        exige_fatos: [verbo_balde]
+        cura: "Use o verbo {verbo_balde} para operar os baldes de débito técnico, achado e desvio."
+        proximo:
+          tipo: chama
+          verbo: "{verbo_balde}"
+          ato: "listar"
+          args: ["balde"]
+      - id: ato-com-sugestao
+        exige_fatos: [ato_sugerido]
+        cura: "Escolha um ato declarado pelo verbo e abra a ajuda dele."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato_sugerido}"
+          args: ["--help"]
   - codigo: ajuda-no-lugar-do-ato
     situacao: nao-cumpre-a-regra
     regra: "referencia:verbo#a-oferta-e-a-forma-da-chamada"

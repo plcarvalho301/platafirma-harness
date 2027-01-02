@@ -961,7 +961,7 @@ class ServicoBancada:
         return self.raiz / repositorio
 
     def pasta_declarada_em(self, caminho: Path) -> str | None:
-        """Nome da pasta solta declarada que toca `caminho`, que por isso não se recolhe nem apaga."""
+        """Nome da pasta solta declarada em `caminho` ou dentro dele, que por isso não se recolhe nem apaga."""
         return pasta_que_toca(self._env, caminho)
 
     def eh_direto_em_main(self, repositorio: str) -> bool:
