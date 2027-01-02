@@ -146,40 +146,60 @@ def _json_kcadm(args: Sequence[str], *, onde: str) -> Any:
         ) from exc
 
 
-def _parse_cadastrar_cliente(args: Sequence[str]) -> tuple[str, list[str], bool]:
-    onde = "seg keycloak cadastrar-cliente"
-    client_id = ""
-    redirects: list[str] = []
+def _consumir_opcoes(
+    args: Sequence[str],
+    *,
+    unicas: frozenset[str],
+    multiplas: frozenset[str],
+    onde: str,
+) -> tuple[list[str], dict[str, str], dict[str, list[str]], bool]:
+    pos: list[str] = []
+    vals: dict[str, str] = {}
+    mults: dict[str, list[str]] = {k: [] for k in multiplas}
     como_json = False
+    aceitas = unicas | multiplas
     i = 0
     while i < len(args):
         tok = args[i]
         if tok == "--json":
             como_json = True
             i += 1
-        elif tok == "--redirect":
-            if i + 1 >= len(args) or not args[i + 1].strip():
-                raise Recusa(2, "argumento-ausente", onde=onde, recebido=tok, fatos={"argumento": "--redirect <uri>"})
-            redirects.append(args[i + 1].strip())
-            i += 2
-        elif tok.startswith("--redirect="):
-            val = tok.partition("=")[2].strip()
-            if not val:
-                raise Recusa(2, "argumento-ausente", onde=onde, recebido=tok, fatos={"argumento": "--redirect <uri>"})
-            redirects.append(val)
+            continue
+        if not tok.startswith("-"):
+            pos.append(tok)
             i += 1
-        elif tok.startswith("-"):
-            raise Recusa(2, "flag-desconhecida", onde=onde, recebido=tok, fatos={"flag": tok})
-        elif not client_id:
-            client_id = tok.strip()
+            continue
+        flag, tem_eq, val = tok.partition("=")
+        if flag not in aceitas:
+            raise Recusa(2, "flag-desconhecida", onde=onde, recebido=flag, fatos={"flag": flag})
+        if not tem_eq:
+            if i + 1 >= len(args):
+                raise Recusa(2, "argumento-ausente", onde=onde, recebido=flag, fatos={"argumento": f"{flag} <valor>"})
+            val = args[i + 1]
             i += 1
+        val = val.strip()
+        if not val:
+            raise Recusa(2, "argumento-ausente", onde=onde, recebido=flag, fatos={"argumento": f"{flag} <valor>"})
+        if flag in multiplas:
+            mults[flag].append(val)
         else:
-            raise Recusa(2, "argumento-excedente", onde=onde, recebido=tok, fatos={"excedente": tok})
+            vals[flag] = val
+        i += 1
+    return pos, vals, mults, como_json
+
+
+def _parse_cadastrar_cliente(args: Sequence[str]) -> tuple[str, list[str], bool]:
+    onde = "seg keycloak cadastrar-cliente"
+    pos, _, mults, como_json = _consumir_opcoes(args, unicas=frozenset(), multiplas=frozenset({"--redirect"}), onde=onde)
+    if len(pos) > 1:
+        raise Recusa(2, "argumento-excedente", onde=onde, recebido=pos[1], fatos={"excedente": pos[1]})
+    client_id = pos[0].strip() if pos else ""
     if not client_id or any(ch.isspace() for ch in client_id):
         raise Recusa(2, "argumento-ausente", onde=onde, recebido=client_id, fatos={"argumento": "<clientId>"})
+    redirects = list(dict.fromkeys(mults["--redirect"]))
     if not redirects:
         raise Recusa(2, "argumento-ausente", onde=onde, recebido=client_id, fatos={"argumento": "--redirect <uri>"})
-    return client_id, list(dict.fromkeys(redirects)), como_json
+    return client_id, redirects, como_json
 
 
 def _garantir_mapper_ops_mcp(id_cliente: str, *, onde: str) -> None:
@@ -297,52 +317,19 @@ def cmd_cadastrar_cliente(args: Sequence[str]) -> int:
 
 def _parse_ajustar_fluxo(args: Sequence[str]) -> tuple[str, str | None, str | None, bool]:
     onde = "seg keycloak ajustar-fluxo"
-    nome = ""
-    uso: str | None = None
-    descricao: str | None = None
-    como_json = False
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "--json":
-            como_json = True
-            i += 1
-        elif tok in ("--uso", "--descricao"):
-            if i + 1 >= len(args) or not args[i + 1].strip():
-                raise Recusa(2, "argumento-ausente", onde=onde, recebido=tok, fatos={"argumento": f"{tok} <valor>"})
-            val = args[i + 1].strip()
-            if tok == "--uso":
-                uso = val
-            else:
-                descricao = val
-            i += 2
-        elif tok.startswith("--uso="):
-            uso = tok.partition("=")[2].strip()
-            i += 1
-        elif tok.startswith("--descricao="):
-            descricao = tok.partition("=")[2].strip()
-            i += 1
-        elif tok.startswith("-"):
-            raise Recusa(2, "flag-desconhecida", onde=onde, recebido=tok, fatos={"flag": tok})
-        elif not nome:
-            nome = tok.strip()
-            i += 1
-        else:
-            raise Recusa(2, "argumento-excedente", onde=onde, recebido=tok, fatos={"excedente": tok})
+    pos, vals, _, como_json = _consumir_opcoes(
+        args, unicas=frozenset({"--uso", "--descricao"}), multiplas=frozenset(), onde=onde
+    )
+    if len(pos) > 1:
+        raise Recusa(2, "argumento-excedente", onde=onde, recebido=pos[1], fatos={"excedente": pos[1]})
+    nome = pos[0].strip() if pos else ""
     if not nome:
         raise Recusa(2, "argumento-ausente", onde=onde, recebido="", fatos={"argumento": "<nome>"})
-    campo_uso: str | None = None
-    if uso is not None:
-        campo_uso = _USOS_FLUXO.get(uso)
-        if campo_uso is None:
-            raise Recusa(
-                2,
-                "valor-fora-da-lista",
-                onde=onde,
-                recebido=uso,
-                fatos={"valor": uso, "aceitos": sorted(_USOS_FLUXO)},
-            )
-    return nome, campo_uso, descricao, como_json
+    uso = vals.get("--uso")
+    campo_uso = _USOS_FLUXO.get(uso) if uso is not None else None
+    if uso is not None and campo_uso is None:
+        raise Recusa(2, "valor-fora-da-lista", onde=onde, recebido=uso, fatos={"valor": uso, "aceitos": sorted(_USOS_FLUXO)})
+    return nome, campo_uso, vals.get("--descricao"), como_json
 
 
 def _ler_passos_stdin(*, onde: str) -> tuple[list[PassoFluxo], str | None]:
@@ -389,39 +376,23 @@ def _execucoes_ordenadas(execucoes: Sequence[Mapping[str, Any]]) -> list[Mapping
     )
 
 
-def _sincronizar_execucoes(nome: str, passos: Sequence[PassoFluxo], *, onde: str) -> list[Mapping[str, Any]]:
-    enc = quote(nome, safe="")
-    atuais = _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
-    pares_atuais = [(str(e.get("providerId") or ""), str(e.get("requirement") or "")) for e in atuais]
-    pares_pedidos = [(p.passo, p.exigencia) for p in passos]
-    if pares_atuais == pares_pedidos:
-        return atuais
+def _ler_execucoes(enc: str, *, onde: str) -> list[Mapping[str, Any]]:
+    return _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
 
-    provs_atuais = [p for p, _ in pares_atuais]
-    provs_pedidos = [p.passo for p in passos]
-    for p in passos:
-        if p.passo not in provs_atuais:
-            _chamar_kcadm(
-                ["create", f"authentication/flows/{enc}/executions/execution", "-r", _REALM, "-f", "-"],
-                entrada=json.dumps({"provider": p.passo}, ensure_ascii=False),
-                onde=onde,
-            )
-            provs_atuais.append(p.passo)
 
-    atuais = _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
-    for ex in atuais:
-        if str(ex.get("providerId") or "") not in provs_pedidos:
-            _chamar_kcadm(["delete", f"authentication/executions/{ex['id']}", "-r", _REALM], onde=onde)
-
-    atuais = _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
+def _reordenar_execucoes(enc: str, passos: Sequence[PassoFluxo], *, onde: str) -> list[Mapping[str, Any]]:
+    atuais = _ler_execucoes(enc, onde=onde)
     for alvo_idx, passo in enumerate(passos):
         while True:
             pos = next((idx for idx, e in enumerate(atuais) if str(e.get("providerId") or "") == passo.passo), None)
             if pos is None or pos <= alvo_idx:
                 break
             _chamar_kcadm(["create", f"authentication/executions/{atuais[pos]['id']}/raise-priority", "-r", _REALM], onde=onde)
-            atuais = _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
+            atuais = _ler_execucoes(enc, onde=onde)
+    return atuais
 
+
+def _ajustar_exigencias(enc: str, atuais: Sequence[Mapping[str, Any]], passos: Sequence[PassoFluxo], *, onde: str) -> None:
     por_prov = {str(e.get("providerId") or ""): e for e in atuais}
     for passo in passos:
         ex = por_prov.get(passo.passo)
@@ -434,9 +405,33 @@ def _sincronizar_execucoes(nome: str, passos: Sequence[PassoFluxo], *, onde: str
                 onde=onde,
             )
 
-    finais = _execucoes_ordenadas(_json_kcadm(["get", f"authentication/flows/{enc}/executions", "-r", _REALM], onde=onde))
-    pares_finais = [(str(e.get("providerId") or ""), str(e.get("requirement") or "")) for e in finais]
-    if pares_finais != pares_pedidos:
+
+def _sincronizar_execucoes(nome: str, passos: Sequence[PassoFluxo], *, onde: str) -> list[Mapping[str, Any]]:
+    enc = quote(nome, safe="")
+    atuais = _ler_execucoes(enc, onde=onde)
+    pares_pedidos = [(p.passo, p.exigencia) for p in passos]
+    if [(str(e.get("providerId") or ""), str(e.get("requirement") or "")) for e in atuais] == pares_pedidos:
+        return atuais
+
+    provs_atuais = [str(e.get("providerId") or "") for e in atuais]
+    for p in passos:
+        if p.passo not in provs_atuais:
+            _chamar_kcadm(
+                ["create", f"authentication/flows/{enc}/executions/execution", "-r", _REALM, "-f", "-"],
+                entrada=json.dumps({"provider": p.passo}, ensure_ascii=False),
+                onde=onde,
+            )
+            provs_atuais.append(p.passo)
+
+    provs_pedidos = {p.passo for p in passos}
+    for ex in _ler_execucoes(enc, onde=onde):
+        if str(ex.get("providerId") or "") not in provs_pedidos:
+            _chamar_kcadm(["delete", f"authentication/executions/{ex['id']}", "-r", _REALM], onde=onde)
+
+    ordenadas = _reordenar_execucoes(enc, passos, onde=onde)
+    _ajustar_exigencias(enc, ordenadas, passos, onde=onde)
+    finais = _ler_execucoes(enc, onde=onde)
+    if [(str(e.get("providerId") or ""), str(e.get("requirement") or "")) for e in finais] != pares_pedidos:
         raise Recusa(
             2,
             "recusa-do-provedor",
@@ -504,49 +499,29 @@ def cmd_ajustar_fluxo(args: Sequence[str]) -> int:
 
 def _parse_entradas(args: Sequence[str]) -> tuple[dict[str, Any], bool]:
     onde = "seg keycloak entradas"
-    opcoes: dict[str, Any] = {"de": None, "ate": None, "cliente": None, "tipos": [], "limite": _LIMITE_PADRAO}
-    como_json = False
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "--json":
-            como_json = True
-            i += 1
-        elif tok in ("--de", "--ate", "--cliente", "--tipo", "--limite"):
-            if i + 1 >= len(args) or not args[i + 1].strip():
-                raise Recusa(2, "argumento-ausente", onde=onde, recebido=tok, fatos={"argumento": f"{tok} <valor>"})
-            val = args[i + 1].strip()
-            if tok == "--tipo":
-                opcoes["tipos"].append(val)
-            else:
-                opcoes[tok[2:]] = val
-            i += 2
-        elif tok.startswith("--") and "=" in tok:
-            flag, val = tok.split("=", 1)
-            if flag not in ("--de", "--ate", "--cliente", "--tipo", "--limite"):
-                raise Recusa(2, "flag-desconhecida", onde=onde, recebido=flag, fatos={"flag": flag})
-            if flag == "--tipo":
-                opcoes["tipos"].append(val.strip())
-            else:
-                opcoes[flag[2:]] = val.strip()
-            i += 1
-        elif tok.startswith("-"):
-            raise Recusa(2, "flag-desconhecida", onde=onde, recebido=tok, fatos={"flag": tok})
-        else:
-            raise Recusa(2, "argumento-excedente", onde=onde, recebido=tok, fatos={"excedente": tok})
-
-    if opcoes["de"] is None:
-        opcoes["de"] = datetime.now().strftime("%Y-%m-%d")
-    for campo in ("de", "ate"):
-        if opcoes[campo] is not None and not _RE_DATA.fullmatch(str(opcoes[campo])):
-            raise Recusa(2, "forma-invalida", onde=f"--{campo}", recebido=str(opcoes[campo]))
-    try:
-        lim = int(opcoes["limite"])
-    except (TypeError, ValueError) as exc:
-        raise Recusa(2, "forma-invalida", onde="--limite", recebido=str(opcoes["limite"])) from exc
-    if not 1 <= lim <= _LIMITE_MAX:
-        raise Recusa(2, "forma-invalida", onde="--limite", recebido=str(lim))
-    opcoes["limite"] = lim
+    pos, vals, mults, como_json = _consumir_opcoes(
+        args,
+        unicas=frozenset({"--de", "--ate", "--cliente", "--limite"}),
+        multiplas=frozenset({"--tipo"}),
+        onde=onde,
+    )
+    if pos:
+        raise Recusa(2, "argumento-excedente", onde=onde, recebido=pos[0], fatos={"excedente": pos[0]})
+    de_val = vals.get("--de") or datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d")
+    ate_val = vals.get("--ate")
+    for flag_nome, valor in (("--de", de_val), ("--ate", ate_val)):
+        if valor is not None and not _RE_DATA.fullmatch(valor):
+            raise Recusa(2, "forma-invalida", onde=flag_nome, recebido=valor)
+    lim_bruto = vals.get("--limite", str(_LIMITE_PADRAO))
+    if not lim_bruto.isdigit() or not 1 <= int(lim_bruto) <= _LIMITE_MAX:
+        raise Recusa(2, "forma-invalida", onde="--limite", recebido=lim_bruto)
+    opcoes: dict[str, Any] = {
+        "de": de_val,
+        "ate": ate_val,
+        "cliente": vals.get("--cliente"),
+        "tipos": mults["--tipo"],
+        "limite": int(lim_bruto),
+    }
     return opcoes, como_json
 
 

@@ -303,7 +303,7 @@ operacoes:
       - opcao: "--descricao <texto>"
         resumo: Descrição gravada quando ajustar-fluxo cria um fluxo novo.
       - opcao: "--de <AAAA-MM-DD>"
-        resumo: Data inicial das entradas recentes (padrão: hoje).
+        resumo: "Data inicial das entradas recentes (padrão: hoje)."
       - opcao: "--ate <AAAA-MM-DD>"
         resumo: Data final das entradas recentes.
       - opcao: "--cliente <clientId>"
