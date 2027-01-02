@@ -61,6 +61,7 @@ from .producao_operacao import (
 )
 from .producao_porta import verificar_stack_porta
 from .producao_rotina import verificar_rotinas_da_stack
+from .producao_taipa import verificar_contrato_servidor_telas
 from .producao_seguranca import executar_verificacao_seguranca
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
@@ -1616,6 +1617,16 @@ def _verificar_extras_stack(
                 [*prontos, *itens_rast],
             )
         return itens_rast
+    if slug_stack == "taipa":
+        itens_t, no_t = verificar_contrato_servidor_telas(ctx)
+        if no_t:
+            raise parcial_nao_olhado(
+                "taipa",
+                f"stack:{slug_stack}",
+                "o contrato das rotas /api/rastreador/* do servidor das telas não pôde ser conferido",
+                [*prontos, *itens_t],
+            )
+        return itens_t
     return []
 
 
@@ -1871,6 +1882,16 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
         )
 
     item, _ = _verificar_servico_ficha(chave_alvo, ficha_svc, ficha_stack, conts_stack, (), ctx)
+    if chave_alvo == "servico:taipa:servidor-das-telas" and item.resultado == "sim":
+        itens_t, no_t = verificar_contrato_servidor_telas(ctx)
+        if no_t:
+            raise parcial_nao_olhado(
+                "taipa",
+                chave_alvo,
+                "o contrato das rotas /api/rastreador/* do servidor das telas não pôde ser conferido",
+                [item, *itens_t],
+            )
+        return [item, *itens_t]
     return [item]
 
 

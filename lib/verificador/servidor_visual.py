@@ -111,6 +111,21 @@ _CAMINHOS_INTERNOS_EVENTOS: tuple[tuple[str, str], ...] = (
     ("/api/eventos/schemas/", "/schemas/"),
     ("/api/eventos/baldes/", "/eventos/baldes/"),
 )
+
+
+def _traduzir_caminho_rastreador(caminho: str) -> str:
+    """Traduz as rotas da fachada `/api/rastreador/*` para os caminhos dos contratos de leitura."""
+    if caminho == "/api/rastreador/baldes/esquemas":
+        return "/api/eventos/schemas/baldes"
+    if caminho.startswith("/api/rastreador/baldes/esquemas/"):
+        resto = caminho.removeprefix("/api/rastreador/baldes/esquemas/")
+        return f"/api/eventos/schemas/baldes/{resto}"
+    if caminho.startswith("/api/rastreador/baldes/"):
+        resto = caminho.removeprefix("/api/rastreador/baldes/")
+        return f"/api/eventos/baldes/{resto}"
+    if caminho.startswith("/api/rastreador/"):
+        return "/api/" + caminho.removeprefix("/api/rastreador/")
+    return caminho
 _EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
 
 _REF_CARD_CONTRATUAL = "5201"
@@ -1223,13 +1238,14 @@ def _envelope_raro_rastreador(template: str, *, estado: str) -> tuple[int, str, 
         "/api/chaves/{chave}": {
             "chave": epico["chave"],
             "classe": "card",
-            "caminho": f"/api/itens/{epico['chave']}",
+            "caminho": f"/api/rastreador/itens/{epico['chave']}",
             "nivel": epico["nivel"],
             "fluxo": epico["fluxo"],
             "estado": epico["estado"],
             "papel": "execucao",
             "aberto": True,
         },
+        "/api/itens/{ref}/tarefas": _pagina_contratual([]),
         "/api/itens/{ref}/comentarios": _pagina_contratual([]),
         "/api/itens/{ref}/insumos": _pagina_contratual([]),
         "/api/itens/{ref}/transicoes": _pagina_contratual([]),
@@ -1470,9 +1486,10 @@ def abrir_servidor_rastreador(
                 )
                 return
 
-            tpl_get = contrato.casar_get(caminho)
+            caminho_contrato = _traduzir_caminho_rastreador(caminho)
+            tpl_get = contrato.casar_get(caminho_contrato)
             if tpl_get is None:
-                tpl_mut = contrato.casar_mutacao(caminho)
+                tpl_mut = contrato.casar_mutacao(caminho_contrato)
                 if tpl_mut is not None:
                     motivo = f"rota de mutação '{tpl_mut}' recusada em modo somente leitura"
                     trilha.registrar_escrita_bloqueada("GET", caminho, 403, motivo)
@@ -1531,10 +1548,10 @@ def abrir_servidor_rastreador(
                 )
                 return
 
-            base, interno = base_rastreador, caminho
+            base, interno = base_rastreador, caminho_contrato
             for exposto, servido in _CAMINHOS_INTERNOS_EVENTOS:
-                if caminho.startswith(exposto):
-                    base, interno = base_eventos, servido + caminho.removeprefix(exposto)
+                if caminho_contrato.startswith(exposto):
+                    base, interno = base_eventos, servido + caminho_contrato.removeprefix(exposto)
             url_destino = f"{base}{interno}" + (f"?{query}" if query else "")
             try:
                 resp = _obter_cliente_http().get(
