@@ -38,12 +38,14 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a leitura pelo endereço
-    resumo: lê card, campo do corpo, tarefa, rascunho, comentário ou fluxo pelo endereço
+    resumo: lê card, campo do corpo, tarefa, rascunho, comentário, fluxo, figura, registro, compromisso ou carimbo pelo endereço
     uso:
-      - "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "tarefas ler <endereco> [--campos <lista>] [--tema claro|escuro] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     flags:
       - flag: "--campos <lista>"
         resumo: projeta apenas os campos listados na leitura de card ou tarefa
+      - flag: "--tema claro|escuro"
+        resumo: tema visual aplicado na leitura de figura:<n>
       - flag: "--linhas <faixa>"
         resumo: "recorta a saída pelo intervalo de linhas (ex.: 1-80)"
       - flag: "--offset <bytes>"

@@ -304,8 +304,10 @@ class ClienteRastreador:
         idempotency_key: str | None = None,
         passo: str = "",
         escrita: bool = False,
+        accept: str | None = None,
+        esperar_json: bool = True,
     ) -> RespostaAPI:
-        """Executa uma requisição HTTP JSON contra a API v2 com retry seguro e tratamento RFC 9457."""
+        """Executa uma requisição HTTP contra a API v2 com retry seguro e tratamento RFC 9457."""
         url = self._montar_url(caminho, params)
         passo_ef = passo or f"{metodo} {_normalizar_caminho_api(caminho)}"
         payload_bytes: bytes | None = None
@@ -317,6 +319,8 @@ class ClienteRastreador:
             idempotency_key=idempotency_key,
             tem_corpo=payload_bytes is not None,
         )
+        if accept:
+            headers["Accept"] = accept
         pode_repetir = (not escrita) or bool(idempotency_key)
         tentativas = 2 if pode_repetir else 1
 
@@ -333,8 +337,10 @@ class ClienteRastreador:
                     status = int(resp.status)
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                     bruto = resp.read().decode("utf-8", "replace")
-                    if status == 204 or not bruto.strip():
-                        dados: Any = None
+                    if not esperar_json:
+                        dados: Any = bruto
+                    elif status == 204 or not bruto.strip():
+                        dados = None
                     else:
                         try:
                             dados = json.loads(bruto)
@@ -687,4 +693,38 @@ class ClienteRastreador:
             idempotency_key=pedido,
             passo="criar lote",
             escrita=True,
+        )
+
+    def obter_registro(self) -> RespostaAPI:
+        return self.requisitar("GET", "/registro", passo="ler registro")
+
+    def obter_compromisso(self) -> RespostaAPI:
+        return self.requisitar("GET", "/compromisso", passo="ler compromisso")
+
+    def obter_carimbo(self) -> RespostaAPI:
+        return self.requisitar("GET", "/carimbo", passo="ler carimbo")
+
+    def obter_figura(self, iid: str, *, tema: str | None = None) -> RespostaAPI:
+        params = {"tema": tema} if tema else None
+        resp = self.requisitar(
+            "GET",
+            f"/figuras/0/{urllib.parse.quote(iid, safe='')}",
+            params=params,
+            accept="text/html, image/svg+xml, application/problem+json;q=0.9",
+            esperar_json=False,
+            passo=f"ler figura:{iid}",
+        )
+        tipo = (resp.cabecalhos.get("content-type") or "text/html; charset=utf-8").strip()
+        csp = (resp.cabecalhos.get("content-security-policy") or "").strip()
+        dado = {
+            "conteudo": resp.dados if isinstance(resp.dados, str) else "",
+            "tipo": tipo,
+            "csp": csp,
+        }
+        return RespostaAPI(
+            status=resp.status,
+            dados=dado,
+            cabecalhos=resp.cabecalhos,
+            alterou=False,
+            replay_idempotente=resp.replay_idempotente,
         )

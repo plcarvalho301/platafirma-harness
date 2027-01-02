@@ -87,12 +87,14 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê card, campo do corpo, tarefa, rascunho, comentário ou fluxo pelo endereço.
+    resumo: Lê card, campo do corpo, tarefa, rascunho, comentário, fluxo, figura, registro, compromisso ou carimbo pelo endereço.
     forma:
-      - "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "tarefas ler <endereco> [--campos <lista>] [--tema claro|escuro] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     opcoes:
       - opcao: "--campos <lista>"
         resumo: Projeta apenas os campos listados na leitura de card ou tarefa.
+      - opcao: "--tema claro|escuro"
+        resumo: Tema visual aplicado na leitura de figura:<n>.
       - opcao: "--linhas <faixa>"
         resumo: Recorta a saída pelo intervalo de linhas.
       - opcao: "--offset <bytes>"
@@ -110,7 +112,7 @@ operacoes:
       manda:
         - nome: endereco
           tipo: string
-          significado: Endereço do card, campo, tarefa, insumo, comentário ou fluxo.
+          significado: Endereço do card, campo, tarefa, insumo, comentário, fluxo, figura:<n>, registro, compromisso ou carimbo.
           pode_faltar: false
       credencial: Sessão ativa com concessão de leitura na capacidade de tarefas.
       antes: []

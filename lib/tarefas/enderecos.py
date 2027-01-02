@@ -30,12 +30,14 @@ _RE_CAMPO = re.compile(rf"^(?:card:)?({_CARD})\.([a-z][a-z0-9-]*)$")
 _RE_INSUMO = re.compile(r"^insumo:(\d+)$")
 _RE_COMENTARIO = re.compile(r"^comentario:(\d+)$")
 _RE_FLUXO = re.compile(r"^fluxo:([a-z][a-z0-9-]*)$")
+_RE_FIGURA = re.compile(r"^figura:(\d+)$")
 _RE_CHAVE_FICHA = re.compile(r"^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9.:/_-]*$")
 _RE_SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
+ENDERECOS_FIXOS: frozenset[str] = frozenset({"registro", "compromisso", "carimbo"})
 
 FORMAS_ENDERECO_TEXTO = (
     "<n>, <ano>.<n>, pe-<n>, inc-<n>, ideia-<n>, card:<n>, <card>.<campo>, <card>.t<n>, "
-    "insumo:<n>, comentario:<n> ou fluxo:<slug>"
+    "insumo:<n>, comentario:<n>, fluxo:<slug>, figura:<n>, registro, compromisso ou carimbo"
 )
 
 
@@ -43,7 +45,7 @@ FORMAS_ENDERECO_TEXTO = (
 class Endereco:
     """Endereço tipado do rastreador após validação sintática."""
 
-    tipo: str  # card, campo, tarefa, insumo, comentario, fluxo
+    tipo: str  # card, campo, tarefa, insumo, comentario, fluxo, figura, registro, compromisso, carimbo
     bruto: str
     ref: str  # referência normalizada (ex.: '5230', '5231.t1', '478', 'entregar-valor')
     card: str = ""
@@ -62,6 +64,10 @@ class Endereco:
             return f"insumo:{self.ref}"
         if self.tipo == "comentario":
             return f"comentario:{self.ref}"
+        if self.tipo == "figura":
+            return f"figura:{self.ref}"
+        if self.tipo in ENDERECOS_FIXOS:
+            return self.tipo
         return f"fluxo:{self.ref}"
 
     @property
@@ -106,6 +112,15 @@ def analisar_endereco(
     m_fluxo = _RE_FLUXO.fullmatch(tok)
     if m_fluxo:
         end = Endereco(tipo="fluxo", bruto=bruto, ref=m_fluxo.group(1))
+        return _conferir_tipo(end, aceitos, ato)
+
+    m_fig = _RE_FIGURA.fullmatch(tok)
+    if m_fig:
+        end = Endereco(tipo="figura", bruto=bruto, ref=m_fig.group(1))
+        return _conferir_tipo(end, aceitos, ato)
+
+    if tok in ENDERECOS_FIXOS:
+        end = Endereco(tipo=tok, bruto=bruto, ref=tok)
         return _conferir_tipo(end, aceitos, ato)
 
     m_tarefa = _RE_TAREFA.fullmatch(tok)

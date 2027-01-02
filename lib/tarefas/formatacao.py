@@ -703,6 +703,38 @@ def formatar_lista_fluxos_texto(itens: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(linhas) + "\n"
 
 
+def formatar_registro_texto(dado: Mapping[str, Any]) -> str:
+    """Resume as listas de opções servidas para os formulários do rastreador."""
+    linhas = ["registro"]
+    for chave, valor in sorted(dado.items()):
+        if isinstance(valor, list):
+            linhas.append(f"  {chave}: {len(valor)}")
+        elif isinstance(valor, Mapping):
+            linhas.append(f"  {chave}: {len(valor)} entradas")
+        else:
+            linhas.append(f"  {chave}: {valor}")
+    return "\n".join(linhas) + "\n"
+
+
+def formatar_compromisso_texto(dado: Mapping[str, Any]) -> str:
+    """Resume o fluxo de compromisso e as decisões que cabem ao dono."""
+    fluxo = dado.get("fluxo") if isinstance(dado.get("fluxo"), Mapping) else {}
+    saidas = dado.get("saidas_dono") if isinstance(dado.get("saidas_dono"), Mapping) else {}
+    nome = str(fluxo.get("fluxo") or "compromisso")
+    versao = str(fluxo.get("versao") or "")
+    cab = f"compromisso · {nome} ({versao})" if versao else f"compromisso · {nome}"
+    linhas = [cab]
+    if saidas:
+        linhas.append(f"  saídas do dono: {', '.join(sorted(str(k) for k in saidas))}")
+    return "\n".join(linhas) + "\n"
+
+
+def formatar_carimbo_texto(dado: Mapping[str, Any]) -> str:
+    """Formata a marca de mudança do rastreador em uma linha por campo."""
+    partes = [f"{k}={v}" for k, v in sorted(dado.items()) if v is not None]
+    return ("carimbo · " + " · ".join(partes) if partes else "carimbo") + "\n"
+
+
 def envelope_json_ler(
     *,
     chave: str,

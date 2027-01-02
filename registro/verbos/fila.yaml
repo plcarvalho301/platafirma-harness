@@ -69,30 +69,34 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem dos baldes
-    resumo: lista baldes declarados com contagens ou itens de um balde
+    resumo: lista baldes declarados com contagens, esquemas ou itens de um balde
     uso:
-      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--esquemas] [--json]"
     flags:
       - flag: "--situacao abertas|saidas|todas"
         resumo: filtra itens do balde pela situação (padrão abertas)
       - flag: "--filtro <campo=valor>"
         resumo: filtra itens do balde por campo declarado em dados (repetível; combina por interseção)
+      - flag: "--esquemas"
+        resumo: devolve os schemas declarados de cada balde ativo com os eixos de triagem
       - flag: "--json"
-        resumo: emite a lista de baldes ou itens em JSON
+        resumo: emite a lista de baldes, esquemas ou itens em JSON
     subcomandos:
       - balde
     subcomandos_detalhe:
       - nome: balde
-        resumo: lista baldes declarados com contagens ou itens de um balde
+        resumo: lista baldes declarados com contagens, esquemas ou itens de um balde
         uso:
-          - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
+          - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--esquemas] [--json]"
         flags:
           - flag: "--situacao abertas|saidas|todas"
             resumo: filtra itens do balde pela situação (padrão abertas)
           - flag: "--filtro <campo=valor>"
             resumo: filtra itens do balde por campo declarado em dados (repetível; combina por interseção)
+          - flag: "--esquemas"
+            resumo: devolve os schemas declarados de cada balde ativo com os eixos de triagem
           - flag: "--json"
-            resumo: emite a lista de baldes ou itens em JSON
+            resumo: emite a lista de baldes, esquemas ou itens em JSON
         exemplo: "fila listar balde"
     exemplo: "fila listar balde"
 

@@ -50,9 +50,9 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista baldes declarados com contagens ou itens de um balde.
+    resumo: Lista baldes declarados com contagens, esquemas ou itens de um balde.
     forma:
-      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--json]"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--esquemas] [--json]"
     exemplo: "fila listar"
     obrigacao:
       manda:

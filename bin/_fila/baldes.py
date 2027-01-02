@@ -1341,16 +1341,56 @@ def _validar_causa_uuid(causa: str | None, onde: str) -> str | None:
         ) from None
 
 
+def _extrair_eixos_schema(schema: Mapping[str, Any]) -> list[str]:
+    dados = schema.get("dados") if isinstance(schema.get("dados"), Mapping) else {}
+    campos: dict[str, Any] = {
+        **(dados.get("obrigatorios") if isinstance(dados.get("obrigatorios"), Mapping) else {}),
+        **(dados.get("opcionais") if isinstance(dados.get("opcionais"), Mapping) else {}),
+    }
+    return [
+        nome
+        for nome, spec in campos.items()
+        if isinstance(spec, Mapping) and bool(spec.get("eixo"))
+    ]
+
+
 def _balde_listar(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila listar balde", add_help=False)
     parser.add_argument("slug", nargs="?")
     parser.add_argument("--situacao", choices=list(SITUACOES_BALDE), default="abertas")
     parser.add_argument("--filtro", dest="filtros", action="append", default=[])
+    parser.add_argument("--esquemas", action="store_true")
     parser.add_argument("--json", dest="como_json", action="store_true")
     parser.add_argument("--eu", dest="eu")
     parser.add_argument("--sessao-id", dest="sessao_id")
     args = _parsear(parser, "listar", argv)
     onde = "fila listar balde"
+
+    if args.esquemas:
+        if args.slug or args.filtros:
+            raise _ErroBalde(
+                saida=2,
+                codigo="combinacao-invalida",
+                onde=onde,
+                recebido=args.slug or ", ".join(args.filtros),
+                regra="opção --esquemas lista todos os schemas declarados sem slug nem filtro",
+                cura="Chame fila listar balde --esquemas [--json] sem informar slug nem --filtro.",
+                proximo=f"{onde} --help",
+            )
+        schemas = _buscar_schemas_baldes(onde)
+        if args.como_json:
+            _escrever_json({"total": len(schemas), "baldes": schemas})
+        elif not schemas:
+            _escrever("nenhum balde declarado")
+        else:
+            for sc in schemas:
+                eixos = _extrair_eixos_schema(sc)
+                eixos_txt = ", ".join(eixos) if eixos else "sem eixos"
+                _escrever(
+                    f"{sc.get('balde') or ''} · {sc.get('nome') or ''} · "
+                    f"[{sc.get('status') or 'ativo'}] · eixos: {eixos_txt}"
+                )
+        return 0
 
     if not args.slug:
         if args.filtros:

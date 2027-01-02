@@ -38,7 +38,9 @@ from .formatacao import (
     envelope_json_listar,
     formatar_aviso_regra_passagem,
     formatar_card_texto,
+    formatar_carimbo_texto,
     formatar_comentario_texto,
+    formatar_compromisso_texto,
     formatar_espera_dono_texto,
     formatar_fluxo_texto,
     formatar_insumo_texto,
@@ -49,6 +51,7 @@ from .formatacao import (
     formatar_lista_tarefas_texto,
     formatar_lista_transicoes_texto,
     formatar_quadro_texto,
+    formatar_registro_texto,
     formatar_tarefa_texto,
 )
 
@@ -458,9 +461,14 @@ def executar_criar(
 
 # --- 2. ler -----------------------------------------------------------------
 
+TEMAS_FIGURA: tuple[str, ...] = ("claro", "escuro")
+
 
 def _carregar_recurso_ler(
-    cliente: ClienteRastreador, end: Endereco, campos_opt: str | None
+    cliente: ClienteRastreador,
+    end: Endereco,
+    campos_opt: str | None,
+    tema_opt: str | None = None,
 ) -> tuple[Mapping[str, Any], str, str | None, str]:
     if end.tipo in ("card", "tarefa"):
         dado = cliente.obter_item(end.ref, campos=campos_opt).dados
@@ -486,6 +494,26 @@ def _carregar_recurso_ler(
         dado = cliente.obter_comentario(end.ref).dados
         dado_m = dado if isinstance(dado, Mapping) else {}
         return dado_m, f"comentario:{dado_m.get('numero', end.ref)}", str(dado_m.get("criado_em") or "") or None, formatar_comentario_texto(dado_m)
+    if end.tipo == "registro":
+        dado = cliente.obter_registro().dados
+        dado_m = dado if isinstance(dado, Mapping) else {}
+        return dado_m, "registro", None, formatar_registro_texto(dado_m)
+    if end.tipo == "compromisso":
+        dado = cliente.obter_compromisso().dados
+        dado_m = dado if isinstance(dado, Mapping) else {}
+        fluxo_m = dado_m.get("fluxo") if isinstance(dado_m.get("fluxo"), Mapping) else {}
+        versao = str(fluxo_m.get("versao") or "") or None
+        return dado_m, "compromisso", versao, formatar_compromisso_texto(dado_m)
+    if end.tipo == "carimbo":
+        dado = cliente.obter_carimbo().dados
+        dado_m = dado if isinstance(dado, Mapping) else {}
+        versao = str(dado_m.get("carimbo") or dado_m.get("atualizado_em") or "") or None
+        return dado_m, "carimbo", versao, formatar_carimbo_texto(dado_m)
+    if end.tipo == "figura":
+        dado = cliente.obter_figura(end.ref, tema=tema_opt).dados
+        dado_m = dado if isinstance(dado, Mapping) else {}
+        conteudo = str(dado_m.get("conteudo") or "")
+        return dado_m, f"figura:{end.ref}", None, conteudo
     dado = cliente.obter_fluxo(end.ref).dados
     dado_m = dado if isinstance(dado, Mapping) else {}
     return dado_m, f"fluxo:{dado_m.get('fluxo', end.ref)}", str(dado_m.get("versao") or "") or None, formatar_fluxo_texto(dado_m)
@@ -499,10 +527,10 @@ def executar_ler(
     pos, vals, bools = _analisar_opcoes(
         "ler",
         args,
-        com_valor=frozenset({"--campos", "--linhas", "--offset", "--max-bytes"}),
+        com_valor=frozenset({"--campos", "--tema", "--linhas", "--offset", "--max-bytes"}),
         sem_valor=frozenset({"--inteiro", "--numerar", "-n", "--json"}),
     )
-    _garantir_posicionais("ler", pos, 1, 1, "tarefas ler <endereco> [--campos <lista>] [--linhas <faixa>] [--json]")
+    _garantir_posicionais("ler", pos, 1, 1, "tarefas ler <endereco> [--campos <lista>] [--tema claro|escuro] [--linhas <faixa>] [--json]")
     end = analisar_endereco(pos[0], ato="ler")
 
     campos_opt = (vals.get("--campos") or [None])[0]
@@ -518,7 +546,34 @@ def executar_ler(
             fatos={"opcoes": [end.tipo, "--campos"], "motivo_conflito": "'--campos' só se aplica na leitura de card ou tarefa"},
         )
 
-    dado, chave, versao, texto = _carregar_recurso_ler(cliente, end, campos_opt)
+    tema_bruto = (vals.get("--tema") or [None])[0]
+    tema_opt: str | None = None
+    if tema_bruto is not None:
+        if end.tipo != "figura":
+            raise Recusa(
+                2,
+                "combinacao-invalida",
+                onde="tarefas ler",
+                recebido="--tema",
+                regra="verbo:tarefas#ler",
+                cura="'--tema' só se aplica na leitura de figura:<n>.",
+                proximo="tarefas ler --help",
+                fatos={"opcoes": [end.tipo, "--tema"], "motivo_conflito": "'--tema' só se aplica na leitura de figura:<n>"},
+            )
+        tema_opt = tema_bruto.strip().lower()
+        if tema_opt not in TEMAS_FIGURA:
+            raise Recusa(
+                2,
+                "valor-fora-da-lista",
+                onde="tarefas ler",
+                recebido=tema_bruto,
+                regra="verbo:tarefas#ler",
+                cura=f"'--tema' aceita apenas: {', '.join(TEMAS_FIGURA)}.",
+                proximo="tarefas ler --help",
+                fatos={"campo": "--tema", "valor": tema_bruto, "validos": ", ".join(TEMAS_FIGURA)},
+            )
+
+    dado, chave, versao, texto = _carregar_recurso_ler(cliente, end, campos_opt, tema_opt=tema_opt)
 
     # Fatiamento por --linhas / --offset / --max-bytes / --numerar
     linhas_opt = (vals.get("--linhas") or [None])[0]
