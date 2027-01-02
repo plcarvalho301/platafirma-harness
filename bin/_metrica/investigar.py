@@ -50,7 +50,7 @@ SELO = "incidente"
 CODIGOS = {1: "linha-inexistente", 2: "recorte-recusado", 3: "dependencia-sem-resposta"}
 COMO_ACHAR_O_CARD = "o card vem de quem investiga: tarefas listar --selo incidente"
 
-_CARD = re.compile(r"(?:\d{4}\.)?0*[1-9]\d*")
+_CARD = re.compile(r"(?:(?:\d{4}\.)?0*[1-9]\d*(?:\.inc)?|inc-0*[1-9]\d*)")
 _SESSAO = re.compile(r"[0-9a-f-]{1,36}")
 _TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,60}")
 _FAIXA_DE_HORA = re.compile(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)")
@@ -58,7 +58,7 @@ _FAIXA_DE_HORA = re.compile(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-
 USO = f"""uso: {VERBO} investigar <AAAA-MM-DD> --incidente <card> [--hora HH:MM-HH:MM] [--sessao <prefixo-ou-id>] [--tool <verbo>] [--classe <c>]
                        [--limite N] [--resumo]
 a linha INTEIRA do registro da porta (argumento, erro, identidade, texto do turno), so com um card de incidente:
-  --incidente  o card do incidente, em qualquer estado: o numero ou a chave com o ano (5484 ou 2026.5484). Obrigatorio
+  --incidente  o card do incidente, em qualquer estado: o numero ou a chave (5484, 2026.5484 ou 2027.0007.inc). Obrigatorio
   --hora       so as linhas dessa faixa, em hora local, com os dois minutos dentro
   --sessao     so as linhas da sessao (prefixo do sessao_id ou ele inteiro); pega tambem a linha `turno`
   --tool       so as chamadas desse verbo; a linha `turno` nao e chamada e nao entra
@@ -137,7 +137,7 @@ def _argumentos(argv: list[str], hoje: date) -> dict:
             COMO_ACHAR_O_CARD, f"{VERBO} casos e {VERBO} eventos dão o giro sem conteúdo"])
     if not _CARD.fullmatch(incidente):
         raise Recusa(2, f"--incidente «{incidente}» não é chave de card",
-                     ["a forma é o número ou a chave com o ano, como 5484 ou 2026.5484"])
+                     ["a forma é o número ou a chave do incidente, como 5484, 2026.5484 ou 2027.0007.inc"])
     if sessao is not None:
         sessao = sessao.strip().lower()
         if not _SESSAO.fullmatch(sessao):
@@ -194,7 +194,7 @@ def conferir_incidente(card: str) -> tuple[int, str]:
     try:
         dado = json.loads(texto)["dado"]
         chave, estado, selos = str(dado["chave"]), str(dado["estado"]), dado["selos"] or ()
-        numero = int(chave.rpartition(".")[2])
+        numero = int(chave.removesuffix(".inc").rpartition(".")[2])
     except (ValueError, KeyError, TypeError):
         raise Recusa(3, f"o rastreador respondeu fora da forma esperada ao ler o card {card}") from None
     if SELO not in selos:

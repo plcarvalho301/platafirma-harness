@@ -6,8 +6,9 @@ um `<slug>.yaml` por cadeirinha, um `senior.yaml` vindo do bloco `senior` de `fo
 e um `indice.json` com a lista, os máximos por papel e senioridade e os tetos padrão. A senioridade
 decide a abertura: a sênior abre a cadeira inteira, e a júnior e a pleno recebem só o encargo.
 
-Só entra a cadeirinha que declara `senioridade` e só o perfil que declara `maximos`. As fichas
-da classe `delegacao` não são lidas. Todos os desvios voltam de uma vez; um só já barra a
+Só entra a cadeirinha que declara `senioridade` e só o perfil que declara `maximos`. A ficha
+`delegacao:senior` fornece o rótulo da entrada genérica `senior.yaml`. Todos os desvios voltam
+de uma vez; um só já barra a
 compilação, e a projeção anterior continua servindo.
 """
 from __future__ import annotations
@@ -159,6 +160,7 @@ class _Insumos:
     formas_por_verbo: Mapping[str, Mapping[str, Mapping[str, Any]]]
     detalhes_por_verbo: Mapping[str, Mapping[str, Mapping[str, Any]]]
     perfis: Mapping[str, Mapping[str, Any]]
+    delegacoes: Mapping[str, Mapping[str, Any]]
     modelos: Mapping[str, Mapping[str, Any]]
     verbos_fichario: Mapping[str, Mapping[str, Any]]
     substratos: Mapping[str, Mapping[str, Any]]
@@ -953,7 +955,9 @@ def _compilar_senior(
     modelos, erros = _compilar_modelos(slug if ficha else FONTE_FORMAS, declarados, ins, ferramentas_local=False)
     parametros, chave_inst = list(bloco["pre_voo"]["parametros_obrigatorios"]), ""
     teto = {k: v for k, v in bloco["teto"].items() if k != "num_ctx"}
-    rotulo, frase = slug, str(bloco["frase"])
+    ficha_delegacao = ins.delegacoes.get(slug) if ficha is None else None
+    rotulo = _escalar(ficha_delegacao, "rotulo", slug) if ficha_delegacao is not None else slug
+    frase = str(bloco["frase"])
     if ficha is not None and fonte is not None:
         rotulo, frase = _escalar(ficha, "rotulo", slug), _escalar(ficha, "frase", frase)
         erros.extend(_conferir_modelos_da_fonte(slug, _alvos_da_classe(ficha, "usa", "llm"), fonte))
@@ -995,7 +999,8 @@ def _compilar_senior(
     }
     if not chave_inst:
         corpo["instrucoes"] = [f"instrucao:{inst}" for inst in sorted(ins.instrucoes)]
-    fichas = [*([f"cadeirinha:{slug}"] if ficha else []), *(m["chave"] for m in modelos)]
+    origem_ficha = [f"cadeirinha:{slug}"] if ficha else ([f"delegacao:{slug}"] if ficha_delegacao is not None else [])
+    fichas = [*origem_ficha, *(m["chave"] for m in modelos)]
     if chave_inst:
         fichas.append(chave_inst)
     return _fechar_artefato(corpo, fichas, slug if ficha else FONTE_FORMAS, ins), []
@@ -1165,6 +1170,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         formas_por_verbo=formas_por_verbo,
         detalhes_por_verbo=detalhes_por_verbo,
         perfis={slug: ficha for slug, ficha in perfis.items() if _linhas(ficha, "maximos")},
+        delegacoes=_indexar("delegacao", pedido.por_classe.get("delegacao", ())),
         modelos=_indexar("llm", pedido.por_classe.get("llm", ())),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
         substratos=_indexar("substrato", pedido.por_classe.get("substrato", ())),

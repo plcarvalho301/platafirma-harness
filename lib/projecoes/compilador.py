@@ -75,6 +75,7 @@ _CLASSES_COMPOSTAS = (
     "ato",
     "parada",
     "perfil",
+    "delegacao",
     "cadeirinha",
     "llm",
     "instrucao",
@@ -1681,6 +1682,7 @@ def _compilar_delegacoes_composto(
         "delegacoes": {
             "arquivo": "delegacoes",
             "ficha": [
+                "classe:delegacao",
                 "classe:perfil",
                 "classe:cadeirinha",
                 "classe:llm",

@@ -1801,7 +1801,7 @@ def anexar_desfecho_sucesso(
 ) -> dict[str, Any]:
     """Acrescenta o bloco `desfecho` de sucesso resolvido pelo desfechante."""
     desf_ok = resolver(Fatos(verbo, ato, "nenhum", codigo="ok"))
-    return {"desfecho": desf_ok.sessao["desfecho"], **dict(dados)}
+    return {"desfecho": desf_ok.como_dict()["sessao"]["desfecho"], **dict(dados)}
 
 
 def _emitir_erro(exc: ErroMigracao, env: Mapping[str, str]) -> int:
@@ -1824,9 +1824,26 @@ def _emitir_erro(exc: ErroMigracao, env: Mapping[str, str]) -> int:
     )
 
 
+class _ParserMigrador(argparse.ArgumentParser):
+    """Emite recusa estruturada no lugar de SystemExit sem desfecho."""
+
+    def error(self, message: str) -> None:
+        raise ErroMigracao(
+            DetalheErro(
+                saida=2,
+                codigo="uso-invalido",
+                recebido=message,
+                regra=message,
+                cura="Ajuste os argumentos conforme ops migrar --help.",
+                onde="ops migrar",
+                proximo="ops migrar --help",
+            )
+        )
+
+
 def _construir_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="migrador")
-    sub = parser.add_subparsers(dest="subcomando", required=True)
+    parser = _ParserMigrador(prog="migrador")
+    sub = parser.add_subparsers(dest="subcomando", required=True, parser_class=_ParserMigrador)
 
     for nome in ("aplicar", "estado"):
         p = sub.add_parser(nome)
@@ -1855,12 +1872,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Ponto de entrada CLI do migrador de bancos."""
     env = os.environ
     parser = _construir_parser()
-    ns = parser.parse_args(list(argv) if argv is not None else None)
-    familia = (getattr(ns, "familia", "") or env.get("PF_MIGRAR_FAMILIA") or "").strip()
-    sha = (getattr(ns, "sha", "") or env.get("PF_MIGRAR_SHA") or "").strip()
     verbo_nome = (env.get("PF_VERBO_NOME") or "ops migrar").strip()
 
     try:
+        ns = parser.parse_args(list(argv) if argv is not None else None)
+        familia = (getattr(ns, "familia", "") or env.get("PF_MIGRAR_FAMILIA") or "").strip()
+        sha = (getattr(ns, "sha", "") or env.get("PF_MIGRAR_SHA") or "").strip()
         if ns.subcomando == "aplicar":
             resultado = executar_aplicar(ns.banco, familia=familia, sha=sha, env=env)
         elif ns.subcomando == "marcar-base":
