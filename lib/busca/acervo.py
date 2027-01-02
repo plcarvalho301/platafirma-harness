@@ -54,7 +54,7 @@ def chave_do_acervo(chave: str, classe: str | None = None) -> tuple[str, str] | 
 
 
 def _recusa_da_api(exc: ErroAPI, *, chave: str, classe: str) -> Recusa:
-    proximo = f"acervo listar {'conceito' if classe == 'conceito' else 'obra'}"
+    proximo = "busca listar conceito" if classe == "conceito" else 'busca buscar biblioteca --necessidade "<assunto>"'
     if exc.saida == _SAIDA_INDISPONIVEL:
         return Recusa(
             _SAIDA_INDISPONIVEL,
@@ -235,7 +235,7 @@ def _ler_secao(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> di
             recebido=chave,
             regra=REGRA_LER,
             cura="endereço de seção exige <obra>#<âncora>",
-            proximo="acervo listar obra",
+            proximo='busca buscar biblioteca --necessidade "<assunto>"',
         )
     resp: RespostaAPI = cliente.ler_secao(obra_ref.strip(), ancora.strip())
     dados = resp.dados if isinstance(resp.dados, Mapping) else {}
@@ -275,7 +275,7 @@ def _ler_conceito(
             recebido=chave,
             regra=REGRA_LER,
             cura=f"Conceito '{ref}' não encontrado no tesauro.",
-            proximo="acervo listar conceito",
+            proximo="busca listar conceito",
             fatos={"chave": chave},
         )
     resp = cliente.ler_conceito(codigo)

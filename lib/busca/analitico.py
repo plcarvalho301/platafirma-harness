@@ -411,7 +411,7 @@ def _traduzir_erro_analise(
             recebido=alvo.chave,
             regra=REGRA_ANALITICO,
             cura=f"objeto analítico '{alvo.identificador}' não existe no catálogo",
-            proximo="acervo listar analise",
+            proximo="dados listar analise",
         )
     if rc == SAIDA_BLOQUEIO or causa in {"acesso-negado", "identidade-ausente"}:
         return Recusa(
@@ -441,7 +441,7 @@ def _traduzir_erro_analise(
             recebido=alvo.chave,
             regra=REGRA_ANALITICO,
             cura=f"o objeto '{alvo.identificador}' venceu ({causa})",
-            proximo="acervo listar analise",
+            proximo="dados listar analise",
         )
     if causa == "pagina-invalida":
         return Recusa(

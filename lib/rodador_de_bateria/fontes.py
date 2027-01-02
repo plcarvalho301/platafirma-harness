@@ -185,15 +185,16 @@ def _ler_card(chave: str) -> str:
 
 
 def _ler_obra(secao_id: str) -> str:
-    proc = rodar_verbo("acervo", ["ler", "biblioteca", "secao", secao_id, "--inteiro"])
+    chave = secao_id if secao_id.startswith("secao:") else f"secao:{secao_id}"
+    proc = rodar_verbo("busca", ["ler", chave, "--inteiro"])
     if proc.returncode in (1, 2):
         detalhe = (proc.stderr or proc.stdout).strip()[:240]
-        raise ErroEntrada("fonte-obra-invalida", f"acervo ler secao {secao_id} falhou: {detalhe}")
+        raise ErroEntrada("fonte-obra-invalida", f"busca ler {chave} falhou: {detalhe}")
     if proc.returncode != 0:
         detalhe = (proc.stderr or proc.stdout).strip()[:240]
         raise ErroDependencia(
             "fonte-obra-indisponivel",
-            f"acervo ler secao {secao_id} saiu {proc.returncode}: {detalhe}",
+            f"busca ler {chave} saiu {proc.returncode}: {detalhe}",
         )
     return proc.stdout
 

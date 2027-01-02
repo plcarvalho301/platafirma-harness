@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import time
@@ -26,7 +27,6 @@ from leitura_formatacao import (
     formatar_lista_conceitos_texto,
     formatar_lista_conferencias_texto,
     formatar_lista_lotes_texto,
-    formatar_lista_mudancas_texto,
     formatar_lista_obras_texto,
     formatar_lista_secoes_texto,
     formatar_lista_tags_texto,
@@ -73,6 +73,8 @@ TODAS_LISTAS = (*LISTAS_ACERVO, *LISTAS_TESAURO)
 CLASSES_LISTAR: dict[str, str] = {
     "obra": "obra", "obras": "obra",
     "secao": "secao", "secoes": "secao",
+    "impressao": "impressao", "impressoes": "impressao",
+    "verbete": "verbete", "verbetes": "verbete",
     "agente": "agente", "agentes": "agente",
     "tag": "tag", "tags": "tag",
     "arquivo": "arquivo", "arquivos": "arquivo",
@@ -83,6 +85,25 @@ CLASSES_LISTAR: dict[str, str] = {
     "lista": "lista", "listas": "lista",
     "lote": "lote", "lotes": "lote",
 }
+_CLASSES_CONSUMO = frozenset({"obra", "secao", "conceito", "impressao", "verbete"})
+
+
+def _eh_face(env: Mapping[str, str] | None = None) -> bool:
+    amb = os.environ if env is None else env
+    return (amb.get("PF_TURNO_FONTE") or "").strip().lower() == "face"
+
+
+def _recusar_leitura_fora(ato: str, *, recebido: str, classe: str, comando: str) -> Recusa:
+    return Recusa(
+        saida=2,
+        codigo="leitura-fora-do-verbo",
+        onde=f"acervo {ato}",
+        recebido=recebido,
+        regra="verbo:acervo#o-que-sai-do-verbo",
+        cura=f"A leitura de {classe} saiu do verbo acervo; use {comando}.",
+        proximo=comando,
+        fatos={"classe": classe, "comando": comando},
+    )
 
 
 @dataclass
@@ -269,17 +290,21 @@ def _res_listar(classe: str, dados: Mapping[str, Any], txt: str, *, quer_json: b
     return ResultadoLeitura(texto=txt, json_payload=env.para_dict() if quer_json else None)
 
 
+def _com_prefixo(prefixo: str, valor: str) -> str:
+    return valor if (not prefixo or valor.startswith(prefixo)) else f"{prefixo}{valor}"
+
+
 def _normalizar_args_ler(args: Sequence[str]) -> list[str]:
     lista = list(args)
     if len(lista) < _MIN_ARGS_PARTICAO:
         return lista
     p0, ent, resto = lista[0].lower(), lista[1].lower(), lista[2:]
     mapa_tes = {"conceito": "conceito:", "conceitos": "conceito:", "candidato": "candidato:", "candidatos": "candidato:", "lista": "lista:", "listas": "lista:", "conferencia": "conferencia:", "conferencias": "conferencia:"}
-    mapa_bib = {"obra": "obra:", "arquivo": "arquivo:", "conceito": "conceito:", "secao": ""}
+    mapa_bib = {"obra": "obra:", "arquivo": "arquivo:", "conceito": "conceito:", "secao": "secao:", "impressao": "impressao:"}
     if p0 == "tesauro" and ent in mapa_tes and resto:
-        return [f"{mapa_tes[ent]}{resto[0]}", *resto[1:]]
+        return [_com_prefixo(mapa_tes[ent], resto[0]), *resto[1:]]
     if p0 == "biblioteca" and ent in mapa_bib and resto:
-        return [f"{mapa_bib[ent]}{resto[0]}", *resto[1:]]
+        return [_com_prefixo(mapa_bib[ent], resto[0]), *resto[1:]]
     return lista
 
 
@@ -400,8 +425,13 @@ def _ler_obra_ou_texto(
     return _res_ler(env, quer_json=quer_json)
 
 
-def executar_ler(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
-    """Executa `acervo ler` para obra, seção, texto, arquivo, agente, conceito, candidato, lista ou conferência."""
+def executar_ler(
+    cli: ClienteAcervo,
+    args: Sequence[str],
+    *,
+    permitir_consumo: bool | None = None,
+) -> ResultadoLeitura:
+    """Executa `acervo ler` para alvos operacionais e, na face do dono, para leitura de consumo."""
     pos, vals, bools = analisar_opcoes(
         "ler",
         _normalizar_args_ler(args),
@@ -416,29 +446,41 @@ def executar_ler(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
     alvo = pos[0].strip()
     quer_json = "--json" in bools
     faixa_linhas = _validar_linhas(vals.get("--linhas"))
+    consumo_ok = _eh_face() if permitir_consumo is None else permitir_consumo
 
-    if "#" in alvo:
-        obra_ref, _, ancora = alvo.removeprefix("secao:").removeprefix("obra:").partition("#")
+    pref = _ler_prefixado(cli, alvo, vals, quer_json=quer_json)
+    if pref is not None:
+        return pref
+
+    if "#" in alvo or alvo.startswith("secao:"):
+        ref_secao = alvo.removeprefix("secao:").removeprefix("obra:")
+        if not consumo_ok:
+            raise _recusar_leitura_fora("ler", recebido=alvo, classe="seção", comando=f"busca ler secao:{ref_secao}")
+        obra_ref, _, ancora = ref_secao.partition("#")
         if not obra_ref or not ancora:
             raise recusa_forma("ler", "forma-invalida", alvo, "Endereço de seção exige <obra>#<âncora>.")
         resp = cli.ler_secao(obra_ref, ancora, recorte=vals.get("--recorte"), faixa=vals.get("--faixa"), if_match=vals.get("--se-hash"))
         txt, linhas_info, parcial = formatar_secao_texto(obra_ref, resp.dados, faixa_linhas=faixa_linhas)
         return _res_ler(EnvelopeLeitura(chave=f"{obra_ref}#{ancora}", classe="secao", versao=resp.etag or None, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados), quer_json=quer_json)
 
-    pref = _ler_prefixado(cli, alvo, vals, quer_json=quer_json)
-    if pref is not None:
-        return pref
-
     sem_pref_c = alvo.removeprefix("conceito:")
     so_verbete = sem_pref_c.endswith(".verbete")
     cand_cod = sem_pref_c.removesuffix(".verbete") if so_verbete else sem_pref_c
     if alvo.startswith("conceito:") or so_verbete or _RE_CONCEITO.match(cand_cod):
+        if not consumo_ok:
+            cls_nome = "verbete" if so_verbete else "conceito"
+            raise _recusar_leitura_fora("ler", recebido=alvo, classe=cls_nome, comando=f"busca ler conceito:{cand_cod}")
         resp = cli.ler_conceito(cand_cod, campos=vals.get("--campos"))
         ver_str = str(resp.dados["versao"]) if resp.dados.get("versao") is not None else None
         if so_verbete:
             txt, linhas_info, parcial = formatar_verbete_texto(resp.dados, faixa_linhas=faixa_linhas)
             return _res_ler(EnvelopeLeitura(chave=f"{cand_cod}.verbete", classe="verbete", versao=ver_str, conteudo=txt, linhas=linhas_info, parcial=parcial, dado=resp.dados.get("verbete")), quer_json=quer_json)
         return _res_ler(EnvelopeLeitura(chave=cand_cod, classe="conceito", versao=ver_str, conteudo=formatar_conceito_texto(resp.dados), dado=resp.dados), quer_json=quer_json)
+
+    if not consumo_ok:
+        obra_cod = alvo.removeprefix("impressao:").removeprefix("obra:")
+        cls_nome = "impressão" if (alvo.startswith("impressao:") or "--impressao" in bools) else "obra"
+        raise _recusar_leitura_fora("ler", recebido=alvo, classe=cls_nome, comando=f"busca ler obra:{obra_cod}")
 
     return _ler_obra_ou_texto(cli, alvo, vals, bools, faixa_linhas)
 
@@ -512,29 +554,6 @@ def _listar_secoes(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitura
     return _res_listar("secao", dados, txt, quer_json="--json" in bools, prox_cmd=prox_cmd)
 
 
-def _listar_mudancas(cli: ClienteAcervo, resto: Sequence[str]) -> ResultadoLeitura:
-    pos, vals, bools = analisar_opcoes("listar", resto, com_valor=frozenset({"--registro", "--desde", "--limite"}), sem_valor=frozenset({"--rascunho", "--json"}))
-    if pos:
-        raise recusa_forma("listar", "argumento-extra", " ".join(pos), "Use --registro acervo|tesauro e --desde <n>.")
-    registro = (vals.get("--registro") or "acervo").strip().lower()
-    if registro not in ("acervo", "tesauro"):
-        raise recusa_forma("listar", "valor-fora-da-lista", registro, "--registro aceita apenas acervo ou tesauro.", campo="registro")
-    params: dict[str, Any] = {"desde": _validar_inteiro("listar", "--desde", vals.get("--desde") or "0", minimo=0)}
-    lim = _validar_inteiro("listar", "--limite", vals.get("--limite"), minimo=_LIMITE_MIN, maximo=_LIMITE_MAX)
-    if lim is not None:
-        params["limite"] = lim
-    if registro == "tesauro":
-        if "--rascunho" in bools:
-            params["rascunho"] = True
-        dados = cli.listar_mudancas_tesauro(params).dados
-    else:
-        if "--rascunho" in bools:
-            raise recusa_forma("listar", "combinacao-invalida", "--rascunho", "--rascunho só vale para --registro tesauro.")
-        dados = cli.listar_mudancas_acervo(params).dados
-    prox = dados.get("proximo")
-    prox_cmd = _montar_proxima(("listar", "mudanca"), resto, flag="--desde", valor=prox) if prox is not None else None
-    txt = formatar_lista_mudancas_texto(registro, dados.get("itens") or [], total=int(dados.get("total") or 0), proxima_chamada=prox_cmd)
-    return _res_listar("mudanca", dados, txt, quer_json="--json" in bools, prox_cmd=prox_cmd)
 
 
 def _listar_simples(cli: ClienteAcervo, classe: str, resto: Sequence[str]) -> ResultadoLeitura:
@@ -565,15 +584,43 @@ def _listar_simples(cli: ClienteAcervo, classe: str, resto: Sequence[str]) -> Re
     return _res_listar(classe, dados, txt, quer_json="--json" in bools, prox_cmd=prox_cmd)
 
 
-def executar_listar(cli: ClienteAcervo, args: Sequence[str]) -> ResultadoLeitura:
-    """Executa `acervo listar` para as dez classes servidas por `api:acervo`."""
+def _comando_consumo_listar(classe: str, resto: Sequence[str]) -> tuple[str, str]:
+    if classe in ("conceito", "verbete"):
+        return classe, "busca listar conceito"
+    if classe == "secao":
+        obra_pos = next((tok for tok in resto if not tok.startswith("-")), "")
+        cmd = f"busca ler obra:{obra_pos.removeprefix('obra:')}" if obra_pos else 'busca buscar biblioteca --necessidade "<assunto>"'
+        return "seção", cmd
+    if classe == "impressao":
+        return "impressão", 'busca buscar biblioteca --necessidade "<assunto>"'
+    return "obra", 'busca buscar biblioteca --necessidade "<assunto>"'
+
+
+def executar_listar(
+    cli: ClienteAcervo,
+    args: Sequence[str],
+    *,
+    permitir_consumo: bool | None = None,
+) -> ResultadoLeitura:
+    """Executa `acervo listar` para classes operacionais e, na face do dono, para leitura de consumo."""
+    consumo_ok = _eh_face() if permitir_consumo is None else permitir_consumo
     classe, resto = _normalizar_args_listar(args)
+    if classe == "mudanca":
+        raise _recusar_leitura_fora(
+            "listar",
+            recebido=" ".join(args) or "mudanca",
+            classe="trilha de mudanças",
+            comando="busca ler exploracao:escavar",
+        )
+    if classe in _CLASSES_CONSUMO and not consumo_ok:
+        cls_nome, cmd = _comando_consumo_listar(classe, resto)
+        raise _recusar_leitura_fora("listar", recebido=" ".join(args) or classe, classe=cls_nome, comando=cmd)
+    if classe in ("impressao", "verbete"):
+        raise recusa_forma("listar", "valor-fora-da-lista", classe, f"Classe '{classe}' não possui listagem direta em acervo listar.", classe=classe)
     if classe == "obra":
         return _listar_obras(cli, resto)
     if classe == "secao":
         return _listar_secoes(cli, resto)
-    if classe == "mudanca":
-        return _listar_mudancas(cli, resto)
     if classe in ("agente", "tag", "arquivo", "conceito", "candidato", "lote"):
         return _listar_simples(cli, classe, resto)
     if classe == "conferencia":

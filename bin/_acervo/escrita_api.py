@@ -45,8 +45,8 @@ _ARGS_PAR = 2
 _ARGS_TRIO = 3
 _PROXIMO_POR_CODIGO = {
     "obra-sustenta-conceito": "acervo deslastrear <obra> <tipo> <conceito>",
-    "obra-inexistente": "acervo listar obra",
-    "conceito-inexistente": "acervo listar conceito",
+    "obra-inexistente": 'busca buscar biblioteca --necessidade "<assunto>"',
+    "conceito-inexistente": "busca listar conceito",
 }
 
 
@@ -452,7 +452,7 @@ def _despachar(cli: ClienteAcervo, ato: str, resto: Sequence[str], stdin_txt: st
 
 def _proximo_para_erro(erro: ErroAPI, fatos: Mapping[str, Any]) -> str:
     if erro.codigo == "impressao-substituida" and fatos.get("hash_atual"):
-        return f"acervo ler {fatos.get('obra', '<obra>')} --impressao"
+        return f"busca ler obra:{fatos.get('obra', '<obra>')}"
     return _PROXIMO_POR_CODIGO.get(erro.codigo, "")
 
 

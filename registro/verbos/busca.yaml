@@ -471,7 +471,7 @@ codigos:
     atos: [ler, listar]
     regra: "interface-de-verbo:busca#leitura-pela-chave"
     diagnostico: "O rastreador em uso não tem o card {card}, que pode ter fechado antes da troca de 29/12/2026."
-    cura: "Isso não prova que o card nunca existiu: a história dos fechados antes da troca de 29/12/2026 está no banco de eventos, em card:<ano>.<número>, e se lê com acervo consultar eventos. Confira o número ou procure entre os cards que o rastreador tem."
+    cura: "Isso não prova que o card nunca existiu: a história dos fechados antes da troca de 29/12/2026 está no banco de eventos, em card:<ano>.<número>, e se lê com dados consultar eventos. Confira o número ou procure entre os cards que o rastreador tem."
     proximo: "busca listar card"
   - codigo: insumo-pelo-card
     situacao: lugar-errado
@@ -499,8 +499,8 @@ codigos:
     atos: [ler-analise]
     regra: "interface-de-verbo:busca#leitura-analitica"
     diagnostico: "O objeto analítico {chave} venceu e não pode mais ser lido."
-    cura: "Consulte os objetos analíticos ainda ativos no acervo."
-    proximo: "acervo listar analise"
+    cura: "Consulte os objetos analíticos ainda ativos no plano de dados."
+    proximo: "dados listar analise"
   - codigo: ato-reservado-ao-dono
     situacao: lugar-errado
     atos: [coletar]

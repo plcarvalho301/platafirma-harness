@@ -1,154 +1,81 @@
 verbo: acervo
-resumo: cuida das obras da biblioteca, conceitos do tesauro e dados analíticos da casa
+resumo: cuida da biblioteca (obras, impressões e lotes) e do tesauro de conceitos
 
 operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    operacao: a leitura no acervo
-    resumo: lê obra, seção, arquivo, agente, conceito, candidato, lista, lote, banco ou análise
+    operacao: a leitura operacional no acervo
+    resumo: lê arquivo, agente, candidato, lista controlada, conferência ou lote do acervo
     uso:
-      - "acervo ler <obra>[#<ancora>] [--texto] [--impressao] [--linhas <a-b>] [--faixa <a-b>] [--json]"
-      - "acervo ler <conceito>[.verbete] [--campos <l>] [--linhas <a-b>] [--json]"
       - "acervo ler <arquivo|agente|candidato|lista|conferencia|lote>:<id> [--esperar <s>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo ler <banco|analise|pipeline|execucao|casa> <alvo> [--json]"
     flags:
-      - {flag: "--texto", resumo: "texto fiel da obra"}
-      - {flag: "--impressao", resumo: "impressão em serviço"}
-      - {flag: "--campos <l>", resumo: "projeta campos"}
-      - {flag: "--linhas <a-b>", resumo: "faixa de linhas"}
-      - {flag: "--paginas <a-b>", resumo: "compatibilidade de páginas"}
-      - {flag: "--faixa <a-b>", resumo: "faixa de bytes"}
-      - {flag: "--recorte <r>", resumo: "declarado ou derivado"}
-      - {flag: "--se-hash <h>", resumo: "If-Match da impressão"}
       - {flag: "--limite <n>", resumo: "teto da página"}
       - {flag: "--esperar <s>", resumo: "aguarda fim do lote"}
       - {flag: "--cursor <c>", resumo: "próxima página"}
-      - {flag: "--tabela <t>", resumo: "tabela do objeto analítico"}
-      - {flag: "--projecao <p>", resumo: "projeção do objeto analítico"}
       - {flag: "--json", resumo: "saída em JSON"}
     subcomandos:
       - biblioteca
       - tesauro
-      - banco
-      - analise
-      - casa
     subcomandos_detalhe:
       - nome: biblioteca
-        resumo: lê obra, seção, arquivo, agente ou lote da biblioteca via API do acervo
+        resumo: lê arquivo, agente ou lote da biblioteca via API do acervo
         uso:
-          - "acervo ler <obra>[#<ancora>] [--texto] [--impressao] [--linhas <a-b>] [--json]"
-        exemplo: "acervo ler 73eaf549"
+          - "acervo ler <arquivo|agente|lote>:<id> [--esperar <s>] [--json]"
+        exemplo: "acervo ler lote:1"
       - nome: tesauro
-        resumo: lê conceito, verbete, candidato, conferência ou lista do tesauro
+        resumo: lê candidato, conferência ou lista controlada do tesauro
         uso:
-          - "acervo ler <conceito>[.verbete] [--campos <l>] [--json]"
-        exemplo: "acervo ler c00014"
-      - nome: banco
-        resumo: inspeciona tabelas e colunas de um banco declarado
-        uso:
-          - "acervo ler banco <banco> [--json]"
-        exemplo: "acervo ler banco acervo"
-      - nome: analise
-        resumo: lê objeto analítico (base, resultado ou execução)
-        uso:
-          - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
-        exemplo: "acervo ler analise bs-0001"
-      - nome: casa
-        resumo: delega leitura de ficha da casa para busca
-        uso:
-          - "acervo ler casa <classe> <chave> [--linhas <a-b>] [--json]"
-        exemplo: "acervo ler casa stack acervo"
-    exemplo: "acervo ler 73eaf549"
+          - "acervo ler <candidato|conferencia|lista>:<id> [--limite <n>] [--cursor <c>] [--json]"
+        exemplo: "acervo ler lista:papel"
+    exemplo: "acervo ler lote:1"
 
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    operacao: a listagem do acervo
-    resumo: lista obras, lotes, seções, agentes, tags, arquivos, tesauro, listas, bancos ou análises
+    operacao: a listagem operacional do acervo
+    resumo: lista lotes, conferências, listas controladas, candidatos, arquivos, agentes ou tags do acervo
     uso:
-      - "acervo listar [obra|secao <obra>|agente|tag|arquivo|conceito|candidato|conferencia|lista|lote] [filtros] [--json]"
-      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--json]"
-      - "acervo listar <banco|analise|casa> [<args>...] [--json]"
+      - "acervo listar <lote|conferencia|lista|candidato|arquivo|agente|tag> [filtros] [--json]"
     flags:
       - {flag: "--termo <t>", resumo: "termo"}
-      - {flag: "--sobre <t>", resumo: "assunto"}
-      - {flag: "--conceito <c>", resumo: "conceito"}
       - {flag: "--tipo <t>", resumo: "tipo"}
-      - {flag: "--tag <t>", resumo: "tag"}
-      - {flag: "--situacao <s>", resumo: "situação"}
-      - {flag: "--lingua <l>", resumo: "língua"}
-      - {flag: "--vinculacao <v>", resumo: "vinculação"}
-      - {flag: "--agente <a>", resumo: "agente"}
-      - {flag: "--identificador <i>", resumo: "id"}
-      - {flag: "--confianca <c>", resumo: "confiança"}
-      - {flag: "--documento-da-casa", resumo: "da casa"}
-      - {flag: "--chaves <l>", resumo: "códigos"}
-      - {flag: "--campos <l>", resumo: "campos"}
       - {flag: "--conferencia <c>", resumo: "guarda"}
       - {flag: "--formato <f>", resumo: "formato"}
-      - {flag: "--recorte <r>", resumo: "recorte"}
-      - {flag: "--texto", resumo: "texto"}
-      - {flag: "--nivel <n>", resumo: "nível"}
-      - {flag: "--se-hash <h>", resumo: "If-Match"}
-      - {flag: "--registro <r>", resumo: "registro"}
-      - {flag: "--desde <n>", resumo: "desde"}
-      - {flag: "--codigos <l>", resumo: "códigos"}
-      - {flag: "--papel <p>", resumo: "papel"}
-      - {flag: "--obra <o>", resumo: "obra"}
-      - {flag: "--rascunho", resumo: "rascunhos"}
       - {flag: "--destino <d>", resumo: "destino"}
       - {flag: "--pendentes", resumo: "pendentes"}
       - {flag: "--origem <o>", resumo: "origem"}
+      - {flag: "--obra <o>", resumo: "obra"}
       - {flag: "--estado <e>", resumo: "estado"}
-      - {flag: "--receita <r>", resumo: "receita"}
       - {flag: "--limite <n>", resumo: "limite"}
       - {flag: "--cursor <c>", resumo: "cursor"}
       - {flag: "--json", resumo: "JSON"}
     subcomandos:
       - biblioteca
       - tesauro
-      - banco
-      - analise
-      - casa
     subcomandos_detalhe:
       - nome: biblioteca
-        resumo: lista obras, seções, arquivos, agentes, tags ou lotes da biblioteca
+        resumo: lista lotes, arquivos, agentes ou tags da biblioteca
         uso:
-          - "acervo listar obra [--termo <t>] [--situacao <s>] [--json]"
-        exemplo: "acervo listar obra --termo arquitetura"
+          - "acervo listar lote [--tipo <t>] [--estado <e>] [--json]"
+          - "acervo listar <arquivo|agente|tag> [--termo <t>] [--json]"
+        exemplo: "acervo listar lote"
       - nome: tesauro
-        resumo: lista conceitos, candidatos, conferências, mudanças ou listas do tesauro
+        resumo: lista candidatos, conferências ou listas controladas do tesauro
         uso:
-          - "acervo listar conceito [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--json]"
-        exemplo: "acervo listar conceito"
-      - nome: banco
-        resumo: lista os bancos declarados para consulta somente leitura
-        uso:
-          - "acervo listar banco [--json]"
-        exemplo: "acervo listar banco"
-      - nome: analise
-        resumo: lista bases, resultados ou execuções analíticas
-        uso:
-          - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
-        exemplo: "acervo listar analise bases"
-      - nome: casa
-        resumo: delega listagem de fichas da casa para busca
-        uso:
-          - "acervo listar casa <classe> [--json]"
-        exemplo: "acervo listar casa stack"
-    exemplo: "acervo listar --termo arquitetura"
+          - "acervo listar <candidato|conferencia|lista> [--pendentes] [--json]"
+        exemplo: "acervo listar candidato --pendentes"
+    exemplo: "acervo listar lote"
 
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    operacao: a criação no acervo ou da tabela de análise
-    resumo: cria obra, lote, seção, agente, conceito, candidato ou tabela de análise
+    operacao: a criação no acervo
+    resumo: cria obra, lote, seção derivada, agente, conceito ou candidato pela API do acervo
     uso:
       - "acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]"
       - "acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]"
       - "acervo criar lote [<origem>|--origem <o>] [--tipo entrada|reextracao] [--metodo <m>] [--obra <cod>] [--pedido <uuid>] [--json]"
-      - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
     flags:
       - {flag: "--origem <o>", resumo: "pasta local, arquivo ou caminho gdrive: no lote de entrada"}
       - {flag: "--tipo <t>", resumo: "tipo de lote: entrada ou reextracao"}
@@ -164,7 +91,6 @@ operacoes:
       - conceito
       - candidato
       - lote
-      - analise
     alvo:
       - {argumentos: [obra], classe: obra}
       - {argumentos: [secao, "<chave>"], classe: obra}
@@ -313,14 +239,13 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     operacao: a remoção definitiva no acervo
-    resumo: expurga obra, encerra lote ou remove seção derivada, conceito, lista ou análise
+    resumo: expurga obra, encerra lote ou remove seção derivada, conceito ou valor de lista
     uso:
       - "acervo apagar <obra> [--pedido <uuid>] [--json]"
       - "acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]"
       - "acervo apagar <conceito> [--json]"
       - "acervo apagar lista:<nome>.<chave> [--json]"
       - "acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]"
-      - "acervo apagar analise <id>"
     flags:
       - {flag: "--se-hash <h>", resumo: "If-Match da impressão"}
       - {flag: "--se-sem-pendencia", resumo: "encerra lote só sem pendência"}
@@ -328,95 +253,86 @@ operacoes:
       - {flag: "--json", resumo: "retorno em JSON"}
     exemplo: "acervo apagar 73eaf549"
 
-  - nome: consultar
-    escrita: false
-    operacao: a consulta ao banco de dados
-    resumo: consulta banco declarado em SQL somente de leitura, menos o do rastreador
-    uso:
-      - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
-      - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
-    flags:
-      - {flag: "--sql <consulta>", resumo: "instrução SELECT ou WITH executada em transação READ ONLY (ou 2º argumento posicional)"}
-      - {flag: "--limite <n>", resumo: "teto de linhas devolvidas (padrão 200, máximo 1000)"}
-    exemplo: "acervo consultar acervo \"SELECT count(*) FROM acervo.obra\""
-
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    operacao: o disparo do processamento do acervo
-    resumo: despacha pipeline declarado do acervo ou preparação e montagem de receita analítica
+    operacao: o disparo de pipeline do acervo
+    resumo: despacha pipeline declarado do acervo
     uso:
       - "acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]"
-      - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
-      - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
-    exemplo: "acervo despachar analise preparar canal-dos-giros"
+    exemplo: "acervo despachar pipeline ingestao --param origem=<pasta>"
 
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
     operacao: a conferência do acervo
-    resumo: verifica invariantes do acervo, declarações de cópia, tesauro, guarda ou execução analítica
+    resumo: verifica invariantes do acervo, declarações de cópia, obra, tesauro ou guarda
     uso:
       - "acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar copia[:balde|banco|indice] [--json]"
       - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
-      - "acervo verificar analise <execucao_id> [--reler]"
       - "acervo verificar tesauro [--apenas <nomes>] [--json]"
       - "acervo verificar guarda [--json]"
     flags:
       - {flag: "--regua <gabarito>", resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"}
       - {flag: "--apenas <nomes>", resumo: "restringe verificar tesauro às conferências informadas"}
-      - {flag: "--reler", resumo: "reexecuta a leitura na verificação de execução analítica"}
       - {flag: "--json", resumo: "emite o veredito estruturado em JSON"}
-    exemplo: "acervo verificar acervo"
-
-  - nome: entregar
-    escrita: true
-    operacao: a entrega da análise
-    resumo: entrega base ou resultado analítico a sujeito autorizado
-    uso:
-      - "acervo entregar <objeto_id> <sujeito|todos>"
-    exemplo: "acervo entregar bs-0000 todos"
+    exemplo: "acervo verificar tesauro"
 
 exemplos:
-  - "acervo listar --termo arquitetura"
-  - "acervo ler 73eaf549"
+  - "acervo listar lote"
+  - "acervo verificar tesauro"
 
 codigos:
+  - codigo: ato-movido-para-dados
+    situacao: lugar-errado
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "Os atos de análise, bancos e consulta SQL saíram do verbo acervo para o verbo dados."
+    cura: "Esta operação mudou do verbo acervo para o verbo dados. Use {comando}."
+    proximo: "{comando}"
+    fatos:
+      comando:
+        obrigatorio: false
+        significado: "Comando correspondente no verbo dados."
+  - codigo: leitura-fora-do-verbo
+    situacao: lugar-errado
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "A leitura de {classe} não é atendida pelo verbo acervo fora da face do dono."
+    cura: "A leitura de {classe} saiu do verbo acervo; use {comando}."
+    proximo: "{comando}"
+    fatos:
+      classe:
+        obrigatorio: false
+        significado: "Tipo do recurso recusado no verbo acervo."
+      comando:
+        obrigatorio: false
+        significado: "Comando no verbo dono da leitura."
+  - codigo: ato-retirado
+    situacao: lugar-errado
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "O ato pedido foi retirado do verbo acervo."
+    cura: "Use os atos vigentes de acervo (escrita, lotes e conferências), busca (leitura) ou dados (plano de dados)."
+    proximo: "acervo --help"
   - codigo: obra-inexistente
     situacao: nao-existe
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A obra {obra} não existe na biblioteca do acervo."
-    cura: "Liste as obras da biblioteca ou busque pelo assunto."
-    proximo: "acervo listar obra"
+    cura: "Busque a obra pelo assunto na biblioteca antes de repetir."
+    proximo: 'busca buscar biblioteca --necessidade "<assunto>"'
   - codigo: secao-inexistente
     situacao: nao-existe
-    atos: [ler]
+    atos: [trocar, apagar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "A seção {secao} não serve texto na obra informada."
-    cura: "Liste as seções da obra para conferir a âncora vigente."
-    proximo: "acervo listar secao <obra>"
+    cura: "Leia a obra pela busca para conferir a âncora vigente."
+    proximo: "busca ler obra:<obra>"
   - codigo: conceito-inexistente
     situacao: nao-existe
-    atos: [ler, trocar]
+    atos: [trocar, ligar, desligar, lastrear, deslastrear, evidenciar, desevidenciar, apagar]
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O conceito {conceito} não existe no tesauro da biblioteca."
-    cura: "Liste os conceitos do tesauro para conferir o código antes de repetir."
-    proximo: "acervo listar conceito"
-  - codigo: artefato-ausente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "configuracao:ingestao"
-    diagnostico: "O artefato compilado do pipeline {pipeline} não existe."
-    cura: "Confira os pipelines declarados na casa antes de repetir a leitura."
-    proximo: "acervo ler pipeline ingestao --json"
-  - codigo: execucao-inexistente
-    situacao: nao-existe
-    atos: [ler]
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A execução {execucao} não foi encontrada no acervo."
-    cura: "Confira a chave da execução devolvida no despacho."
-    proximo: "acervo ler --help"
+    cura: "Liste os conceitos pela busca para conferir o código antes de repetir."
+    proximo: "busca listar conceito"
   - codigo: lote-inexistente
     situacao: nao-existe
     atos: [ler, trocar, encerrar, apagar]

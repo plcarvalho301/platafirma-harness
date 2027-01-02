@@ -140,7 +140,8 @@ def _chamadas_de_leitura(fonte: FonteCaso, texto: str) -> list[str]:
     elif fonte.tipo == "card":
         base = f"tarefas ler {fonte.chave}"
     else:
-        return [f"acervo ler biblioteca secao {fonte.chave} --inteiro"]
+        chave = fonte.chave if fonte.chave.startswith("secao:") else f"secao:{fonte.chave}"
+        return [f"busca ler {chave} --inteiro"]
     return [f"{base} --linhas {ini}-{fim}" for ini, fim in _faixas_de_linhas(texto)]
 
 

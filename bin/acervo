@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# acervo — cuida da biblioteca, do tesauro de conceitos e dos dados analíticos da casa
+# acervo — cuida da biblioteca (obras, impressões e lotes) e do tesauro de conceitos
 # capacidade: acervo
 # dono: dados
 # classe: B
-# use para: ler e listar obras, impressões, seções, arquivos, agentes, conceitos e lotes pela API do acervo; criar, alterar, reparar, restaurar, lastrear, ligar, evidenciar e apagar registros na biblioteca e no tesauro; consultar bancos declarados em SQL somente de leitura; conduzir pipelines e análises
-# atos: ler (leitura, casa), listar (leitura, casa), criar (escrita, acervo), trocar (escrita, acervo), encerrar (escrita, incorporacao), ensaiar (leitura, acervo), reparar (escrita, curadoria), restaurar (escrita, retirada), ligar (escrita, tesauro), desligar (escrita, tesauro), lastrear (escrita, tesauro), deslastrear (escrita, tesauro), evidenciar (escrita, tesauro), desevidenciar (escrita, tesauro), apagar (escrita, retirada), consultar (leitura, analise), despachar (escrita, analise), verificar (leitura, analise), entregar (escrita, analise)
+# use para: ingerir e operar lotes, conferir guarda e tesauro, ler arquivos, agentes, candidatos, listas, conferências e lotes, e criar, alterar, reparar, restaurar, lastrear, ligar, evidenciar e apagar registros na biblioteca e no tesauro pela API do acervo
+# atos: ler (leitura, acervo), listar (leitura, acervo), criar (escrita, acervo), trocar (escrita, acervo), encerrar (escrita, incorporacao), ensaiar (leitura, acervo), reparar (escrita, curadoria), restaurar (escrita, retirada), ligar (escrita, tesauro), desligar (escrita, tesauro), lastrear (escrita, tesauro), deslastrear (escrita, tesauro), evidenciar (escrita, tesauro), desevidenciar (escrita, tesauro), apagar (escrita, retirada), despachar (escrita, acervo), verificar (leitura, acervo)
 # forma: texto
-# le: ler=acervo.obra,acervo.registro,analise
-# le: listar=acervo.obra,acervo.registro,analise
-# le: criar=acervo.obra,analise
+# le: ler=acervo.obra,acervo.registro
+# le: listar=acervo.obra,acervo.registro
+# le: criar=acervo.obra
 # le: trocar=acervo.obra
 # le: encerrar=acervo.obra
 # le: ensaiar=acervo.obra
@@ -20,14 +20,12 @@
 # le: deslastrear=acervo.obra
 # le: evidenciar=acervo.obra
 # le: desevidenciar=acervo.obra
-# le: apagar=acervo.obra,analise
-# le: consultar=analise
-# le: despachar=analise,acervo.obra
-# le: verificar=analise,acervo.obra
-# le: entregar=analise
+# le: apagar=acervo.obra
+# le: despachar=acervo.obra
+# le: verificar=acervo.obra
 # escreve: ler=nada
 # escreve: listar=nada
-# escreve: criar=acervo.obra,analise
+# escreve: criar=acervo.obra
 # escreve: trocar=acervo.obra
 # escreve: encerrar=acervo.obra
 # escreve: ensaiar=nada
@@ -39,11 +37,9 @@
 # escreve: deslastrear=acervo.obra
 # escreve: evidenciar=acervo.obra
 # escreve: desevidenciar=acervo.obra
-# escreve: apagar=acervo.obra,analise
-# escreve: consultar=nada
-# escreve: despachar=analise,acervo.obra
+# escreve: apagar=acervo.obra
+# escreve: despachar=acervo.obra
 # escreve: verificar=nada
-# escreve: entregar=analise
 # rotulo: reparar=Reparar
 # rotulo: restaurar=Restaurar
 # rotulo: apagar=Apagar
@@ -57,7 +53,6 @@ ATOS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_acervo"
 . "$ATOS/../../lib/ajuda/servir.sh"
 
 RAIZ_HARNESS="$(cd "$ATOS/../.." && pwd)"
-BIN_BUSCA="${PF_BUSCA_BIN:-$RAIZ_HARNESS/bin/busca}"
 
 _recusar_json() {
   local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
@@ -93,101 +88,109 @@ sys.exit(escrever_lista([Recusa(
 PY
 }
 
-_exec_busca() {
-  if [ ! -x "$BIN_BUSCA" ]; then
-    _recusar_json 3 "dependencia-sem-resposta" "acervo" "$*" \
-      "verbo:acervo §leitura-da-casa" \
-      "verbo busca não encontrado na release" \
-      "busca --help"
-  fi
-  exec "$BIN_BUSCA" "$@"
+_recusar_movido_dados() {
+  local onde="$1" recebido="$2" comando="$3"
+  _recusar_json 2 "ato-movido-para-dados" "$onde" "$recebido" \
+    "verbo:acervo#o-que-sai-do-verbo" \
+    "Esta operação saiu do verbo acervo para o verbo dados. Use ${comando}." \
+    "$comando" \
+    "comando=${comando}"
+}
+
+_recusar_leitura_fora() {
+  local onde="$1" recebido="$2" classe="$3" comando="$4"
+  _recusar_json 2 "leitura-fora-do-verbo" "$onde" "$recebido" \
+    "verbo:acervo#o-que-sai-do-verbo" \
+    "A leitura de ${classe} saiu do verbo acervo; use ${comando}." \
+    "$comando" \
+    "classe=${classe}" "comando=${comando}"
 }
 
 ajuda_atender_se_pedida acervo "$@"
 
 ATO="${1:-}"
 if [ -z "$ATO" ]; then
-  ajuda_recusar_uso acervo --regra "verbo:acervo" --cura "informe o ato após acervo (ex.: acervo ler, acervo listar, acervo consultar)"
+  ajuda_recusar_uso acervo --regra "verbo:acervo" --cura "informe o ato após acervo (ex.: acervo listar lote, acervo criar obra, acervo verificar tesauro)"
 fi
 shift || true
 
 case "$ATO" in
   criar)
     if [ "${1:-}" = "analise" ]; then
-      shift
-      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" criar "$@"
+      _recusar_movido_dados "acervo criar analise" "$*" "dados criar analise <tabela> --arquivo <caminho>"
     fi
     exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" criar "$@" ;;
   trocar|encerrar|ensaiar|reparar|restaurar|ligar|desligar|lastrear|deslastrear|evidenciar|desevidenciar)
     exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" "$ATO" "$@" ;;
   apagar)
     if [ "${1:-}" = "analise" ]; then
-      shift
-      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" apagar "$@"
+      _recusar_movido_dados "acervo apagar analise" "$*" "dados apagar analise <id>"
     fi
     exec "$(_pf_ajuda_python)" "$ATOS/escrita_api.py" apagar "$@" ;;
   ler)
     case "${1:-}" in
-      banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-banco "$@" ;;
-      analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-analise "$@" ;;
-      pipeline|execucao)
-        _py="$(_pf_ajuda_python)" || exit $?
-        (
-          cd "$RAIZ_HARNESS" || exit 3
-          PF_HARNESS_DIR="${PF_HARNESS_DIR:-$RAIZ_HARNESS}" \
-          PYTHONPATH="$RAIZ_HARNESS/lib${PYTHONPATH:+:$PYTHONPATH}" \
-            "$_py" -m despacho.borda acervo ler "$@"
-        )
-        exit $? ;;
+      banco|bancos)
+        _banco="${2:-<banco>}"
+        _recusar_movido_dados "acervo ler banco" "$*" "dados ler banco ${_banco}" ;;
+      analise)
+        _id="${2:-<id>}"
+        _recusar_movido_dados "acervo ler analise" "$*" "dados ler analise ${_id}" ;;
+      pipeline)
+        _slug="${2:-<slug>}"
+        _recusar_leitura_fora "acervo ler pipeline" "$*" "pipeline" "ops ler fichario pipeline ${_slug}" ;;
+      execucao)
+        _chave="${2:-<chave>}"
+        _recusar_leitura_fora "acervo ler execucao" "$*" "execução" "ops ler execucao ${_chave}" ;;
       casa)
-        shift
-        _entidade="${1:-}"
-        _chave="${2:-}"
-        if [ -z "$_entidade" ] || [ -z "$_chave" ]; then
-          _recusar_json 2 "argumento-ausente" "acervo ler casa" "$*" \
-            "verbo:acervo#ler" "informe classe e chave da casa" "busca ler <classe>:<chave>"
+        _entidade="${2:-}"
+        _chave="${3:-}"
+        if [ -n "$_entidade" ] && [ -n "$_chave" ]; then
+          [[ "$_chave" == "${_entidade}:"* ]] || _chave="${_entidade}:${_chave}"
+          _cmd_casa="busca ler ${_chave}"
+        else
+          _cmd_casa="busca ler <classe>:<chave>"
         fi
-        shift 2
-        [[ "$_chave" == "${_entidade}:"* ]] || _chave="${_entidade}:${_chave}"
-        _exec_busca ler "$_chave" "$@" ;;
+        _recusar_leitura_fora "acervo ler casa" "$*" "ficha da casa" "$_cmd_casa" ;;
       *)
         exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" ler "$@" ;;
     esac ;;
   listar)
     case "${1:-}" in
-      banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-banco "$@" ;;
-      analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-analise "$@" ;;
+      banco|bancos)
+        _recusar_movido_dados "acervo listar banco" "$*" "dados listar banco" ;;
+      analise)
+        _recusar_movido_dados "acervo listar analise" "$*" "dados listar analise" ;;
       base|bases|resultado|resultados|execucao|execucoes)
         _plural="bases"
         case "${1:-}" in
           resultado|resultados) _plural="resultados" ;;
           execucao|execucoes)   _plural="execucoes" ;;
         esac
-        _recusar_json 2 "forma-invalida" "acervo listar" "$*" \
-          "verbo:acervo#listar" \
-          "Objetos analíticos ficam sob analise: use acervo listar analise ${_plural}." \
-          "acervo listar analise ${_plural}" ;;
+        _recusar_movido_dados "acervo listar" "$*" "dados listar analise ${_plural}" ;;
       receita|receitas)
-        _recusar_json 2 "forma-invalida" "acervo listar" "$*" \
-          "verbo:acervo#listar" \
-          "Receitas de ambiente da casa se listam por busca listar receita." \
-          "busca listar receita" ;;
+        _recusar_leitura_fora "acervo listar" "$*" "receita" "busca listar receita" ;;
       casa)
-        shift
-        _entidade="${1:-}"
-        shift || true
+        _entidade="${2:-}"
         if [ "$_entidade" = "--sobre" ]; then
-          _exec_busca consultar --ligacao "sobre=${1:-}:${2:-}"
+          _cmd_casa="busca consultar --ligacao sobre=${3:-<classe>}:${4:-<chave>}"
+        elif [ -n "$_entidade" ]; then
+          _cmd_casa="busca listar ${_entidade}"
+        else
+          _cmd_casa="busca listar <classe>"
         fi
-        _exec_busca listar "$_entidade" "$@" ;;
+        _recusar_leitura_fora "acervo listar casa" "$*" "ficha da casa" "$_cmd_casa" ;;
       *)
         exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" listar "$@" ;;
     esac ;;
   consultar)
-    exec "$(_pf_ajuda_python)" "$ATOS/analise.py" consultar "$@" ;;
+    _banco="${1:-<banco>}"
+    _recusar_movido_dados "acervo consultar" "$*" "dados consultar ${_banco} --sql \"SELECT ...\"" ;;
   entregar)
-    exec "$(_pf_ajuda_python)" "$ATOS/analise.py" entregar "$@" ;;
+    _recusar_movido_dados "acervo entregar" "$*" "dados entregar <objeto_id> <sujeito|todos>" ;;
   despachar)
+    if [ "${1:-}" = "analise" ]; then
+      _recusar_movido_dados "acervo despachar analise" "$*" "dados despachar analise preparar <receita>"
+    fi
     if [ "${1:-}" = "pipeline" ] || [[ "${1:-}" == pipeline:* ]]; then
       _py="$(_pf_ajuda_python)" || exit $?
       (
@@ -198,18 +201,13 @@ case "$ATO" in
       )
       exit $?
     fi
-    if [ "${1:-}" = "analise" ]; then
-      shift
-      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" despachar "$@"
-    fi
     _recusar_json 2 "forma-invalida" "acervo despachar" "$*" \
       "verbo:acervo#despachar" \
-      "alvo desconhecido em acervo despachar; use acervo despachar pipeline <slug> ou acervo despachar analise <preparar|montar> <receita>" \
+      "alvo desconhecido em acervo despachar; use acervo despachar pipeline <slug>" \
       "acervo despachar pipeline ingestao --param origem=<pasta>" ;;
   verificar)
     if [ "${1:-}" = "analise" ]; then
-      shift
-      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" verificar "$@"
+      _recusar_movido_dados "acervo verificar analise" "$*" "dados verificar analise <execucao_id>"
     fi
     if [ "${1:-}" = "tesauro" ] || [ "${1:-}" = "guarda" ]; then
       exec "$(_pf_ajuda_python)" "$ATOS/leitura_api.py" verificar "$@"
@@ -224,8 +222,8 @@ case "$ATO" in
     exit $? ;;
   pipeline|escrever|ingerir|curar|catalogar|definir|relacionar|desrelacionar|derivar|desderivar|empacotar|espelhar|recortar|promover|julgar|converter|recolher|repor|retirar|extrato|exportar|balde|renomear|admitir|descartar|lote|bancada|escada|stack|wiki|resolver|baixar|psql|medir|gerar|gerador|registrar|ferramenta|adr)
     _recusar_json 2 "ato-retirado" "acervo $ATO" "$*" \
-      "verbo:acervo §O que sai do verbo" \
-      "acervo $ATO foi retirado com o corte do acervo antigo; use os atos vigentes de acervo sobre api:acervo, busca ou casa." \
+      "verbo:acervo#o-que-sai-do-verbo" \
+      "acervo $ATO foi retirado com o corte do acervo antigo; use os atos vigentes de acervo, busca ou dados." \
       "acervo --help" ;;
   -h|--help|ajuda) ajuda_atender_se_pedida acervo --help ;;
   *)               ajuda_recusar_ato acervo "$ATO" ;;

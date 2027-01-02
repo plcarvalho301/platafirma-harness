@@ -36,8 +36,8 @@ def _normalizar_classe(classe: str) -> str:
     return _ALIASES_CLASSE.get(classe, classe)
 CURA_FORA_DO_RASTREADOR = (
     "O rastreador em uso não tem o card {card}. Isso não prova que ele nunca existiu: a história dos cards "
-    "fechados antes da troca de 29/12/2026 está no banco de eventos. Leia-a com acervo consultar eventos "
-    "\"SELECT ts, origem, payload FROM negocio.evento WHERE sobre = 'card:<ano>.<número>' ORDER BY ts\"."
+    "fechados antes da troca de 29/12/2026 está no banco de eventos. Leia-a com dados consultar eventos "
+    "\"SELECT ts, origem, payload FROM vista.evento WHERE sobre = 'card:<ano>.<número>' ORDER BY ts\"."
 )
 
 _PAGINA_MAXIMA = 200

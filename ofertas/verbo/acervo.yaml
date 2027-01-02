@@ -1,35 +1,27 @@
 verbo: acervo
-versao: "2.2.0"
-resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
+versao: "3.0.0"
+resumo: Interface de linha de comando de escrita, ingestão, lotes e conferência da biblioteca e do tesauro.
 atendente: servico:verbos:acervo
 capacidades:
   - capacidade:acervo
-  - capacidade:dados
-  - capacidade:distribuicoes
+  - capacidade:tesauros
 forma_de_entrega: servico-na-porta
 criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
 exemplos:
-  - "acervo listar banco --json"
+  - "acervo listar lote"
+  - "acervo verificar tesauro"
 operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê obra, seção, texto, arquivo, agente, conceito, candidato, lista, lote, banco declarado ou objeto analítico.
+    resumo: Lê arquivo, agente, candidato, lista controlada, conferência ou lote do acervo pela API.
     forma:
-      - "acervo ler <obra> [--texto] [--impressao] [--campos <lista>] [--linhas <a-b>] [--paginas <a-b>] [--faixa <a-b>] [--se-hash <h>] [--json]"
-      - "acervo ler <obra>#<ancora> [--recorte declarado|derivado] [--faixa <a-b>] [--linhas <a-b>] [--se-hash <h>] [--json]"
-      - "acervo ler <conceito>[.verbete] [--campos <lista>] [--linhas <a-b>] [--json]"
       - "acervo ler <arquivo:<sha256>|agente:<cod>|candidato:<id>|lista:<nome>[.<chave>]|conferencia:<nome>|lote:<n>> [--esperar <s>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo ler pipeline <slug> [--json]"
-      - "acervo ler execucao <chave> [--json]"
-      - "acervo ler banco <banco> [--json]"
-      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
-      - "acervo ler casa <classe> <chave> [--linhas <a-b>] [--json]"
-    exemplo: "acervo ler 73eaf549"
+    exemplo: "acervo ler lote:1"
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: "Chave ou identificador lógico do objeto no acervo.", pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: "Endereço operacional do objeto no acervo.", pode_faltar: false}
       credencial: "Concessão (ler, <classe>) no escopo do sujeito."
       antes: []
     contrapartida:
@@ -37,43 +29,35 @@ operacoes:
         - {nome: conteudo, tipo: object, significado: "Dados lidos do objeto solicitado.", pode_faltar: false}
       muda: "nada"
       repeticao: so-le
-    recusas: [forma-invalida, chave-inexistente, obra-sem-texto, obra-em-reparo, impressao-substituida, acesso-negado, acervo-indisponivel]
+    recusas: [forma-invalida, leitura-fora-do-verbo, ato-movido-para-dados, chave-inexistente, acesso-negado, acervo-indisponivel]
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista obras, seções, agentes, tags, arquivos, conceitos, candidatos, conferências, mudanças, listas, lotes, bancos declarados ou análises.
+    resumo: Lista lotes, conferências, listas controladas, candidatos, arquivos, agentes ou tags do acervo.
     forma:
-      - "acervo listar [obra] [--termo <t>] [--sobre <t>] [--conceito <c>] [--tipo <t>] [--tag <t>] [--situacao <s>] [--lingua <l>] [--vinculacao <v>] [--agente <a>] [--identificador <i>] [--confianca <c>] [--documento-da-casa] [--chaves <l>] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar secao <obra> [--recorte declarado|derivado] [--texto] [--nivel <n>] [--se-hash <h>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar conceito [--codigos <l>] [--termo <t>] [--papel <p>] [--obra <o>] [--rascunho] [--campos <l>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar candidato [--destino <d>] [--pendentes] [--origem <o>] [--obra <o>] [--termo <t>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar arquivo [--conferencia <c>] [--formato <f>] [--limite <n>] [--cursor <c>] [--json]"
       - "acervo listar <agente|tag|conferencia|lista|lote> [--termo <t>] [--tipo <t>] [--estado <e>] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar mudanca [--registro acervo|tesauro] [--desde <n>] [--rascunho] [--limite <n>] [--cursor <c>] [--json]"
-      - "acervo listar banco [--json]"
-      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
-      - "acervo listar casa <classe> [--json]"
-    exemplo: "acervo listar --termo arquitetura"
+    exemplo: "acervo listar lote"
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: "Entidade ou partição listada.", pode_faltar: true}
-      credencial: "Concessão de leitura sobre o substrato alvo."
+        - {nome: alvo, tipo: string, significado: "Entidade operacional listada.", pode_faltar: false}
+      credencial: "Concessão de leitura sobre o acervo."
       antes: []
     contrapartida:
       volta:
-        - {nome: itens, tipo: array, significado: "Lista de obras, conceitos, bancos ou objetos analíticos.", pode_faltar: false}
+        - {nome: itens, tipo: array, significado: "Lista dos objetos operacionais solicitados.", pode_faltar: false}
       muda: "nada"
       repeticao: so-le
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, leitura-fora-do-verbo, ato-movido-para-dados, acesso-negado]
   - nome: criar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Cria obra, lote, seção derivada, agente, conceito ou candidato pela API, ou tabela de análise.
+    resumo: Cria obra, lote, seção derivada, agente, conceito ou candidato pela API do acervo.
     forma:
       - 'acervo criar <obra|agente|conceito|candidato> [--pedido <uuid>] [--json]'
       - 'acervo criar secao <obra> [--se-hash <h>] [--pedido <uuid>] [--json]'
       - 'acervo criar lote [<origem>|--origem <o>] [--tipo entrada|reextracao] [--metodo <m>] [--obra <cod>] [--pedido <uuid>] [--json]'
-      - 'acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]'
     exemplo: 'acervo criar obra'
     obrigacao:
       manda:
@@ -83,9 +67,9 @@ operacoes:
     contrapartida:
       volta:
         - {nome: recibo, tipo: object, significado: 'Objeto criado com o código e quem gravou.', pode_faltar: false}
-      muda: 'Cria o objeto na API do acervo ou carrega a tabela de análise.'
+      muda: 'Cria o objeto na API do acervo.'
       repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, campo-ausente, campo-exigido-pelo-tipo, regra-violada, impressao-substituida, sem-sujeito, origem-estranha, acervo-indisponivel]
+    recusas: [forma-invalida, ato-movido-para-dados, campo-ausente, campo-exigido-pelo-tipo, regra-violada, impressao-substituida, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
@@ -297,18 +281,17 @@ operacoes:
   - nome: apagar
     ato_catalogo: apagar
     modo: escrita
-    resumo: Expurga obra (motivo na entrada padrão), encerra lote ou remove seção derivada, conceito, valor de lista ou análise.
+    resumo: Expurga obra (motivo na entrada padrão), encerra lote ou remove seção derivada, conceito ou valor de lista.
     forma:
       - 'acervo apagar <obra> [--pedido <uuid>] [--json]'
       - 'acervo apagar <obra>#<ancora> [--se-hash <h>] [--json]'
       - 'acervo apagar <conceito> [--json]'
       - 'acervo apagar lista:<nome>.<chave> [--json]'
       - 'acervo apagar lote:<n> [--se-sem-pendencia] [--pedido <uuid>] [--json]'
-      - 'acervo apagar analise <id>'
     exemplo: 'acervo apagar 73eaf549'
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: 'Obra, seção derivada, conceito, valor de lista, lote ou objeto analítico.', pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: 'Obra, seção derivada, conceito, valor de lista ou lote.', pode_faltar: false}
       credencial: 'Concessão de escrita no acervo.'
       antes: []
     contrapartida:
@@ -316,59 +299,36 @@ operacoes:
         - {nome: recibo, tipo: object, significado: 'Resultado da remoção, do encerramento ou do expurgo.', pode_faltar: false}
       muda: 'Remove sem volta; no lote, apaga o lote e os itens preservando as obras.'
       repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, chave-inexistente, obra-sustenta-conceito, valor-em-uso, impressao-substituida, campo-ausente, sem-sujeito, origem-estranha, acervo-indisponivel]
-  - nome: consultar
-    ato_catalogo: ler
-    modo: leitura
-    resumo: Executa consulta SQL somente de leitura em banco declarado, menos o do rastreador.
-    forma:
-      - 'acervo consultar <banco> --sql "SELECT ..." [--limite <n>]'
-      - 'acervo consultar <banco> "SELECT ..." [--limite <n>]'
-    exemplo: 'acervo consultar acervo "SELECT count(*) FROM acervo.obra"'
-    obrigacao:
-      manda:
-        - {nome: banco, tipo: string, significado: 'Nome do banco declarado no registro. O do rastreador é recusado.', pode_faltar: false}
-        - {nome: sql, tipo: string, significado: 'Instrução SELECT ou WITH passada em --sql, como segundo argumento posicional ou na entrada padrão.', pode_faltar: false}
-      credencial: 'Concessão de leitura sobre o banco declarado.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: linhas, tipo: array, significado: 'Linhas devolvidas pela consulta somente de leitura.', pode_faltar: false}
-      muda: 'nada'
-      repeticao: so-le
-    recusas: [banco-fora-da-consulta, tabela-fora-da-superficie, sql-invalido, consulta-estourou-prazo, forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-movido-para-dados, chave-inexistente, obra-sustenta-conceito, valor-em-uso, impressao-substituida, campo-ausente, sem-sujeito, origem-estranha, acervo-indisponivel]
   - nome: despachar
     ato_catalogo: despachar
     modo: escrita
-    resumo: Despacha pipeline do acervo ou receita analítica.
+    resumo: Despacha pipeline declarado do acervo.
     forma:
       - 'acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]'
-      - 'acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]'
-      - 'acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]'
-    exemplo: 'acervo despachar analise preparar canal-dos-giros'
+    exemplo: 'acervo despachar pipeline ingestao --param origem=<pasta>'
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, significado: 'Pipeline ou receita processada.', pode_faltar: false}
+        - {nome: alvo, tipo: string, significado: 'Pipeline do acervo despachado.', pode_faltar: false}
       credencial: 'Concessão de despacho no acervo.'
       antes: []
     contrapartida:
       volta:
-        - {nome: execucao, tipo: string, significado: 'Chave da execução ou do objeto gerado.', pode_faltar: false}
-      muda: 'Executa o processamento e grava o resultado.'
+        - {nome: execucao, tipo: string, significado: 'Chave da execução gerada.', pode_faltar: false}
+      muda: 'Executa o pipeline do acervo.'
       repeticao: repete-com-a-mesma-chave
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, ato-movido-para-dados, acesso-negado]
   - nome: verificar
     ato_catalogo: verificar
     modo: leitura
-    resumo: Confere o acervo, as cópias, uma obra, o tesauro, a guarda ou uma execução analítica.
+    resumo: Confere o acervo, as cópias, uma obra, o tesauro ou a guarda.
     forma:
       - 'acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]'
       - 'acervo verificar copia[:balde|banco|indice] [--json]'
       - 'acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]'
-      - 'acervo verificar analise <execucao_id> [--reler]'
       - 'acervo verificar tesauro [--apenas <nomes>] [--json]'
       - 'acervo verificar guarda [--json]'
-    exemplo: 'acervo verificar acervo'
+    exemplo: 'acervo verificar tesauro'
     obrigacao:
       manda:
         - {nome: alvo, tipo: string, significado: 'O que se confere.', pode_faltar: false}
@@ -379,32 +339,26 @@ operacoes:
         - {nome: veredito, tipo: string, significado: 'Conforme, divergente ou sem resposta, com os achados.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
-  - nome: entregar
-    ato_catalogo: escrever
-    modo: escrita
-    resumo: Entrega base ou resultado analítico a um sujeito ou a todos.
-    forma:
-      - 'acervo entregar <objeto_id> <sujeito|todos>'
-    exemplo: 'acervo entregar bs-0000 todos'
-    obrigacao:
-      manda:
-        - {nome: objeto_id, tipo: string, significado: 'Base ou resultado entregue.', pode_faltar: false}
-        - {nome: sujeito, tipo: string, significado: 'Quem passa a ler.', pode_faltar: false}
-      credencial: 'Concessão de escrita sobre o objeto analítico.'
-      antes: []
-    contrapartida:
-      volta:
-        - {nome: recibo, tipo: object, significado: 'Objeto e quem o lê.', pode_faltar: false}
-      muda: 'Abre a leitura do objeto ao sujeito.'
-      repeticao: repete-sem-efeito-novo
-    recusas: [forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [forma-invalida, ato-movido-para-dados, chave-inexistente, acesso-negado]
 codigos:
-  - codigo: banco-fora-da-consulta
+  - codigo: ato-movido-para-dados
     classe_saida: erro
     saida: 2
-    atos: [consultar]
-    regra: "verbo:acervo#o-que-trava"
-    diagnostico: "O banco do rastreador não aceita consulta SQL."
-    cura: "Leia card aberto pelo verbo tarefas; para analisar cards, monte a vista por receita, com acervo despachar analise preparar <receita>."
-    proximo: "tarefas listar"
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "Os atos de análise, bancos e consulta SQL saíram do verbo acervo para o verbo dados."
+    cura: "Chame o verbo dados para bancos, consultas SQL, cargas de pouso, receitas, bases, resultados e entregas."
+    proximo: "dados --help"
+  - codigo: leitura-fora-do-verbo
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "A leitura solicitada saiu do verbo acervo fora da face do dono."
+    cura: "Use busca para obra, seção, conceito, verbete, impressão e ficha da casa, ops para pipeline e execução, e exploracao:escavar para trilha de mudanças."
+    proximo: "busca --help"
+  - codigo: ato-retirado
+    classe_saida: erro
+    saida: 2
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "O ato pedido foi retirado do verbo acervo."
+    cura: "Use os atos vigentes de acervo (escrita, lotes e conferências), busca (leitura) ou dados (plano de dados)."
+    proximo: "acervo --help"
