@@ -7,8 +7,10 @@ critério por `fechar_bateria`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import re
 import statistics
 import time
@@ -63,6 +65,12 @@ _CLASSIFICACOES: tuple[str, ...] = (
 _PRAZO_META_MOTOR_S = 2.0
 _TAM_TUPLA_PREDICAO = 4
 _MAX_CANDIDATOS_CASO = 6
+_FORA_DO_CONTEUDO_LISTA = frozenset({"versao_formato", "procedencia"})
+_DEGRAUS_ISOLADOS: tuple[tuple[str, bool], ...] = (
+    ("frase", False),
+    ("molde", False),
+    ("sentido", True),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -898,15 +906,99 @@ def _extrair_triplas_laudo(material: Mapping[str, Any]) -> tuple[tuple[TriplaEsp
             if med > melhor_score:
                 melhor_score = med
                 melhor_ex = str(ex.get("texto") or ex.get("chave") or "")
+    if not degraus:
+        degraus = _degraus_de_silencio(material)
     degrau_txt = "+".join(degraus) if degraus else "nenhum"
     return tuple(triplas), degrau_txt, melhor_score, melhor_ex
+
+
+def _degraus_de_silencio(material: Mapping[str, Any]) -> list[str]:
+    degraus: list[str] = []
+    for parte in material.get("partes") or ():
+        if not isinstance(parte, Mapping):
+            continue
+        if parte.get("parte") == "tripla" and parte.get("valor") == "nenhuma":
+            deg = str(parte.get("degrau") or "").strip()
+            if deg and deg not in degraus:
+                degraus.append(deg)
+    return degraus
+
+
+@dataclass(frozen=True, slots=True)
+class _PassadaMetaMotor:
+    socket_sintonia: Path
+    caminho_lista: Path | None = None
+    usar_sintonia: bool = True
+
+
+def _caminho_lista_em_vigor() -> Path:
+    env_lista = (os.environ.get("META_MOTOR_LISTA") or "").strip()
+    if env_lista:
+        return Path(env_lista)
+    env_proj = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+    if env_proj:
+        base = Path(env_proj)
+        if (base / "frases-da-fala.json").is_file():
+            return base / "frases-da-fala.json"
+        return base / "current" / "frases-da-fala.json"
+    return raizes.release_raiz() / "projecoes" / "current" / "frases-da-fala.json"
+
+
+def _carregar_projecao_lista() -> tuple[Path, dict[str, Any]]:
+    caminho = _caminho_lista_em_vigor()
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ErroDependencia(
+            "lista-de-frases-indisponivel",
+            f"lista de frases em vigor ausente ou ilegível em {caminho}: {exc}",
+        ) from exc
+    if not isinstance(dados, dict) or not isinstance(dados.get("entradas"), list):
+        raise ErroDependencia(
+            "lista-de-frases-indisponivel",
+            f"lista de frases em vigor fora do formato esperado em {caminho}",
+        )
+    return caminho, dados
+
+
+def _filtrar_entrada_para_degrau(entrada: Mapping[str, Any], modo: str) -> dict[str, Any] | None:
+    if entrada.get("parte") != "tripla":
+        return dict(entrada)
+    if modo == "sentido":
+        return None
+    if modo == "frase":
+        return {**entrada, "moldes": []} if entrada.get("frases") else None
+    if modo == "molde":
+        return {**entrada, "frases": []} if entrada.get("moldes") else None
+    return dict(entrada)
+
+
+def _gravar_lista_filtrada(projecao: Mapping[str, Any], modo: str, destino: Path) -> Path:
+    filtradas = [
+        item
+        for entrada in projecao.get("entradas") or ()
+        if isinstance(entrada, Mapping)
+        and (item := _filtrar_entrada_para_degrau(entrada, modo)) is not None
+    ]
+    copia: dict[str, Any] = dict(projecao)
+    copia["entradas"] = filtradas
+    conteudo = {k: v for k, v in copia.items() if k not in _FORA_DO_CONTEUDO_LISTA}
+    canonico = json.dumps(conteudo, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    resumo = hashlib.sha256(canonico.encode("utf-8")).hexdigest()
+    proc = copia.get("procedencia")
+    procedencia = dict(proc) if isinstance(proc, Mapping) else {}
+    procedencia["digest"] = resumo
+    copia["procedencia"] = procedencia
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(copia, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return destino
 
 
 def _executar_caso_meta_motor(
     bib: meta_motor_loader.MetaMotorCarregado,
     caso: CasoTripla,
     opts: OpcoesBateriaTriplas,
-    socket_sintonia: Path,
+    passada: _PassadaMetaMotor,
 ) -> tuple[PredicaoTripla, float]:
     kwargs: dict[str, Any] = {}
     if opts.limiar is not None:
@@ -924,7 +1016,9 @@ def _executar_caso_meta_motor(
     resultado = bib.ler_fala(
         pedido,
         prazo_s=_PRAZO_META_MOTOR_S,
-        caminho_socket_sintonia=socket_sintonia,
+        caminho_lista=passada.caminho_lista,
+        caminho_socket_sintonia=passada.socket_sintonia,
+        usar_sintonia=passada.usar_sintonia,
     )
     dur_ms = round((time.perf_counter() - inicio) * 1000.0, 2)
     if not resultado.ok or resultado.laudo is None:
@@ -952,6 +1046,21 @@ def _executar_caso_meta_motor(
     )
 
 
+def _rodar_passada_meta_motor(
+    bib: meta_motor_loader.MetaMotorCarregado,
+    casos: Sequence[CasoTripla],
+    opts: OpcoesBateriaTriplas,
+    passada: _PassadaMetaMotor,
+) -> tuple[dict[str, PredicaoTripla], list[float]]:
+    predicoes: dict[str, PredicaoTripla] = {}
+    latencias: list[float] = []
+    for caso in casos:
+        pred, dur_ms = _executar_caso_meta_motor(bib, caso, opts, passada)
+        predicoes[caso.id] = pred
+        latencias.append(dur_ms)
+    return predicoes, latencias
+
+
 def executar_bateria_meta_motor(
     fonte: str,
     opcoes: OpcoesBateriaTriplas | None = None,
@@ -969,14 +1078,34 @@ def executar_bateria_meta_motor(
         bib = meta_motor_loader.carregar_meta_motor(opts.motor_dir)
     except (FileNotFoundError, RuntimeError, OSError) as exc:
         raise ErroDependencia("meta-motor-indisponivel", str(exc)) from exc
+    caminho_lista, projecao_lista = _carregar_projecao_lista()
 
+    ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    rid = _validar_rodada(opts.rodada_id) if opts.rodada_id else f"{ts_id}-meta-motor-{fatia_alvo}"
     socket_sintonia = raizes.instancia() / "var" / "sintonia" / "sintonia.sock"
-    predicoes: dict[str, PredicaoTripla] = {}
-    latencias: list[float] = []
-    for caso in casos_alvo:
-        pred, dur_ms = _executar_caso_meta_motor(bib, caso, opts, socket_sintonia)
-        predicoes[caso.id] = pred
-        latencias.append(dur_ms)
+    predicoes, latencias = _rodar_passada_meta_motor(
+        bib,
+        casos_alvo,
+        opts,
+        _PassadaMetaMotor(socket_sintonia=socket_sintonia, caminho_lista=caminho_lista, usar_sintonia=True),
+    )
+    pasta_listas = _dir_triplas(definicao.slug, opts.base_dir) / "_listas"
+    por_degrau_sozinho: dict[str, Any] = {}
+    for nome_degrau, usa_sintonia in _DEGRAUS_ISOLADOS:
+        lista_degrau = _gravar_lista_filtrada(
+            projecao_lista, nome_degrau, pasta_listas / f"{rid}-{nome_degrau}.json"
+        )
+        preds_degrau, _ = _rodar_passada_meta_motor(
+            bib,
+            casos_alvo,
+            opts,
+            _PassadaMetaMotor(
+                socket_sintonia=socket_sintonia,
+                caminho_lista=lista_degrau,
+                usar_sintonia=usa_sintonia,
+            ),
+        )
+        por_degrau_sozinho[nome_degrau] = avaliar_predicoes_triplas(casos_alvo, preds_degrau, detalhar=False)
 
     versao_svc = f"meta-motor@{bib.revisao[:12]}"
     met = avaliar_predicoes_triplas(casos_alvo, predicoes)
@@ -984,10 +1113,9 @@ def executar_bateria_meta_motor(
         "tres_degraus": {
             **met,
             "criterios": fechar_criterios_triplas(definicao.slug, definicao.cortes, met, versao_svc),
-        }
+        },
+        "por_degrau_sozinho": por_degrau_sozinho,
     }
-    ts_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    rid = _validar_rodada(opts.rodada_id) if opts.rodada_id else f"{ts_id}-meta-motor-{fatia_alvo}"
     relatorio: dict[str, Any] = {
         "bateria": definicao.slug,
         "modo": "triplas",
@@ -1071,6 +1199,26 @@ def _formatar_bloco_caso(item: Mapping[str, Any], *, mostrar_detalhes: bool) -> 
     return linhas
 
 
+def _linhas_por_degrau_sozinho(por_degrau: Any) -> list[str]:
+    if not isinstance(por_degrau, Mapping):
+        return []
+    linhas: list[str] = []
+    for nome_degrau, _ in _DEGRAUS_ISOLADOS:
+        met_deg = por_degrau.get(nome_degrau)
+        if not isinstance(met_deg, Mapping):
+            continue
+        linhas.append(
+            f"degrau {nome_degrau}: lidos={met_deg['elementos_emitidos']} "
+            f"(acertos={met_deg['elementos_acertados']}/{met_deg['elementos_esperados']}) · "
+            f"omitidos={met_deg['elementos_omitidos']}/{met_deg['elementos_esperados']} "
+            f"({met_deg['taxa_omissao']}) · "
+            f"invencao/troca={met_deg['elementos_inventados_ou_trocados']}/{met_deg['elementos_emitidos']} "
+            f"({met_deg['taxa_invencao_ou_troca']}) · "
+            f"silencio={met_deg['casos_silencio_certo']}/{met_deg['casos_sem_tripla']}"
+        )
+    return linhas
+
+
 def formatar_relatorio_triplas(rel: Mapping[str, Any]) -> str:
     """Formata o relatório caso a caso com resumo compacto no topo, erros primeiro e acertos depois."""
     emb = rel["embedder"]
@@ -1092,6 +1240,7 @@ def formatar_relatorio_triplas(rel: Mapping[str, Any]) -> str:
         ),
         f"calibracao: variante={cal.get('variante')} · limiar={cal.get('limiar')} · folga={cal.get('folga')}",
     ]
+    linhas.extend(_linhas_por_degrau_sozinho(rel["medicao"].get("por_degrau_sozinho")))
     if "degraus_1_2" in rel["medicao"] and "degrau3_isolado" in rel["medicao"]:
         d12 = rel["medicao"]["degraus_1_2"]
         d3 = rel["medicao"]["degrau3_isolado"]
