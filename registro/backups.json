@@ -95,6 +95,23 @@
       },
       "_nota": "platafirma-core:deploy/telemetria/backup-db.sh (#5464). O piso repete o PISO_BYTES do script."
     },
+    "museu-db": {
+      "o_que": "Postgres do museu, arquivo frio dos fósseis da casa (esquemas guarda e vista)",
+      "cobertura": "timer museu-backup do claudinho, 04:45",
+      "diretorio": "/srv/platafirma/casa/dados/backups/museu",
+      "padrao": "museu-*.sql.gz",
+      "piso_bytes": 4096,
+      "alcance": "aqui",
+      "script": "core/deploy/museu/backup-db.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "museu-db",
+        "database": "museu",
+        "schema": "guarda",
+        "conferir_linhas": ["guarda.registro", "guarda.documento"]
+      },
+      "_nota": "platafirma-core:deploy/museu/backup-db.sh (2027.0022). Cópia só no mesmo host: o dono vetou backup fora do host até ativar a garantia do disco. O piso repete o PISO_BYTES do script."
+    },
     "escapes-do-dono": {
       "o_que": "registro só de acréscimo do escape do dono no portão da esteira (var/esteira/escapes-do-dono.jsonl, guarda de 20 anos)",
       "cobertura": "cron do claudinho, 03:50",

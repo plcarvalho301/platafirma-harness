@@ -41,6 +41,11 @@
       "familia": "platafirma-core",
       "pasta": "deploy/telemetria/init",
       "arquivos_legados_duplicados": []
+    },
+    "museu": {
+      "familia": "platafirma-core",
+      "pasta": "deploy/museu/init",
+      "arquivos_legados_duplicados": []
     }
   }
 }
