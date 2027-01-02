@@ -27,6 +27,7 @@ if str(_LIB_DIR) not in sys.path:
 
 from cliente_io.recusa import Recusa, escrever
 from desfechante import Fatos, resolver
+from dev.item import nome_do_item, nomes_da_bancada
 
 VERSAO_FORMATO = 1
 _TIMEOUT_DOCKER_S = 15
@@ -354,8 +355,12 @@ def _resolver_banco(banco: str, env: Mapping[str, str]) -> tuple[AlvoBanco, Mapa
     return bancos[banco], mapa[banco]
 
 
+def _segmento_valido(valor: str) -> bool:
+    return bool(valor) and "/" not in valor and "\\" not in valor and ".." not in valor and valor not in (".", "..")
+
+
 def _validar_segmento_simples(valor: str, nome: str) -> None:
-    if not valor or "/" in valor or "\\" in valor or ".." in valor or valor in (".", ".."):
+    if not _segmento_valido(valor):
         raise ErroMigracao(
             DetalheErro(
                 saida=1,
@@ -1449,6 +1454,72 @@ def _resolver_raiz_bancada(env: Mapping[str, str]) -> Path:
     return Path(bruto).expanduser()
 
 
+def _candidatos_pasta_bancada(card_limpo: str) -> list[str]:
+    vistos: dict[str, None] = {}
+    for nome in (card_limpo, *nomes_da_bancada(card_limpo)):
+        if _segmento_valido(nome):
+            vistos.setdefault(nome, None)
+    return list(vistos)
+
+
+def _candidatas_sufixo_bancada(wt_familia: Path, nomes: Sequence[str]) -> list[Path]:
+    if not wt_familia.is_dir():
+        return []
+    vistos: set[Path] = set()
+    achadas: list[Path] = []
+    for nome in nomes:
+        for pasta in sorted(wt_familia.glob(f"{nome}-*")):
+            if pasta.is_dir() and pasta not in vistos:
+                vistos.add(pasta)
+                achadas.append(pasta)
+    return achadas
+
+
+def _localizar_arvore_bancada(wt_familia: Path, familia: str, card_limpo: str) -> Path:
+    nomes = _candidatos_pasta_bancada(card_limpo)
+    for nome in nomes:
+        cand = wt_familia / nome
+        if cand.is_dir():
+            return cand
+
+    resolvido = nome_do_item(card_limpo)
+    if _segmento_valido(resolvido) and resolvido not in nomes:
+        cand_resolvido = wt_familia / resolvido
+        if cand_resolvido.is_dir():
+            return cand_resolvido
+        nomes.append(resolvido)
+
+    sufixos = _candidatas_sufixo_bancada(wt_familia, nomes)
+    if len(sufixos) == 1:
+        return sufixos[0]
+    if len(sufixos) > 1:
+        lista = ", ".join(p.name for p in sufixos)
+        raise ErroMigracao(
+            DetalheErro(
+                saida=2,
+                codigo="uso-invalido",
+                recebido=card_limpo,
+                regra=f"Mais de uma bancada encontrada para '{card_limpo}' em {wt_familia}: {lista}.",
+                cura="Informe o nome exato da pasta da bancada em --bancada.",
+                proximo=f"dev listar bancada {familia}",
+                fatos={"caminho": str(wt_familia), "bancada": card_limpo, "candidatas": lista},
+            )
+        )
+
+    esperada = wt_familia / (nomes[-1] if nomes else card_limpo)
+    raise ErroMigracao(
+        DetalheErro(
+            saida=1,
+            codigo="arquivo-inexistente",
+            recebido=str(esperada),
+            regra=f"Bancada do card '{card_limpo}' não encontrada em {esperada}.",
+            cura=f"Abra a bancada com dev abrir bancada {familia} {card_limpo} antes de ensaiar.",
+            proximo=f"dev abrir bancada {familia} {card_limpo}",
+            fatos={"caminho": str(esperada), "bancada": card_limpo},
+        )
+    )
+
+
 def _resolver_pasta_bancada(
     env: Mapping[str, str],
     familia: str,
@@ -1469,19 +1540,8 @@ def _resolver_pasta_bancada(
                 fatos={"caminho": pasta_rel},
             )
         )
-    arvore = _resolver_raiz_bancada(env) / "wt" / familia / card_limpo
-    if not arvore.is_dir():
-        raise ErroMigracao(
-            DetalheErro(
-                saida=1,
-                codigo="arquivo-inexistente",
-                recebido=str(arvore),
-                regra=f"Bancada do card '{card_limpo}' não encontrada em {arvore}.",
-                cura=f"Abra a bancada com dev abrir bancada {familia} {card_limpo} antes de ensaiar.",
-                proximo=f"dev abrir bancada {familia} {card_limpo}",
-                fatos={"caminho": str(arvore), "bancada": card_limpo},
-            )
-        )
+    wt_familia = _resolver_raiz_bancada(env) / "wt" / familia
+    arvore = _localizar_arvore_bancada(wt_familia, familia, card_limpo)
     arvore_real = Path(os.path.realpath(arvore))
     pasta_bruta = arvore / pasta_rel
     pasta_real = Path(os.path.realpath(pasta_bruta))
@@ -1662,6 +1722,7 @@ def executar_ensaiar(
     """Ensaia migrações pendentes da bancada de um card numa base de rascunho."""
     alvo_prod, mapa = _resolver_banco(banco, env)
     arvore_real, pasta_real = _resolver_pasta_bancada(env, mapa.familia, card, mapa.pasta)
+    bancada_resolvida = arvore_real.name
     arquivos = _carregar_arquivos_pasta(arvore_real, pasta_real, banco)
     sujeito = _exigir_sujeito(env, "ops migrar ensaiar")
     exec_prod = _garantir_executor_psql(alvo_prod)
@@ -1687,7 +1748,7 @@ def executar_ensaiar(
         )
     else:
         ts = datetime.now(UTC).strftime("%Y%m%dt%H%M%S")
-        card_safe = re.sub(r"[^a-z0-9_]", "_", card.strip().lstrip("#").lower())[:20] or "card"
+        card_safe = re.sub(r"[^a-z0-9_]", "_", bancada_resolvida.lower())[:20] or "card"
         nome_base = f"rascunho_{banco}_{card_safe}_{ts}"[:63]
         alvo_rasc = _preparar_base_rascunho(exec_prod, nome_base)
         criou_base = True
@@ -1697,7 +1758,7 @@ def executar_ensaiar(
         alvo=alvo_rasc,
         mapa=mapa,
         familia=mapa.familia,
-        sha=f"bancada:{card.strip().lstrip('#')}",
+        sha=f"bancada:{bancada_resolvida}",
         arquivos=arquivos,
     )
     try:
@@ -1727,7 +1788,7 @@ def executar_ensaiar(
         "base_rascunho": alvo_rasc.base,
         "base_mantida": bool(manter or not criou_base),
         "familia": mapa.familia,
-        "bancada": card.strip().lstrip("#"),
+        "bancada": bancada_resolvida,
         "pasta": mapa.pasta,
         "sujeito": sujeito,
         "aplicados": aplicados,
