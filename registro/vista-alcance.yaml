@@ -395,6 +395,8 @@ verificar:
     - casco
     - isolacao
     - segredo
+    - armario
+    - tunel
 permitido:
   verbos:
     acervo: todos
