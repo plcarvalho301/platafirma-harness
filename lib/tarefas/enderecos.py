@@ -99,29 +99,18 @@ def analisar_endereco(
             fatos={"esperado": FORMAS_ENDERECO_TEXTO},
         )
 
-    m_insumo = _RE_INSUMO.fullmatch(tok)
-    if m_insumo:
-        end = Endereco(tipo="insumo", bruto=bruto, ref=m_insumo.group(1))
-        return _conferir_tipo(end, aceitos, ato)
-
-    m_com = _RE_COMENTARIO.fullmatch(tok)
-    if m_com:
-        end = Endereco(tipo="comentario", bruto=bruto, ref=m_com.group(1))
-        return _conferir_tipo(end, aceitos, ato)
-
-    m_fluxo = _RE_FLUXO.fullmatch(tok)
-    if m_fluxo:
-        end = Endereco(tipo="fluxo", bruto=bruto, ref=m_fluxo.group(1))
-        return _conferir_tipo(end, aceitos, ato)
-
-    m_fig = _RE_FIGURA.fullmatch(tok)
-    if m_fig:
-        end = Endereco(tipo="figura", bruto=bruto, ref=m_fig.group(1))
-        return _conferir_tipo(end, aceitos, ato)
-
     if tok in ENDERECOS_FIXOS:
-        end = Endereco(tipo=tok, bruto=bruto, ref=tok)
-        return _conferir_tipo(end, aceitos, ato)
+        return _conferir_tipo(Endereco(tipo=tok, bruto=bruto, ref=tok), aceitos, ato)
+
+    for tipo_p, padrao in (
+        ("insumo", _RE_INSUMO),
+        ("comentario", _RE_COMENTARIO),
+        ("fluxo", _RE_FLUXO),
+        ("figura", _RE_FIGURA),
+    ):
+        m_p = padrao.fullmatch(tok)
+        if m_p:
+            return _conferir_tipo(Endereco(tipo=tipo_p, bruto=bruto, ref=m_p.group(1)), aceitos, ato)
 
     m_tarefa = _RE_TAREFA.fullmatch(tok)
     if m_tarefa:

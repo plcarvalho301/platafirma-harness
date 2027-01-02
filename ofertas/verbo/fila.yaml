@@ -53,6 +53,15 @@ operacoes:
     resumo: Lista baldes declarados com contagens, esquemas ou itens de um balde.
     forma:
       - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--filtro <campo=valor>]... [--esquemas] [--json]"
+    opcoes:
+      - opcao: "--situacao abertas|saidas|todas"
+        resumo: Filtra itens do balde pela situação (padrão abertas).
+      - opcao: "--filtro <campo=valor>"
+        resumo: Filtra itens do balde por campo declarado em dados (repetível).
+      - opcao: "--esquemas"
+        resumo: Devolve os schemas declarados de cada balde ativo com os eixos de triagem.
+      - opcao: "--json"
+        resumo: Emite a lista de baldes, esquemas ou itens em JSON.
     exemplo: "fila listar"
     obrigacao:
       manda:

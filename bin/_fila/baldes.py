@@ -1354,6 +1354,33 @@ def _extrair_eixos_schema(schema: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _balde_listar_esquemas(args: argparse.Namespace, onde: str) -> int:
+    if args.slug or args.filtros:
+        raise _ErroBalde(
+            saida=2,
+            codigo="combinacao-invalida",
+            onde=onde,
+            recebido=args.slug or ", ".join(args.filtros),
+            regra="opção --esquemas lista todos os schemas declarados sem slug nem filtro",
+            cura="Chame fila listar balde --esquemas [--json] sem informar slug nem --filtro.",
+            proximo=f"{onde} --help",
+        )
+    schemas = _buscar_schemas_baldes(onde)
+    if args.como_json:
+        _escrever_json({"total": len(schemas), "baldes": schemas})
+    elif not schemas:
+        _escrever("nenhum balde declarado")
+    else:
+        for sc in schemas:
+            eixos = _extrair_eixos_schema(sc)
+            eixos_txt = ", ".join(eixos) if eixos else "sem eixos"
+            _escrever(
+                f"{sc.get('balde') or ''} · {sc.get('nome') or ''} · "
+                f"[{sc.get('status') or 'ativo'}] · eixos: {eixos_txt}"
+            )
+    return 0
+
+
 def _balde_listar(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila listar balde", add_help=False)
     parser.add_argument("slug", nargs="?")
@@ -1367,30 +1394,7 @@ def _balde_listar(argv: list[str]) -> int:
     onde = "fila listar balde"
 
     if args.esquemas:
-        if args.slug or args.filtros:
-            raise _ErroBalde(
-                saida=2,
-                codigo="combinacao-invalida",
-                onde=onde,
-                recebido=args.slug or ", ".join(args.filtros),
-                regra="opção --esquemas lista todos os schemas declarados sem slug nem filtro",
-                cura="Chame fila listar balde --esquemas [--json] sem informar slug nem --filtro.",
-                proximo=f"{onde} --help",
-            )
-        schemas = _buscar_schemas_baldes(onde)
-        if args.como_json:
-            _escrever_json({"total": len(schemas), "baldes": schemas})
-        elif not schemas:
-            _escrever("nenhum balde declarado")
-        else:
-            for sc in schemas:
-                eixos = _extrair_eixos_schema(sc)
-                eixos_txt = ", ".join(eixos) if eixos else "sem eixos"
-                _escrever(
-                    f"{sc.get('balde') or ''} · {sc.get('nome') or ''} · "
-                    f"[{sc.get('status') or 'ativo'}] · eixos: {eixos_txt}"
-                )
-        return 0
+        return _balde_listar_esquemas(args, onde)
 
     if not args.slug:
         if args.filtros:

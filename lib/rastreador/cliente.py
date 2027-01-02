@@ -294,6 +294,40 @@ class ClienteRastreador:
         qs = _codificar_query(params)
         return f"{url}?{qs}" if qs else url
 
+    @staticmethod
+    def _decodificar_corpo(
+        status: int,
+        bruto: str,
+        *,
+        esperar_json: bool,
+        passo_ef: str,
+        escrita: bool,
+        idempotency_key: str | None,
+    ) -> Any:
+        http_sem_conteudo = 204
+        if not esperar_json:
+            return bruto
+        if status == http_sem_conteudo or not bruto.strip():
+            return None
+        try:
+            return json.loads(bruto)
+        except ValueError as exc:
+            raise ErroAPI(
+                saida=5 if escrita else 3,
+                codigo="indeterminavel" if escrita else "rastreador-indisponivel",
+                status=status,
+                detail="Resposta JSON ilegível devolvida pelo rastreador.",
+                fatos={
+                    "dependencia": "rastreador",
+                    "passo": passo_ef,
+                    "causa": f"json-invalido: {exc}",
+                },
+                passo=passo_ef,
+                escrita=escrita,
+                pedido=idempotency_key,
+                efeito="desconhecido" if escrita else "nenhum",
+            ) from exc
+
     def requisitar(
         self,
         metodo: str,
@@ -310,61 +344,30 @@ class ClienteRastreador:
         """Executa uma requisição HTTP contra a API v2 com retry seguro e tratamento RFC 9457."""
         url = self._montar_url(caminho, params)
         passo_ef = passo or f"{metodo} {_normalizar_caminho_api(caminho)}"
-        payload_bytes: bytes | None = None
-        if corpo is not None:
-            payload_bytes = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
-
-        headers = montar_cabecalhos(
-            self.env,
-            idempotency_key=idempotency_key,
-            tem_corpo=payload_bytes is not None,
-        )
+        payload_bytes = json.dumps(corpo, ensure_ascii=False).encode("utf-8") if corpo is not None else None
+        headers = montar_cabecalhos(self.env, idempotency_key=idempotency_key, tem_corpo=payload_bytes is not None)
         if accept:
             headers["Accept"] = accept
-        pode_repetir = (not escrita) or bool(idempotency_key)
-        tentativas = 2 if pode_repetir else 1
+        tentativas = 2 if ((not escrita) or bool(idempotency_key)) else 1
 
         ultima_exc: BaseException | None = None
         for tentativa in range(1, tentativas + 1):
-            req = urllib.request.Request(
-                url,
-                data=payload_bytes,
-                headers=headers,
-                method=metodo.upper(),
-            )
+            req = urllib.request.Request(url, data=payload_bytes, headers=headers, method=metodo.upper())
             try:
                 with urllib.request.urlopen(req, timeout=self.prazo_s) as resp:
                     status = int(resp.status)
                     resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                     bruto = resp.read().decode("utf-8", "replace")
-                    if not esperar_json:
-                        dados: Any = bruto
-                    elif status == 204 or not bruto.strip():
-                        dados = None
-                    else:
-                        try:
-                            dados = json.loads(bruto)
-                        except ValueError as exc:
-                            raise ErroAPI(
-                                saida=5 if escrita else 3,
-                                codigo="indeterminavel" if escrita else "rastreador-indisponivel",
-                                status=status,
-                                detail="Resposta JSON ilegível devolvida pelo rastreador.",
-                                fatos={
-                                    "dependencia": "rastreador",
-                                    "passo": passo_ef,
-                                    "causa": f"json-invalido: {exc}",
-                                },
-                                passo=passo_ef,
-                                escrita=escrita,
-                                pedido=idempotency_key,
-                                efeito="desconhecido" if escrita else "nenhum",
-                            ) from exc
+                    dados = self._decodificar_corpo(
+                        status,
+                        bruto,
+                        esperar_json=esperar_json,
+                        passo_ef=passo_ef,
+                        escrita=escrita,
+                        idempotency_key=idempotency_key,
+                    )
                     replay = resp_headers.get("x-idempotent-replay", "").lower() == "true"
-                    if isinstance(dados, Mapping) and "alterou" in dados:
-                        alterou = bool(dados["alterou"])
-                    else:
-                        alterou = not replay
+                    alterou = bool(dados["alterou"]) if isinstance(dados, Mapping) and "alterou" in dados else (not replay)
                     return RespostaAPI(
                         status=status,
                         dados=dados,
