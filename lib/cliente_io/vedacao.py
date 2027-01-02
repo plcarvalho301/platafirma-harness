@@ -9,11 +9,21 @@ from pathlib import Path
 _REPOS_CORE = frozenset({"core", "platafirma-core"})
 _CAMINHO_ARMARIO = "deploy/armario-de-chaves.yaml"
 _CAMINHO_CUSTODIA = "deploy/custodia-de-segredos.yaml"
+_MIN_SEG_TRILHA_SRV = 4
+_PAR_DEPLOY = 2
+
+
+@dataclass(frozen=True, slots=True)
+class RaizesVedacao:
+    """Raízes opcionais de instância e release para checagem pura de caminhos."""
+
+    instancia: Path | None = None
+    release_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class AlvoReservadoSeg:
-    """Identificação de artefato cuja leitura é reservada ao verbo `seg`."""
+    """Morada e chamada no verbo `seg` correspondentes a um caminho reservado."""
 
     morada: str
     chamada: str
@@ -196,36 +206,44 @@ def _eh_raiz_core(raiz: Path | None, release_dir: Path | None) -> bool:
     return False
 
 
+def _relativo_por_raizes_core(norm: str, *, raiz: Path | None, repositorio: str | None, release_dir: Path | None) -> str | None:
+    candidatos: list[str] = []
+    if raiz is not None and (_eh_repo_core(repositorio) or _eh_raiz_core(raiz, release_dir)):
+        candidatos.extend(_normalizar_posix(str(c)) for c in (raiz, _real(raiz)))
+    env_core = (os.environ.get("PF_CORE_DIR") or "").strip()
+    if env_core:
+        candidatos.append(_normalizar_posix(str(_real(Path(env_core)))))
+    rel = _normalizar_posix(str(_real(release_raiz(release_dir))))
+    candidatos.append(f"{rel}/current/core")
+    for base in candidatos:
+        if _sob_posix(norm, base):
+            return norm[len(base) :].lstrip("/")
+    for prefixo in (f"{rel}/platafirma-core/", f"{rel}/core/"):
+        if norm.startswith(prefixo):
+            _, _, depois = norm[len(prefixo) :].partition("/")
+            return depois
+    return None
+
+
+def _relativo_por_segmentos_core(norm: str) -> str | None:
+    partes = _segmentos_norm(norm)
+    for idx, seg in enumerate(partes):
+        if seg == "wt" and idx + _PAR_DEPLOY < len(partes) and partes[idx + 1] == "platafirma-core":
+            return "/".join(partes[idx + 3 :])
+        if seg == "platafirma-core":
+            return "/".join(partes[idx + 1 :])
+    return None
+
+
 def _relativo_em_core(norm: str, *, raiz: Path | None, repositorio: str | None, release_dir: Path | None) -> str | None:
     if not norm.startswith("/"):
         if _eh_repo_core(repositorio) or _eh_raiz_core(raiz, release_dir):
             return norm.lstrip("./") if norm != "." else ""
         return None
-    if raiz is not None and (_eh_repo_core(repositorio) or _eh_raiz_core(raiz, release_dir)):
-        for cand_raiz in (raiz, _real(raiz)):
-            r_norm = _normalizar_posix(str(cand_raiz))
-            if _sob_posix(norm, r_norm):
-                return norm[len(r_norm) :].lstrip("/")
-    env_core = (os.environ.get("PF_CORE_DIR") or "").strip()
-    if env_core:
-        c_norm = _normalizar_posix(str(_real(Path(env_core))))
-        if _sob_posix(norm, c_norm):
-            return norm[len(c_norm) :].lstrip("/")
-    rel = _normalizar_posix(str(_real(release_raiz(release_dir))))
-    if _sob_posix(norm, f"{rel}/current/core"):
-        return norm[len(f"{rel}/current/core") :].lstrip("/")
-    for prefixo in (f"{rel}/platafirma-core/", f"{rel}/core/"):
-        if norm.startswith(prefixo):
-            resto = norm[len(prefixo) :]
-            _, _, depois = resto.partition("/")
-            return depois
-    partes = _segmentos_norm(norm)
-    for idx, seg in enumerate(partes):
-        if seg == "wt" and idx + 2 < len(partes) and partes[idx + 1] == "platafirma-core":
-            return "/".join(partes[idx + 3 :])
-        if seg == "platafirma-core":
-            return "/".join(partes[idx + 1 :])
-    return None
+    achado = _relativo_por_raizes_core(norm, raiz=raiz, repositorio=repositorio, release_dir=release_dir)
+    if achado is not None:
+        return achado
+    return _relativo_por_segmentos_core(norm)
 
 
 def _relativo_trilha_seg(norm: str, *, instancia: Path | None) -> str | None:
@@ -242,8 +260,8 @@ def _relativo_trilha_seg(norm: str, *, instancia: Path | None) -> str | None:
         return norm[len(base_seg) :].lstrip("/")
     if _sob_posix(norm, "/srv/platafirma"):
         partes = [p for p in norm[len("/srv/platafirma") :].split("/") if p]
-        if len(partes) >= 4 and partes[1:4] == ["var", "log", "seg"]:
-            return "/".join(partes[4:])
+        if len(partes) >= _MIN_SEG_TRILHA_SRV and partes[1:_MIN_SEG_TRILHA_SRV] == ["var", "log", "seg"]:
+            return "/".join(partes[_MIN_SEG_TRILHA_SRV:])
     return None
 
 
@@ -257,37 +275,45 @@ def _montar_alvo_seg(morada: str, *, alvo: str = "", bancada_card: str | None = 
     return AlvoReservadoSeg(morada=morada, chamada=" ".join(partes), alvo=alvo, bancada=card if morada != "trilha" else "")
 
 
+def _alvo_no_core(rel_core: str, *, bancada_card: str | None) -> AlvoReservadoSeg | None:
+    if rel_core == _CAMINHO_ARMARIO:
+        return _montar_alvo_seg("armario", bancada_card=bancada_card)
+    if rel_core == _CAMINHO_CUSTODIA:
+        return _montar_alvo_seg("custodia", bancada_card=bancada_card)
+    if rel_core == "acesso":
+        return _montar_alvo_seg("acesso", bancada_card=bancada_card)
+    if rel_core.startswith("acesso/"):
+        return _montar_alvo_seg("acesso", alvo=rel_core[len("acesso/") :], bancada_card=bancada_card)
+    return None
+
+
 def alvo_reservado_seg(
     caminho: str | Path,
     *,
     raiz: Path | None = None,
     repositorio: str | None = None,
     bancada_card: str | None = None,
-    instancia: Path | None = None,
-    release_dir: Path | None = None,
+    raizes: RaizesVedacao | None = None,
 ) -> AlvoReservadoSeg | None:
-    """Reconhece artefatos cuja leitura é reservada ao verbo `seg` e devolve a chamada equivalente."""
+    """Reconhece artefatos reservados ao verbo `seg` e devolve a chamada equivalente."""
     bruto = str(caminho) if caminho is not None else ""
     if not bruto or not bruto.strip() or "\x00" in bruto:
         return None
+    inst = raizes.instancia if raizes is not None else None
+    rel_dir = raizes.release_dir if raizes is not None else None
     norm = _normalizar_posix(bruto)
-    trilha = _relativo_trilha_seg(norm, instancia=instancia)
+    trilha = _relativo_trilha_seg(norm, instancia=inst)
     if trilha is not None:
         return _montar_alvo_seg("trilha", alvo=trilha)
-    rel_core = _relativo_em_core(norm, raiz=raiz, repositorio=repositorio, release_dir=release_dir)
+    rel_core = _relativo_em_core(norm, raiz=raiz, repositorio=repositorio, release_dir=rel_dir)
     if rel_core is not None:
-        if rel_core == _CAMINHO_ARMARIO:
-            return _montar_alvo_seg("armario", bancada_card=bancada_card)
-        if rel_core == _CAMINHO_CUSTODIA:
-            return _montar_alvo_seg("custodia", bancada_card=bancada_card)
-        if rel_core == "acesso":
-            return _montar_alvo_seg("acesso", bancada_card=bancada_card)
-        if rel_core.startswith("acesso/"):
-            return _montar_alvo_seg("acesso", alvo=rel_core[len("acesso/") :], bancada_card=bancada_card)
+        no_core = _alvo_no_core(rel_core, bancada_card=bancada_card)
+        if no_core is not None:
+            return no_core
     partes = _segmentos_norm(norm)
-    if len(partes) >= 2 and partes[-2:] == ("deploy", "armario-de-chaves.yaml"):
+    if len(partes) >= _PAR_DEPLOY and partes[-_PAR_DEPLOY:] == ("deploy", "armario-de-chaves.yaml"):
         return _montar_alvo_seg("armario", bancada_card=bancada_card)
-    if len(partes) >= 2 and partes[-2:] == ("deploy", "custodia-de-segredos.yaml"):
+    if len(partes) >= _PAR_DEPLOY and partes[-_PAR_DEPLOY:] == ("deploy", "custodia-de-segredos.yaml"):
         return _montar_alvo_seg("custodia", bancada_card=bancada_card)
     return None
 
@@ -297,17 +323,7 @@ def eh_reservado_seg(
     *,
     raiz: Path | None = None,
     repositorio: str | None = None,
-    instancia: Path | None = None,
-    release_dir: Path | None = None,
+    raizes: RaizesVedacao | None = None,
 ) -> bool:
     """Indica se o caminho pertence aos artefatos reservados à leitura pelo verbo `seg`."""
-    return (
-        alvo_reservado_seg(
-            caminho,
-            raiz=raiz,
-            repositorio=repositorio,
-            instancia=instancia,
-            release_dir=release_dir,
-        )
-        is not None
-    )
+    return alvo_reservado_seg(caminho, raiz=raiz, repositorio=repositorio, raizes=raizes) is not None

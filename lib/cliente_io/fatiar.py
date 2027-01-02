@@ -15,6 +15,7 @@ from typing import Any
 from .recusa import Recusa
 from .vedacao import (
     AlvoReservadoSeg,
+    RaizesVedacao,
     alvo_reservado_seg,
     bancada,
     eh_reservado_seg,
@@ -371,6 +372,28 @@ def _vizinhanca(p: Path) -> dict[str, Any]:
     return r
 
 
+def _listar_diretorio(caminho: Path, opcoes: dict[str, Any]) -> dict[str, Any]:
+    if opcoes.get("offset") is not None:
+        return _erro("offset não se aplica a diretório: a listagem pagina por linhas", "gramatica")
+    termo = str(opcoes.get("termo") or "").strip().casefold()
+    try:
+        itens = []
+        for e in os.scandir(caminho):
+            if eh_segredo(e.path) or eh_reservado_seg(e.path):
+                continue
+            if termo and termo not in e.name.casefold():
+                continue
+            itens.append(f"{e.name}/" if e.is_dir() else f"{e.name}  {e.stat().st_size}")
+        itens.sort()
+    except OSError as exc:
+        return _erro(f"não consegui listar: {exc.strerror}", "caminho", caminho=str(caminho))
+    dados_dir = "".join(f"{it}\n" for it in itens).encode("utf-8")
+    res_d = _processar_bytes(dados_dir, caminho, {k: v for k, v in opcoes.items() if k != "termo"})
+    res_d["diretorio"] = True
+    res_d["total"] = len(itens)
+    return res_d
+
+
 def le_memoria(dados: bytes, nome: str = "memoria.txt", **opcoes: Any) -> dict[str, Any]:
     """Lê bytes em memória com fatiamento por linhas ou bytes UTF-8."""
     return _processar_bytes(dados, Path(nome), opcoes)
@@ -391,25 +414,7 @@ def le(p: Path | str, **opcoes: Any) -> dict[str, Any]:
         return _erro(f"não consegui ler: {exc.strerror}", "caminho", caminho=str(caminho), exit_code=5)
 
     if _stat.S_ISDIR(st.st_mode):
-        if opcoes.get("offset") is not None:
-            return _erro("offset não se aplica a diretório: a listagem pagina por linhas", "gramatica")
-        termo = str(opcoes.get("termo") or "").strip().casefold()
-        try:
-            itens = []
-            for e in os.scandir(caminho):
-                if eh_segredo(e.path) or eh_reservado_seg(e.path):
-                    continue
-                if termo and termo not in e.name.casefold():
-                    continue
-                itens.append(f"{e.name}/" if e.is_dir() else f"{e.name}  {e.stat().st_size}")
-            itens.sort()
-        except OSError as exc:
-            return _erro(f"não consegui listar: {exc.strerror}", "caminho", caminho=str(caminho))
-        dados_dir = "".join(f"{it}\n" for it in itens).encode("utf-8")
-        res_d = _processar_bytes(dados_dir, caminho, {k: v for k, v in opcoes.items() if k != "termo"})
-        res_d["diretorio"] = True
-        res_d["total"] = len(itens)
-        return res_d
+        return _listar_diretorio(caminho, opcoes)
 
     if not _stat.S_ISREG(st.st_mode):
         return _erro("existe mas não é arquivo comum (socket, fifo ou dispositivo)", "caminho", caminho=str(caminho))
@@ -428,7 +433,8 @@ def ler(caminho: str | Path, **opcoes: Any) -> dict[str, Any]:
     p = Path(caminho)
     if eh_segredo(p, instancia=inst, release_dir=rel):
         return _erro("segredo: leitura recusada", "recusado", recusado=True, exit_code=4)
-    reservado = alvo_reservado_seg(p, instancia=inst, release_dir=rel)
+    raizes_ved = RaizesVedacao(instancia=inst, release_dir=rel)
+    reservado = alvo_reservado_seg(p, raizes=raizes_ved)
     if reservado is not None:
         return _erro(
             f"leitura reservada ao verbo seg; use '{reservado.chamada}'",
@@ -438,7 +444,7 @@ def ler(caminho: str | Path, **opcoes: Any) -> dict[str, Any]:
             proximo=reservado.chamada,
         )
     alvo_real = os.path.realpath(p)
-    reservado_real = alvo_reservado_seg(alvo_real, instancia=inst, release_dir=rel)
+    reservado_real = alvo_reservado_seg(alvo_real, raizes=raizes_ved)
     if reservado_real is not None:
         return _erro(
             f"leitura reservada ao verbo seg; use '{reservado_real.chamada}'",
@@ -619,26 +625,35 @@ def _parse_int_nao_negativo(valor: str, flag: str, rotulo: str, *, minimo: int =
     return n
 
 
+_FLAGS_CAMPO_TEXTO = {
+    "--arquivo": ("caminho", "caminho"),
+    "--caminho-logico": ("caminho_logico", "caminho"),
+    "--checar-vedado": ("checar_vedado", "caminho"),
+    "--repositorio": ("repositorio", "valor"),
+}
+
+
+def _aplicar_flag_bytes(ped: _CliPedido, tok: str, valor: str | None) -> str | None:
+    minimo = 0 if tok == "--offset" else 1
+    if valor is None:
+        return f"{ped.rotulo}: {tok} pede um número de bytes (>= {minimo})\n"
+    parsed = _parse_int_nao_negativo(valor, tok, ped.rotulo, minimo=minimo)
+    if isinstance(parsed, tuple):
+        return parsed[1]
+    if tok == "--offset":
+        ped.offset = parsed
+    else:
+        ped.max_bytes = parsed
+        ped.inteiro = False
+    return None
+
+
 def _aplicar_flag_valor(ped: _CliPedido, tok: str, valor: str | None) -> str | None:
-    if tok == "--arquivo":
+    if tok in _FLAGS_CAMPO_TEXTO:
+        campo, esperado = _FLAGS_CAMPO_TEXTO[tok]
         if valor is None:
-            return f"{ped.rotulo}: --arquivo exige caminho\n"
-        ped.caminho = valor
-        return None
-    if tok == "--caminho-logico":
-        if valor is None:
-            return f"{ped.rotulo}: --caminho-logico exige caminho\n"
-        ped.caminho_logico = valor
-        return None
-    if tok == "--checar-vedado":
-        if valor is None:
-            return f"{ped.rotulo}: --checar-vedado exige caminho\n"
-        ped.checar_vedado = valor
-        return None
-    if tok == "--repositorio":
-        if valor is None:
-            return f"{ped.rotulo}: --repositorio exige valor\n"
-        ped.repositorio = valor
+            return f"{ped.rotulo}: {tok} exige {esperado}\n"
+        setattr(ped, campo, valor)
         return None
     if tok == "--rotulo":
         if valor is None:
@@ -651,18 +666,7 @@ def _aplicar_flag_valor(ped: _CliPedido, tok: str, valor: str | None) -> str | N
         ped.linhas = valor
         return None
     if tok in ("--offset", "--max-bytes"):
-        minimo = 0 if tok == "--offset" else 1
-        if valor is None:
-            return f"{ped.rotulo}: {tok} pede um número de bytes (>= {minimo})\n"
-        parsed = _parse_int_nao_negativo(valor, tok, ped.rotulo, minimo=minimo)
-        if isinstance(parsed, tuple):
-            return parsed[1]
-        if tok == "--offset":
-            ped.offset = parsed
-        else:
-            ped.max_bytes = parsed
-            ped.inteiro = False
-        return None
+        return _aplicar_flag_bytes(ped, tok, valor)
     return f"{ped.rotulo}: opção desconhecida: {tok}\n"
 
 
