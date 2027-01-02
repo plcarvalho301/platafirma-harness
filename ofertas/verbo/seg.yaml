@@ -185,11 +185,10 @@ operacoes:
   - nome: oscap
     ato_catalogo: verificar
     modo: leitura
-    resumo: Avalia o casco do servidor com OpenSCAP, lista as falhas de uma avaliação ou repassa argumentos à ferramenta.
+    resumo: Avalia o casco do servidor com OpenSCAP ou lista as falhas de uma avaliação.
     forma:
       - "seg oscap avaliar <perfil>"
       - "seg oscap falhas <log>"
-      - "seg oscap -- <args-nativos>..."
     exemplo: "seg oscap avaliar cis_level1_server"
     obrigacao:
       manda:
@@ -212,13 +211,14 @@ operacoes:
           tipo: string
           significado: Quantas regras passaram, falharam ou não foram avaliadas, com o caminho do relatório.
           pode_faltar: true
-          se_faltar: A chamada foi falhas ou repasse, e volta a saída dela.
+          se_faltar: A chamada foi falhas, e volta a lista de regras reprovadas.
       muda: "nada"
       repeticao: so-le
     recusas:
       - forma-invalida
       - flag-desconhecida
       - acesso-negado
+      - repasse-pela-porta-proibido
       - arquivo-inexistente
       - perfil-ausente
       - casco-nao-conforme
@@ -294,7 +294,6 @@ operacoes:
       - "seg keycloak cadastrar-cliente <clientId> --redirect <uri> [--redirect <uri>...] [--json]"
       - "seg keycloak ajustar-fluxo <nome> [--uso <momento>] [--descricao <texto>] [--json]"
       - "seg keycloak entradas [--de <AAAA-MM-DD>] [--ate <AAAA-MM-DD>] [--cliente <clientId>] [--tipo <tipo>] [--limite <n>] [--json]"
-      - "seg keycloak -- <args-nativos>..."
     opcoes:
       - opcao: "--redirect <uri>"
         resumo: URI de retorno OAuth do cliente em cadastrar-cliente (repetível).
@@ -320,13 +319,7 @@ operacoes:
         - nome: forma
           tipo: string
           significado: Subcomando de keycloak (entrar, cadastrar-cliente, ajustar-fluxo ou entradas).
-          pode_faltar: true
-          se_faltar: Aceita o repasse nativo via -- até a retirada na etapa seguinte.
-        - nome: args-nativos
-          tipo: array
-          significado: Argumentos do cliente administrativo, depois da barra dupla.
-          pode_faltar: true
-          se_faltar: Usado apenas no repasse nativo.
+          pode_faltar: false
       credencial: "Concessão de escrita em controles."
       antes:
         - O provedor de identidade está no ar.
@@ -345,44 +338,16 @@ operacoes:
       - entrada-vazia
       - forma-invalida
       - flag-desconhecida
+      - repasse-pela-porta-proibido
       - recusa-do-provedor
       - dependencia-indisponivel
-      - acesso-negado
-
-  - nome: openssl
-    ato_catalogo: ler
-    modo: leitura
-    resumo: Repassa um comando ao OpenSSL com o provedor de criptografia pós-quântica carregado.
-    forma:
-      - "seg openssl -- <args-nativos>..."
-    exemplo: "seg openssl -- list -providers"
-    obrigacao:
-      manda:
-        - nome: args-nativos
-          tipo: array
-          significado: Argumentos do OpenSSL, depois da barra dupla.
-          pode_faltar: false
-      credencial: "Concessão de leitura em controles."
-      antes: []
-    contrapartida:
-      volta:
-        - nome: saida
-          tipo: string
-          significado: Saída do OpenSSL.
-          pode_faltar: false
-      muda: "nada"
-      repeticao: so-le
-    recusas:
-      - forma-invalida
-      - flag-desconhecida
       - acesso-negado
 
   - nome: segredo
     ato_catalogo: escrever
     modo: leitura|escrita
-    resumo: Lê, lista, resume, grava, gera, importa, rotaciona, confere e apaga segredos do cofre da instância.
+    resumo: Lista, resume, grava, gera, importa, rotaciona, confere e apaga segredos do cofre da instância.
     forma:
-      - "seg segredo ler <stack>/<nome>|<nome>"
       - "seg segredo listar [<stack>]"
       - "seg segredo resumo [<stack>]"
       - "seg segredo gravar <stack>/<nome>"
@@ -426,7 +391,7 @@ operacoes:
         - nome: forma
           tipo: string
           significado: O que fazer com o segredo no cofre.
-          valores: [ler, listar, resumo, gravar, gerar, importar, rotacionar, exigidos, apagar]
+          valores: [listar, resumo, gravar, gerar, importar, rotacionar, exigidos, apagar]
           pode_faltar: false
         - nome: alvo
           tipo: string
@@ -444,9 +409,9 @@ operacoes:
       volta:
         - nome: resultado
           tipo: string
-          significado: Lista, conferência ou confirmação pedida; o valor do segredo só volta na forma ler.
+          significado: Lista, conferência ou confirmação pedida, sempre sem valor de segredo.
           pode_faltar: false
-      muda: As formas ler, listar, resumo e exigidos não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta.
+      muda: As formas listar, resumo e exigidos não mudam nada, nem apagar sem --confirmar. As formas gravar, gerar, importar e rotacionar trocam o valor no cofre, e gerar e rotacionar sorteiam outro a cada chamada. A forma apagar com --confirmar não tem volta.
       repeticao: repete-sem-efeito-novo
     recusas:
       - argumento-ausente
@@ -617,6 +582,14 @@ codigos:
     diagnostico: "O provedor de identidade recusou a operação."
     cura: "Corrija a causa devolvida pelo provedor antes de repetir."
     proximo: "seg keycloak --help"
+  - codigo: repasse-pela-porta-proibido
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "O repasse livre via -- pela porta foi retirado para isolar o ferramental de segurança."
+    cura: "Use os atos próprios de seg (como seg oscap avaliar, seg keycloak cadastrar-cliente, ajustar-fluxo ou entradas)."
+    proximo: "seg --help"
   - codigo: leitura-pela-porta-proibida
     classe_saida: bloqueio
     saida: 4

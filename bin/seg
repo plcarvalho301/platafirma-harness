@@ -278,6 +278,18 @@ cmd_desligar() {
   exec "$py" "$(_seg_desligar_py)" desligar "$sujeito" --executar
 }
 
+_seg_recusar_se_da_porta() {  # $1=ato $2=recebido
+  if [ -n "${PF_PORTA_PID:-}" ] && [ "$PPID" = "$PF_PORTA_PID" ]; then
+    _seg_recusar 4 "repasse-pela-porta-proibido" "seg $1" "$2" \
+      "interface-de-verbo:seg#o-que-trava-o-contrato" \
+      "Repasse livre pela porta é proibido; use os atos próprios de seg." \
+      "seg --help"
+  fi
+  if [ -n "${PF_PORTA_PID:-}" ] && [ "$PPID" != "$PF_PORTA_PID" ]; then
+    unset PF_DESFECHO_ARQUIVO
+  fi
+}
+
 cmd_segredo_ler() {
   # O verbo que consome o segredo chama esta forma por dentro e herda da porta o arquivo de
   # desfecho; gravada ali, a recusa daqui tomaria o lugar do resultado dele.
@@ -1171,6 +1183,7 @@ case "$SUB" in
 
   oscap)
     if [ "$TEM_BARREIRA" -eq 1 ]; then
+      _seg_recusar_se_da_porta oscap "-- ${NATIVOS[*]}"
       [ "${#NATIVOS[@]}" -ge 1 ] || ajuda_recusar_uso seg oscap --recebido "--"
       _seg_exigir_oscap "seg oscap" "${NATIVOS[0]}"
       exec oscap "${NATIVOS[@]}"
@@ -1282,6 +1295,7 @@ case "$SUB" in
         ;;
       *)
         if [ "$TEM_BARREIRA" -eq 1 ] && [ "${#NATIVOS[@]}" -ge 1 ]; then
+          _seg_recusar_se_da_porta keycloak "-- ${NATIVOS[*]}"
           cmd_keycloak_nativo "${NATIVOS[@]}"
         fi
         case "$ATO" in
@@ -1293,6 +1307,7 @@ case "$SUB" in
     ;;
 
   openssl)
+    _seg_recusar_se_da_porta openssl "${ARGS[*]:1} ${NATIVOS[*]}"
     if [ "$TEM_BARREIRA" -ne 1 ] || [ "${#NATIVOS[@]}" -lt 1 ]; then
       case "$ATO" in
         -*) ajuda_recusar_flag seg openssl "$ATO" ;;

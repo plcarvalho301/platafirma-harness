@@ -99,11 +99,10 @@ operacoes:
     escrita: false
     tempo_maximo: 600s
     operacao: a avaliação de segurança do servidor
-    resumo: avalia o casco com OpenSCAP, lista falhas ou repassa argumentos via --
+    resumo: avalia o casco com OpenSCAP ou lista falhas de uma avaliação
     uso:
       - "seg oscap avaliar <perfil>"
       - "seg oscap falhas <log>"
-      - "seg oscap -- <args-nativos>..."
     subcomandos:
       - avaliar
       - falhas
@@ -141,7 +140,6 @@ operacoes:
       - "seg keycloak cadastrar-cliente <clientId> --redirect <uri> [--redirect <uri>...] [--json]"
       - "seg keycloak ajustar-fluxo <nome> [--uso <momento>] [--descricao <texto>] [--json]"
       - "seg keycloak entradas [--de <AAAA-MM-DD>] [--ate <AAAA-MM-DD>] [--cliente <clientId>] [--tipo <tipo>] [--limite <n>] [--json]"
-      - "seg keycloak -- <args-nativos>..."
     flags:
       - flag: "--redirect <uri>"
         resumo: "em cadastrar-cliente: URI de retorno OAuth do cliente (repetível)"
@@ -189,20 +187,11 @@ operacoes:
         exemplo: "seg keycloak entradas"
     exemplo: "seg keycloak entradas"
 
-  - nome: openssl
-    ato_catalogo: ler
-    escrita: false
-    operacao: a operação de criptografia
-    resumo: repassa comando nativo ao openssl carregado com oqsprovider
-    uso:
-      - "seg openssl -- <args-nativos>..."
-    exemplo: "seg openssl -- list -providers"
-
   - nome: segredo
     ato_catalogo: escrever
     escrita: true
     operacao: a operação com o segredo
-    resumo: opera o cofre de segredos da instância (valor nunca atravessa a porta; custódias de segredo ficam no fichário via busca e casa)
+    resumo: opera o cofre de segredos da instância (valor nunca atravessa a porta; prescrições de custódia ficam em seg ler custodia)
     uso:
       - "seg segredo <subcomando> [args]"
     flags:
@@ -225,7 +214,6 @@ operacoes:
       - flag: "--confirmar"
         resumo: "em apagar: destrói sem volta (sem ela, ensaio)"
     subcomandos:
-      - ler
       - listar
       - resumo
       - gravar
@@ -250,13 +238,6 @@ operacoes:
         uso:
           - "seg segredo resumo [<stack>]"
         exemplo: "seg segredo resumo <stack>"
-      - nome: ler
-        resumo: >-
-          lê valor no cofre (só dentro de verbo; porta/TTY recusam com saída 4). Pela porta a leitura
-          é negada: quem precisa do valor é o processo que o usa, e a conversa nunca o recebe
-        uso:
-          - "seg segredo ler <stack>/<nome>|<nome>"
-        exemplo: "seg segredo ler <stack>/<nome>"
       - nome: gravar
         resumo: grava no cofre em 0600 o valor recebido por stdin
         uso:
@@ -646,6 +627,14 @@ codigos:
           verbo: "seg"
           ato: "keycloak"
           args: ["--help"]
+  - codigo: repasse-pela-porta-proibido
+    situacao: politica-negou
+    frase: "O repasse livre desta ferramenta não é aceito pela porta; nada rodou."
+    atos: [oscap, keycloak]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "O repasse nativo via -- pela porta foi retirado para isolar o ferramental de segurança."
+    cura: "Use os atos próprios de seg (como seg oscap avaliar, seg keycloak cadastrar-cliente, ajustar-fluxo ou entradas)."
+    proximo: "seg --help"
   - codigo: leitura-pela-porta-proibida
     situacao: politica-negou
     atos: [segredo]
