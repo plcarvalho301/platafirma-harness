@@ -27,9 +27,8 @@ _pg_senha_sem_dependencia() { _pg_senha_recusar 3 "dependencia-indisponivel" "" 
 
 # Allowlist slug -> "contêiner:dono:base". Bash puro: o verbo roda com PATH mínimo, e o
 # registro tem uma chave por linha.
-_pg_senha_bancos() {
+_pg_senha_bancos_arquivo() {
   local reg="$1" _l _s="" _c="" _b="" _d="" _k="" _v=""
-  declare -gA PG_SENHA_BANCOS=()
   [ -r "$reg" ] || return 1
   while IFS= read -r _l || [ -n "$_l" ]; do
     if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
@@ -47,6 +46,16 @@ _pg_senha_bancos() {
       PG_SENHA_BANCOS[$_s]="$_c:$_d:$_b"; _s=""
     fi
   done <"$reg"
+  return 0
+}
+
+_pg_senha_bancos() {
+  local reg="$1" reg_res="${2:-}"
+  declare -gA PG_SENHA_BANCOS=()
+  _pg_senha_bancos_arquivo "$reg" || return 1
+  if [ -n "$reg_res" ] && [ -r "$reg_res" ]; then
+    _pg_senha_bancos_arquivo "$reg_res" || return 1
+  fi
   [ "${#PG_SENHA_BANCOS[@]}" -gt 0 ]
 }
 
@@ -57,9 +66,10 @@ pg_senha_trocar() {
   [ -n "$banco" ] && [ -n "$role" ] && [ "${#alvos[@]}" -gt 0 ] \
     || _pg_senha_recusar 2 "argumento-ausente" "" "argumento=<stack>/<nome> --postgres <banco> <papel>"
 
-  local reg validos
+  local reg reg_res validos
   reg="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
-  _pg_senha_bancos "$reg" || _pg_senha_sem_dependencia "registro de bancos em $reg"
+  reg_res="${PF_BANCOS_RESERVADOS_JSON:-$(dirname "$reg")/bancos-reservados.json}"
+  _pg_senha_bancos "$reg" "$reg_res" || _pg_senha_sem_dependencia "registro de bancos em $reg"
   validos="${!PG_SENHA_BANCOS[*]}"
   [ -n "${PG_SENHA_BANCOS[$banco]:-}" ] \
     || _pg_senha_recusar 2 "valor-fora-da-lista" "$banco" \

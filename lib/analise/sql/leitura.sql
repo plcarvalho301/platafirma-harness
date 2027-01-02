@@ -5,7 +5,7 @@
 -- transação só de leitura por padrão. O acesso às vistas declaradas (ex.: esquema `vista` ou
 -- `casa_leitura`) é concedido explicitamente pela migração de vistas de cada banco.
 -- Não tem senha: entra só pelo socket local do contêiner (docker exec), como a sonda de saúde.
--- Rollback: DROP ROLE analise_leitura;
+-- Rollback: DROP OWNED BY analise_leitura; DROP ROLE analise_leitura;
 SET LOCAL lock_timeout = '5s';
 DO $$
 BEGIN

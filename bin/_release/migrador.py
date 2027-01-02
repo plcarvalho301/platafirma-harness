@@ -263,8 +263,14 @@ def _carregar_mapa_migracoes(env: Mapping[str, str]) -> dict[str, MapaBanco]:
     return mapa
 
 
-def _carregar_bancos_json(env: Mapping[str, str]) -> dict[str, AlvoBanco]:
-    caminho = _caminho_bancos_json(env)
+def _caminho_bancos_reservados_json(env: Mapping[str, str], caminho_comum: Path) -> Path:
+    override = (env.get("PF_BANCOS_RESERVADOS_JSON") or "").strip()
+    if override:
+        return Path(override)
+    return caminho_comum.with_name("bancos-reservados.json")
+
+
+def _ler_arquivo_bancos(caminho: Path) -> dict[str, AlvoBanco]:
     try:
         bruto = json.loads(caminho.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -318,6 +324,15 @@ def _carregar_bancos_json(env: Mapping[str, str]) -> dict[str, AlvoBanco]:
         base = str(entrada.get("base") or "").strip()
         if ctr and dono and base:
             bancos[str(slug)] = AlvoBanco(slug=str(slug), conteiner=ctr, dono=dono, base=base)
+    return bancos
+
+
+def _carregar_bancos_json(env: Mapping[str, str]) -> dict[str, AlvoBanco]:
+    caminho = _caminho_bancos_json(env)
+    bancos = _ler_arquivo_bancos(caminho)
+    reservados = _caminho_bancos_reservados_json(env, caminho)
+    if reservados.is_file():
+        bancos.update(_ler_arquivo_bancos(reservados))
     return bancos
 
 

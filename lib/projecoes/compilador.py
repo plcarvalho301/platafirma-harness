@@ -601,10 +601,22 @@ def compilar_familias(fichas_repo: Sequence[Mapping[str, Any]]) -> dict[str, str
     return dict(sorted(familias.items()))
 
 
-def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Compila o inventário de bancos da casa a partir das fichas de `substrato`."""
+def _eh_leitura_reservada(ficha: Mapping[str, Any]) -> bool:
+    val = _escalar(_primeiro_campo(ficha, "leitura-reservada", "leitura_reservada", padrao=False), False)
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("true", "sim", "1")
+
+
+def _compilar_bancos_filtrado(
+    fichas_substrato: Sequence[Mapping[str, Any]],
+    *,
+    reservados: bool,
+) -> dict[str, dict[str, Any]]:
     bancos: dict[str, dict[str, Any]] = {}
     for ficha in fichas_substrato:
+        if _eh_leitura_reservada(ficha) is not reservados:
+            continue
         conteiner = str(_escalar(_primeiro_campo(ficha, "conteiner", "container", padrao="")) or "").strip()
         base = str(_escalar(_primeiro_campo(ficha, "base", "banco-base", "banco_base", padrao="")) or "").strip()
         dono = str(_escalar(_primeiro_campo(ficha, "dono-banco", "dono_banco", "dono", padrao="")) or "").strip()
@@ -636,6 +648,16 @@ def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, 
             entrada["o_que_guarda"] = guarda
         bancos[slug_banco] = entrada
     return dict(sorted(bancos.items()))
+
+
+def compilar_bancos(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Compila o inventário de bancos abertos da casa a partir das fichas de `substrato`."""
+    return _compilar_bancos_filtrado(fichas_substrato, reservados=False)
+
+
+def compilar_bancos_reservados(fichas_substrato: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Compila o inventário de bancos com `leitura-reservada` a partir das fichas de `substrato`."""
+    return _compilar_bancos_filtrado(fichas_substrato, reservados=True)
 
 
 _CANAL_HUB_DA_CASA = "canal:hub-da-casa"
@@ -2134,6 +2156,21 @@ def _montar_pacotes_json(
                 nome: conteudo,
             },
         )
+    bancos_reservados = compilar_bancos_reservados(por_classe.get("substrato", ()))
+    pacotes["bancos_reservados"] = (
+        "bancos-reservados.json",
+        ["classe:substrato"],
+        {
+            "procedencia": _construir_procedencia(
+                fichas=["classe:substrato"],
+                fornada=fornada,
+                revisao=revisao,
+                compilado_em=ts,
+                conteudo=bancos_reservados,
+            ),
+            "bancos": bancos_reservados,
+        },
+    )
     return pacotes
 
 
