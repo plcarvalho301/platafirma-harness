@@ -108,5 +108,10 @@
     "tipo": "preparacao",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/historia-do-trabalho"
+  },
+  "fidelidade-das-impressoes": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/fidelidade-das-impressoes"
   }
 }

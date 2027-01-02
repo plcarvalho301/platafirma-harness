@@ -21,7 +21,7 @@ from .cards import _faixa, _linhas_do_termo, _parte, _proximo
 from .conceito import normalizar_termo
 
 REGRA_LER = "interface-de-verbo:busca#leitura-pela-chave"
-CLASSES_DO_ACERVO = frozenset({"obra", "secao", "conceito"})
+CLASSES_DO_ACERVO = frozenset({"obra", "secao", "conceito", "impressao"})
 _RE_CODIGO_CONCEITO = re.compile(r"^c\d+$", re.IGNORECASE)
 _STATUS_AUSENTE = frozenset({404, 410})
 _LIMITE_BUSCA_CONCEITO = 100
@@ -256,6 +256,14 @@ def _ler_obra(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> dic
     return _montar_leitura(_MetaLeitura(chave, "obra", f"obra:{codigo}", versao), dados, seletor)
 
 
+def _ler_impressao(cliente: ClienteAcervo, chave: str, ref: str, seletor: Any) -> dict[str, Any]:
+    resp = cliente.ler_impressao(ref)
+    dados = resp.dados if isinstance(resp.dados, Mapping) else {}
+    obra_canon = str(dados.get("obra") or ref)
+    versao = resp.etag or str(dados.get("hash") or "")
+    return _montar_leitura(_MetaLeitura(chave, "impressao", f"impressao:{obra_canon}", versao), dados, seletor)
+
+
 def _ler_conceito(
     cliente: ClienteAcervo,
     chave: str,
@@ -303,6 +311,8 @@ def _ler_um(
                 return _ler_obra(cliente, chave, ref, seletor)
             if classe == "secao":
                 return _ler_secao(cliente, chave, ref, seletor)
+            if classe == "impressao":
+                return _ler_impressao(cliente, chave, ref, seletor)
             return _ler_conceito(cliente, chave, ref, seletor, buscar_ficha_casa)
         except ErroAPI as exc:
             raise _recusa_da_api(exc, chave=chave, classe=classe) from exc
