@@ -465,12 +465,11 @@ def compilar_processos(
 def validar_retrato_processos(arvore_harness: Path, payload: Mapping[str, Any]) -> None:
     """Valida o documento final de `processos.json` contra `projecao-processos.schema.json`."""
     esquema = _carregar_esquema_processos(arvore_harness)
-    registro = referencing.Registry()
     erros = _conferir_esquema(
+        "processos.json",
         payload,
         esquema,
-        registro,
-        rel=CAMINHO_ESQUEMA_PROCESSOS.as_posix(),
+        referencing.Registry(),
     )
     if erros:
         raise ErroCompilacaoProcessos(erros)
