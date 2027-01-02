@@ -1,4 +1,13 @@
 #!/opt/platafirma/current/venv/harness/bin/python
+# dados — opera o plano de dados transversal da casa
+# capacidade: distribuicoes
+# dono: dados
+# componente: analise
+# classe: B
+# use para: listar bancos consultáveis e vistas declaradas, rodar sondagem SQL somente de leitura em vistas na exploração escavar, carregar tabela de pouso e conduzir receitas, bases, resultados e entregas
+# atos: listar (leitura, analise), ler (leitura, analise), consultar (leitura, analise), criar (escrita, analise), despachar (escrita, analise), verificar (leitura, analise), entregar (escrita, analise), apagar (escrita, analise)
+# forma: texto
+# cauda: sim
 """Ponto de entrada do executável `bin/dados` para o plano de dados transversal."""
 
 from __future__ import annotations
