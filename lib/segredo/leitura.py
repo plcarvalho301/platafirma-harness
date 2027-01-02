@@ -23,7 +23,7 @@ _OPS_DIR = Path(__file__).resolve().parents[2] / "bin" / "_ops"
 if str(_OPS_DIR) not in sys.path:
     sys.path.insert(0, str(_OPS_DIR))
 
-from ler_log_publicado import (  # noqa: E402
+from ler_log_publicado import (
     FLAGS_COM_VALOR_LEITURA,
     _aplicar_linhas,
     _padrao_do_termo,
@@ -188,7 +188,6 @@ def _ler_arquivo_fatiado(
     morada: str,
     origem: str,
     caminho_logico: str,
-    alvo_proximo: str,
     op: OpcoesLeitura,
 ) -> dict[str, Any]:
     onde = f"seg ler {morada}"
@@ -218,8 +217,9 @@ def _ler_arquivo_fatiado(
         "parcial": parcial,
     }
     if parcial:
+        alvo_prox = f" {caminho_logico.removeprefix('acesso/')}" if morada == "acesso" else ""
         flag_b = f" --bancada {op.bancada_card}" if op.bancada_card else ""
-        payload["proximo"] = f"{onde}{alvo_proximo}{flag_b} --offset {op.offset + servidos}"
+        payload["proximo"] = f"{onde}{alvo_prox}{flag_b} --offset {op.offset + servidos}"
     return payload
 
 
@@ -303,7 +303,6 @@ def ler_armario(opcoes: OpcoesLeitura | None = None) -> dict[str, Any]:
         morada="armario",
         origem=origem,
         caminho_logico="deploy/armario-de-chaves.yaml",
-        alvo_proximo="",
         op=op,
     )
 
@@ -332,7 +331,6 @@ def ler_acesso(arquivo: str | None = None, opcoes: OpcoesLeitura | None = None) 
         morada="acesso",
         origem=origem,
         caminho_logico=f"acesso/{rel_norm}",
-        alvo_proximo=f" {rel_norm}",
         op=op,
     )
 
