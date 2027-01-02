@@ -61,8 +61,8 @@ from .producao_operacao import (
 )
 from .producao_porta import verificar_stack_porta
 from .producao_rotina import verificar_rotinas_da_stack
-from .producao_taipa import verificar_contrato_servidor_telas
 from .producao_seguranca import executar_verificacao_seguranca
+from .producao_taipa import verificar_contrato_servidor_telas
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
 _PROFUNDIDADE_MAX = 4
@@ -1882,17 +1882,25 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
         )
 
     item, _ = _verificar_servico_ficha(chave_alvo, ficha_svc, ficha_stack, conts_stack, (), ctx)
-    if chave_alvo == "servico:taipa:servidor-das-telas" and item.resultado == "sim":
-        itens_t, no_t = verificar_contrato_servidor_telas(ctx)
-        if no_t:
-            raise parcial_nao_olhado(
-                "taipa",
-                chave_alvo,
-                "o contrato das rotas /api/rastreador/* do servidor das telas não pôde ser conferido",
-                [item, *itens_t],
-            )
-        return [item, *itens_t]
-    return [item]
+    return _extras_servico_unico(chave_alvo, item, ctx)
+
+
+def _extras_servico_unico(
+    chave_alvo: str,
+    item: VereditoItem,
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    if chave_alvo != "servico:taipa:servidor-das-telas" or item.resultado != "sim":
+        return [item]
+    itens_t, no_t = verificar_contrato_servidor_telas(ctx)
+    if no_t:
+        raise parcial_nao_olhado(
+            "taipa",
+            chave_alvo,
+            "o contrato das rotas /api/rastreador/* do servidor das telas não pôde ser conferido",
+            [item, *itens_t],
+        )
+    return [item, *itens_t]
 
 
 def _checar_sha_release_servido(

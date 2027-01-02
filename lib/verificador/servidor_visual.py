@@ -126,6 +126,18 @@ def _traduzir_caminho_rastreador(caminho: str) -> str:
     if caminho.startswith("/api/rastreador/"):
         return "/api/" + caminho.removeprefix("/api/rastreador/")
     return caminho
+
+
+def _resolver_destino_proxy_rastreador(
+    caminho_contrato: str,
+    base_rastreador: str,
+    base_eventos: str,
+) -> tuple[str, str]:
+    """Resolve `(base, caminho_interno)` para encaminhar leitura ao rastreador ou a eventos."""
+    for exposto, servido in _CAMINHOS_INTERNOS_EVENTOS:
+        if caminho_contrato.startswith(exposto):
+            return base_eventos, servido + caminho_contrato.removeprefix(exposto)
+    return base_rastreador, caminho_contrato
 _EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
 
 _REF_CARD_CONTRATUAL = "5201"
@@ -1548,10 +1560,9 @@ def abrir_servidor_rastreador(
                 )
                 return
 
-            base, interno = base_rastreador, caminho_contrato
-            for exposto, servido in _CAMINHOS_INTERNOS_EVENTOS:
-                if caminho_contrato.startswith(exposto):
-                    base, interno = base_eventos, servido + caminho_contrato.removeprefix(exposto)
+            base, interno = _resolver_destino_proxy_rastreador(
+                caminho_contrato, base_rastreador, base_eventos
+            )
             url_destino = f"{base}{interno}" + (f"?{query}" if query else "")
             try:
                 resp = _obter_cliente_http().get(

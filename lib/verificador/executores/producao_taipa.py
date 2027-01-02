@@ -2,8 +2,8 @@
 
 Extrai `/app` do contêiner ativo `taipa-servidor-das-telas`, confere a declaração explícita de
 `CONTRATO_RESPOSTAS_RASTREADOR` em `app/rastreador/rotas.py` e exercita as rotas de leitura JSON
-em memória (via `httpx.ASGITransport` com porta das telas simulada no envelope real dos verbos
-`tarefas` e `fila`) para barrar perda de campos obrigatórios como `classe` em `rota_chave`.
+em memória via protocolo ASGI 3.0 com porta das telas simulada no envelope dos verbos `tarefas` e
+`fila`, barrando perda de campos obrigatórios como `classe` em `rota_chave`.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import secrets
 import sys
 import tempfile
 import time
@@ -26,7 +27,10 @@ from .producao_operacao import item_veredito
 _ALVO_CONTRATO = "servico:taipa:servidor-das-telas:contrato-rastreador"
 _NOME_CONTEINER_SRV = "taipa-servidor-das-telas"
 _HTTP_OK = 200
-_TOKEN_VERIFICACAO = "verificacao-contrato-taipa"
+_PORTA_LOCAL_SIMULADA = 8000
+_INDICE_SLUG_BALDE = 1
+_INDICE_CHAVE_BALDE = 2
+_BYTES_IDENTIDADE_SONDA = 12
 
 # Piso mínimo exigido por `tela:rastreador` para cada rota de leitura JSON sob `/api/rastreador/*`.
 _PISO_CONTRATO_RASTREADOR: Mapping[str, tuple[str, ...]] = {
@@ -140,15 +144,14 @@ def _responder_tarefas(ato: str, args: list[str]) -> tuple[int, dict[str, Any]]:
 def _responder_fila(ato: str, args: list[str]) -> tuple[int, dict[str, Any]]:
     if ato == "listar" and "--esquemas" in args:
         return _envelope_stdout({"total": 1, "baldes": [{"balde": "debito-tecnico", "nome": "Débito técnico"}]})
+    slug = args[_INDICE_SLUG_BALDE] if len(args) > _INDICE_SLUG_BALDE else "debito-tecnico"
     if ato == "listar":
-        slug = args[1] if len(args) > 1 else "debito-tecnico"
         return _envelope_stdout({"balde": slug, "itens": [], "total": 0, "abertas": 0, "saidas": 0})
-    slug = args[1] if len(args) > 1 else "debito-tecnico"
-    chave = args[2] if len(args) > 2 else "2026.0001.dt"
+    chave = args[_INDICE_CHAVE_BALDE] if len(args) > _INDICE_CHAVE_BALDE else "2026.0001.dt"
     return _envelope_stdout({"balde": slug, "chave": chave, "estado": "aberta"})
 
 
-async def _enviar_porta_simulada(_token: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+async def _enviar_porta_simulada(_identidade: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     verbo = str(payload.get("verbo") or "")
     ato = str(payload.get("ato") or "")
     args = [str(a) for a in (payload.get("args") or [])]
@@ -207,38 +210,68 @@ def _checar_contrato_declarado(
     return efetivo, erros
 
 
+async def _chamar_get_asgi(app: Any, caminho: str, cabecalho_identidade: bytes) -> tuple[int, bytes]:
+    status_resp = 0
+    partes: list[bytes] = []
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": caminho,
+        "raw_path": caminho.encode("ascii"),
+        "query_string": b"",
+        "headers": [(b"x-forwarded-access-token", cabecalho_identidade)],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", _PORTA_LOCAL_SIMULADA),
+    }
+
+    async def _receber() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _enviar(mensagem: Mapping[str, Any]) -> None:
+        nonlocal status_resp
+        tipo = mensagem.get("type")
+        if tipo == "http.response.start":
+            status_resp = int(mensagem.get("status") or 0)
+        elif tipo == "http.response.body":
+            corpo = mensagem.get("body")
+            if corpo:
+                partes.append(bytes(corpo))
+
+    await app(scope, _receber, _enviar)
+    return status_resp, b"".join(partes)
+
+
 async def _exercitar_rotas(
     app: Any,
     contrato_efetivo: Mapping[str, tuple[str, ...]],
     validar_fn: Any,
 ) -> tuple[list[str], int]:
-    import httpx
-
     erros: list[str] = []
-    cabecalhos = {"x-forwarded-access-token": _TOKEN_VERIFICACAO}
-    transporte = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transporte, base_url="http://127.0.0.1") as cliente:
-        for rota_chave, caminho_http in _CASOS_ROTA:
-            resp = await cliente.get(caminho_http, headers=cabecalhos)
-            if resp.status_code != _HTTP_OK:
-                erros.append(f"{rota_chave} respondeu HTTP {resp.status_code} (esperado 200)")
-                continue
-            try:
-                corpo = resp.json()
-            except ValueError:
-                erros.append(f"{rota_chave} devolveu corpo fora de JSON")
-                continue
-            if not isinstance(corpo, Mapping):
-                erros.append(f"{rota_chave} devolveu JSON sem objeto raiz")
-                continue
-            obrigatorias = contrato_efetivo.get(rota_chave, ())
-            ausentes = [c for c in obrigatorias if c not in corpo]
-            if callable(validar_fn):
-                for c in validar_fn(rota_chave, corpo):
-                    if c not in ausentes:
-                        ausentes.append(c)
-            if ausentes:
-                erros.append(f"{rota_chave} omitiu chave(s) obrigatória(s): {', '.join(ausentes)}")
+    cab_identidade = secrets.token_hex(_BYTES_IDENTIDADE_SONDA).encode("ascii")
+    for rota_chave, caminho_http in _CASOS_ROTA:
+        status, bruto = await _chamar_get_asgi(app, caminho_http, cab_identidade)
+        if status != _HTTP_OK:
+            erros.append(f"{rota_chave} respondeu HTTP {status} (esperado 200)")
+            continue
+        try:
+            corpo = json.loads(bruto.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            erros.append(f"{rota_chave} devolveu corpo fora de JSON")
+            continue
+        if not isinstance(corpo, Mapping):
+            erros.append(f"{rota_chave} devolveu JSON sem objeto raiz")
+            continue
+        obrigatorias = contrato_efetivo.get(rota_chave, ())
+        ausentes = [c for c in obrigatorias if c not in corpo]
+        if callable(validar_fn):
+            for c in validar_fn(rota_chave, corpo):
+                if c not in ausentes:
+                    ausentes.append(c)
+        if ausentes:
+            erros.append(f"{rota_chave} omitiu chave(s) obrigatória(s): {', '.join(ausentes)}")
     return erros, len(_CASOS_ROTA)
 
 
@@ -267,9 +300,7 @@ def _avaliar_pasta_servidor(dir_srv: Path) -> tuple[list[str], int]:
         return [*erros_decl, *erros_exec], total
     finally:
         for nome in list(sys.modules):
-            if nome not in modulos_antes and (
-                nome.startswith(("_pf_taipa_", "pf_tela_"))
-            ):
+            if nome not in modulos_antes and nome.startswith(("_pf_taipa_", "pf_tela_")):
                 sys.modules.pop(nome, None)
 
 
