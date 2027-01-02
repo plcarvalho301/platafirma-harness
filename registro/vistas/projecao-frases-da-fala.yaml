@@ -1,9 +1,9 @@
 nome: projecao-frases-da-fala
-versao: "1.1.0"
+versao: "1.2.0"
 sentido: saida
 dono_da_forma: quem-grava
 natureza: projecao-compilada
-resumo: Projeção compilada em projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as entradas determinísticas de alvo e ficha lidas por biblioteca:meta-motor.
+resumo: Projeção compilada em projecoes/current/frases-da-fala.json (Política 0012, versao_formato = 1) com as entradas determinísticas de alvo, ficha e tripla lidas por biblioteca:meta-motor.
 lugar: "projecoes/current/frases-da-fala.json"
 forma_canonica:
   - "platafirma-harness@lib/projecoes/frases_da_fala.py"
@@ -48,14 +48,16 @@ contrapartida:
       tipo: array
       significado: >-
         As entradas da lista, em ordem de nome, que não tem sentido na leitura. Cada uma traz nome,
-        parte do laudo (alvo ou ficha), onde pode casar (qualquer, sozinha ou
-        comeco-da-fala), frases, que casam por palavra inteira, e moldes, na escrita de
-        biblioteca:comparador-de-frases. Traz também valor ou procura, e nunca os dois. O valor
-        pode citar um pedaço variável do molde, como em card:<alvo>. A procura, que só existe em alvo
-        e em ficha, diz o que quem chama o motor deve procurar, com tipo (alvo-por-extenso,
-        nome-sem-chave ou grafia), classes, filtros, criterio (mais-recente ou nulo), limite e termo
-        (nulo ou, só em ficha, resto-da-oracao, que tira o nome a procurar do que segue o molde na
-        oração). Os seis campos vêm sempre.
+        parte do laudo (alvo, ficha ou tripla), onde pode casar (qualquer, sozinha,
+        comeco-da-fala ou comeco-da-oracao), frases, que casam por palavra inteira, e moldes, na
+        escrita de biblioteca:comparador-de-frases. Em alvo e ficha, traz valor ou procura, e nunca
+        os dois. O valor pode citar um pedaço variável do molde, como em card:<alvo>. A procura, que
+        só existe em alvo e em ficha, diz o que quem chama o motor deve procurar, com tipo
+        (alvo-por-extenso, nome-sem-chave ou grafia), classes, filtros, criterio (mais-recente ou
+        nulo), limite e termo (nulo ou, só em ficha, resto-da-oracao, que tira o nome a procurar do
+        que segue o molde na oração); os seis campos vêm sempre. Em tripla, traz só o campo tripla
+        (sem valor nem procura), como mapa com sujeito, verbo e objeto (ao menos um preenchido) ou
+        o texto nenhuma para entrada de silêncio.
       pode_faltar: false
   muda: nada
   repeticao: so-le

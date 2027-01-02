@@ -31,8 +31,11 @@ _VALOR_POR_PARTE = {
     "alvo": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
     "ficha": re.compile(r"[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*"),
 }
-_LUGARES = ("qualquer", "sozinha", "comeco-da-fala")
-_CAMPOS = frozenset({"nome", "parte", "valor", "procura", "onde", "frases", "moldes"})
+_PARTES = ("alvo", "ficha", "tripla")
+_LUGARES = ("qualquer", "sozinha", "comeco-da-fala", "comeco-da-oracao")
+_CAMPOS = frozenset({"nome", "parte", "valor", "procura", "tripla", "onde", "frases", "moldes"})
+_CAMPOS_DA_TRIPLA = ("sujeito", "verbo", "objeto")
+_SILENCIO = "nenhuma"
 # O que o motor aceita numa procura, conforme biblioteca:meta-motor.
 _PARTES_QUE_PROCURAM = ("alvo", "ficha")
 _CAMPOS_DA_PROCURA = frozenset({"tipo", "classes", "filtros", "criterio", "limite", "termo"})
@@ -120,20 +123,75 @@ def _conferir_entrada(bruta: Mapping[Any, Any]) -> tuple[dict[str, Any], list[st
     if onde not in _LUGARES:
         erros.append(f"onde deve ser {', '.join(_LUGARES)}, e veio {onde!r}")
     parte = bruta.get("parte")
-    forma = _VALOR_POR_PARTE.get(parte) if isinstance(parte, str) else None
-    if forma is None:
-        erros.append(f"parte deve ser {', '.join(_VALOR_POR_PARTE)}, e veio {parte!r}")
+    if parte not in _PARTES:
+        erros.append(f"parte deve ser {', '.join(_PARTES)}, e veio {parte!r}")
+    entrada: dict[str, Any] = {
+        "nome": bruta["nome"],
+        "parte": parte,
+        "onde": onde,
+        "frases": frases,
+        "moldes": moldes,
+    }
+    erros.extend(_conferir_destino_entrada(bruta, parte, (*frases, *moldes), entrada))
+    return entrada, erros
+
+
+def _conferir_destino_entrada(
+    bruta: Mapping[Any, Any],
+    parte: Any,
+    padroes: tuple[str, ...],
+    entrada: dict[str, Any],
+) -> list[str]:
+    if parte == "tripla":
+        return _conferir_destino_tripla(bruta, entrada)
+    erros: list[str] = []
+    if "tripla" in bruta:
+        erros.append(f"tripla só serve para a parte tripla, e a parte é {parte}")
     if ("valor" in bruta) == ("procura" in bruta):
         erros.append("a entrada deve trazer valor ou procura, e um só")
-    entrada = {"nome": bruta["nome"], "parte": parte, "onde": onde, "frases": frases, "moldes": moldes}
+    forma = _VALOR_POR_PARTE.get(parte) if isinstance(parte, str) else None
     if "valor" in bruta:
         valor = entrada["valor"] = bruta["valor"]
         if forma is not None:
-            erros.extend(_conferir_valor(valor, parte, forma, (*frases, *moldes)))
+            erros.extend(_conferir_valor(valor, parte, forma, padroes))
     if "procura" in bruta:
         entrada["procura"], erros_da_procura = _conferir_procura(bruta["procura"], parte)
         erros.extend(erros_da_procura)
-    return entrada, erros
+    return erros
+
+
+def _conferir_destino_tripla(bruta: Mapping[Any, Any], entrada: dict[str, Any]) -> list[str]:
+    erros: list[str] = []
+    if "valor" in bruta or "procura" in bruta:
+        erros.append("a entrada da parte tripla não pode trazer valor nem procura")
+    if "tripla" not in bruta:
+        erros.append("a entrada da parte tripla deve trazer o campo tripla")
+        return erros
+    tripla, erros_da_tripla = _conferir_tripla(bruta["tripla"])
+    entrada["tripla"] = tripla
+    erros.extend(erros_da_tripla)
+    return erros
+
+
+def _conferir_tripla(crua: Any) -> tuple[Any, list[str]]:
+    if crua == _SILENCIO:
+        return _SILENCIO, []
+    if not isinstance(crua, Mapping):
+        return None, ["tripla deve ser um mapa com sujeito, verbo ou objeto, ou o texto nenhuma"]
+    erros = [f"tripla: campo desconhecido {campo!r}" for campo in crua if campo not in _CAMPOS_DA_TRIPLA]
+    valores: dict[str, str | None] = {}
+    for campo in _CAMPOS_DA_TRIPLA:
+        bruto = crua.get(campo)
+        if bruto is None:
+            valores[campo] = None
+        elif isinstance(bruto, str) and bruto.strip():
+            valores[campo] = bruto.strip()
+        else:
+            valores[campo] = None
+            erros.append(f"tripla: {campo} deve ser texto preenchido ou nulo, e veio {bruto!r}")
+    if not any(valores.values()):
+        erros.append("tripla: ao menos um de sujeito, verbo ou objeto deve estar preenchido")
+    return valores, erros
 
 
 def _conferir_valor(
