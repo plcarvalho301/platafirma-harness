@@ -113,11 +113,38 @@ PY
       "ops listar arvore-da-release release" \
       "alvo=$fam"
   fi
+  if [ -n "$prefixo" ]; then
+    local reservado_info
+    reservado_info="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - "$prefixo" "$base_dir" "$fam" <<'PY'
+import sys
+from pathlib import Path
+from cliente_io.vedacao import alvo_reservado_seg
+
+res = alvo_reservado_seg(sys.argv[1], raiz=Path(sys.argv[2]), repositorio=sys.argv[3])
+if res is not None:
+    print(f"{res.morada}|{res.chamada}|{res.alvo}")
+PY
+)"
+    if [ -n "$reservado_info" ]; then
+      local r_morada r_resto r_chamada r_alvo
+      r_morada="${reservado_info%%|*}" ; r_resto="${reservado_info#*|}" ; r_chamada="${r_resto%%|*}" ; r_alvo="${r_resto#*|}"
+      local -a r_fatos=("caminho=$prefixo" "chamada=$r_chamada" "morada=$r_morada")
+      [ -z "$r_alvo" ] || r_fatos+=("alvo=$r_alvo")
+      ops_recusar 4 \
+        "leitura-reservada-ao-seg" \
+        "ops listar arvore-da-release" \
+        "$prefixo" \
+        "politica:0007" \
+        "A leitura de $prefixo é reservada ao verbo de segurança; use '$r_chamada'." \
+        "$r_chamada" \
+        "${r_fatos[@]}"
+    fi
+  fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
 import json, os, sys
 from pathlib import Path
-from cliente_io.vedacao import eh_segredo
+from cliente_io.vedacao import eh_reservado_seg, eh_segredo
 
 base = Path(sys.argv[1]).resolve()
 fam = sys.argv[2]
@@ -132,10 +159,17 @@ for d, subdirs, files in os.walk(base):
         rel = os.path.relpath(completo, base)
         if pref and not (rel == pref or rel.startswith(pref + "/") or rel.startswith(pref)):
             continue
-        if eh_segredo(rel) or eh_segredo(completo):
+        if (
+            eh_segredo(rel)
+            or eh_segredo(completo)
+            or eh_reservado_seg(rel, raiz=base, repositorio=fam)
+            or eh_reservado_seg(completo, raiz=base, repositorio=fam)
+        ):
             continue
-        if completo.is_symlink() and eh_segredo(completo.resolve(strict=False)):
-            continue
+        if completo.is_symlink():
+            alvo_res = completo.resolve(strict=False)
+            if eh_segredo(alvo_res) or eh_reservado_seg(alvo_res, raiz=base, repositorio=fam):
+                continue
         arqs.append(rel)
 arqs.sort()
 if como_json:

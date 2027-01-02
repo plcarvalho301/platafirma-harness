@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Leitura canônica de logs publicados `log:<porta|teste|release-gate|release-promover|seg>/<arquivo>` via `ops ler telemetria` (DT 1604).
+"""Leitura canônica de logs publicados `log:<porta|teste|release-gate|release-promover>/<arquivo>` via `ops ler telemetria` (DT 1604).
 
 Serve fora e dentro da porta sem depender de `ler_arquivo`:
-- valida o formato `log:<porta|teste|release-gate|release-promover|seg>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
+- valida o formato `log:<porta|teste|release-gate|release-promover>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`); `seg` fica reservado ao verbo `seg ler trilha` (`permitir_seg=True`);
 - em `seg`, a trilha do verbo de segurança, oculta a senha antes de fatiar e de procurar, e avisa em que linhas o arquivo a guarda em claro;
 - confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 2 (`caminho-fora-da-raiz`) e aviso de depreciação de `fora-de-morada`;
 - fatia por `--linhas`, `--termo`, `--offset` e `--max-bytes` em fronteira UTF-8 segura;
@@ -30,7 +30,6 @@ ESCOPOS_LOG_PUBLICADO: tuple[str, ...] = (
     "teste",
     "release-gate",
     "release-promover",
-    "seg",
 )
 _ESCOPOS_ALT = "|".join(ESCOPOS_LOG_PUBLICADO)
 _RE_CHAVE_LOG = re.compile(
@@ -265,6 +264,23 @@ def _abrir_log(
 
     Levanta `Recusa` para chave fora do formato, link que sai da pasta, log inexistente ou ilegível.
     """
+    if not permitir_seg and (chave == "log:seg" or chave.startswith("log:seg/")):
+        arquivo_seg = chave.removeprefix("log:seg/").strip() if chave.startswith("log:seg/") else ""
+        chamada = f"seg ler trilha {arquivo_seg}".strip() if arquivo_seg else "seg ler trilha"
+        fatos: dict[str, Any] = {"caminho": chave, "chamada": chamada, "morada": "trilha"}
+        if arquivo_seg:
+            fatos["alvo"] = arquivo_seg
+        raise Recusa(
+            4,
+            "leitura-reservada-ao-seg",
+            onde=onde,
+            recebido=chave,
+            regra="politica:0007",
+            cura=f"A leitura de {chave} é reservada ao verbo de segurança; use `{chamada}`."
+            ,
+            proximo=chamada,
+            fatos=fatos,
+        )
     padrao = _RE_CHAVE_LOG_COM_SEG if permitir_seg else _RE_CHAVE_LOG
     m = padrao.fullmatch(chave)
     if not m or (m.group(1) == "porta" and not m.group(2).endswith(".json")):

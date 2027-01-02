@@ -609,7 +609,7 @@ cmd_ler() {
   fi
 
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m cliente_io.fatiar --checar-vedado "$caminho" || exit $?
+    python3 -m cliente_io.fatiar --checar-vedado "$caminho" --repositorio "$repo" || exit $?
 
   local rc=0
   resolver_identidade "$repo" || rc=$?
@@ -650,7 +650,7 @@ PY
     exit 4
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m cliente_io.fatiar --checar-vedado "$verif_ler" || exit $?
+    python3 -m cliente_io.fatiar --checar-vedado "$verif_ler" --repositorio "$repo" || exit $?
 
   if [ ! -f "$alvo_arquivo" ]; then
     printf 'varrido: servido %s (%s, promovido %s)\n' "$repo" "$TARGET_DIR" "$QUANDO" >&2

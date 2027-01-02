@@ -21,6 +21,16 @@ _ops_ler_metrica_porta() {
 _ops_logs_com_flags() {
   local alvo="$1"
   if [[ "$alvo" == log:* ]]; then _ops_ler_log_publicado "$@"; return $?; fi
+  if [[ "$alvo" == *var/log/seg* ]]; then
+    ops_recusar 4 \
+      "leitura-reservada-ao-seg" \
+      "ops ler telemetria" \
+      "$alvo" \
+      "politica:0007" \
+      "A leitura da trilha de segurança é reservada ao verbo seg; use 'seg ler trilha'." \
+      "seg ler trilha" \
+      "caminho=$alvo" "chamada=seg ler trilha" "morada=trilha"
+  fi
   if [ "$alvo" = "coleta" ]; then shift; _coleta_logs_cmd 1 "$@"; return $?; fi
   if _e_unidade_coleta "$alvo"; then _coleta_logs_cmd 0 "$@"; return $?; fi
   shift

@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from .recusa import Recusa
-from .vedacao import bancada, eh_segredo, instancia_raiz, release_raiz
+from .vedacao import (
+    AlvoReservadoSeg,
+    alvo_reservado_seg,
+    bancada,
+    eh_reservado_seg,
+    eh_segredo,
+    instancia_raiz,
+    release_raiz,
+)
 
 TETO_PAGINA_PADRAO = 32_768
 MARGEM_PAGINA = 1_024  # cabeçalho e rodapé que o próprio ato escreve em volta da página
@@ -355,7 +363,7 @@ def _vizinhanca(p: Path) -> dict[str, Any]:
         nomes = sorted(
             f"{e.name}/" if e.is_dir() else e.name
             for e in os.scandir(anc)
-            if not eh_segredo(e.path)
+            if not eh_segredo(e.path) and not eh_reservado_seg(e.path)
         )
     except OSError:
         return r
@@ -389,7 +397,7 @@ def le(p: Path | str, **opcoes: Any) -> dict[str, Any]:
         try:
             itens = []
             for e in os.scandir(caminho):
-                if eh_segredo(e.path):
+                if eh_segredo(e.path) or eh_reservado_seg(e.path):
                     continue
                 if termo and termo not in e.name.casefold():
                     continue
@@ -420,7 +428,25 @@ def ler(caminho: str | Path, **opcoes: Any) -> dict[str, Any]:
     p = Path(caminho)
     if eh_segredo(p, instancia=inst, release_dir=rel):
         return _erro("segredo: leitura recusada", "recusado", recusado=True, exit_code=4)
+    reservado = alvo_reservado_seg(p, instancia=inst, release_dir=rel)
+    if reservado is not None:
+        return _erro(
+            f"leitura reservada ao verbo seg; use '{reservado.chamada}'",
+            "recusado",
+            recusado=True,
+            exit_code=4,
+            proximo=reservado.chamada,
+        )
     alvo_real = os.path.realpath(p)
+    reservado_real = alvo_reservado_seg(alvo_real, instancia=inst, release_dir=rel)
+    if reservado_real is not None:
+        return _erro(
+            f"leitura reservada ao verbo seg; use '{reservado_real.chamada}'",
+            "recusado",
+            recusado=True,
+            exit_code=4,
+            proximo=reservado_real.chamada,
+        )
     raizes = [os.path.realpath(release_raiz(rel)), os.path.realpath(instancia_raiz(inst))]
     b = bancada(banc)
     if b is not None:
@@ -442,6 +468,32 @@ def _recusa_vedada(caminho: Path | str) -> tuple[int, bytes, str, dict[str, Any]
     )
     err_s = json.dumps(rec.campos(), ensure_ascii=False) + "\n"
     meta = {"erro": rec.codigo, "exit_code": 4, "recusado": True, "recusa": rec.campos()}
+    return 4, b"", err_s, meta
+
+
+def _recusa_reservada_seg(caminho: Path | str, reservado: AlvoReservadoSeg) -> tuple[int, bytes, str, dict[str, Any]]:
+    fatos: dict[str, Any] = {
+        "caminho": str(caminho),
+        "chamada": reservado.chamada,
+        "morada": reservado.morada,
+    }
+    if reservado.alvo:
+        fatos["alvo"] = reservado.alvo
+    if reservado.bancada:
+        fatos["bancada"] = reservado.bancada
+    rec = Recusa(
+        saida=4,
+        codigo="leitura-reservada-ao-seg",
+        onde="caminho",
+        recebido=str(caminho),
+        regra="politica:0007",
+        cura=f"A leitura de {caminho} é reservada ao verbo de segurança; use `{reservado.chamada}`."
+        ,
+        proximo=reservado.chamada,
+        fatos=fatos,
+    )
+    err_s = json.dumps(rec.campos(), ensure_ascii=False) + "\n"
+    meta = {"erro": rec.codigo, "exit_code": 4, "recusado": True, "recusa": rec.campos(), "fatos": fatos}
     return 4, b"", err_s, meta
 
 
@@ -492,12 +544,21 @@ def ler_conteudo_verbo(
         "inteiro": inteiro,
     }
     caminho_logico = opcoes_verbo.get("caminho_logico")
-    if caminho_logico is not None and eh_segredo(caminho_logico):
-        return _recusa_vedada(caminho_logico)
+    repositorio = opcoes_verbo.get("repositorio")
+    bancada_card = opcoes_verbo.get("bancada_card")
+    if caminho_logico is not None:
+        if eh_segredo(caminho_logico):
+            return _recusa_vedada(caminho_logico)
+        reservado_log = alvo_reservado_seg(caminho_logico, repositorio=repositorio, bancada_card=bancada_card)
+        if reservado_log is not None:
+            return _recusa_reservada_seg(caminho_logico, reservado_log)
 
     if caminho is not None:
         if eh_segredo(caminho):
             return _recusa_vedada(caminho)
+        reservado_cam = alvo_reservado_seg(caminho, repositorio=repositorio, bancada_card=bancada_card)
+        if reservado_cam is not None:
+            return _recusa_reservada_seg(caminho_logico or caminho, reservado_cam)
         res = le(Path(caminho), **opcoes_nucleo)
     elif dados is not None:
         res = le_memoria(dados, nome=nome_memoria, **opcoes_nucleo)
@@ -527,6 +588,7 @@ class _CliPedido:
     caminho: str | None = None
     caminho_logico: str | None = None
     checar_vedado: str | None = None
+    repositorio: str | None = None
     usar_stdin: bool = False
     validar_opcoes: bool = False
     linhas: str | None = None
@@ -573,6 +635,11 @@ def _aplicar_flag_valor(ped: _CliPedido, tok: str, valor: str | None) -> str | N
             return f"{ped.rotulo}: --checar-vedado exige caminho\n"
         ped.checar_vedado = valor
         return None
+    if tok == "--repositorio":
+        if valor is None:
+            return f"{ped.rotulo}: --repositorio exige valor\n"
+        ped.repositorio = valor
+        return None
     if tok == "--rotulo":
         if valor is None:
             return "ler: --rotulo exige valor\n"
@@ -606,6 +673,7 @@ def _interpretar_argv(args: list[str]) -> _CliPedido | tuple[int, str]:
         "--arquivo",
         "--caminho-logico",
         "--checar-vedado",
+        "--repositorio",
         "--rotulo",
         "--linhas",
         "--offset",
@@ -649,6 +717,11 @@ def main(argv: list[str] | None = None) -> int:
     if parsed.checar_vedado is not None:
         if eh_segredo(parsed.checar_vedado):
             rc, _, err_s, _ = _recusa_vedada(parsed.checar_vedado)
+            sys.stderr.write(err_s)
+            return rc
+        reservado = alvo_reservado_seg(parsed.checar_vedado, repositorio=parsed.repositorio)
+        if reservado is not None:
+            rc, _, err_s, _ = _recusa_reservada_seg(parsed.checar_vedado, reservado)
             sys.stderr.write(err_s)
             return rc
         return 0

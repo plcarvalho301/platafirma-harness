@@ -13,7 +13,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from cliente_io.vedacao import eh_segredo
+from cliente_io.vedacao import eh_reservado_seg, eh_segredo
 
 from .catalogo_db import CLASSE_DAS_CLASSES, casa_na_release
 
@@ -108,7 +108,7 @@ def titulos_dos_documentos(classe: str, chaves: Iterable[str], release: Path) ->
     for chave in chaves:
         slug = chave.partition(":")[2] or chave
         documento = _achar_documento(pastas, slug)
-        if documento is None or eh_segredo(documento.relative_to(casa)):
+        if documento is None or eh_segredo(documento.relative_to(casa)) or eh_reservado_seg(documento):
             continue
         titulo = _titulo_escrito(documento)
         if titulo:

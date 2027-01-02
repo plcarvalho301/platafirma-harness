@@ -6,7 +6,7 @@ import importlib
 from typing import Any
 
 from .quadro import VERSAO_PROTOCOLO, enviar_quadro_json, receber_quadro_json
-from .vedacao import bancada, eh_segredo, instancia_raiz, release_raiz
+from .vedacao import AlvoReservadoSeg, alvo_reservado_seg, bancada, eh_reservado_seg, eh_segredo, instancia_raiz, release_raiz
 
 _SUBMODULOS_LAZY: dict[str, str] = {
     "SOCKET_ESCRITOR_PADRAO": ".escritor",
@@ -88,8 +88,11 @@ def __getattr__(nome: str) -> Any:
 
 
 __all__ = [
+    "AlvoReservadoSeg",
     "VERSAO_PROTOCOLO",
+    "alvo_reservado_seg",
     "bancada",
+    "eh_reservado_seg",
     "eh_segredo",
     "enviar_quadro_json",
     "instancia_raiz",

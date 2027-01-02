@@ -114,12 +114,37 @@ PY
             "ops listar arvore-da-release $fam"
         fi
       fi
+      local res_pref
+      res_pref="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - "$prefixo" "$base_dir" "$fam" <<'PY'
+import sys
+from pathlib import Path
+from cliente_io.vedacao import alvo_reservado_seg
+
+res = alvo_reservado_seg(sys.argv[1], raiz=Path(sys.argv[2]), repositorio=sys.argv[3])
+if res is not None:
+    print(f"{res.morada}|{res.chamada}|{res.alvo}")
+PY
+)"
+      if [ -n "$res_pref" ]; then
+        local r_morada r_resto r_chamada r_alvo
+        r_morada="${res_pref%%|*}" ; r_resto="${res_pref#*|}" ; r_chamada="${r_resto%%|*}" ; r_alvo="${r_resto#*|}"
+        local -a r_fatos=("caminho=$prefixo" "chamada=$r_chamada" "morada=$r_morada")
+        [ -z "$r_alvo" ] || r_fatos+=("alvo=$r_alvo")
+        ops_recusar 4 \
+          "leitura-reservada-ao-seg" \
+          "ops ler arvore-da-release" \
+          "$prefixo" \
+          "politica:0007" \
+          "A leitura de $prefixo é reservada ao verbo de segurança; use '$r_chamada'." \
+          "$r_chamada" \
+          "${r_fatos[@]}"
+      fi
       if [ "$fam" = "abertura" ] && [ ! -e "$base_dir/$prefixo" ] && [ -e "$base_dir/abertura/$prefixo" ]; then
         prefixo="abertura/$prefixo"
       fi
     fi
 
-    local -a proc_args=(procurar --raiz "$base_dir")
+    local -a proc_args=(procurar --raiz "$base_dir" --repo "$fam")
     [ "$literal" -eq 1 ] && proc_args+=(--literal)
     [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
     local t termo_rotulo=""
@@ -244,8 +269,32 @@ PY
       "ops listar arvore-da-release $fam" \
       "caminho=$caminho"
   fi
+  local res_cam
+  res_cam="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - "$caminho" "$fam" <<'PY'
+import sys
+from cliente_io.vedacao import alvo_reservado_seg
+
+res = alvo_reservado_seg(sys.argv[1], repositorio=sys.argv[2])
+if res is not None:
+    print(f"{res.morada}|{res.chamada}|{res.alvo}")
+PY
+)"
+  if [ -n "$res_cam" ]; then
+    local r_morada r_resto r_chamada r_alvo
+    r_morada="${res_cam%%|*}" ; r_resto="${res_cam#*|}" ; r_chamada="${r_resto%%|*}" ; r_alvo="${r_resto#*|}"
+    local -a r_fatos=("caminho=$caminho" "chamada=$r_chamada" "morada=$r_morada")
+    [ -z "$r_alvo" ] || r_fatos+=("alvo=$r_alvo")
+    ops_recusar 4 \
+      "leitura-reservada-ao-seg" \
+      "ops ler arvore-da-release" \
+      "$caminho" \
+      "politica:0007" \
+      "A leitura de $caminho é reservada ao verbo de segurança; use '$r_chamada'." \
+      "$r_chamada" \
+      "${r_fatos[@]}"
+  fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" -m cliente_io.fatiar --checar-vedado "$caminho" || return $?
+    "$py" -m cliente_io.fatiar --checar-vedado "$caminho" --repositorio "$fam" || return $?
   local base_dir="$PF_RELEASE_RAIZ/$fam/${sha_alvo:-current}"
   if [ ! -d "$base_dir" ]; then
     ops_recusar 1 \
@@ -279,8 +328,33 @@ PY
       "ops listar arvore-da-release $fam" \
       "caminho=$caminho"
   fi
+  local res_real
+  res_real="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - "$alvo_real" "$base_dir" "$fam" <<'PY'
+import sys
+from pathlib import Path
+from cliente_io.vedacao import alvo_reservado_seg
+
+res = alvo_reservado_seg(sys.argv[1], raiz=Path(sys.argv[2]), repositorio=sys.argv[3])
+if res is not None:
+    print(f"{res.morada}|{res.chamada}|{res.alvo}")
+PY
+)"
+  if [ -n "$res_real" ]; then
+    local r_morada r_resto r_chamada r_alvo
+    r_morada="${res_real%%|*}" ; r_resto="${res_real#*|}" ; r_chamada="${r_resto%%|*}" ; r_alvo="${r_resto#*|}"
+    local -a r_fatos=("caminho=$caminho" "chamada=$r_chamada" "morada=$r_morada")
+    [ -z "$r_alvo" ] || r_fatos+=("alvo=$r_alvo")
+    ops_recusar 4 \
+      "leitura-reservada-ao-seg" \
+      "ops ler arvore-da-release" \
+      "$caminho" \
+      "politica:0007" \
+      "A leitura de $caminho é reservada ao verbo de segurança; use '$r_chamada'." \
+      "$r_chamada" \
+      "${r_fatos[@]}"
+  fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" -m cliente_io.fatiar --checar-vedado "$alvo_real" || return $?
+    "$py" -m cliente_io.fatiar --checar-vedado "$alvo_real" --repositorio "$fam" || return $?
   if [ ! -f "$alvo_arq" ]; then
     ops_recusar 1 \
       "arquivo-inexistente" \

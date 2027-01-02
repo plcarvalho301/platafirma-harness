@@ -39,7 +39,7 @@ from cliente_io.escritor_tipos import (
     TrocaTrecho,
 )
 from cliente_io.fatiar import ler_conteudo_verbo
-from cliente_io.vedacao import eh_segredo
+from cliente_io.vedacao import AlvoReservadoSeg, alvo_reservado_seg, eh_reservado_seg, eh_segredo
 from raizes import BancadaProibida, validar_bancada
 from rastreador.estagio import padrao_de_citacao
 
@@ -287,13 +287,79 @@ def blob_sha1(dados: bytes) -> str:
     return hashlib.sha1(cab + dados, usedforsecurity=False).hexdigest()
 
 
-def _eh_texto_vedado_leitura(bruto: str) -> bool:
-    return not bruto or not bruto.strip() or "\x00" in bruto or eh_segredo(bruto)
+def _eh_texto_vedado_leitura(bruto: str, *, repositorio: str | None = None, raiz: Path | None = None) -> bool:
+    return (
+        not bruto
+        or not bruto.strip()
+        or "\x00" in bruto
+        or eh_segredo(bruto)
+        or eh_reservado_seg(bruto, raiz=raiz, repositorio=repositorio)
+    )
 
 
-def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) -> bool:
-    """Indica se `caminho` toca segredo vedado fora do leitor geral (`politica:0007`)."""
-    if _eh_texto_vedado_leitura(str(caminho)):
+def _alvo_reservado_leitura(
+    caminho: str | Path,
+    raiz: Path | None = None,
+    *,
+    repositorio: str | None = None,
+    bancada_card: str | None = None,
+) -> AlvoReservadoSeg | None:
+    """Identifica se o caminho é reservado à leitura pelo verbo `seg`."""
+    direto = alvo_reservado_seg(caminho, raiz=raiz, repositorio=repositorio, bancada_card=bancada_card)
+    if direto is not None:
+        return direto
+    if raiz is None:
+        return None
+    try:
+        p = Path(caminho)
+        alvo = p if p.is_absolute() else (raiz / p)
+        resolvido = alvo.resolve(strict=False)
+        raiz_real = raiz.resolve(strict=False)
+        candidatos = [str(alvo), str(resolvido)]
+        if resolvido.is_relative_to(raiz_real):
+            candidatos.append(resolvido.relative_to(raiz_real).as_posix())
+        for cand in candidatos:
+            achado = alvo_reservado_seg(cand, raiz=raiz, repositorio=repositorio, bancada_card=bancada_card)
+            if achado is not None:
+                return achado
+    except OSError:
+        return None
+    return None
+
+
+def _erro_reservado_seg(onde: str, caminho: str, reservado: AlvoReservadoSeg) -> ErroDev:
+    fatos: dict[str, Any] = {
+        "caminho": caminho,
+        "chamada": reservado.chamada,
+        "morada": reservado.morada,
+    }
+    if reservado.alvo:
+        fatos["alvo"] = reservado.alvo
+    if reservado.bancada:
+        fatos["bancada"] = reservado.bancada
+    return ErroDev(
+        4,
+        "leitura-reservada-ao-seg",
+        DetalheErro(
+            onde=onde,
+            recebido=caminho,
+            regra="politica:0007",
+            cura=f"A leitura de {caminho} é reservada ao verbo de segurança; use `{reservado.chamada}`."
+            ,
+            proximo=reservado.chamada,
+            fatos=fatos,
+        ),
+    )
+
+
+def _eh_caminho_vedado_leitura(
+    caminho: str | Path,
+    raiz: Path | None = None,
+    *,
+    repositorio: str | None = None,
+) -> bool:
+    """Indica se `caminho` toca segredo ou artefato reservado fora do leitor geral (`politica:0007`)."""
+    if _eh_texto_vedado_leitura(str(caminho), repositorio=repositorio, raiz=raiz):
         return True
     if raiz is None:
         return False
@@ -306,7 +372,7 @@ def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) ->
         candidatos = [str(alvo), str(resolvido)]
         if resolvido.is_relative_to(raiz_real):
             candidatos.append(resolvido.relative_to(raiz_real).as_posix())
-        vedado = any(_eh_texto_vedado_leitura(c) for c in candidatos)
+        vedado = any(_eh_texto_vedado_leitura(c, repositorio=repositorio, raiz=raiz) for c in candidatos)
     except OSError:
         vedado = True
     return vedado
@@ -548,6 +614,7 @@ class _AlvoBuscaGit:
     raiz: Path
     ref: str | None
     raiz_vedacao: Path | None
+    repositorio: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1264,14 +1331,17 @@ class ServicoBancada:
         return out_b.decode("utf-8", errors="replace")
 
     @staticmethod
-    def _validar_caminho_revisao(caminho: str) -> None:
+    def _validar_caminho_revisao(caminho: str, *, repositorio: str | None = None) -> None:
         if caminho.startswith("/") or ".." in Path(caminho).parts:
             raise ErroDev(
                 2,
                 "caminho-fora-da-raiz",
                 DetalheErro(onde="dev ler", recebido=caminho, regra="O caminho precisa ser relativo à raiz."),
             )
-        if _eh_caminho_vedado_leitura(caminho):
+        reservado = _alvo_reservado_leitura(caminho, repositorio=repositorio)
+        if reservado is not None:
+            raise _erro_reservado_seg("dev ler", caminho, reservado)
+        if _eh_caminho_vedado_leitura(caminho, repositorio=repositorio):
             raise ErroDev(
                 4,
                 "acesso-negado",
@@ -1308,7 +1378,7 @@ class ServicoBancada:
         caminho: str,
         opcoes: OpcoesLeituraArquivo,
     ) -> ResultadoOperacao:
-        self._validar_caminho_revisao(caminho)
+        self._validar_caminho_revisao(caminho, repositorio=repositorio)
         base, rev_sha = self._resolver_revisao_clone(repositorio, opcoes.versao)
         show = self._git_cmd(base, ["show", f"{rev_sha}:{caminho}"])
         if show.returncode != 0:
@@ -1346,7 +1416,14 @@ class ServicoBancada:
 
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
-        if _eh_caminho_vedado_leitura(caminho, wt) or _eh_caminho_vedado_leitura(alvo, wt):
+        reservado = _alvo_reservado_leitura(
+            caminho, wt, repositorio=repositorio, bancada_card=card
+        ) or _alvo_reservado_leitura(alvo, wt, repositorio=repositorio, bancada_card=card)
+        if reservado is not None:
+            raise _erro_reservado_seg("dev ler", caminho, reservado)
+        if _eh_caminho_vedado_leitura(caminho, wt, repositorio=repositorio) or _eh_caminho_vedado_leitura(
+            alvo, wt, repositorio=repositorio
+        ):
             raise ErroDev(
                 4,
                 "acesso-negado",
@@ -1407,7 +1484,11 @@ class ServicoBancada:
             cmd.extend(["--", caminho])
         proc = self._git_cmd(alvo.raiz, cmd)
         brutos = [ln for ln in proc.stdout.splitlines() if ln]
-        return [rel for rel in sorted(set(brutos)) if not _eh_caminho_vedado_leitura(rel, alvo.raiz_vedacao)]
+        return [
+            rel
+            for rel in sorted(set(brutos))
+            if not _eh_caminho_vedado_leitura(rel, alvo.raiz_vedacao, repositorio=alvo.repositorio)
+        ]
 
     def _rodar_grep_lotes(
         self,
@@ -1445,7 +1526,7 @@ class ServicoBancada:
                     continue
                 limpa = ln[len(prefixo_ref) :] if prefixo_ref and ln.startswith(prefixo_ref) else ln
                 arq = limpa.split(":", 1)[0]
-                if not _eh_caminho_vedado_leitura(arq, alvo.raiz_vedacao):
+                if not _eh_caminho_vedado_leitura(arq, alvo.raiz_vedacao, repositorio=alvo.repositorio):
                     linhas_saida.append(limpa)
         return linhas_saida
 
@@ -1483,9 +1564,9 @@ class ServicoBancada:
         """Procura ocorrências de texto em uma revisão do clone base de `repositorio:<repo>`."""
         caminho = _caminho_de_busca(opcoes.caminho)
         if caminho:
-            self._validar_caminho_revisao(caminho)
+            self._validar_caminho_revisao(caminho, repositorio=repositorio)
         base, rev_sha = self._resolver_revisao_clone(repositorio, opcoes.versao)
-        alvo = _AlvoBuscaGit(raiz=base, ref=rev_sha, raiz_vedacao=None)
+        alvo = _AlvoBuscaGit(raiz=base, ref=rev_sha, raiz_vedacao=None, repositorio=repositorio)
         permitidos = self._listar_caminhos_busca(alvo, caminho)
         linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
         return self._montar_resultado_busca(repositorio, rev_sha, opcoes, linhas, f"em {rev_sha[:12]} ({repositorio})")
@@ -1504,13 +1585,20 @@ class ServicoBancada:
         caminho = _caminho_de_busca(opcoes.caminho)
         if caminho:
             alvo_path = resolver_caminho_seguro(wt, caminho)
-            if _eh_caminho_vedado_leitura(caminho, wt) or _eh_caminho_vedado_leitura(alvo_path, wt):
+            reservado = _alvo_reservado_leitura(
+                caminho, wt, repositorio=repositorio, bancada_card=card
+            ) or _alvo_reservado_leitura(alvo_path, wt, repositorio=repositorio, bancada_card=card)
+            if reservado is not None:
+                raise _erro_reservado_seg("dev ler", caminho, reservado)
+            if _eh_caminho_vedado_leitura(caminho, wt, repositorio=repositorio) or _eh_caminho_vedado_leitura(
+                alvo_path, wt, repositorio=repositorio
+            ):
                 raise ErroDev(
                     4,
                     "acesso-negado",
                     DetalheErro(onde="dev ler", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
                 )
-        alvo = _AlvoBuscaGit(raiz=wt, ref=None, raiz_vedacao=wt)
+        alvo = _AlvoBuscaGit(raiz=wt, ref=None, raiz_vedacao=wt, repositorio=repositorio)
         permitidos = self._listar_caminhos_busca(alvo, caminho)
         linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
         return self._montar_resultado_busca(repositorio, sha, opcoes, linhas, f"na bancada {repositorio}")
@@ -1735,7 +1823,20 @@ class ServicoBancada:
         sha, ramo, _, _ = self._info_bancada(wt)
         args = ["log", f"-n{n}", "--oneline"]
         if caminho:
-            resolver_caminho_seguro(wt, caminho)
+            alvo_path = resolver_caminho_seguro(wt, caminho)
+            reservado = _alvo_reservado_leitura(
+                caminho, wt, repositorio=repositorio, bancada_card=card
+            ) or _alvo_reservado_leitura(alvo_path, wt, repositorio=repositorio, bancada_card=card)
+            if reservado is not None:
+                raise _erro_reservado_seg("dev historico", caminho, reservado)
+            if _eh_caminho_vedado_leitura(caminho, wt, repositorio=repositorio) or _eh_caminho_vedado_leitura(
+                alvo_path, wt, repositorio=repositorio
+            ):
+                raise ErroDev(
+                    4,
+                    "acesso-negado",
+                    DetalheErro(onde="dev historico", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
+                )
             args.extend(["--", caminho])
         linhas = self._git_cmd(wt, args).stdout.splitlines()
         return ResultadoOperacao(
@@ -1752,7 +1853,7 @@ class ServicoBancada:
         *,
         staged: bool = False,
     ) -> ResultadoOperacao:
-        """Devolve a diferença acumulada desde o ponto em que o ramo saiu da `main`.
+        """Devolve a diferença acumulada desde o ponto em que o ramo saiu da `main`, omitindo artefatos vedados.
 
         Compara o ponto de partida (`merge-base origin/main HEAD`) com a árvore de trabalho,
         cobrindo o que já foi commitado e o que ainda não foi; `--staged` mostra só o índice.
@@ -1760,23 +1861,46 @@ class ServicoBancada:
         """
         wt = self.resolver_bancada(repositorio, card)
         sha, ramo, _, _ = self._info_bancada(wt)
+        if caminho:
+            alvo_path = resolver_caminho_seguro(wt, caminho)
+            reservado = _alvo_reservado_leitura(
+                caminho, wt, repositorio=repositorio, bancada_card=card
+            ) or _alvo_reservado_leitura(alvo_path, wt, repositorio=repositorio, bancada_card=card)
+            if reservado is not None:
+                raise _erro_reservado_seg("dev diff", caminho, reservado)
+            if _eh_caminho_vedado_leitura(caminho, wt, repositorio=repositorio) or _eh_caminho_vedado_leitura(
+                alvo_path, wt, repositorio=repositorio
+            ):
+                raise ErroDev(
+                    4,
+                    "acesso-negado",
+                    DetalheErro(onde="dev diff", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
+                )
         ponto = self._git_cmd(wt, ["merge-base", "origin/main", "HEAD"])
         if staged:
-            args = ["diff", "--cached"]
+            base_args = ["diff", "--cached"]
         elif ponto.returncode == 0 and ponto.stdout.strip():
-            args = ["diff", ponto.stdout.strip()]
+            base_args = ["diff", ponto.stdout.strip()]
         else:
-            args = ["diff"]
-        if caminho:
-            resolver_caminho_seguro(wt, caminho)
-            args.extend(["--", caminho])
-        texto = self._git_cmd(wt, args).stdout
+            base_args = ["diff"]
+        nomes_args = [*base_args, "--name-only", *(["--", caminho] if caminho else [])]
+        alterados = [ln for ln in self._git_cmd(wt, nomes_args).stdout.splitlines() if ln.strip()]
+        permitidos: list[str] = []
+        omitidos: list[str] = []
+        for arq in alterados:
+            if _eh_caminho_vedado_leitura(arq, wt, repositorio=repositorio):
+                omitidos.append(arq)
+            else:
+                permitidos.append(arq)
+        texto = self._git_cmd(wt, [*base_args, "--", *permitidos]).stdout if permitidos else ""
         linhas = texto.splitlines()
-        return ResultadoOperacao(
-            primeira_linha=f"{repositorio} · {ramo} · {sha[:12]} · {len(linhas)} linha(s)",
-            linhas=tuple(linhas),
-            dados={"sha": sha, "ramo": ramo, "diff": texto},
-        )
+        cab = f"{repositorio} · {ramo} · {sha[:12]} · {len(linhas)} linha(s)"
+        if omitidos:
+            cab = f"{cab} · {len(omitidos)} omitido(s)"
+        dados: dict[str, Any] = {"sha": sha, "ramo": ramo, "diff": texto}
+        if omitidos:
+            dados["omitidos"] = omitidos
+        return ResultadoOperacao(primeira_linha=cab, linhas=tuple(linhas), dados=dados)
 
     def _tentar_escrita_daemon(
         self,

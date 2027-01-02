@@ -90,7 +90,7 @@ operacoes:
       - 'ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]'
       - 'ops ler instancia [stack:<slug>|<contêiner>] --limites [--json]'
       - 'ops ler telemetria <recorte> [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--fonte <particao|bruto>] [--por <chaves>] [--latencia] [--bytes] [--origem <nome>] [--resumo|--csv|--json]'
-      - 'ops ler telemetria log:<porta|teste|release-gate|release-promover|seg>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]'
+      - 'ops ler telemetria log:<porta|teste|release-gate|release-promover>/<arquivo> [--linhas <faixa>] [--termo <padrao>] [--literal] [--offset <bytes>] [--max-bytes <n>] [--json]'
       - 'ops ler telemetria investigar <dia> --incidente <id> [--hora <HH:MM-HH:MM>] [--sessao <id>] [--tool <verbo>] [--classe <c>] [--limite <n>] [--resumo]'
       - 'ops ler fichario <pipeline|rotina|job|delegacao> <slug> [--json]'
       - 'ops ler execucao <chave> [--json]'
@@ -106,7 +106,7 @@ operacoes:
         - {nome: conteudo, tipo: string, significado: 'Texto do arquivo, estado da instância, medida da telemetria ou andamento da execução.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [arquivo-inexistente, faixa-invalida, log-inexistente, chave-mal-formada, padrao-invalido, linha-inexistente, recorte-recusado, dependencia-sem-resposta, acesso-negado]
+    recusas: [arquivo-inexistente, faixa-invalida, log-inexistente, chave-mal-formada, padrao-invalido, linha-inexistente, recorte-recusado, dependencia-sem-resposta, acesso-negado, leitura-reservada-ao-seg]
   - nome: listar
     ato_catalogo: ler
     modo: leitura
@@ -127,7 +127,7 @@ operacoes:
         - {nome: itens, tipo: array, significado: 'Itens da coleção com o estado de cada um.', pode_faltar: false}
       muda: 'nada'
       repeticao: so-le
-    recusas: [forma-invalida, acesso-negado]
+    recusas: [forma-invalida, acesso-negado, leitura-reservada-ao-seg]
   - nome: promover
     ato_catalogo: despachar
     modo: escrita
@@ -462,8 +462,18 @@ codigos:
       - ler
     regra: "verbo:ops"
     diagnostico: "A chave de log não segue a forma log:<origem>/<arquivo>."
-    cura: "Informe log:<porta|teste|release-gate|release-promover|seg>/<arquivo>, sem subdiretório; o log da porta termina em .json."
+    cura: "Informe log:<porta|teste|release-gate|release-promover>/<arquivo>, sem subdiretório; o log da porta termina em .json."
     proximo: "ops ler --help"
+  - codigo: leitura-reservada-ao-seg
+    classe_saida: bloqueio
+    saida: 4
+    atos:
+      - ler
+      - listar
+    regra: "politica:0007"
+    diagnostico: "O caminho pedido pertence aos artefatos reservados ao verbo de segurança."
+    cura: "Leia o artefato pelo verbo de segurança com seg ler armario, custodia, acesso ou trilha."
+    proximo: "seg ler --help"
   - codigo: padrao-invalido
     classe_saida: erro
     saida: 2

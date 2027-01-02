@@ -810,6 +810,63 @@ codigos:
     diagnostico: "Em repositório de código, dev empurrar só publica no ramo da bancada."
     cura: "Empurre apenas para o próprio ramo da bancada."
     proximo: ""
+  - codigo: leitura-reservada-ao-seg
+    situacao: politica-negou
+    frase: "A leitura desse artefato é reservada ao verbo de segurança; nada foi lido."
+    atos: [ler, diff, historico]
+    regra: "politica:0007"
+    diagnostico: "O caminho {caminho} pertence aos artefatos reservados ao verbo de segurança."
+    cura: "Use o verbo de segurança para ler este artefato: {chamada}."
+    proximo: "seg ler --help"
+    fatos:
+      caminho:
+        obrigatorio: false
+        significado: "Caminho pedido na bancada ou revisão."
+      morada:
+        obrigatorio: false
+        significado: "Morada equivalente no verbo seg (armario, custodia, acesso ou trilha)."
+      alvo:
+        obrigatorio: false
+        significado: "Arquivo específico dentro da morada, quando houver."
+      bancada:
+        obrigatorio: false
+        significado: "Card da bancada em edição, quando a leitura veio de bancada."
+      chamada:
+        obrigatorio: false
+        significado: "Chamada pronta de seg ler que traz o mesmo conteúdo."
+    moldes:
+      - id: redirecionar-seg-com-alvo-e-bancada
+        exige_fatos: [caminho, chamada, morada, alvo, bancada]
+        cura: "A leitura de {caminho} é reservada ao verbo de segurança; use `{chamada}`."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ler"
+          args: ["{morada}", "{alvo}", "--bancada", "{bancada}"]
+      - id: redirecionar-seg-com-bancada
+        exige_fatos: [caminho, chamada, morada, bancada]
+        cura: "A leitura de {caminho} é reservada ao verbo de segurança; use `{chamada}`."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ler"
+          args: ["{morada}", "--bancada", "{bancada}"]
+      - id: redirecionar-seg-com-alvo
+        exige_fatos: [caminho, chamada, morada, alvo]
+        cura: "A leitura de {caminho} é reservada ao verbo de segurança; use `{chamada}`."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ler"
+          args: ["{morada}", "{alvo}"]
+      - id: redirecionar-seg
+        exige_fatos: [caminho, chamada, morada]
+        cura: "A leitura de {caminho} é reservada ao verbo de segurança; use `{chamada}`."
+        proximo:
+          tipo: chama
+          verbo: "seg"
+          ato: "ler"
+          args: ["{morada}"]
   - codigo: juncao-incompleta
     situacao: resultado-incerto
     atos: [mesclar]

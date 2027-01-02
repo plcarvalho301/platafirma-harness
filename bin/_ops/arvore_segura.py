@@ -13,7 +13,7 @@ _LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from cliente_io.vedacao import eh_segredo
+from cliente_io.vedacao import eh_reservado_seg, eh_segredo
 
 _TAMANHO_LOTE = 250
 _TIMEOUT_GIT_S = 60
@@ -27,20 +27,22 @@ class OpcoesBusca:
     prefixos: tuple[str, ...] = ()
     git_bin: str = "git"
     ref: str = ""
+    repo: str = ""
     literal: bool = False
     ignore_case: bool = False
 
 
-def _eh_vedado(raiz: Path, rel: str) -> bool:
-    if eh_segredo(rel):
+def _eh_vedado(raiz: Path, rel: str, *, repo: str = "") -> bool:
+    if eh_segredo(rel) or eh_reservado_seg(rel, raiz=raiz, repositorio=repo or None):
         return True
     vedado = False
     try:
         completo = raiz / rel
-        if eh_segredo(completo):
+        if eh_segredo(completo) or eh_reservado_seg(completo, raiz=raiz, repositorio=repo or None):
             vedado = True
         elif completo.is_symlink():
-            vedado = eh_segredo(completo.resolve(strict=False))
+            resolvido = completo.resolve(strict=False)
+            vedado = eh_segredo(resolvido) or eh_reservado_seg(resolvido, raiz=raiz, repositorio=repo or None)
     except OSError:
         vedado = True
     return vedado
@@ -105,25 +107,25 @@ def listar_arquivos_permitidos(
         brutos = _listar_via_git(raiz, prefs, git_bin=git_bin, ref=ref)
     else:
         brutos = _listar_via_walk(raiz, prefs, repo=repo)
-    return [rel for rel in sorted(set(brutos)) if not _eh_vedado(raiz, rel)]
+    return [rel for rel in sorted(set(brutos)) if not _eh_vedado(raiz, rel, repo=repo)]
 
 
-def _filtrar_linhas_grep(raiz: Path, saida: str, prefixo_ref: str) -> list[str]:
+def _filtrar_linhas_grep(raiz: Path, saida: str, prefixo_ref: str, *, repo: str = "") -> list[str]:
     linhas: list[str] = []
     for ln in saida.splitlines():
         if not ln:
             continue
         limpa = ln[len(prefixo_ref) :] if prefixo_ref and ln.startswith(prefixo_ref) else ln
         arq = limpa.split(":", 1)[0]
-        if not _eh_vedado(raiz, arq):
+        if not _eh_vedado(raiz, arq, repo=repo):
             linhas.append(limpa)
     return linhas
 
 
 def procurar_em_arvore(raiz: Path, opcoes: OpcoesBusca) -> list[str]:
-    """Filtra arquivos com `eh_segredo` ANTES de invocar `git grep` sobre os caminhos permitidos."""
+    """Filtra arquivos vedados e reservados ao `seg` antes de invocar `git grep`."""
     permitidos = listar_arquivos_permitidos(
-        raiz, prefixos=opcoes.prefixos, git_bin=opcoes.git_bin, ref=opcoes.ref
+        raiz, prefixos=opcoes.prefixos, git_bin=opcoes.git_bin, ref=opcoes.ref, repo=opcoes.repo
     )
     if not permitidos:
         return []
@@ -145,7 +147,7 @@ def procurar_em_arvore(raiz: Path, opcoes: OpcoesBusca) -> list[str]:
         cmd.extend(["--", *lote])
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT_GIT_S, check=False)
         if proc.stdout:
-            linhas_saida.extend(_filtrar_linhas_grep(raiz, proc.stdout, prefixo_ref))
+            linhas_saida.extend(_filtrar_linhas_grep(raiz, proc.stdout, prefixo_ref, repo=opcoes.repo))
     return linhas_saida
 
 
@@ -164,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pro.add_argument("--raiz", required=True)
     p_pro.add_argument("--git", default="git")
     p_pro.add_argument("--ref", default="")
+    p_pro.add_argument("--repo", default="")
     p_pro.add_argument("--literal", action="store_true")
     p_pro.add_argument("--ignore-case", action="store_true")
     p_pro.add_argument("--termo", action="append", required=True)
@@ -186,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             prefixos=tuple(ns.prefixo),
             git_bin=ns.git,
             ref=ns.ref,
+            repo=ns.repo,
             literal=ns.literal,
             ignore_case=ns.ignore_case,
         ),

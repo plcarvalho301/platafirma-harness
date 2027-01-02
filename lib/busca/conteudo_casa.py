@@ -21,7 +21,7 @@ from typing import Any, TextIO
 
 from cliente_io.recusa import Recusa, Recusas, escrever_lista
 from cliente_io.retrato import PRAZO_CHAMADA
-from cliente_io.vedacao import eh_segredo, release_raiz
+from cliente_io.vedacao import eh_reservado_seg, eh_segredo, release_raiz
 from comparador_de_frases import Frase
 
 from . import catalogo_db as casa_db
@@ -251,7 +251,11 @@ def levantar_documentos(current: Path, moldes: Mapping[str, Sequence[str]]) -> l
         )
     unicos: dict[str, Documento] = {}
     for doc in (*_documentos_da_casa(casa), *_documentos_de_fora(current, moldes)):
-        if eh_segredo(doc.endereco):
+        if (
+            eh_segredo(doc.endereco)
+            or eh_reservado_seg(doc.endereco, repositorio=doc.repositorio)
+            or eh_reservado_seg(doc.caminho, repositorio=doc.repositorio)
+        ):
             continue
         unicos.setdefault(os.path.realpath(doc.caminho), doc)
     return sorted(unicos.values(), key=lambda d: (d.chave, d.repositorio, d.endereco))

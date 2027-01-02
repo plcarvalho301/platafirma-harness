@@ -168,6 +168,7 @@ operacoes:
       - caminho-fora-da-raiz
       - pasta-nao-declarada
       - arquivo-fora-da-leitura
+      - leitura-reservada-ao-seg
 
   - nome: listar
     ato_catalogo: ler
@@ -280,6 +281,7 @@ operacoes:
       - forma-invalida
       - card-ausente
       - bancada-inexistente
+      - leitura-reservada-ao-seg
 
   - nome: diff
     ato_catalogo: ler
@@ -315,6 +317,7 @@ operacoes:
       - forma-invalida
       - card-ausente
       - bancada-inexistente
+      - leitura-reservada-ao-seg
 
   - nome: gravar
     ato_catalogo: escrever
@@ -1222,6 +1225,17 @@ codigos:
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "Em repositório de código, dev empurrar só publica no ramo da bancada."
     cura: "Empurre para o próprio ramo da bancada."
+  - codigo: leitura-reservada-ao-seg
+    classe_saida: bloqueio
+    saida: 4
+    atos:
+      - ler
+      - diff
+      - historico
+    regra: "politica:0007"
+    diagnostico: "O caminho pedido pertence aos artefatos reservados ao verbo de segurança."
+    cura: "Leia o artefato pelo verbo de segurança com seg ler armario, custodia, acesso ou trilha."
+    proximo: "seg ler --help"
   - codigo: juncao-incompleta
     classe_saida: indeterminavel
     saida: 5
