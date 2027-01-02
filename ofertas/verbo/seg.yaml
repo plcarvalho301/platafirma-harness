@@ -287,19 +287,40 @@ operacoes:
 
   - nome: keycloak
     ato_catalogo: escrever
-    modo: escrita
-    resumo: Refaz a sessão administrativa do provedor de identidade ou repassa um comando nativo a ele.
+    modo: leitura|escrita
+    resumo: Refaz a sessão administrativa, cadastra cliente público, ajusta fluxo de login ou lê entradas recentes do provedor de identidade.
     forma:
       - "seg keycloak entrar"
+      - "seg keycloak cadastrar-cliente <clientId> --redirect <uri> [--redirect <uri>...] [--json]"
+      - "seg keycloak ajustar-fluxo <nome> [--uso <momento>] [--descricao <texto>] [--json]"
+      - "seg keycloak entradas [--de <AAAA-MM-DD>] [--ate <AAAA-MM-DD>] [--cliente <clientId>] [--tipo <tipo>] [--limite <n>] [--json]"
       - "seg keycloak -- <args-nativos>..."
-    exemplo: "seg keycloak entrar"
+    opcoes:
+      - opcao: "--redirect <uri>"
+        resumo: URI de retorno OAuth do cliente em cadastrar-cliente (repetível).
+      - opcao: "--uso <momento>"
+        resumo: Ponto do realm onde ligar o fluxo em ajustar-fluxo após conferência dos passos.
+      - opcao: "--descricao <texto>"
+        resumo: Descrição gravada quando ajustar-fluxo cria um fluxo novo.
+      - opcao: "--de <AAAA-MM-DD>"
+        resumo: Data inicial das entradas recentes (padrão: hoje).
+      - opcao: "--ate <AAAA-MM-DD>"
+        resumo: Data final das entradas recentes.
+      - opcao: "--cliente <clientId>"
+        resumo: Filtra entradas recentes pelo cliente.
+      - opcao: "--tipo <tipo>"
+        resumo: Filtra entradas recentes pelo tipo de evento.
+      - opcao: "--limite <n>"
+        resumo: Quantidade máxima de entradas devolvidas (1..500, padrão 50).
+      - opcao: "--json"
+        resumo: Emite o resultado estruturado em JSON.
+    exemplo: "seg keycloak entradas"
     obrigacao:
       manda:
-        - nome: args-nativos
-          tipo: array
-          significado: Argumentos do cliente administrativo, depois da barra dupla.
-          pode_faltar: true
-          se_faltar: Só a forma entrar é aceita.
+        - nome: forma
+          tipo: string
+          significado: Subcomando de keycloak (entrar, cadastrar-cliente, ajustar-fluxo ou entradas).
+          pode_faltar: false
       credencial: "Concessão de escrita em controles."
       antes:
         - O provedor de identidade está no ar.
@@ -307,13 +328,18 @@ operacoes:
       volta:
         - nome: saida
           tipo: string
-          significado: Confirmação da sessão ou a saída do comando nativo, em que o valor de todo campo de segredo volta trocado por <oculto>, com qualquer lista de campos e em qualquer formato.
+          significado: Cliente, fluxo, entradas recentes ou confirmação da sessão, sempre com valores de segredo ocultados.
           pode_faltar: false
-      muda: A forma entrar renova a sessão administrativa. O repasse faz no provedor o que o comando nativo mandar, sem desfazer automático, e repetir o repasse repete o efeito dele.
+      muda: A forma entradas só lê; entrar renova a sessão; cadastrar-cliente cria ou atualiza redirectUris e o mapper ops-mcp; ajustar-fluxo cria ou alinha passos e opcionalmente liga o fluxo ao realm.
       repeticao: repete-sem-efeito-novo
     recusas:
+      - argumento-ausente
+      - argumento-excedente
+      - valor-fora-da-lista
+      - entrada-vazia
       - forma-invalida
       - flag-desconhecida
+      - recusa-do-provedor
       - dependencia-indisponivel
       - acesso-negado
 
@@ -578,6 +604,13 @@ codigos:
     regra: "verbo:seg#o-que-trava"
     diagnostico: "A forma ler foi chamada num terminal, onde o valor apareceria na tela."
     cura: "Chame a leitura de dentro do processo que usa o segredo."
+  - codigo: recusa-do-provedor
+    classe_saida: erro
+    saida: 2
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "O provedor de identidade recusou a operação."
+    cura: "Corrija a causa devolvida pelo provedor antes de repetir."
+    proximo: "seg keycloak --help"
   - codigo: leitura-pela-porta-proibida
     classe_saida: bloqueio
     saida: 4
