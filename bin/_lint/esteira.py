@@ -17,6 +17,7 @@ from .lista import ler_clausula_catraca
 from .resultado import Apontamento
 
 _RE_PREDICADO = re.compile(r"\bpredicado\s+([A-Z][A-Z0-9_]+)\b")
+JANELA_AVISO_CATRACA_DIAS = 30
 
 # Predicados cujo resultado depende de estado externo mutável (não da árvore git).
 _PREDICADOS_NAO_REUTILIZAVEIS: Mapping[str, str] = {
@@ -318,6 +319,50 @@ def _julgar_item(
                         acum.motivo_sem_reuso = elem.motivo_sem_reuso or "veredito-nao-reutilizavel"
 
 
+def _aviso_vencimento_catraca(
+    catraca: Catraca,
+    hoje: date,
+    itens_acionados: Sequence[str],
+) -> tuple[Apontamento | None, str]:
+    """Emite aviso antecipado antes do vencimento da catraca e diagnóstico quando já vencida."""
+    if not catraca.ativa or catraca.data_fim is None:
+        return None, ""
+    dias_restantes = (catraca.data_fim - hoje).days
+    data_iso = catraca.data_fim.isoformat()
+    itens = ", ".join(itens_acionados) if itens_acionados else ", ".join(sorted(catraca.itens))
+    if dias_restantes < 0:
+        if not itens_acionados:
+            return None, ""
+        dias_passados = -dias_restantes
+        desc = f"CATRACA_VENCIDA Cláusula da catraca venceu em {data_iso} (há {dias_passados} dia(s)) para {itens}"
+        return (
+            Apontamento(
+                arquivo="catraca",
+                linha=1,
+                o_que_fere=desc,
+                cura="Regularize os itens legados ou atualize a data de fim da cláusula da catraca no gabarito.",
+                severidade="aviso",
+                id="CATRACA_VENCIDA",
+            ),
+            "catraca-vencida",
+        )
+    if dias_restantes <= JANELA_AVISO_CATRACA_DIAS:
+        prazo = "hoje" if dias_restantes == 0 else f"em {dias_restantes} dia(s)"
+        desc = f"CATRACA_PROXIMA_DO_FIM Cláusula da catraca vence {prazo} ({data_iso}) para {itens}"
+        return (
+            Apontamento(
+                arquivo="catraca",
+                linha=1,
+                o_que_fere=desc,
+                cura="Regularize os itens legados sob catraca ou prorrogue a data de fim no gabarito antes do vencimento.",
+                severidade="aviso",
+                id="CATRACA_PROXIMA_DO_FIM",
+            ),
+            "catraca-proxima-do-fim",
+        )
+    return None, ""
+
+
 def julgar_esteira(
     lista: Mapping[str, Any],
     ctx: ContextoGuarda,
@@ -331,6 +376,13 @@ def julgar_esteira(
 
     for item in lista.get("itens", []):
         _julgar_item(item, ctx_efetivo, predicados, catraca, acum)
+
+    aviso_catraca, motivo_catraca = _aviso_vencimento_catraca(catraca, ctx_efetivo.hoje, acum.itens_catraca)
+    if aviso_catraca is not None:
+        acum.apontamentos.append(aviso_catraca)
+        acum.reutilizavel = False
+        if not acum.motivo_sem_reuso:
+            acum.motivo_sem_reuso = motivo_catraca
 
     inconclusivo = acum.inconclusivo_catraca or acum.inconclusivo_fora_catraca
     catraca_vigente = (

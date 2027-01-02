@@ -2132,11 +2132,17 @@ for nome, servico in sorted((json.load(sys.stdin).get("services") or {}).items()
 ' <<<"$composicao"
 }
 
-# Reconstrói os serviços de código próprio de uma stack de platafirma-core que sobe à mão e recria os que
+# Reconstrói os serviços de código próprio de uma stack que sobe à mão (via=up) e recria os que
 # estão de pé, sem tocar o banco dela, quando a promoção altera um dos caminhos que fazem a imagem.
-reconstruir_servicos_de_codigo() {  # $1=stack $2=sha $3=ajudante_bin $4=atual(ou vazio) $5..=caminhos que fazem a imagem
-  local stack="$1" sha="$2" ajudante_bin="$3" ant="$4"
+# Aceita `stack` (todos os serviços com `build:` do compose) ou `stack/servico` (apenas o serviço).
+reconstruir_servicos_de_codigo() {  # $1=stack[/servico] $2=sha $3=ajudante_bin $4=atual(ou vazio) $5..=caminhos que fazem a imagem
+  local alvo_st="$1" sha="$2" ajudante_bin="$3" ant="$4"
   shift 4
+  local stack="$alvo_st" serv_alvo=""
+  if [[ "$alvo_st" == */* ]]; then
+    stack="${alvo_st%%/*}"
+    serv_alvo="${alvo_st#*/}"
+  fi
   local -a caminhos=("$@")
   local rotulo="$stack:" em_fora=0 s_fora
   for s_fora in ${STACKS_FORA[@]+"${STACKS_FORA[@]}"}; do
@@ -2147,7 +2153,8 @@ reconstruir_servicos_de_codigo() {  # $1=stack $2=sha $3=ajudante_bin $4=atual(o
   done
   [ "$em_fora" -eq 1 ] || return 0
 
-  local esp; esp="$(espelho_de "platafirma-core")"
+  local repo_esp="${repo_alvo:-${repo:-platafirma-core}}"
+  local esp; esp="$(espelho_de "$repo_esp")"
   local precisa=0 mudou=""
   if [ "${PF_STACK_RECRIAR:-0}" = "1" ] || [ -z "$ant" ] || [ "$ant" = "$sha" ]; then
     precisa=1
@@ -2169,14 +2176,18 @@ reconstruir_servicos_de_codigo() {  # $1=stack $2=sha $3=ajudante_bin $4=atual(o
     prazo=(timeout "$limite_s")
   fi
   errf="$(mktemp)"; outf="$(mktemp)"
-  if ! servicos="$(_servicos_com_build "$ajudante_bin" "$stack" 2>"$errf")"; then
-    cat "$errf" >&2
-    STACK_FALHOU="$stack"
-    STACK_MOTIVO="composição da stack $stack ilegível: $(tail -n 3 "$errf")"
-    rm -f "$errf" "$outf"
-    return 5
+  if [ -n "$serv_alvo" ]; then
+    lista=("$serv_alvo")
+  else
+    if ! servicos="$(_servicos_com_build "$ajudante_bin" "$stack" 2>"$errf")"; then
+      cat "$errf" >&2
+      STACK_FALHOU="$stack"
+      STACK_MOTIVO="composição da stack $stack ilegível: $(tail -n 3 "$errf")"
+      rm -f "$errf" "$outf"
+      return 5
+    fi
+    mapfile -t lista <<<"$servicos"
   fi
-  mapfile -t lista <<<"$servicos"
   for serv in "${lista[@]}"; do
     [ -n "$serv" ] || continue
     rc_e=0
@@ -2218,7 +2229,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   tempo_etapa "stacks"
   separar_stacks_impedidas "$sha"
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
-  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ]; then
+  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ] && [ "$repo_alvo" != "platafirma-conhecimento" ]; then
     return 0
   fi
   if [ -z "$ajudante_bin" ]; then
@@ -2270,6 +2281,14 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     # sucesso e o contêiner seguia na revisão anterior.
     reconstruir_servicos_de_codigo telemetria "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
       "deploy/telemetria/servico/" "deploy/telemetria/docker-compose.yml" || return $?
+  fi
+  if [ "$repo_alvo" = "platafirma-conhecimento" ]; then
+    # Na stack do acervo (via=up), a API e a guarda têm imagem própria: sem isto, a promoção que muda o
+    # código do acervo termina com sucesso deixando o contêiner na revisão anterior.
+    reconstruir_servicos_de_codigo acervo/acervo "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
+      "acervo/servico/" "ofertas/api/acervo.yaml" "acervo/docker-compose.yml" || return $?
+    reconstruir_servicos_de_codigo acervo/acervo-balde "$sha" "$ajudante_bin" "${3:-${atual:-}}" \
+      "acervo/balde/" || return $?
   fi
   return 0
 }
