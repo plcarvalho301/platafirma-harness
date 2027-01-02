@@ -371,7 +371,7 @@ class MotorAnalise:
 
 _ATOS_ANALISE = frozenset({
     "consultar", "carregar", "preparar", "montar", "refazer", "ler",
-    "listar", "descartar", "entregar", "travar", "bancos",
+    "listar", "descartar", "entregar", "travar", "bancos", "museu",
 })
 
 
@@ -476,6 +476,9 @@ def _ler(motor: MotorAnalise, cat: Catalogo, ato: str, a: argparse.Namespace) ->
 def _ato_desfechante(ato: str | None, args_ns: argparse.Namespace | None) -> str:
     if ato == "bancos":
         return "ler" if (args_ns is not None and getattr(args_ns, "alvo", None)) else "listar"
+    if ato == "museu":
+        sub = getattr(args_ns, "alvo", None) if args_ns is not None else None
+        return {"tombar": "despachar", "ler": "ler", "listar": "listar"}.get(sub or "", "ler")
     mapa = {
         "preparar": "despachar",
         "montar": "despachar",
@@ -589,6 +592,53 @@ def _recusa_consulta_analise(
     return None
 
 
+def _recusa_museu(
+    causa_base: str,
+    detalhe: str,
+    onde: str,
+    correcao: str,
+) -> object | None:
+    """Recusas do museu: peça nunca tombada e tombamento cuja contagem não fecha."""
+    from cliente_io.recusa import Recusa
+
+    if causa_base == "peca-fora-do-museu":
+        card_aberto = detalhe.startswith("card:")
+        return Recusa(
+            saida=1,
+            codigo="peca-fora-do-museu",
+            onde=onde,
+            recebido=detalhe,
+            regra="verbo:dados",
+            cura=(
+                f"{detalhe} nunca foi tombada no museu. Card aberto se lê pelo verbo tarefas; "
+                "card encerrado ou documento datado ainda não tombado entra por dados despachar museu tombar."
+            ),
+            proximo="tarefas ler " + detalhe.removeprefix("card:") if card_aberto else "dados listar museu",
+            fatos={"chave": detalhe} if detalhe else {},
+        )
+    if causa_base == "tombamento-divergente":
+        fatos = {"conjunto": detalhe} if detalhe else {}
+        for par in (correcao or "").split(";"):
+            nome, _, valor = par.partition("=")
+            if nome and valor:
+                fatos[nome] = valor
+        return Recusa(
+            saida=1,
+            codigo="tombamento-divergente",
+            onde=onde,
+            recebido=detalhe,
+            regra="verbo:dados",
+            cura=(
+                f"O tombamento de {detalhe} fechou divergente: lidas {fatos.get('lidas', '?')}, "
+                f"gravadas {fatos.get('gravadas', '?')}, repetidas {fatos.get('repetidas', '?')} e "
+                f"presentes no museu {fatos.get('presentes', '?')}. O registro da carga ficou em dados listar museu."
+            ),
+            proximo="dados listar museu",
+            fatos=fatos,
+        )
+    return None
+
+
 def _recusa_uso_analise(
     verbo_desf: str,
     ato_desf: str,
@@ -636,6 +686,7 @@ def _recusar_falha_desfechante(
     rec_analise = _recusa_origem_analise(causa_base, detalhe, onde, exc.correcao)
     rec = (
         rec_analise
+        or _recusa_museu(causa_base, detalhe, onde, exc.correcao)
         or _recusa_consulta_analise(causa_base, detalhe, onde, exc.correcao)
         or _recusa_uso_analise(verbo_desf, ato_desf, causa_base, alvo, onde)
     )
@@ -720,6 +771,10 @@ def main(argv: list[str] | None = None) -> int:
             from .bancos import listar as listar_bancos
 
             rc, bloco = listar_bancos(a.alvo)
+        elif ato == "museu":
+            from .museu import executar as executar_museu
+
+            rc, bloco = executar_museu(a.alvo, a.destino)
         elif ato == "consultar":
             from .consulta import TETO_LINHAS_PADRAO, consultar as consultar_sql
 

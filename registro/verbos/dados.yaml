@@ -6,16 +6,18 @@ operacoes:
     ato_catalogo: ler
     escrita: false
     operacao: a listagem no plano de dados
-    resumo: lista bancos consultáveis ou bases, resultados e execuções analíticas
+    resumo: lista bancos consultáveis, bases, resultados e execuções analíticas ou os tombamentos do museu
     uso:
       - "dados listar banco [--json]"
       - "dados listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+      - "dados listar museu [card|doc]"
     flags:
       - {flag: "--receita <r>", resumo: "filtra itens pela receita de origem"}
       - {flag: "--json", resumo: "emite a listagem estruturada em JSON"}
     subcomandos:
       - banco
       - analise
+      - museu
     subcomandos_detalhe:
       - nome: banco
         resumo: lista bancos consultáveis com a contagem de vistas legíveis (sem rastreador nem analise cru)
@@ -27,17 +29,23 @@ operacoes:
         uso:
           - "dados listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
         exemplo: "dados listar analise bases"
+      - nome: museu
+        resumo: lista cada tombamento do museu com lidas, gravadas, repetidas, contagem no museu e conferência
+        uso:
+          - "dados listar museu [card|doc]"
+        exemplo: "dados listar museu card"
     exemplo: "dados listar banco"
 
   - nome: ler
     ato_catalogo: ler
     escrita: false
     operacao: a leitura no plano de dados
-    resumo: lê as vistas declaradas de um banco ou tabela e projeção de objeto analítico
+    resumo: lê as vistas declaradas de um banco, tabela e projeção de objeto analítico ou a peça tombada no museu
     uso:
       - "dados ler banco <banco> [--json]"
       - "dados ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
       - "dados ler analise --receita <r> [--json]"
+      - "dados ler museu <card:chave|doc:genero:data-slug>"
     flags:
       - {flag: "--receita <r>", resumo: "sem id, devolve a última montagem viva da receita"}
       - {flag: "--tabela <t>", resumo: "seleciona a tabela do objeto analítico"}
@@ -47,7 +55,13 @@ operacoes:
     subcomandos:
       - banco
       - analise
+      - museu
     subcomandos_detalhe:
+      - nome: museu
+        resumo: devolve o card encerrado ou o documento datado tombado no museu, com a data do fecho e a origem, sem ler os bancos quentes
+        uso:
+          - "dados ler museu <card:chave|doc:genero:data-slug>"
+        exemplo: "dados ler museu card:2026.5357"
       - nome: banco
         resumo: lista exclusivamente as vistas declaradas e colunas legíveis de um banco consultável
         uso:
@@ -94,16 +108,30 @@ operacoes:
     ato_catalogo: despachar
     escrita: true
     operacao: a execução de receita analítica
-    resumo: prepara uma base analítica ou monta um resultado por receita registrada
+    resumo: prepara uma base analítica, monta um resultado por receita registrada ou tomba um conjunto no museu
     uso:
       - "dados despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
       - "dados despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+      - "dados despachar museu tombar <card|doc>"
     flags:
       - {flag: "--base <base_id>", resumo: "identificador da base de entrada em montar"}
       - {flag: "--corte <c>", resumo: "fixa o instante de corte da extração"}
       - {flag: "--param <k=v>", resumo: "parâmetro nomeado repassado à receita (repetível)"}
     subcomandos:
       - analise
+      - museu
+    subcomandos_detalhe:
+      - nome: analise
+        resumo: prepara uma base ou monta um resultado por receita registrada
+        uso:
+          - "dados despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
+          - "dados despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+        exemplo: "dados despachar analise preparar historia-do-trabalho"
+      - nome: museu
+        resumo: tomba no museu os cards encerrados (card) ou os documentos datados da casa (doc), sem duplicar na retomada, e confere a contagem
+        uso:
+          - "dados despachar museu tombar <card|doc>"
+        exemplo: "dados despachar museu tombar card"
     exemplo: "dados despachar analise preparar historia-do-trabalho"
 
   - nome: verificar
@@ -248,6 +276,40 @@ codigos:
       origem:
         obrigatorio: false
         significado: "Slug da origem ausente no arquivo de origens."
+  - codigo: peca-fora-do-museu
+    situacao: nao-existe
+    atos: [ler]
+    regra: "verbo:dados"
+    diagnostico: "A peça {chave} nunca foi tombada no museu."
+    cura: "Card aberto se lê pelo verbo tarefas; card encerrado ou documento datado ainda não tombado entra por dados despachar museu tombar."
+    proximo: "dados listar museu"
+    fatos:
+      chave:
+        obrigatorio: false
+        significado: "Chave pedida, com o prefixo card: ou doc:."
+  - codigo: tombamento-divergente
+    situacao: nao-cumpre-a-regra
+    atos: [despachar]
+    regra: "verbo:dados"
+    diagnostico: "O tombamento de {conjunto} fechou divergente: lidas {lidas}, gravadas {gravadas}, repetidas {repetidas} e presentes no museu {presentes}."
+    cura: "Confira o registro da carga em dados listar museu e repita o tombamento depois de achar a chave que falta ou a que veio repetida da origem."
+    proximo: "dados listar museu"
+    fatos:
+      conjunto:
+        obrigatorio: false
+        significado: "Conjunto tombado (card ou doc)."
+      lidas:
+        obrigatorio: false
+        significado: "Peças lidas na origem."
+      gravadas:
+        obrigatorio: false
+        significado: "Peças novas gravadas no museu nesta carga."
+      repetidas:
+        obrigatorio: false
+        significado: "Peças lidas que já estavam no museu."
+      presentes:
+        obrigatorio: false
+        significado: "Peças lidas achadas no museu ao fim da carga."
   - codigo: substrato-sem-ficha
     situacao: nao-cumpre-a-regra
     atos: [despachar]

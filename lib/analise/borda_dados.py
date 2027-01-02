@@ -37,6 +37,7 @@ _MAPA_TIPOS_LISTAR = {
 _MIN_ARGS_ENTREGAR = 2
 _MIN_ARGS_DESPACHAR = 2
 _SUBCOMANDOS_DESPACHAR = frozenset({"preparar", "montar"})
+_CONJUNTOS_MUSEU = ("card", "doc")
 
 
 def _limpar_id_objeto(bruto: str) -> str:
@@ -69,12 +70,27 @@ def _retirar_prefixo_analise(args: Sequence[str]) -> list[str]:
     return list(args)
 
 
+def _traduzir_listar_museu(resto: Sequence[str]) -> list[str]:
+    if resto and not resto[0].startswith("-") and resto[0] not in _CONJUNTOS_MUSEU:
+        raise construir_recusa_valor_fora_da_lista(
+            "dados",
+            "listar",
+            "conjunto",
+            resto[0],
+            _CONJUNTOS_MUSEU,
+            onde="dados listar museu",
+        )
+    return ["museu", "listar", *resto]
+
+
 def _traduzir_listar(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise construir_recusa_argumento_ausente("dados", "listar", "<banco|analise>", onde="dados listar")
+        raise construir_recusa_argumento_ausente("dados", "listar", "<banco|analise|museu>", onde="dados listar")
     alvo, resto = args[0], args[1:]
     if alvo == "banco":
         return ["bancos", *resto]
+    if alvo == "museu":
+        return _traduzir_listar_museu(resto)
     if alvo == "analise":
         if not resto or resto[0].startswith("-"):
             return ["listar", "bases", *resto]
@@ -94,19 +110,23 @@ def _traduzir_listar(args: Sequence[str]) -> list[str]:
         "listar",
         "alvo",
         alvo,
-        ("banco", "analise"),
+        ("banco", "analise", "museu"),
         onde="dados listar",
     )
 
 
 def _traduzir_ler(args: Sequence[str]) -> list[str]:
     if not args or args[0].startswith("-"):
-        raise construir_recusa_argumento_ausente("dados", "ler", "<banco|analise>", onde="dados ler")
+        raise construir_recusa_argumento_ausente("dados", "ler", "<banco|analise|museu>", onde="dados ler")
     alvo, resto = args[0], args[1:]
     if alvo == "banco":
         if not resto or resto[0].startswith("-"):
             raise construir_recusa_argumento_ausente("dados", "ler", "<banco>", onde="dados ler banco")
         return ["bancos", *resto]
+    if alvo == "museu":
+        if not resto or resto[0].startswith("-"):
+            raise construir_recusa_argumento_ausente("dados", "ler", "<chave>", onde="dados ler museu")
+        return ["museu", "ler", *resto]
     if alvo == "analise":
         if _tem_flag_com_valor(resto, "--receita") and (not resto or resto[0].startswith("-")):
             return ["ler", *resto]
@@ -121,7 +141,7 @@ def _traduzir_ler(args: Sequence[str]) -> list[str]:
         "ler",
         "alvo",
         alvo,
-        ("banco", "analise"),
+        ("banco", "analise", "museu"),
         onde="dados ler",
     )
 
@@ -137,7 +157,34 @@ def _traduzir_criar(args: Sequence[str]) -> list[str]:
     return ["carregar", *resto]
 
 
+def _traduzir_despachar_museu(resto: Sequence[str]) -> list[str]:
+    onde = "dados despachar museu"
+    if not resto or resto[0].startswith("-"):
+        raise construir_recusa_argumento_ausente("dados", "despachar", "<tombar>", onde=onde)
+    if resto[0] != "tombar":
+        raise construir_recusa_valor_fora_da_lista(
+            "dados", "despachar", "subcomando", resto[0], ("tombar",), onde=onde
+        )
+    if len(resto) < _MIN_ARGS_DESPACHAR or resto[1].startswith("-"):
+        raise construir_recusa_argumento_ausente("dados", "despachar", "<conjunto>", onde=onde + " tombar")
+    if resto[1] not in _CONJUNTOS_MUSEU:
+        raise construir_recusa_valor_fora_da_lista(
+            "dados", "despachar", "conjunto", resto[1], _CONJUNTOS_MUSEU, onde=onde + " tombar"
+        )
+    if len(resto) > _MIN_ARGS_DESPACHAR:
+        raise construir_recusa_argumento_excedente(
+            "dados",
+            "despachar",
+            " ".join(resto[_MIN_ARGS_DESPACHAR:]),
+            aceitos="museu tombar <card|doc>",
+            onde=onde + " tombar",
+        )
+    return ["museu", "tombar", resto[1]]
+
+
 def _traduzir_despachar(args: Sequence[str]) -> list[str]:
+    if args and args[0] == "museu":
+        return _traduzir_despachar_museu(args[1:])
     resto = _retirar_prefixo_analise(args)
     if not resto:
         raise construir_recusa_argumento_ausente(

@@ -15,14 +15,15 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista bancos consultáveis (sem rastreador nem analise cru) ou bases, resultados e execuções analíticas.
+    resumo: Lista bancos consultáveis (sem rastreador nem analise cru), bases, resultados e execuções analíticas ou os tombamentos do museu.
     forma:
       - "dados listar banco [--json]"
       - "dados listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+      - "dados listar museu [card|doc]"
     exemplo: "dados listar banco"
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, valores: [banco, analise], significado: "Coleção listada no plano de dados.", pode_faltar: false}
+        - {nome: alvo, tipo: string, valores: [banco, analise, museu], significado: "Coleção listada no plano de dados.", pode_faltar: false}
       credencial: "Concessão de leitura sobre o plano de dados."
       antes: []
     contrapartida:
@@ -34,15 +35,16 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Inspeciona as vistas declaradas e colunas legíveis de um banco consultável ou lê base, resultado ou última montagem de receita.
+    resumo: Inspeciona as vistas declaradas e colunas legíveis de um banco consultável, lê base, resultado ou última montagem de receita, ou lê a peça tombada no museu.
     forma:
       - "dados ler banco <banco> [--json]"
       - "dados ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
       - "dados ler analise --receita <r> [--json]"
+      - "dados ler museu <card:chave|doc:genero:data-slug>"
     exemplo: "dados ler banco telemetria"
     obrigacao:
       manda:
-        - {nome: alvo, tipo: string, valores: [banco, analise], significado: "Tipo de recurso lido.", pode_faltar: false}
+        - {nome: alvo, tipo: string, valores: [banco, analise, museu], significado: "Tipo de recurso lido.", pode_faltar: false}
       credencial: "Concessão de leitura sobre o plano de dados."
       antes: []
     contrapartida:
@@ -50,7 +52,7 @@ operacoes:
         - {nome: conteudo, tipo: object, significado: "Vistas do banco ou conteúdo do objeto analítico.", pode_faltar: false}
       muda: "nada"
       repeticao: so-le
-    recusas: [banco-fora-da-consulta, banco-inexistente, chave-inexistente, forma-invalida, acesso-negado]
+    recusas: [banco-fora-da-consulta, banco-inexistente, chave-inexistente, peca-fora-do-museu, forma-invalida, acesso-negado]
   - nome: consultar
     ato_catalogo: ler
     modo: leitura
@@ -93,23 +95,24 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     modo: escrita
-    resumo: Prepara base analítica ou monta resultado a partir de receita registrada.
+    resumo: Prepara base analítica, monta resultado a partir de receita registrada ou tomba um conjunto no museu.
     forma:
       - "dados despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
       - "dados despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+      - "dados despachar museu tombar <card|doc>"
     exemplo: "dados despachar analise preparar historia-do-trabalho"
     obrigacao:
       manda:
-        - {nome: subcomando, tipo: string, valores: [preparar, montar], significado: "Etapa analítica despachada.", pode_faltar: false}
-        - {nome: receita, tipo: string, significado: "Slug da receita registrada.", pode_faltar: false}
+        - {nome: subcomando, tipo: string, valores: [preparar, montar, tombar], significado: "Etapa despachada: preparar ou montar receita, ou tombar no museu.", pode_faltar: false}
+        - {nome: receita, tipo: string, significado: "Slug da receita registrada, ou o conjunto do museu (card ou doc) em tombar.", pode_faltar: false}
       credencial: "Concessão de despacho sobre o plano de dados."
       antes: []
     contrapartida:
       volta:
         - {nome: execucao, tipo: object, significado: "Execução concluída com base_id ou resultado_id e manifesto.", pode_faltar: false}
-      muda: "Publica base preparada ou resultado montado no banco de análise."
+      muda: "Publica base preparada ou resultado montado no banco de análise, ou acrescenta ao museu as peças ainda não tombadas e uma linha de tombamento."
       repeticao: repete-sem-efeito-novo
-    recusas: [origem-desconhecida, substrato-sem-ficha, forma-invalida, chave-inexistente, acesso-negado]
+    recusas: [origem-desconhecida, substrato-sem-ficha, tombamento-divergente, forma-invalida, chave-inexistente, acesso-negado]
   - nome: verificar
     ato_catalogo: verificar
     modo: leitura
@@ -214,6 +217,22 @@ codigos:
     diagnostico: "A origem citada pela receita não consta em analise/origens.yaml."
     cura: "Declare a origem em platafirma-conhecimento@analise/origens.yaml antes de preparar a receita."
     proximo: "dados listar banco"
+  - codigo: peca-fora-do-museu
+    classe_saida: engano
+    saida: 1
+    atos: [ler]
+    regra: "verbo:dados"
+    diagnostico: "A peça pedida nunca foi tombada no museu."
+    cura: "Card aberto se lê pelo verbo tarefas; card encerrado ou documento datado ainda não tombado entra por dados despachar museu tombar."
+    proximo: "dados listar museu"
+  - codigo: tombamento-divergente
+    classe_saida: engano
+    saida: 1
+    atos: [despachar]
+    regra: "verbo:dados"
+    diagnostico: "O tombamento fechou com contagem que não fecha entre lidas, gravadas, repetidas e presentes no museu."
+    cura: "Confira o registro da carga em dados listar museu e repita o tombamento depois de achar a chave que falta ou a que veio repetida da origem."
+    proximo: "dados listar museu"
   - codigo: substrato-sem-ficha
     classe_saida: erro
     saida: 2
