@@ -320,7 +320,13 @@ operacoes:
         - nome: forma
           tipo: string
           significado: Subcomando de keycloak (entrar, cadastrar-cliente, ajustar-fluxo ou entradas).
-          pode_faltar: false
+          pode_faltar: true
+          se_faltar: Aceita o repasse nativo via -- até a retirada na etapa seguinte.
+        - nome: args-nativos
+          tipo: array
+          significado: Argumentos do cliente administrativo, depois da barra dupla.
+          pode_faltar: true
+          se_faltar: Usado apenas no repasse nativo.
       credencial: "Concessão de escrita em controles."
       antes:
         - O provedor de identidade está no ar.
