@@ -1389,5 +1389,5 @@ codigos:
     situacao: politica-negou
     regra: "verbo:casa#o-que-trava"
     diagnostico: "Valor de segredo não pode ser gravado pelo verbo casa."
-    cura: "Grave valores de segredo no cofre com seg segredo gravar; prescrições de custódia entram na classe custodia-de-segredo sem valor secreto."
+    cura: "Grave valores de segredo no cofre com seg segredo gravar; prescrições de custódia ficam em deploy/custodia-de-segredos.yaml e leem-se por seg ler custodia."
     proximo: "seg segredo --help"
