@@ -1190,7 +1190,16 @@ cache() {
       echo; echo "== VRAM total"
       nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
       echo; echo "== cache em disco"
-      du -sh "$HOME/.cache/huggingface" "$HOME/.cache/uv" 2>/dev/null
+      local dir_cache
+      local -a dirs_cache=()
+      for dir_cache in "$HOME/.cache/huggingface" "$HOME/.cache/uv"; do
+        [ -e "$dir_cache" ] && dirs_cache+=("$dir_cache")
+      done
+      if [ "${#dirs_cache[@]}" -gt 0 ]; then
+        du -sh "${dirs_cache[@]}" 2>/dev/null || true
+      else
+        echo "  (nenhum)"
+      fi
       docker system df 2>/dev/null | sed -n '1,5p'
       if [ -x "$IMAGENS_AJUDANTE" ]; then
         echo; echo "== imagens docker"

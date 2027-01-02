@@ -4879,15 +4879,76 @@ print((d.get("aviso") or "").replace("\n", " ").strip())
   return 0
 }
 
+_resumo_mudanca_catalogo_porta() {  # $1=python $2=porta_json_antigo $3=porta_json_novo
+  local py="$1" arq_ant="$2" arq_novo="$3"
+  [ -r "$arq_ant" ] && [ -r "$arq_novo" ] || return 0
+  "$py" - "$arq_ant" "$arq_novo" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+
+def _mapa_visivel(caminho: str) -> dict[str, tuple[str, ...]]:
+    with open(caminho, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if not isinstance(doc, dict):
+        return {}
+    out: dict[str, tuple[str, ...]] = {}
+    for secao in ("verbos", "transporte"):
+        itens = doc.get(secao)
+        if not isinstance(itens, dict):
+            continue
+        for slug, atr in itens.items():
+            if not isinstance(atr, dict):
+                continue
+            if not bool(atr.get("modelo", True)):
+                continue
+            nome = str(atr.get("nome") or slug).strip() or str(slug)
+            atos_raw = atr.get("atos")
+            atos = (
+                tuple(sorted({str(a).strip() for a in atos_raw if str(a).strip()}))
+                if isinstance(atos_raw, list)
+                else ()
+            )
+            out[nome] = atos
+    return out
+
+
+try:
+    ant = _mapa_visivel(sys.argv[1])
+    novo = _mapa_visivel(sys.argv[2])
+except Exception:
+    sys.exit(0)
+
+if ant == novo:
+    sys.exit(0)
+
+partes: list[str] = []
+adicionados = sorted(set(novo) - set(ant))
+retirados = sorted(set(ant) - set(novo))
+atos_mudaram = sorted(k for k in (set(ant) & set(novo)) if ant[k] != novo[k])
+if adicionados:
+    partes.append("verbos adicionados: " + ", ".join(adicionados))
+if retirados:
+    partes.append("verbos retirados: " + ", ".join(retirados))
+if atos_mudaram:
+    partes.append("atos alterados em: " + ", ".join(atos_mudaram))
+print("; ".join(partes))
+PY
+}
+
 ativar_projecao_release() {
   tempo_etapa "troca"
   [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ] || return 0
-  local py arvore_harness
+  local py arvore_harness mudanca_porta=""
   py="$(_python_compilador_projecoes)"
   arvore_harness="${PROJECAO_PENDENTE_ARVORE:-$(_arvore_harness_para_projecoes "" "" || true)}"
   [ -n "$arvore_harness" ] || arvore_harness="$(cd "$AQUI/.." && pwd -P)"
+  mudanca_porta="$(_resumo_mudanca_catalogo_porta "$py" "$PROJECOES_DIR/current/porta.json" "$PROJECOES_DIR/$PROJECAO_PENDENTE_DIGEST/porta.json" || true)"
   PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m projecoes.compilador ativar "$PROJECAO_PENDENTE_DIGEST" --raiz "$PROJECOES_DIR" || return $?
+  if [ -n "$mudanca_porta" ]; then
+    printf 'aviso:     catálogo da porta mudou (%s) — clientes MCP abertos precisam reconectar (/mcp)\n' "$mudanca_porta" >&2
+  fi
   PROJECAO_PENDENTE_DIGEST=""
   PROJECAO_PENDENTE_ARVORE=""
   PROJECAO_ATIVADA=1
